@@ -241,11 +241,11 @@ def resources() -> Figure:
         name="resources",
         title="Idle terminal UI memory and CPU for Kraai, Codex and Claude Code",
         panels=[
-            Panel("6.7×", "less memory", bars([40, 274, 270], ["40 MB", "274 MB", "270 MB"])),
-            Panel("14×", "less CPU at startup", bars([0.06, 0.87, 2.9], ["0.06 s", "0.87 s", "2.9 s"])),
-            Panel("11×", "less CPU at idle", bars([0.02, 0.8, 0.23], ["0.02%", "0.8%", "0.23%"])),
+            Panel("8.9×", "less memory", bars([26.6, 236.5, 269.1], ["26.6 MB", "236.5 MB", "269.1 MB"])),
+            Panel("28×", "less CPU at startup", bars([0.05, 1.44, 2.70], ["0.05 s", "1.44 s", "2.70 s"])),
+            Panel("4.6×", "less CPU at idle", bars([0.083, 2.08, 0.38], ["0.083%", "2.08%", "0.38%"])),
         ],
-        tool_names={"kraai": "Kraai", "codex": "Codex 0.167.0", "claude": "Claude Code 2.1.322"},
+        tool_names={"kraai": "Kraai", "codex": "Codex 0.171.0", "claude": "Claude Code 2.1.331"},
     )
 
 

@@ -41,7 +41,7 @@ Each agent's terminal UI, started fresh in the same repo and left idle:
 <!-- The chart numbers live in assets/readme/charts.py. Regenerate the charts with `python3 assets/readme/charts.py`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Idle terminal UIs: Kraai uses 6.7 times less memory (40 MB, against 274 MB for Codex 0.167.0 and 270 MB for Claude Code 2.1.322), 14 times less CPU in the first 30 seconds (0.06 s, 0.87 s, 2.9 s) and 11 times less CPU while idle (0.02%, 0.8%, 0.23%)." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Idle terminal UIs: Kraai uses 8.9 times less memory (26.6 MB, against 236.5 MB for Codex 0.171.0 and 269.1 MB for Claude Code 2.1.331), 28 times less CPU in the first 30 seconds (0.05 s, 1.44 s, 2.70 s) and 4.6 times less CPU while idle (0.083%, 2.08%, 0.38%)." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
 Each number is the median of three runs on Linux in a 200×50 tmux pane, with
@@ -79,8 +79,8 @@ Kraai and Codex on the same 20 Terminal-Bench 4 tasks, both running
   <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96), 70% fewer input tokens per trial (486k vs 1.63M), and 90% of tasks passed against 94%." src="assets/readme/terminal-bench-light.svg" width="900">
 </picture>
 
-These are the 20 tasks Codex finds easiest, so they say nothing about the hard
-half of the benchmark. Codex passes 94% of them but only 51% of all 66.
+These are the 20 tasks Codex passes fastest, ranked by its pass rate over its
+mean trial time, so they say nothing about the hard half of the benchmark. Codex passes 94% of them but only 51% of all 66.
 
 Kraai ran each task twice and passed 36 of 40 trials. The Codex numbers are 94
 of 100 trials from its [published leaderboard run](https://hub.harborframework.com/jobs/a538f69d-7756-444a-9dfe-43a0ab10b3a8),
