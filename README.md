@@ -53,19 +53,19 @@ agent.
 
 ## Coding tasks
 
-Kraai and the Codex CLI on three of the in-house coding evals, both running
-`gpt-5.6-sol` at low reasoning effort with a 16-request cap. Both passed every
-hidden grader:
+Kraai and the Codex CLI on six of the in-house coding evals, five attempts each,
+both running `particle-ai/particle-1:free` at its default reasoning effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/coding-tasks-dark.svg">
-  <img alt="Kraai against Codex CLI 0.159.0 on three coding tasks both passed: 53% fewer tokens (159.6k vs 338.6k) and 28% lower estimated cost ($0.47 vs $0.66)." src="assets/readme/coding-tasks-light.svg" width="900">
+  <img alt="Kraai against Codex CLI 0.171.0 on six in-house coding tasks, 30 attempts each: 28% fewer tokens (4.39M vs 6.12M), 22% lower estimated cost ($0.28 vs $0.36), and 80% of attempts passed against 100%." src="assets/readme/coding-tasks-light.svg" width="900">
 </picture>
 
-These are selected examples, not an average: each agent made one attempt per
-task. Kraai cost 6% more on one of the three. Token totals include cached input,
-and costs are API-equivalent estimates. The
-[run notes](docs/coding-tasks.md) have the per-task numbers.
+Codex passed every attempt. Kraai failed 6 of 30, three of them because the
+model ended its turn without calling a tool or answering. Counting only passed
+attempts, Kraai used 10% fewer tokens at about the same cost. Token totals
+include cached input, and costs are estimates at the model's OpenRouter price.
+The [run notes](docs/coding-tasks.md) have the per-task numbers.
 
 ---
 

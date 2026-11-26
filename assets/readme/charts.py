@@ -188,31 +188,32 @@ def render(figure: Figure, theme: dict) -> str:
     )
 
 
-def thousands(value: float) -> str:
-    return f"{value / 1000:.1f}k"
-
-
 def coding_tasks() -> Figure:
     data = json.loads(CODING_DATA.read_text(encoding="utf-8"))
-    total = data["aggregation"]
-    kraai_tokens = sum(task["kraai"]["total_tokens"] for task in data["tasks"].values())
-    codex_tokens = sum(task["codex"]["total_tokens"] for task in data["tasks"].values())
-    kraai_cost = sum(task["kraai"]["estimated_api_equivalent_usd"] for task in data["tasks"].values())
-    codex_cost = sum(task["codex"]["estimated_api_equivalent_usd"] for task in data["tasks"].values())
+    tools = ["kraai", "codex"]
+    attempts = {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in tools}
+    tokens = {tool: sum(run["total_tokens"] for run in runs) for tool, runs in attempts.items()}
+    cost = {tool: sum(run["estimated_api_equivalent_usd"] for run in runs) for tool, runs in attempts.items()}
+    passed = {tool: 100 * sum(run["passed"] for run in runs) / len(runs) for tool, runs in attempts.items()}
+
+    def reduction(values):
+        return f"{100 * (1 - values['kraai'] / values['codex']):.0f}%"
+
     return Figure(
         name="coding-tasks",
-        title="Kraai and Codex CLI on three coding tasks both passed",
+        title=f"Kraai and Codex CLI on {len(data['tasks'])} in-house coding tasks",
         panels=[
-            Panel(f"{total['token_reduction_pct']:.0f}%", "fewer tokens", [
-                Bar("kraai", kraai_tokens, thousands(kraai_tokens)),
-                Bar("codex", codex_tokens, thousands(codex_tokens)),
+            Panel(reduction(tokens), "fewer tokens", [
+                Bar(tool, tokens[tool], f"{tokens[tool] / 1e6:.2f}M") for tool in tools
             ]),
-            Panel(f"{total['cost_reduction_pct']:.0f}%", "lower estimated cost", [
-                Bar("kraai", kraai_cost, f"${kraai_cost:.2f}"),
-                Bar("codex", codex_cost, f"${codex_cost:.2f}"),
+            Panel(reduction(cost), "lower estimated cost", [
+                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in tools
             ]),
+            Panel(f"{passed['kraai']:.0f}%", "of attempts passed", [
+                Bar(tool, passed[tool], f"{passed[tool]:.0f}%") for tool in tools
+            ], maximum=100),
         ],
-        tool_names={"kraai": "Kraai", "codex": "Codex CLI 0.159.0"},
+        tool_names={"kraai": "Kraai", "codex": f"Codex CLI {data['harnesses']['codex']['version']}"},
     )
 
 
