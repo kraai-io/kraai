@@ -3,7 +3,7 @@ use std::io::Write;
 
 use color_eyre::eyre::{Result, bail, eyre};
 use kraai_runtime::{
-    CreateSessionRequest, Event, PROTOCOL_VERSION, RuntimeHandle, RuntimeStartupState,
+    CreateSessionRequest, Event, Model, PROTOCOL_VERSION, RuntimeHandle, RuntimeStartupState,
 };
 use kraai_types::{AssistantItem, ConversationItem, Message, MessageId, ScriptCall, SessionId};
 use tokio::sync::broadcast::error::RecvError;
@@ -11,6 +11,7 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::{HARNESS_METRICS_SCHEMA_VERSION, HarnessMetrics, UsageMetrics};
 
 const HISTORY_PAGE: usize = 200;
+const MODEL_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct RunOptions {
     pub provider_id: String,
@@ -39,19 +40,7 @@ pub async fn run(
         RuntimeStartupState::Failed(error) => bail!("Runtime failed to start: {error}"),
         RuntimeStartupState::Starting => bail!("Runtime did not finish starting"),
     }
-    let models = runtime.list_models().await?;
-    let model = models
-        .get(&options.provider_id)
-        .ok_or_else(|| eyre!("Unknown provider: {}", options.provider_id))?
-        .iter()
-        .find(|model| model.id == options.model_id)
-        .ok_or_else(|| {
-            eyre!(
-                "Unknown model for provider {}: {}",
-                options.provider_id,
-                options.model_id
-            )
-        })?;
+    let model = find_model(runtime, &options.provider_id, &options.model_id).await?;
     let mut values = kraai_types::ModelOptionValues::new();
     kraai_types::reconcile_model_option_values(&model.options, &mut values);
     let values =
@@ -184,6 +173,31 @@ pub async fn run(
     output.flush()?;
     let metrics = collect_metrics(runtime, &session, &transcript.completed).await?;
     Ok(RunOutcome { metrics, failure })
+}
+
+async fn find_model(runtime: &RuntimeHandle, provider_id: &str, model_id: &str) -> Result<Model> {
+    let lookup = async || -> Result<Option<Model>> {
+        Ok(runtime
+            .list_models()
+            .await?
+            .remove(provider_id)
+            .and_then(|models| models.into_iter().find(|model| model.id == model_id)))
+    };
+    if let Some(model) = lookup().await? {
+        return Ok(model);
+    }
+    let unknown = format!("Unknown model for provider {provider_id}: {model_id}");
+    match tokio::time::timeout(
+        MODEL_LIST_WAIT,
+        runtime.load_model_list(provider_id.to_owned()),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => bail!("{unknown} ({error})"),
+        Err(_) => bail!("{unknown} (its model list did not load in time)"),
+    }
+    lookup().await?.ok_or_else(|| eyre!(unknown))
 }
 
 #[derive(Default)]

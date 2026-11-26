@@ -13,7 +13,23 @@ use kraai_headless::{RunOptions, RunOutcome};
 use serde_json::json;
 use tokio_util::task::AbortOnDropHandle;
 
+const CONFIGURED: &str =
+    "only_listed_models = true\n\n[[model]]\nid = \"mock-model\"\nprovider_id = \"mock\"\n";
+const UNCONFIGURED: &str = "only_listed_models = false\n";
+const OTHER_CONFIGURED: &str =
+    "only_listed_models = false\n\n[[model]]\nid = \"local-model\"\nprovider_id = \"mock\"\n";
+
 async fn run_against(chat_completions: Router) -> (RunOutcome, String) {
+    run(CONFIGURED, "mock-model", chat_completions)
+        .await
+        .unwrap()
+}
+
+async fn run(
+    models: &str,
+    model_id: &str,
+    chat_completions: Router,
+) -> color_eyre::Result<(RunOutcome, String)> {
     let root = tempfile::tempdir().unwrap();
     let router = Router::new()
         .route(
@@ -36,12 +52,7 @@ id = "mock"
 type = "openai-chat-completions"
 base_url = "http://{address}"
 api_key = "test"
-only_listed_models = true
-
-[[model]]
-id = "mock-model"
-provider_id = "mock"
-"#
+{models}"#
         ),
     )
     .await
@@ -56,22 +67,20 @@ provider_id = "mock"
         &runtime,
         RunOptions {
             provider_id: "mock".into(),
-            model_id: "mock-model".into(),
+            model_id: model_id.into(),
             options: Vec::new(),
             agent_profile: "coding".into(),
             message: "hi".into(),
         },
         &mut output,
     )
-    .await
-    .unwrap();
+    .await;
     runtime.shutdown().await.unwrap();
-    (outcome, String::from_utf8(output).unwrap())
+    outcome.map(|outcome| (outcome, String::from_utf8(output).unwrap()))
 }
 
-#[tokio::test]
-async fn a_prompt_runs_to_completion_and_reports_its_metrics() {
-    let (RunOutcome { metrics, failure }, output) = run_against(Router::new().route(
+fn streams_hello() -> Router {
+    Router::new().route(
         "/chat/completions",
         post(async || {
             let chunks = [
@@ -89,14 +98,52 @@ async fn a_prompt_runs_to_completion_and_reports_its_metrics() {
                 Body::from_stream(body),
             )
         }),
-    ))
-    .await;
+    )
+}
+
+#[tokio::test]
+async fn a_prompt_runs_to_completion_and_reports_its_metrics() {
+    let (RunOutcome { metrics, failure }, output) = run_against(streams_hello()).await;
     assert!(failure.is_none(), "{failure:?}");
     assert_eq!(output, "Hello there.");
     assert_eq!(metrics.turns, Some(1));
     assert_eq!(metrics.script_executions, Some(0));
     assert_eq!(metrics.usage.map(|usage| usage.total_tokens), Some(15));
     assert_eq!(metrics.request_costs.len(), 1);
+}
+
+#[tokio::test]
+async fn runs_a_model_missing_from_a_cold_cache() {
+    let (RunOutcome { failure, .. }, output) = run(UNCONFIGURED, "mock-model", streams_hello())
+        .await
+        .unwrap();
+    assert!(failure.is_none(), "{failure:?}");
+    assert_eq!(output, "Hello there.");
+}
+
+#[tokio::test]
+async fn runs_a_listed_model_next_to_a_configured_one_from_a_cold_cache() {
+    let (RunOutcome { failure, .. }, output) = run(OTHER_CONFIGURED, "mock-model", streams_hello())
+        .await
+        .unwrap();
+    assert!(failure.is_none(), "{failure:?}");
+    assert_eq!(output, "Hello there.");
+}
+
+#[tokio::test]
+async fn a_model_the_provider_does_not_list_fails_without_waiting() {
+    let Err(error) = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        run(UNCONFIGURED, "other-model", streams_hello()),
+    )
+    .await
+    .unwrap() else {
+        panic!("an unknown model ran");
+    };
+    assert_eq!(
+        error.to_string(),
+        "Unknown model for provider mock: other-model"
+    );
 }
 
 #[tokio::test]
