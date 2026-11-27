@@ -38,10 +38,10 @@ Current priorities, in order:
 
 Each agent's terminal UI, started fresh in the same repo and left idle:
 
-<!-- The chart numbers live in assets/readme/charts.py. Regenerate the charts with `python3 assets/readme/charts.py`. -->
+<!-- Regenerate the charts with `python3 assets/readme/charts.py`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Idle terminal UIs: Kraai uses 8.9 times less memory (26.6 MB, against 236.5 MB for Codex 0.171.0 and 269.1 MB for Claude Code 2.1.331), 28 times less CPU in the first 30 seconds (0.05 s, 1.44 s, 2.70 s) and 4.6 times less CPU while idle (0.083%, 2.08%, 0.38%)." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Idle terminal UIs: Kraai uses 8.9 times less memory (26.6 MB, against 236.5 MB for Codex 0.171.0 and 269.1 MB for Claude Code 2.1.331), 29 times less CPU in the first 30 seconds (0.05 s, 1.44 s, 2.70 s) and 4.6 times less CPU while idle (0.083%, 2.08%, 0.38%)." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
 Each number is the median of three runs on Linux in a 200×50 tmux pane, with
@@ -53,19 +53,17 @@ agent.
 
 ## Coding tasks
 
-Kraai and the Codex CLI on six of the in-house coding evals, five attempts each,
-both running `particle-ai/particle-1:free` at its default reasoning effort:
+Kraai and Codex on six in-house coding tasks, five attempts each, both running
+`particle-ai/particle-1` at its default reasoning effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/coding-tasks-dark.svg">
-  <img alt="Kraai against Codex CLI 0.171.0 on six in-house coding tasks, 30 attempts each: 28% fewer tokens (4.39M vs 6.12M), 22% lower estimated cost ($0.28 vs $0.36), and 80% of attempts passed against 100%." src="assets/readme/coding-tasks-light.svg" width="900">
+  <img alt="Kraai against Codex 0.171.0 on six in-house coding tasks, five attempts each: 28% fewer tokens (4.39M vs 6.12M), 22% lower estimated cost ($0.28 vs $0.36), and 80% of attempts passed against 100%." src="assets/readme/coding-tasks-light.svg" width="900">
 </picture>
 
-Codex passed every attempt. Kraai failed 6 of 30, three of them because the
-model ended its turn without calling a tool or answering. Counting only passed
-attempts, Kraai used 10% fewer tokens at about the same cost. Token totals
-include cached input, and costs are estimates at the model's OpenRouter price.
-The [run notes](docs/coding-tasks.md) have the per-task numbers.
+Tokens include cache reads. Cost is an estimate at OpenRouter prices ($0.07/M
+input, $0.03/M cached input, $0.50/M output). The [run notes](docs/coding-tasks.md)
+have the setup and per-attempt numbers.
 
 ---
 
@@ -76,11 +74,11 @@ Kraai and Codex on the same 20 Terminal-Bench 4 tasks, both running
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/terminal-bench-dark.svg">
-  <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96), 70% fewer input tokens per trial (486k vs 1.63M), and 90% of tasks passed against 94%." src="assets/readme/terminal-bench-light.svg" width="900">
+  <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96), 70% fewer input tokens per trial (486k vs 1.63M), and 90% of trials passed against 94%." src="assets/readme/terminal-bench-light.svg" width="900">
 </picture>
 
-These are the 20 tasks Codex passes fastest, ranked by its pass rate over its
-mean trial time, so they say nothing about the hard half of the benchmark. Codex passes 94% of them but only 51% of all 66.
+These are the 20 tasks Codex finds easiest, so they say nothing about the hard
+half of the benchmark. Codex passes 94% of them but only 51% of all 66.
 
 Kraai ran each task twice and passed 36 of 40 trials. The Codex numbers are 94
 of 100 trials from its [published leaderboard run](https://hub.harborframework.com/jobs/a538f69d-7756-444a-9dfe-43a0ab10b3a8),

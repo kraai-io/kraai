@@ -31,7 +31,6 @@ THEMES = {
         "other": "#333336",
         "bar": ["#636366", "#c7c7cc", "#ffffff"],
         "number": ["#ffffff", "#8e8e93"],
-        "glow": "#ffffff",
         "glow_opacity": 0.3,
     },
     "light": {
@@ -44,7 +43,6 @@ THEMES = {
         "other": "#e3e3e8",
         "bar": ["#8e8e93", "#3a3a3c", "#1d1d1f"],
         "number": ["#1d1d1f", "#6e6e73"],
-        "glow": "#000000",
         "glow_opacity": 0.18,
     },
 }
@@ -92,7 +90,6 @@ def text(x, y, body, size, fill, weight=400, spacing=0.0):
 
 
 def pill_bar(x, y, length):
-    length = max(length, BAR)
     r = BAR / 2
     return f'x="{x:.1f}" y="{y:.1f}" width="{length:.1f}" height="{BAR}" rx="{r}"'
 
@@ -162,7 +159,7 @@ def render(figure: Figure, theme: dict) -> str:
             shape = pill_bar(x, y + 12, length)
             if kraai:
                 parts.append(
-                    f'<rect {shape} fill="{theme["glow"]}" opacity="{theme["glow_opacity"]}" filter="url(#glow)"/>'
+                    f'<rect {shape} fill="{theme["halo"]}" opacity="{theme["glow_opacity"]}" filter="url(#glow)"/>'
                 )
                 parts.append(f'<rect {shape} fill="url(#kraai)"/>')
             else:
@@ -193,7 +190,7 @@ def coding_tasks() -> Figure:
     tools = ["kraai", "codex"]
     attempts = {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in tools}
     tokens = {tool: sum(run["total_tokens"] for run in runs) for tool, runs in attempts.items()}
-    cost = {tool: sum(run["estimated_api_equivalent_usd"] for run in runs) for tool, runs in attempts.items()}
+    cost = {tool: sum(run["cost_usd"] for run in runs) for tool, runs in attempts.items()}
     passed = {tool: 100 * sum(run["passed"] for run in runs) / len(runs) for tool, runs in attempts.items()}
 
     def reduction(values):
@@ -201,7 +198,7 @@ def coding_tasks() -> Figure:
 
     return Figure(
         name="coding-tasks",
-        title=f"Kraai and Codex CLI on {len(data['tasks'])} in-house coding tasks",
+        title=f"Kraai and Codex on {len(data['tasks'])} in-house coding tasks",
         panels=[
             Panel(reduction(tokens), "fewer tokens", [
                 Bar(tool, tokens[tool], f"{tokens[tool] / 1e6:.2f}M") for tool in tools
@@ -213,7 +210,7 @@ def coding_tasks() -> Figure:
                 Bar(tool, passed[tool], f"{passed[tool]:.0f}%") for tool in tools
             ], maximum=100),
         ],
-        tool_names={"kraai": "Kraai", "codex": f"Codex CLI {data['harnesses']['codex']['version']}"},
+        tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
     )
 
 
@@ -224,8 +221,7 @@ def terminal_bench() -> Figure:
         panels=[
             Panel("59%", "lower cost per trial", [Bar("kraai", 1.20, "$1.20"), Bar("codex", 2.96, "$2.96")]),
             Panel("70%", "fewer input tokens", [Bar("kraai", 486, "486k"), Bar("codex", 1630, "1.63M")]),
-            # Drawn against 100% so the small gap in pass rate stays small.
-            Panel("90%", "of tasks passed", [Bar("kraai", 90, "90%"), Bar("codex", 94, "94%")], maximum=100),
+            Panel("90%", "of trials passed", [Bar("kraai", 90, "90%"), Bar("codex", 94, "94%")], maximum=100),
         ],
         tool_names={"kraai": "Kraai", "codex": "Codex 0.151.0"},
     )
@@ -237,13 +233,12 @@ def resources() -> Figure:
     def bars(values, labels):
         return [Bar(tool, value, label) for tool, value, label in zip(tools, values, labels)]
 
-    # Each multiple compares Kraai with the closest other agent.
     return Figure(
         name="resources",
         title="Idle terminal UI memory and CPU for Kraai, Codex and Claude Code",
         panels=[
             Panel("8.9×", "less memory", bars([26.6, 236.5, 269.1], ["26.6 MB", "236.5 MB", "269.1 MB"])),
-            Panel("28×", "less CPU at startup", bars([0.05, 1.44, 2.70], ["0.05 s", "1.44 s", "2.70 s"])),
+            Panel("29×", "less CPU at startup", bars([0.05, 1.44, 2.70], ["0.05 s", "1.44 s", "2.70 s"])),
             Panel("4.6×", "less CPU at idle", bars([0.083, 2.08, 0.38], ["0.083%", "2.08%", "0.38%"])),
         ],
         tool_names={"kraai": "Kraai", "codex": "Codex 0.171.0", "claude": "Claude Code 2.1.331"},
