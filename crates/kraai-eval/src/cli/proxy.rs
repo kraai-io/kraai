@@ -23,6 +23,8 @@ pub(super) struct ProxyArgs {
     proxy: Option<String>,
     #[arg(long, default_value = "OPENAI_API_KEY")]
     credential_env: String,
+    #[arg(long)]
+    base_url: Option<String>,
     #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..))]
     max_requests: u64,
     #[arg(long)]
@@ -39,7 +41,9 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
         (Some(provider), _) => {
             ModelProxyRequest::kraai_provider(provider.clone(), args.max_requests)?
         }
-        (None, Some("openai")) => ModelProxyRequest::openai(args.credential_env, args.max_requests),
+        (None, Some("openai")) => {
+            ModelProxyRequest::openai(args.credential_env, args.base_url, args.max_requests)
+        }
         (None, _) => ModelProxyRequest::codex_subscription(args.max_requests),
     };
     kraai_eval::serve_model_proxy(ProxyServiceRequest {

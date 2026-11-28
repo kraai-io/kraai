@@ -120,9 +120,12 @@ pub struct ModelProxyIdentity {
 }
 
 impl ModelProxyRequest {
-    pub fn openai(credential_env: String, max_requests: u64) -> Self {
+    pub fn openai(credential_env: String, base_url: Option<String>, max_requests: u64) -> Self {
         Self {
-            credentials: ProxyCredentialRequest::OpenAiApiKey { credential_env },
+            credentials: ProxyCredentialRequest::OpenAiApiKey {
+                credential_env,
+                base_url,
+            },
             max_requests,
         }
     }

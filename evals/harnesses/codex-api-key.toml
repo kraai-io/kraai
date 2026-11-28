@@ -1,0 +1,35 @@
+args = [
+  "exec",
+  "--ignore-user-config",
+  "--ignore-rules",
+  "--ephemeral",
+  "--json",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--model",
+  "{model}",
+  "--config",
+  'model_provider="eval"',
+  "--config",
+  'model_providers.eval.name="Kraai evaluation proxy"',
+  "--config",
+  'model_providers.eval.base_url="{proxy_url}"',
+  "--config",
+  'model_providers.eval.env_key="OPENAI_API_KEY"',
+  "--config",
+  'model_providers.eval.wire_api="responses"',
+  "--config",
+  "model_providers.eval.requires_openai_auth=false",
+  "--config",
+  "model_providers.eval.supports_websockets=false",
+  "--config",
+  "mcp_servers={}",
+  "--config",
+  'web_search="disabled"',
+  "{prompt}",
+]
+max_requests = 64
+name = "codex"
+program = "codex"
+proxy = "openai"
+reasoning_args = ["--config", 'model_reasoning_effort="{reasoning}"']
+schema_version = 1

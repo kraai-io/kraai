@@ -110,10 +110,7 @@ async fn exercise_routing_round_trip(log_path: PathBuf) -> Result<()> {
     let proxy = ModelProxy::start(ProxyServerConfig {
         listen: ProxyListen::loopback(),
         upstream: format!("http://{upstream_address}"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("upstream-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("upstream-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         kind: String::from("openai"),
         base_path: String::from("/v1"),
