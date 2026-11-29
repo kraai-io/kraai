@@ -1,4 +1,3 @@
-api_key_env = "OPENAI_API_KEY"
 args = [
   "--provider",
   "{provider_id}",
@@ -11,7 +10,6 @@ args = [
   "--provider-config",
   "{provider_config}",
 ]
-max_requests = 64
 name = "kraai"
 program = "kraai-headless"
 reasoning_args = ["--option", "reasoning_effort={reasoning}"]

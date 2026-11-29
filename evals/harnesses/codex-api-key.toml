@@ -18,16 +18,9 @@ args = [
   "--config",
   'model_providers.eval.wire_api="responses"',
   "--config",
-  "model_providers.eval.requires_openai_auth=false",
-  "--config",
-  "model_providers.eval.supports_websockets=false",
-  "--config",
-  "mcp_servers={}",
-  "--config",
   'web_search="disabled"',
   "{prompt}",
 ]
-max_requests = 64
 name = "codex"
 program = "codex"
 proxy = "openai"
