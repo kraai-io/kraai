@@ -1,6 +1,7 @@
-"""The coding-task numbers come from docs/coding-tasks.json; the others live only
-in this file. After a new run, edit them, update any README prose that quotes
-them, then run `python3 assets/readme/charts.py` from the repository root.
+"""The benchmark numbers come from docs/in-house-benchmark.json and
+docs/terminal-bench-4.json; the resource numbers live only in this file. After a
+new run, update them and any README prose that quotes them, then run
+`python3 assets/readme/charts.py` from the repository root.
 
 The Codex and Claude logos in logos/ come from LobeHub's icon set (MIT).
 """
@@ -13,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = Path(__file__).parent
-CODING_DATA = ROOT / "docs" / "coding-tasks.json"
+DOCS = ROOT / "docs"
 LOGOS = {
     "kraai": ROOT / "assets" / "brand" / "svg" / "kraai-symbol-currentColor.svg",
     "codex": OUTPUT / "logos" / "codex.svg",
@@ -184,25 +185,39 @@ def render(figure: Figure, theme: dict) -> str:
     )
 
 
-def coding_tasks() -> Figure:
-    data = json.loads(CODING_DATA.read_text(encoding="utf-8"))
-    tools = ["kraai", "codex"]
-    attempts = {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in tools}
-    tokens = {tool: sum(run["total_tokens"] for run in runs) for tool, runs in attempts.items()}
-    cost = {tool: sum(run["cost_usd"] for run in runs) for tool, runs in attempts.items()}
+TOOLS = ["kraai", "codex"]
 
-    def reduction(values):
-        return f"{100 * (1 - values['kraai'] / values['codex']):.0f}%"
 
+def runs(data: dict) -> dict[str, list[dict]]:
+    return {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in TOOLS}
+
+
+def mean(values: list[float]) -> float:
+    return sum(values) / len(values)
+
+
+def reduction(values: dict[str, float]) -> str:
+    return f"{100 * (1 - values['kraai'] / values['codex']):.0f}%"
+
+
+def tokens_label(value: float) -> str:
+    return f"{value / 1e6:.2f}M" if value >= 1e6 else f"{value / 1e3:.0f}k"
+
+
+def in_house_benchmark() -> Figure:
+    data = json.loads((DOCS / "in-house-benchmark.json").read_text(encoding="utf-8"))
+    attempts = runs(data)
+    tokens = {tool: sum(run["total_tokens"] for run in attempts[tool]) for tool in TOOLS}
+    cost = {tool: sum(run["cost_usd"] for run in attempts[tool]) for tool in TOOLS}
     return Figure(
-        name="coding-tasks",
-        title=f"Kraai and Codex on {len(data['tasks'])} in-house coding tasks",
+        name="in-house-benchmark",
+        title=f"Kraai and Codex on {len(data['tasks'])} in-house benchmark tasks",
         panels=[
             Panel(reduction(tokens), "fewer tokens", [
-                Bar(tool, tokens[tool], f"{tokens[tool] / 1e6:.2f}M") for tool in tools
+                Bar(tool, tokens[tool], tokens_label(tokens[tool])) for tool in TOOLS
             ]),
             Panel(reduction(cost), "lower estimated cost", [
-                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in tools
+                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in TOOLS
             ]),
         ],
         tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
@@ -210,14 +225,25 @@ def coding_tasks() -> Figure:
 
 
 def terminal_bench() -> Figure:
+    data = json.loads((DOCS / "terminal-bench-4.json").read_text(encoding="utf-8"))
+    trials = runs(data)
+    cost = {tool: mean([run["cost_usd"] for run in trials[tool]]) for tool in TOOLS}
+    tokens = {
+        tool: mean([run["uncached_input_tokens"] + run["cached_input_tokens"] for run in trials[tool]])
+        for tool in TOOLS
+    }
     return Figure(
-        name="terminal-bench",
-        title="Kraai and Codex on 20 Terminal-Bench 4 tasks",
+        name="terminal-bench-4",
+        title=f"Kraai and Codex on {len(data['tasks'])} Terminal-Bench 4 tasks",
         panels=[
-            Panel("59%", "lower cost per trial", [Bar("kraai", 1.20, "$1.20"), Bar("codex", 2.96, "$2.96")]),
-            Panel("70%", "fewer input tokens", [Bar("kraai", 486, "486k"), Bar("codex", 1630, "1.63M")]),
+            Panel(reduction(cost), "lower cost per trial", [
+                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in TOOLS
+            ]),
+            Panel(reduction(tokens), "fewer input tokens", [
+                Bar(tool, tokens[tool], tokens_label(tokens[tool])) for tool in TOOLS
+            ]),
         ],
-        tool_names={"kraai": "Kraai", "codex": "Codex 0.151.0"},
+        tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
     )
 
 
@@ -240,7 +266,7 @@ def resources() -> Figure:
 
 
 def main() -> None:
-    for figure in (resources(), coding_tasks(), terminal_bench()):
+    for figure in (resources(), in_house_benchmark(), terminal_bench()):
         for mode, theme in THEMES.items():
             path = OUTPUT / f"{figure.name}-{mode}.svg"
             path.write_text(render(figure, theme), encoding="utf-8")

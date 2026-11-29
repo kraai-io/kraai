@@ -51,25 +51,19 @@ agent.
 
 ---
 
-## Coding tasks
+## In-house benchmark
 
-Kraai and Codex on six in-house coding tasks, five attempts each, both running
-`particle-ai/particle-1` at its default reasoning effort:
+Kraai and Codex on six tasks from the in-house benchmark, five attempts each,
+both running `particle-ai/particle-1` at its default reasoning effort:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/coding-tasks-dark.svg">
-  <img alt="Kraai against Codex 0.171.0 on six in-house coding tasks, five attempts each: 28% fewer tokens (4.39M vs 6.12M) and 22% lower estimated cost ($0.28 vs $0.36)." src="assets/readme/coding-tasks-light.svg" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
+  <img alt="Kraai against Codex 0.171.0 on six in-house benchmark tasks, five attempts each: 28% fewer tokens (4.39M vs 6.12M) and 22% lower estimated cost ($0.28 vs $0.36)." src="assets/readme/in-house-benchmark-light.svg" width="900">
 </picture>
 
-Kraai passed 24 of 30 attempts and Codex passed all 30. In each of Kraai's six
-failures, the model stopped partway through the task, either with an empty reply
-or by saying what it would do next without doing it. Codex's system prompt tells
-the model to keep going until the task is solved. Kraai leaves that out, since
-you can tell the model to keep going when it stops early.
-
-Tokens include cache reads. Cost is an estimate at OpenRouter prices ($0.07/M
-input, $0.03/M cached input, $0.50/M output). The [run notes](docs/coding-tasks.md)
-have the setup and per-attempt numbers.
+Kraai passed 24 of 30 attempts and Codex passed all 30. In every failed attempt,
+the model stopped partway through the task. The [write-up](docs/in-house-benchmark.md)
+has the details.
 
 ---
 
@@ -79,18 +73,14 @@ Kraai and Codex on the same 20 Terminal-Bench 4 tasks, both running
 `gpt-6-astra` at low reasoning effort:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/terminal-bench-dark.svg">
-  <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96) and 70% fewer input tokens per trial (486k vs 1.63M)." src="assets/readme/terminal-bench-light.svg" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/terminal-bench-4-dark.svg">
+  <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96) and 70% fewer input tokens per trial (486k vs 1.63M)." src="assets/readme/terminal-bench-4-light.svg" width="900">
 </picture>
 
 These are the 20 tasks Codex finds easiest, so they say nothing about the hard
-half of the benchmark. Codex passes 94% of them but only 51% of all 66.
-
-Kraai ran each task twice and passed 36 of 40 trials. The Codex numbers are 94
-of 100 trials from its [published leaderboard run](https://hub.harborframework.com/jobs/a538f69d-7756-444a-9dfe-43a0ab10b3a8),
-filtered to the same tasks. The gap in pass rate is within the margin of
-error for this many trials. Input tokens include cache reads. Cost is an
-estimate at API prices ($10/M input, $1/M cached input, $50/M output).
+half of the benchmark. Kraai passed 36 of 40 trials and Codex 94 of 100, which
+is within the margin of error. The [write-up](docs/terminal-bench-4.md) has the
+details.
 
 ---
 

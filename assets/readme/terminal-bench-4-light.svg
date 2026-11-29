@@ -9,9 +9,9 @@
   <text x="44.0" y="134.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">lower cost per trial</text>
   <use href="#logo-kraai" x="44.0" y="157.0" width="18" height="18" fill="#1d1d1f"/>
   <text x="69.0" y="172.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="44.0" y="182.0" width="124.9" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="44.0" y="182.0" width="124.9" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="178.9" y="197.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">$1.20</text>
+  <rect x="44.0" y="182.0" width="125.0" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
+  <rect x="44.0" y="182.0" width="125.0" height="20" rx="10.0" fill="url(#kraai)"/>
+  <text x="179.0" y="197.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">$1.20</text>
   <use href="#logo-codex" x="44.0" y="209.0" width="18" height="18" fill="#6e6e73"/>
   <text x="69.0" y="224.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.151.0</text>
   <rect x="44.0" y="234.0" width="308.0" height="20" rx="10.0" fill="#e3e3e8"/>
