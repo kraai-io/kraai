@@ -11,11 +11,7 @@ fn chat_completions_credentials_split_the_provider_base_url() {
     fs::create_dir(&root).unwrap();
     let source = root.join("providers.toml");
     for (base_url, upstream, base_path) in [
-        (
-            "http://127.0.0.1:10014/v1/",
-            "http://127.0.0.1:10014",
-            "/v1",
-        ),
+        ("http://127.0.0.1:8080/v1/", "http://127.0.0.1:8080", "/v1"),
         ("https://example.invalid", "https://example.invalid", ""),
     ] {
         fs::write(
@@ -67,8 +63,8 @@ fn openai_credentials_send_requests_to_the_base_url() {
     for (base_url, upstream, base_path) in [
         (None, "https://api.openai.com", "/v1"),
         (
-            Some("http://127.0.0.1:10014/v1/"),
-            "http://127.0.0.1:10014",
+            Some("http://127.0.0.1:8080/v1/"),
+            "http://127.0.0.1:8080",
             "/v1",
         ),
     ] {

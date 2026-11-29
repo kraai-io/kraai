@@ -158,7 +158,7 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             ..profile.clone()
         },
         HarnessProfile {
-            base_url: Some(String::from("http://127.0.0.1:10014/v1")),
+            base_url: Some(String::from("http://127.0.0.1:8080/v1")),
             ..profile.clone()
         },
     ] {
