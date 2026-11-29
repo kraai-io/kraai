@@ -157,6 +157,10 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             sanitize_kraai_provider: false,
             ..profile.clone()
         },
+        HarnessProfile {
+            base_url: Some(String::from("http://127.0.0.1:8080/v1")),
+            ..profile.clone()
+        },
     ] {
         assert!(invalid.resolve("test-model", None, None).is_err());
     }

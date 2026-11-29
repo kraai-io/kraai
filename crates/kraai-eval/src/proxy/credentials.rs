@@ -5,13 +5,14 @@ use kraai_provider_openai_codex::{OpenAiCodexAuthController, OpenAiCodexAuthCont
 
 use crate::KraaiProviderConfigRequest;
 
-const OPENAI_UPSTREAM: &str = "https://api.openai.com";
+const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const CHATGPT_UPSTREAM: &str = "https://chatgpt.com";
 
 #[derive(Debug, Clone)]
 pub(super) enum ProxyCredentialRequest {
     OpenAiApiKey {
         credential_env: String,
+        base_url: Option<String>,
     },
     CodexSubscription,
     ChatCompletions {
@@ -22,7 +23,10 @@ pub(super) enum ProxyCredentialRequest {
 impl ProxyCredentialRequest {
     pub(super) fn resolve(&self) -> Result<UpstreamCredentials> {
         match self {
-            ProxyCredentialRequest::OpenAiApiKey { credential_env } => {
+            ProxyCredentialRequest::OpenAiApiKey {
+                credential_env,
+                base_url,
+            } => {
                 let credential = std::env::var(credential_env).wrap_err_with(|| {
                     format!(
                         "model proxy credential environment variable {credential_env} is unavailable"
@@ -31,9 +35,15 @@ impl ProxyCredentialRequest {
                 if credential.trim().is_empty() {
                     bail!("model proxy credential must not be empty");
                 }
+                let (upstream, base_path) = split_base_url(
+                    base_url.as_deref().unwrap_or(OPENAI_BASE_URL),
+                    "the harness",
+                )?;
                 Ok(UpstreamCredentials::OpenAiApiKey {
                     credential,
                     credential_env: credential_env.clone(),
+                    upstream,
+                    base_path,
                 })
             }
             ProxyCredentialRequest::CodexSubscription => codex_credentials(),
@@ -49,6 +59,8 @@ pub(super) enum UpstreamCredentials {
     OpenAiApiKey {
         credential: String,
         credential_env: String,
+        upstream: String,
+        base_path: String,
     },
     Codex {
         controller: OpenAiCodexAuthController,
@@ -73,23 +85,29 @@ impl UpstreamCredentials {
 
     pub(super) fn upstream(&self) -> &str {
         match self {
-            Self::OpenAiApiKey { .. } => OPENAI_UPSTREAM,
             Self::Codex { .. } => CHATGPT_UPSTREAM,
-            Self::ChatCompletions { upstream, .. } => upstream,
+            Self::OpenAiApiKey { upstream, .. } | Self::ChatCompletions { upstream, .. } => {
+                upstream
+            }
         }
     }
 
     pub(super) fn base_path(&self) -> &str {
         match self {
-            Self::OpenAiApiKey { .. } => "/v1",
             Self::Codex { .. } => "/backend-api",
-            Self::ChatCompletions { base_path, .. } => base_path,
+            Self::OpenAiApiKey { base_path, .. } | Self::ChatCompletions { base_path, .. } => {
+                base_path
+            }
         }
     }
 
     pub(super) fn allowed_paths(&self) -> BTreeSet<String> {
         match self {
-            Self::OpenAiApiKey { .. } => openai_allowed_paths(),
+            Self::OpenAiApiKey { base_path, .. } => BTreeSet::from([
+                format!("{base_path}/chat/completions"),
+                format!("{base_path}/models"),
+                format!("{base_path}/responses"),
+            ]),
             Self::Codex { .. } => codex_allowed_paths(),
             Self::ChatCompletions { base_path, .. } => BTreeSet::from([
                 format!("{base_path}/chat/completions"),
@@ -121,8 +139,21 @@ fn chat_completions_credentials(
     provider: &KraaiProviderConfigRequest,
 ) -> Result<UpstreamCredentials> {
     let upstream = provider.chat_completions_upstream()?;
-    let mut url = reqwest::Url::parse(&upstream.base_url)
-        .wrap_err_with(|| format!("parse base_url of provider {}", upstream.provider_id))?;
+    let (origin, base_path) = split_base_url(
+        &upstream.base_url,
+        &format!("provider {}", upstream.provider_id),
+    )?;
+    Ok(UpstreamCredentials::ChatCompletions {
+        credential: upstream.api_key,
+        provider_id: upstream.provider_id,
+        upstream: origin,
+        base_path,
+    })
+}
+
+fn split_base_url(base_url: &str, owner: &str) -> Result<(String, String)> {
+    let mut url =
+        reqwest::Url::parse(base_url).wrap_err_with(|| format!("parse base_url of {owner}"))?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -131,18 +162,12 @@ fn chat_completions_credentials(
         || url.fragment().is_some()
     {
         bail!(
-            "base_url of provider {} must be an http or https URL without a username, password, query or fragment",
-            upstream.provider_id
+            "base_url of {owner} must be an http or https URL without a username, password, query or fragment"
         );
     }
     let base_path = url.path().trim_end_matches('/').to_owned();
     url.set_path("");
-    Ok(UpstreamCredentials::ChatCompletions {
-        credential: upstream.api_key,
-        provider_id: upstream.provider_id,
-        upstream: url.as_str().trim_end_matches('/').to_owned(),
-        base_path,
-    })
+    Ok((url.as_str().trim_end_matches('/').to_owned(), base_path))
 }
 
 fn codex_credentials() -> Result<UpstreamCredentials> {
@@ -166,14 +191,6 @@ fn codex_credentials() -> Result<UpstreamCredentials> {
         controller,
         account_id,
     })
-}
-
-fn openai_allowed_paths() -> BTreeSet<String> {
-    BTreeSet::from([
-        String::from("/v1/chat/completions"),
-        String::from("/v1/models"),
-        String::from("/v1/responses"),
-    ])
 }
 
 pub(super) fn codex_allowed_paths() -> BTreeSet<String> {

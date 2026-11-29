@@ -130,19 +130,19 @@ fn normalizes_network_authorities_and_rejects_invalid_hosts() {
         viewer_authority("[0:0:0:0:0:0:0:1]")
     );
     assert_eq!(
-        viewer_authority("MAKAI:3928"),
-        viewer_authority("makai:3928")
+        viewer_authority("EXAMPLE:3928"),
+        viewer_authority("example:3928")
     );
     assert_ne!(
-        viewer_authority("makai:3928"),
-        viewer_authority("makai.:3928")
+        viewer_authority("example:3928"),
+        viewer_authority("example.:3928")
     );
     for value in [
         "localhost:",
         "localhost:0",
         "localhost:65536",
         "localhost:invalid",
-        "makai other",
+        "example other",
         "user@127.0.0.1",
         "[127.0.0.1]",
         "::1",
@@ -163,12 +163,12 @@ async fn accepts_network_hosts_and_forwarded_ports_but_rejects_cross_origin_requ
     let server = Server::start().await;
     let client = reqwest::Client::new();
     for host in [
-        "100.64.0.2:3928",
+        "192.0.2.2:3928",
         "localhost:49123",
         "127.0.0.1:49123",
         "[fd00::1]:3928",
-        "makai:3928",
-        "makai.netbird.cloud:3928",
+        "example:3928",
+        "example.com:3928",
     ] {
         let response = client
             .get(format!("{}/api/catalog", server.url))
@@ -183,15 +183,15 @@ async fn accepts_network_hosts_and_forwarded_ports_but_rejects_cross_origin_requ
         );
     }
     for origin in [
-        "http://100.64.0.3:3928",
-        "http://100.64.0.2:3929",
-        "https://100.64.0.2:3928",
+        "http://192.0.2.3:3928",
+        "http://192.0.2.2:3929",
+        "https://192.0.2.2:3928",
         "http://example.com",
         "null",
     ] {
         let response = client
             .get(format!("{}/api/catalog", server.url))
-            .header(header::HOST, "100.64.0.2:3928")
+            .header(header::HOST, "192.0.2.2:3928")
             .header(header::ORIGIN, origin)
             .send()
             .await

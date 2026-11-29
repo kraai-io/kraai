@@ -116,3 +116,27 @@ fn proxy_service_exposes_only_ephemeral_credentials_and_flushes_on_stdin_close()
             == Some(1)
     );
 }
+
+#[test]
+fn base_url_needs_the_openai_proxy() {
+    let root = std::env::temp_dir().join(format!("kraai-proxy-service-{}", ulid::Ulid::generate()));
+    let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
+        .args([
+            "proxy",
+            "--proxy",
+            "codex_subscription",
+            "--base-url",
+            "http://127.0.0.1:8080/v1",
+            "--state-dir",
+        ])
+        .arg(&root)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("--base-url only applies to --proxy openai")
+    );
+    assert!(!root.exists());
+}

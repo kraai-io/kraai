@@ -62,6 +62,9 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             String::from("--credential-env"),
             profile.api_key_env.clone(),
         ]);
+        if let Some(base_url) = &profile.base_url {
+            proxy_command.extend([String::from("--base-url"), base_url.clone()]);
+        }
     }
     if profile.sanitize_kraai_provider {
         proxy_command.extend([

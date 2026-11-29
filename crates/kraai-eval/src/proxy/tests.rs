@@ -4,6 +4,15 @@ mod routing;
 
 use super::forwarding::relay_response;
 
+fn api_key_credentials(credential: &str) -> UpstreamCredentials {
+    UpstreamCredentials::OpenAiApiKey {
+        credential: credential.to_owned(),
+        credential_env: String::from("TEST_API_KEY"),
+        upstream: String::from("http://proxy-test.invalid"),
+        base_path: String::from("/v1"),
+    }
+}
+
 #[tokio::test]
 async fn request_parser_preserves_header_octets_and_rejects_invalid_syntax() {
     kraai_test_support::hang_guard(async {
@@ -115,10 +124,7 @@ async fn listener_failure_drains_tasks_and_records_failed_requests() {
     let metrics = Arc::new(Mutex::new(ProxyMetrics::default()));
     let state = Arc::new(ProxyState {
         upstream: format!("http://{}", upstream.local_addr().unwrap()),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("real-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("real-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         token: String::from("client-token"),
         client: Client::builder().redirect(Policy::none()).build().unwrap(),
@@ -253,10 +259,7 @@ async fn proxy_injects_real_credential_streams_and_rejects_unallowed_requests() 
     let proxy = ModelProxy::start(ProxyServerConfig {
         listen: ProxyListen::loopback(),
         upstream: format!("http://{upstream_address}"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("real-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("real-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/chat/completions")]),
         kind: String::from("openai"),
         base_path: String::from("/v1"),
@@ -383,10 +386,7 @@ async fn finish_drains_in_flight_response_before_snapshotting_metrics() {
     let proxy = ModelProxy::start(ProxyServerConfig {
         listen: ProxyListen::loopback(),
         upstream: format!("http://{upstream_address}"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("real-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("real-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         kind: String::from("openai"),
         base_path: String::from("/v1"),
@@ -459,10 +459,7 @@ async fn rejected_requests_cannot_hide_model_calls_aborted_during_shutdown() {
     let proxy = ModelProxy::start(ProxyServerConfig {
         listen: ProxyListen::loopback(),
         upstream: format!("http://{upstream_address}"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("real-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("real-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         kind: String::from("openai"),
         base_path: String::from("/v1"),
@@ -541,10 +538,7 @@ async fn accounting_errors_preserve_measured_proxy_metrics() {
         let mut proxy = ModelProxy::start(ProxyServerConfig {
             listen: ProxyListen::loopback(),
             upstream: String::from("http://proxy-test.invalid"),
-            credentials: UpstreamCredentials::OpenAiApiKey {
-                credential: String::from("real-secret"),
-                credential_env: String::from("TEST_API_KEY"),
-            },
+            credentials: api_key_credentials("real-secret"),
             allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
             kind: String::from("openai"),
             base_path: String::from("/v1"),
@@ -593,10 +587,7 @@ async fn client_disconnect_still_records_usage_metrics_and_event() {
     let metrics = Arc::new(Mutex::new(ProxyMetrics::default()));
     let state = ProxyState {
         upstream: String::from("http://proxy-test.invalid"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("real-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("real-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         token: String::from("client-token"),
         client: Client::builder().redirect(Policy::none()).build().unwrap(),
