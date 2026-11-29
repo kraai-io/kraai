@@ -204,11 +204,14 @@ impl ModelListSync {
             {
                 state.backoff_until.insert(provider_id.clone(), until);
             }
+            let current = state.generation == generation;
             drop(state);
             if let Some(message) = result.failure {
-                let _ = self
-                    .finished
-                    .send((provider_id.clone(), Err(message.clone())));
+                if current {
+                    let _ = self
+                        .finished
+                        .send((provider_id.clone(), Err(message.clone())));
+                }
                 outcome.failures.push(ProviderModelCacheRefreshError {
                     provider_id,
                     message,
@@ -470,6 +473,12 @@ impl RuntimeCore {
                 Refetch::Always,
             )
             .await;
+        if let Err(error) = &outcome {
+            let _ = self
+                .model_lists
+                .finished
+                .send((provider.clone(), Err(format!("{error:#}"))));
+        }
         self.report_model_list_sync(outcome, true);
     }
 

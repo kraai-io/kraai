@@ -647,10 +647,16 @@ async fn loading_a_list_waits_for_the_fetch_already_running_and_reports_failures
     })
     .await
     .unwrap();
-    let loading = {
+    let mut loading = {
         let handle = process.harness.handle.clone();
         tokio::spawn(async move { handle.load_model_list("listed".into()).await })
     };
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut loading)
+            .await
+            .is_err(),
+        "the load finished while its fetch was blocked"
+    );
     drop(gate);
     kraai_test_support::hang_guard(loading)
         .await
