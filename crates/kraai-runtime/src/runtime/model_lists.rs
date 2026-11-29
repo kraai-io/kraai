@@ -10,7 +10,7 @@ use kraai_provider_core::{
     Provider, ProviderError, ProviderManager, ProviderModelCacheRefreshError,
 };
 use kraai_types::ProviderId;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, broadcast};
 use tokio::task::{JoinHandle, JoinSet};
 
 use super::core::RuntimeCore;
@@ -62,6 +62,7 @@ pub(crate) struct ModelListSync {
     state: Mutex<SyncState>,
     requested: Notify,
     refetches: Mutex<JoinSet<()>>,
+    finished: broadcast::Sender<(ProviderId, Result<(), String>)>,
 }
 
 #[derive(Default)]
@@ -91,6 +92,7 @@ impl ModelListSync {
             state: Mutex::default(),
             requested: Notify::new(),
             refetches: Mutex::default(),
+            finished: broadcast::channel(64).0,
         }
     }
 
@@ -124,6 +126,10 @@ impl ModelListSync {
 
     fn take_request(&self) -> Option<SyncRequest> {
         self.state().requested.take()
+    }
+
+    fn is_installed(&self, provider: &ProviderId) -> bool {
+        self.state().installed.contains_key(provider)
     }
 
     pub(crate) async fn sync(
@@ -190,6 +196,7 @@ impl ModelListSync {
                 if state.generation == generation {
                     state.installed.insert(provider_id.clone(), version);
                     state.backoff_until.remove(&provider_id);
+                    let _ = self.finished.send((provider_id.clone(), Ok(())));
                 }
             }
             if let Some(until) = result.backoff_until
@@ -197,8 +204,14 @@ impl ModelListSync {
             {
                 state.backoff_until.insert(provider_id.clone(), until);
             }
+            let current = state.generation == generation;
             drop(state);
             if let Some(message) = result.failure {
+                if current {
+                    let _ = self
+                        .finished
+                        .send((provider_id.clone(), Err(message.clone())));
+                }
                 outcome.failures.push(ProviderModelCacheRefreshError {
                     provider_id,
                     message,
@@ -393,6 +406,48 @@ impl RuntimeCore {
         self.report_model_list_sync(outcome, request.report_failures);
     }
 
+    pub(crate) fn check_lists_models(&self, provider: &ProviderId) -> crate::RuntimeResult<()> {
+        let lists = self
+            .agent_manager
+            .cloned_provider_manager()
+            .get_provider(provider)
+            .map(|provider| provider.model_list_source().is_some());
+        match lists {
+            None => Err(crate::RuntimeError::not_found(format!(
+                "Provider {provider} is not loaded"
+            ))),
+            Some(false) => Err(crate::RuntimeError::invalid_argument(format!(
+                "Provider {provider} does not list models"
+            ))),
+            Some(true) => Ok(()),
+        }
+    }
+
+    pub(crate) async fn load_model_list(&self, provider: ProviderId) -> crate::RuntimeResult<()> {
+        self.check_lists_models(&provider)?;
+        let mut finished = self.model_lists.finished.subscribe();
+        if self.model_lists.is_installed(&provider) {
+            return Ok(());
+        }
+        self.spawn_model_list_refetch(provider.clone());
+        loop {
+            match finished.recv().await {
+                Ok((id, result)) if id == provider => {
+                    return result.map_err(crate::RuntimeError::unavailable);
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if self.model_lists.is_installed(&provider) {
+                        return Ok(());
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    return Err(crate::RuntimeError::unavailable("The runtime stopped"));
+                }
+            }
+        }
+    }
+
     pub(crate) fn spawn_model_list_refetch(&self, provider: ProviderId) {
         let mut refetches = self.model_lists.refetches();
         if self.is_stopping() {
@@ -418,6 +473,12 @@ impl RuntimeCore {
                 Refetch::Always,
             )
             .await;
+        if let Err(error) = &outcome {
+            let _ = self
+                .model_lists
+                .finished
+                .send((provider.clone(), Err(format!("{error:#}"))));
+        }
         self.report_model_list_sync(outcome, true);
     }
 

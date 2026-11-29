@@ -169,6 +169,7 @@ impl RuntimeCore {
             | Command::ListModels { .. }
             | Command::RefreshModelLists { .. }
             | Command::RefetchModelList { .. }
+            | Command::LoadModelList { .. }
             | Command::ListProviderDefinitions { .. }
             | Command::GetSettings { .. }
             | Command::ListAgentProfiles { .. }
@@ -240,26 +241,18 @@ impl RuntimeCore {
                 provider_id,
                 response,
             } => {
-                let lists = self
-                    .agent_manager
-                    .cloned_provider_manager()
-                    .get_provider(&provider_id)
-                    .map(|provider| provider.model_list_source().is_some());
-                let error = match lists {
-                    None => Some(crate::RuntimeError::not_found(format!(
-                        "Provider {provider_id} is not loaded"
-                    ))),
-                    Some(false) => Some(crate::RuntimeError::invalid_argument(format!(
-                        "Provider {provider_id} does not list models"
-                    ))),
-                    Some(true) => None,
-                };
-                if let Some(error) = error {
-                    let _ = response.send(Err(error));
-                    return Ok(());
+                let checked = self.check_lists_models(&provider_id);
+                let listed = checked.is_ok();
+                let _ = response.send(checked);
+                if listed {
+                    self.spawn_model_list_refetch(provider_id);
                 }
-                let _ = response.send(Ok(()));
-                self.spawn_model_list_refetch(provider_id);
+            }
+            Command::LoadModelList {
+                provider_id,
+                response,
+            } => {
+                let _ = response.send(self.load_model_list(provider_id).await);
             }
             Command::ListProviderDefinitions { response } => {
                 let _ = response.send(Ok(self.provider_registry.list_definitions()));
