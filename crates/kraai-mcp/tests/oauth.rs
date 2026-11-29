@@ -69,7 +69,7 @@ async fn token(State(state): State<Arc<Fixture>>, body: Bytes) -> Json<Value> {
         assert_eq!(params["code"], "test-code");
         assert!(params.contains_key("code_verifier"));
         state.exchanges.fetch_add(1, Ordering::SeqCst);
-        ("initial", "refresh-1", 1)
+        ("initial", "refresh-1", 0)
     } else {
         assert_eq!(params["refresh_token"], "refresh-1");
         state.refreshes.fetch_add(1, Ordering::SeqCst);
