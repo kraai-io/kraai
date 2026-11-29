@@ -214,7 +214,7 @@ impl Catalog {
 fn harness_and_label(folder: &str) -> (String, String) {
     let parsed = folder
         .get(..10)
-        .filter(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok())
+        .filter(|date| jiff::civil::Date::strptime("%Y-%m-%d", date).is_ok())
         .and_then(|_| folder.get(11..))
         .and_then(|rest| rest.rsplit_once('-'))
         .filter(|(harness, label)| !harness.is_empty() && !label.is_empty());

@@ -11,7 +11,7 @@ fn harness_dirs_keep_their_first_run_date() {
     let fresh = root
         .harness_dir("in-house", &model, "kraai", version)
         .unwrap();
-    let today = chrono::Local::now().format(DATE).to_string();
+    let today = jiff::ZonedDateTime::now().strftime(DATE).to_string();
     assert!(
         fresh.relative
             == Path::new("in-house/stealth-crouton-alpha-high")

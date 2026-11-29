@@ -156,6 +156,6 @@ fn string(value: &Value, pointer: &str) -> Option<String> {
 
 fn timestamp(value: &Value, pointer: &str) -> Option<u128> {
     let value = value.pointer(pointer)?.as_str()?;
-    let parsed = chrono::DateTime::parse_from_rfc3339(value).ok()?;
-    u128::try_from(parsed.timestamp_millis()).ok()
+    let parsed: jiff::Timestamp = value.parse().ok()?;
+    u128::try_from(parsed.as_millisecond()).ok()
 }
