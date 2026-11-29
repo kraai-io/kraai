@@ -70,7 +70,6 @@ class Panel:
     headline: str
     caption: str
     bars: list[Bar]
-    maximum: float | None = None
 
 
 @dataclass
@@ -143,7 +142,7 @@ def render(figure: Figure, theme: dict) -> str:
         x = PAD + index * (panel_width + GAP)
         parts.append(text(x, 104, panel.headline, 68, "url(#number)", 700, -2.5))
         parts.append(text(x, 134, panel.caption, 15, theme["text"], 500, -0.2))
-        maximum = panel.maximum or max(bar.value for bar in panel.bars)
+        maximum = max(bar.value for bar in panel.bars)
         for b, bar in enumerate(panel.bars):
             y = BARS_TOP + b * BAR_STEP
             kraai = bar.tool == "kraai"
@@ -191,7 +190,6 @@ def coding_tasks() -> Figure:
     attempts = {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in tools}
     tokens = {tool: sum(run["total_tokens"] for run in runs) for tool, runs in attempts.items()}
     cost = {tool: sum(run["cost_usd"] for run in runs) for tool, runs in attempts.items()}
-    passed = {tool: 100 * sum(run["passed"] for run in runs) / len(runs) for tool, runs in attempts.items()}
 
     def reduction(values):
         return f"{100 * (1 - values['kraai'] / values['codex']):.0f}%"
@@ -206,9 +204,6 @@ def coding_tasks() -> Figure:
             Panel(reduction(cost), "lower estimated cost", [
                 Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in tools
             ]),
-            Panel(f"{passed['kraai']:.0f}%", "of attempts passed", [
-                Bar(tool, passed[tool], f"{passed[tool]:.0f}%") for tool in tools
-            ], maximum=100),
         ],
         tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
     )
@@ -221,7 +216,6 @@ def terminal_bench() -> Figure:
         panels=[
             Panel("59%", "lower cost per trial", [Bar("kraai", 1.20, "$1.20"), Bar("codex", 2.96, "$2.96")]),
             Panel("70%", "fewer input tokens", [Bar("kraai", 486, "486k"), Bar("codex", 1630, "1.63M")]),
-            Panel("90%", "of trials passed", [Bar("kraai", 90, "90%"), Bar("codex", 94, "94%")], maximum=100),
         ],
         tool_names={"kraai": "Kraai", "codex": "Codex 0.151.0"},
     )
