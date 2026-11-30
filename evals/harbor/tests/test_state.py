@@ -38,6 +38,7 @@ class StateTests(Fixture):
             json.dumps(
                 {
                     "task_name": task,
+                    "trial_name": name,
                     "finished_at": "2026-09-20T00:00:00Z" if finished else None,
                     "verifier_result": {"rewards": {"reward": reward}},
                     "exception_info": {"exception_type": error} if error else None,
@@ -61,6 +62,43 @@ class StateTests(Fixture):
         self.assertFalse(cancelled.exists())
         self.assertEqual(len(list(self.root.glob("interrupted/*"))), 1)
         self.assertTrue((self.args.job_dir / "one-fail/result.json").exists())
+
+    def test_trials_that_saw_benchmark_sources_are_flagged(self):
+        prepare_run(self.args, self.tasks)
+        (self.args.job_dir / "kraai-registry.json").write_text(
+            json.dumps([{"tasks": [{"git_url": "https://github.com/example/bench.git"}]}])
+        )
+        transcripts = {
+            "by-name": "see https://github.com/mirror/tasks/one/solution/solve.py\\nnext",
+            "by-repo": '{"text":"https://github.com/example/bench/blob/main/README.md'
+            ' and https://github.com/example/bench."}',
+            "unrelated": "https://docs.example.org/one-two and https://example.org/tasks/oneself"
+            " and https://github.com/example/bench-extra/blob/main/README.md",
+        }
+        for name, text in transcripts.items():
+            agent = self.trial(name, "one") / "agent"
+            agent.mkdir()
+            (agent / "runner.stdout.jsonl").write_text(text)
+        summary = progress(self.args.job_dir, self.tasks, 3)
+        self.assertEqual(summary["tasks"]["one"]["leaked"], 2)
+        self.assertEqual(
+            summary["leaks"],
+            [
+                {
+                    "trial": "by-name",
+                    "task": "one",
+                    "urls": ["https://github.com/mirror/tasks/one/solution/solve.py"],
+                },
+                {
+                    "trial": "by-repo",
+                    "task": "one",
+                    "urls": [
+                        "https://github.com/example/bench",
+                        "https://github.com/example/bench/blob/main/README.md",
+                    ],
+                },
+            ],
+        )
 
     def test_additional_attempts_preserve_completed_trial_bytes(self):
         prepare_run(self.args, self.tasks)

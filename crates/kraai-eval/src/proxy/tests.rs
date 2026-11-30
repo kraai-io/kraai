@@ -1,3 +1,4 @@
+mod anthropic;
 mod failures;
 mod limits;
 mod routing;
@@ -5,7 +6,8 @@ mod routing;
 use super::forwarding::relay_response;
 
 fn api_key_credentials(credential: &str) -> UpstreamCredentials {
-    UpstreamCredentials::OpenAiApiKey {
+    UpstreamCredentials::ApiKey {
+        format: ApiFormat::OpenAi,
         credential: credential.to_owned(),
         credential_env: String::from("TEST_API_KEY"),
         upstream: String::from("http://proxy-test.invalid"),

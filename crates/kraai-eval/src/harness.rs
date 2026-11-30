@@ -18,9 +18,13 @@ pub struct HarnessProfile {
     #[serde(default)]
     pub reasoning_args: Vec<String>,
     #[serde(default)]
+    pub web_args: Vec<String>,
+    #[serde(default)]
+    pub no_web_args: Vec<String>,
+    #[serde(default)]
     pub proxy: ProxyKind,
-    #[serde(default = "default_api_key_env")]
-    pub api_key_env: String,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default = "default_max_requests")]
@@ -36,6 +40,7 @@ pub enum ProxyKind {
     None,
     Openai,
     CodexSubscription,
+    Anthropic,
 }
 
 #[derive(Debug, Clone)]
@@ -84,8 +89,6 @@ impl HarnessProfile {
                 "{provider_id}",
                 "--model",
                 "{model}",
-                "--agent-profile",
-                "eval-coding",
                 "--message",
                 "{prompt}",
                 "--provider-config",
@@ -96,8 +99,14 @@ impl HarnessProfile {
             reasoning_args: ["--option", "reasoning_effort={reasoning}"]
                 .map(String::from)
                 .to_vec(),
+            web_args: ["--agent-profile", "eval-coding"]
+                .map(String::from)
+                .to_vec(),
+            no_web_args: ["--agent-profile", "eval-coding-no-web"]
+                .map(String::from)
+                .to_vec(),
             proxy: ProxyKind::None,
-            api_key_env: default_api_key_env(),
+            api_key_env: None,
             base_url: None,
             max_requests: default_max_requests(),
             sanitize_kraai_provider: true,
@@ -108,6 +117,7 @@ impl HarnessProfile {
         &self,
         model: &str,
         reasoning: Option<&str>,
+        web: bool,
         program_override: Option<&Path>,
     ) -> Result<ResolvedHarness> {
         self.validate()?;
@@ -128,12 +138,18 @@ impl HarnessProfile {
                 .map(|arg| arg.replace("{reasoning}", reasoning))
                 .collect()
         });
+        let web_args = if web {
+            &self.web_args
+        } else {
+            &self.no_web_args
+        };
         Ok(ResolvedHarness {
             name: self.name.trim().to_owned(),
             version: sha256_file(&program)?,
             program,
             args: reasoning_args
                 .iter()
+                .chain(web_args)
                 .chain(&self.args)
                 .map(|arg| arg.replace("{model}", model))
                 .collect(),
@@ -156,13 +172,25 @@ impl HarnessProfile {
         Ok(match self.proxy {
             ProxyKind::None => None,
             ProxyKind::Openai => Some(ModelProxyRequest::openai(
-                self.api_key_env.clone(),
+                self.api_key_env().to_owned(),
+                self.base_url.clone(),
+                self.max_requests,
+            )),
+            ProxyKind::Anthropic => Some(ModelProxyRequest::anthropic(
+                self.api_key_env().to_owned(),
                 self.base_url.clone(),
                 self.max_requests,
             )),
             ProxyKind::CodexSubscription => {
                 Some(ModelProxyRequest::codex_subscription(self.max_requests))
             }
+        })
+    }
+
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env.as_deref().unwrap_or(match self.proxy {
+            ProxyKind::Anthropic => "ANTHROPIC_API_KEY",
+            ProxyKind::None | ProxyKind::Openai | ProxyKind::CodexSubscription => "OPENAI_API_KEY",
         })
     }
 
@@ -184,14 +212,16 @@ impl HarnessProfile {
             bail!("harness program must not be empty");
         }
         if self
-            .args
-            .iter()
+            .non_reasoning_args()
             .chain(&self.reasoning_args)
             .any(|arg| arg.contains('\0'))
         {
             bail!("harness arguments must not contain null bytes");
         }
-        if self.args.iter().any(|arg| arg.contains("{reasoning}")) {
+        if self
+            .non_reasoning_args()
+            .any(|arg| arg.contains("{reasoning}"))
+        {
             bail!("put {{reasoning}} in reasoning_args, which are only passed with --reasoning");
         }
         if !self.reasoning_args.is_empty()
@@ -205,27 +235,38 @@ impl HarnessProfile {
         if self.max_requests == 0 {
             bail!("harness max_requests must be greater than zero");
         }
-        if self.proxy == ProxyKind::Openai && !valid_environment_name(&self.api_key_env) {
+        let api_key_proxy = matches!(self.proxy, ProxyKind::Openai | ProxyKind::Anthropic);
+        if api_key_proxy && !valid_environment_name(self.api_key_env()) {
             bail!("harness api_key_env must be a valid environment variable name");
         }
-        if self.base_url.is_some() && self.proxy != ProxyKind::Openai {
-            bail!("base_url only applies to proxy = \"openai\"");
+        if self.base_url.is_some() && !api_key_proxy {
+            bail!("base_url only applies to proxy = \"openai\" or \"anthropic\"");
         }
         if self.sanitize_kraai_provider && self.proxy != ProxyKind::None {
             bail!("Kraai profiles take their proxy from the selected provider; remove proxy");
         }
         if !self.sanitize_kraai_provider
             && self
-                .args
-                .iter()
+                .non_reasoning_args()
                 .any(|arg| arg.contains("{provider_id}") || arg.contains("{provider_config}"))
         {
             bail!("provider placeholders require sanitize_kraai_provider = true");
         }
-        if !self.has_model_proxy() && self.args.iter().any(|arg| arg.contains("{proxy_url}")) {
+        if !self.has_model_proxy()
+            && self
+                .non_reasoning_args()
+                .any(|arg| arg.contains("{proxy_url}"))
+        {
             bail!("the proxy_url placeholder requires a model proxy");
         }
         Ok(())
+    }
+
+    fn non_reasoning_args(&self) -> impl Iterator<Item = &String> {
+        self.args
+            .iter()
+            .chain(&self.web_args)
+            .chain(&self.no_web_args)
     }
 }
 
@@ -234,14 +275,10 @@ fn template_value<'a>(name: &str, value: &'a str) -> Result<&'a str> {
     if value.is_empty() || value.contains('\0') {
         bail!("harness {name} must not be empty or contain a null byte");
     }
-    if value.contains(['{', '}']) {
-        bail!("harness {name} must not contain braces");
+    if value.contains(['{', '}', '"', '\\']) {
+        bail!("harness {name} must not contain braces, quotes or backslashes");
     }
     Ok(value)
-}
-
-fn default_api_key_env() -> String {
-    String::from("OPENAI_API_KEY")
 }
 
 fn default_max_requests() -> u64 {

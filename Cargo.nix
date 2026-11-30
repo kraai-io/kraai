@@ -10660,6 +10660,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "kraai-commands";
+            packageId = "kraai-commands";
+          }
+          {
             name = "kraai-test-support";
             packageId = "kraai-test-support";
           }

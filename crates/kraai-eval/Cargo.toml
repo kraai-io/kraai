@@ -41,6 +41,7 @@ webbrowser = { workspace = true }
 object = { workspace = true }
 
 [dev-dependencies]
+kraai-commands = { workspace = true }
 kraai-test-support = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 

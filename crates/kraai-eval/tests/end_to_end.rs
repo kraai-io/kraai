@@ -46,6 +46,8 @@ command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
             String::from("printf 'fixed\\n' > answer.txt"),
         ],
         reasoning_args: Vec::new(),
+        web_args: Vec::new(),
+        no_web_args: Vec::new(),
         proxy: kraai_eval::ProxyKind::None,
         sanitize_kraai_provider: false,
         ..kraai_eval::HarnessProfile::kraai()
@@ -106,7 +108,7 @@ command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
     );
     let version = kraai_eval::HarnessProfile::load(&profile)
         .unwrap()
-        .resolve("fixture/model", None, None)
+        .resolve("fixture/model", None, false, None)
         .unwrap()
         .version;
     let date = jiff::ZonedDateTime::now().strftime("%Y-%m-%d");

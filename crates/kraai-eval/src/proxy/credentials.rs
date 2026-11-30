@@ -5,12 +5,27 @@ use kraai_provider_openai_codex::{OpenAiCodexAuthController, OpenAiCodexAuthCont
 
 use crate::KraaiProviderConfigRequest;
 
-const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 const CHATGPT_UPSTREAM: &str = "https://chatgpt.com";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ApiFormat {
+    OpenAi,
+    Anthropic,
+}
+
+impl ApiFormat {
+    fn default_base_url(self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com",
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(super) enum ProxyCredentialRequest {
-    OpenAiApiKey {
+    ApiKey {
+        format: ApiFormat,
         credential_env: String,
         base_url: Option<String>,
     },
@@ -23,7 +38,8 @@ pub(super) enum ProxyCredentialRequest {
 impl ProxyCredentialRequest {
     pub(super) fn resolve(&self) -> Result<UpstreamCredentials> {
         match self {
-            ProxyCredentialRequest::OpenAiApiKey {
+            ProxyCredentialRequest::ApiKey {
+                format,
                 credential_env,
                 base_url,
             } => {
@@ -36,10 +52,11 @@ impl ProxyCredentialRequest {
                     bail!("model proxy credential must not be empty");
                 }
                 let (upstream, base_path) = split_base_url(
-                    base_url.as_deref().unwrap_or(OPENAI_BASE_URL),
+                    base_url.as_deref().unwrap_or(format.default_base_url()),
                     "the harness",
                 )?;
-                Ok(UpstreamCredentials::OpenAiApiKey {
+                Ok(UpstreamCredentials::ApiKey {
+                    format: *format,
                     credential,
                     credential_env: credential_env.clone(),
                     upstream,
@@ -56,7 +73,8 @@ impl ProxyCredentialRequest {
 
 #[derive(Clone)]
 pub(super) enum UpstreamCredentials {
-    OpenAiApiKey {
+    ApiKey {
+        format: ApiFormat,
         credential: String,
         credential_env: String,
         upstream: String,
@@ -77,36 +95,59 @@ pub(super) enum UpstreamCredentials {
 impl UpstreamCredentials {
     pub(super) fn kind(&self) -> &'static str {
         match self {
-            Self::OpenAiApiKey { .. } => "openai",
+            Self::ApiKey {
+                format: ApiFormat::OpenAi,
+                ..
+            } => "openai",
+            Self::ApiKey {
+                format: ApiFormat::Anthropic,
+                ..
+            } => "anthropic",
             Self::Codex { .. } => "openai-codex",
             Self::ChatCompletions { .. } => "openai-chat-completions",
+        }
+    }
+
+    pub(super) fn format(&self) -> ApiFormat {
+        match self {
+            Self::ApiKey { format, .. } => *format,
+            Self::Codex { .. } | Self::ChatCompletions { .. } => ApiFormat::OpenAi,
         }
     }
 
     pub(super) fn upstream(&self) -> &str {
         match self {
             Self::Codex { .. } => CHATGPT_UPSTREAM,
-            Self::OpenAiApiKey { upstream, .. } | Self::ChatCompletions { upstream, .. } => {
-                upstream
-            }
+            Self::ApiKey { upstream, .. } | Self::ChatCompletions { upstream, .. } => upstream,
         }
     }
 
     pub(super) fn base_path(&self) -> &str {
         match self {
             Self::Codex { .. } => "/backend-api",
-            Self::OpenAiApiKey { base_path, .. } | Self::ChatCompletions { base_path, .. } => {
-                base_path
-            }
+            Self::ApiKey { base_path, .. } | Self::ChatCompletions { base_path, .. } => base_path,
         }
     }
 
     pub(super) fn allowed_paths(&self) -> BTreeSet<String> {
         match self {
-            Self::OpenAiApiKey { base_path, .. } => BTreeSet::from([
+            Self::ApiKey {
+                format: ApiFormat::OpenAi,
+                base_path,
+                ..
+            } => BTreeSet::from([
                 format!("{base_path}/chat/completions"),
                 format!("{base_path}/models"),
                 format!("{base_path}/responses"),
+            ]),
+            Self::ApiKey {
+                format: ApiFormat::Anthropic,
+                base_path,
+                ..
+            } => BTreeSet::from([
+                format!("{base_path}/v1/messages"),
+                format!("{base_path}/v1/messages/count_tokens"),
+                format!("{base_path}/v1/models"),
             ]),
             Self::Codex { .. } => codex_allowed_paths(),
             Self::ChatCompletions { base_path, .. } => BTreeSet::from([
@@ -118,7 +159,7 @@ impl UpstreamCredentials {
 
     pub(super) fn credential_source(&self) -> String {
         match self {
-            Self::OpenAiApiKey { credential_env, .. } => format!("env:{credential_env}"),
+            Self::ApiKey { credential_env, .. } => format!("env:{credential_env}"),
             Self::Codex { account_id, .. } => format!("codex-account:{account_id}"),
             Self::ChatCompletions { provider_id, .. } => format!("kraai-provider:{provider_id}"),
         }
@@ -126,7 +167,7 @@ impl UpstreamCredentials {
 
     pub(super) fn fingerprint(&self) -> String {
         let material = match self {
-            Self::OpenAiApiKey { credential, .. } | Self::ChatCompletions { credential, .. } => {
+            Self::ApiKey { credential, .. } | Self::ChatCompletions { credential, .. } => {
                 credential.as_bytes()
             }
             Self::Codex { account_id, .. } => account_id.as_bytes(),

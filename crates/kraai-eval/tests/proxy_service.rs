@@ -118,7 +118,7 @@ fn proxy_service_exposes_only_ephemeral_credentials_and_flushes_on_stdin_close()
 }
 
 #[test]
-fn base_url_needs_the_openai_proxy() {
+fn base_url_needs_an_api_key_proxy() {
     let root = std::env::temp_dir().join(format!("kraai-proxy-service-{}", ulid::Ulid::generate()));
     let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
         .args([
@@ -136,7 +136,7 @@ fn base_url_needs_the_openai_proxy() {
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("--base-url only applies to --proxy openai")
+            .contains("--base-url only applies to --proxy openai or anthropic")
     );
     assert!(!root.exists());
 }

@@ -6,6 +6,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from kraai_harbor.sources import repositories, source_urls
+
 
 def write_json(path: Path, value: object) -> None:
     temporary = path.with_suffix(".tmp")
@@ -102,8 +104,11 @@ def completed_trials(job: Path) -> list[dict]:
 
 def progress(job: Path, tasks: list[str], attempts: int) -> dict:
     counts = {
-        task: {"completed": 0, "passed": 0, "failed": 0, "errors": 0} for task in tasks
+        task: {"completed": 0, "passed": 0, "failed": 0, "errors": 0, "leaked": 0}
+        for task in tasks
     }
+    known = repositories(job / "kraai-registry.json")
+    leaks = []
     for result in completed_trials(job):
         task = result["task_name"]
         if task not in counts:
@@ -112,6 +117,15 @@ def progress(job: Path, tasks: list[str], attempts: int) -> dict:
             continue
         count = counts[task]
         count["completed"] += 1
+        trial = result.get("trial_name")
+        urls = (
+            source_urls(job / trial, task, known)
+            if isinstance(trial, str) and trial not in ("", "..") and Path(trial).name == trial
+            else []
+        )
+        if urls:
+            count["leaked"] += 1
+            leaks.append({"trial": trial, "task": task, "urls": urls})
         reward = (result.get("verifier_result") or {}).get("rewards") or {}
         if result.get("exception_info"):
             count["errors"] += 1
@@ -126,6 +140,7 @@ def progress(job: Path, tasks: list[str], attempts: int) -> dict:
         "completed": sum(count["completed"] for count in counts.values()),
         "remaining": sum(count["remaining"] for count in counts.values()),
         "tasks": counts,
+        "leaks": leaks,
     }
 
 

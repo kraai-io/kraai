@@ -3,15 +3,15 @@ args = [
   "{provider_id}",
   "--model",
   "{model}",
-  "--agent-profile",
-  "eval-coding",
   "--message",
   "{prompt}",
   "--provider-config",
   "{provider_config}",
 ]
 name = "kraai"
+no_web_args = ["--agent-profile", "eval-coding-no-web"]
 program = "kraai-headless"
 reasoning_args = ["--option", "reasoning_effort={reasoning}"]
 sanitize_kraai_provider = true
 schema_version = 1
+web_args = ["--agent-profile", "eval-coding"]

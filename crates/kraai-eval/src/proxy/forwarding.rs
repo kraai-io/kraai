@@ -9,8 +9,8 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::headers::{forward_request_headers, response_head};
 use super::{
-    CacheState, DownstreamDelivery, ForwardOutcome, MAX_RESPONSE_BODY_BYTES, ParsedRequest,
-    ProxyState, UpstreamCredentials, constant_time_eq,
+    ApiFormat, CacheState, DownstreamDelivery, ForwardOutcome, MAX_RESPONSE_BODY_BYTES,
+    ParsedRequest, ProxyState, UpstreamCredentials, constant_time_eq,
 };
 
 const DOWNSTREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -169,7 +169,15 @@ async fn send_upstream(
     request: &ParsedRequest,
 ) -> Result<reqwest::Response> {
     match &state.credentials {
-        UpstreamCredentials::OpenAiApiKey { credential, .. }
+        UpstreamCredentials::ApiKey {
+            format: ApiFormat::Anthropic,
+            credential,
+            ..
+        } => Ok(upstream_request(state, method, request)
+            .header("x-api-key", credential)
+            .send()
+            .await?),
+        UpstreamCredentials::ApiKey { credential, .. }
         | UpstreamCredentials::ChatCompletions { credential, .. } => {
             Ok(upstream_request(state, method, request)
                 .bearer_auth(credential)

@@ -55,12 +55,17 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
         String::from("--max-requests"),
         profile.max_requests.to_string(),
     ];
-    if profile.proxy == ProxyKind::Openai {
+    let api_key_proxy = match profile.proxy {
+        ProxyKind::Openai => Some("openai"),
+        ProxyKind::Anthropic => Some("anthropic"),
+        ProxyKind::None | ProxyKind::CodexSubscription => None,
+    };
+    if let Some(proxy) = api_key_proxy {
         proxy_command.extend([
             String::from("--proxy"),
-            String::from("openai"),
+            String::from(proxy),
             String::from("--credential-env"),
-            profile.api_key_env.clone(),
+            profile.api_key_env().to_owned(),
         ]);
         if let Some(base_url) = &profile.base_url {
             proxy_command.extend([String::from("--base-url"), base_url.clone()]);
@@ -191,8 +196,17 @@ fn format_summary(summary: &serde_json::Value, results: &Path) -> String {
         }
     }
     let [passed, failed, errors, remaining] = totals;
+    let leaks = summary
+        .get("leaks")
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    let leaks = match leaks {
+        0 => String::new(),
+        1 => String::from("\n1 attempt saw benchmark source URLs; summary.json lists it"),
+        leaks => format!("\n{leaks} attempts saw benchmark source URLs; summary.json lists them"),
+    };
     format!(
-        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining\nResults folder: {}",
+        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining{leaks}\nResults folder: {}",
         results.display()
     )
 }
