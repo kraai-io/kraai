@@ -70,7 +70,8 @@ class StateTests(Fixture):
         )
         transcripts = {
             "by-name": "see https://github.com/mirror/tasks/one/solution/solve.py\\nnext",
-            "by-repo": '{"text":"https://github.com/example/bench/blob/main/README.md"}',
+            "by-repo": '{"text":"https://github.com/example/bench/blob/main/README.md'
+            ' and https://github.com/example/bench."}',
             "unrelated": "https://docs.example.org/one-two and https://example.org/tasks/oneself"
             " and https://github.com/example/bench-extra/blob/main/README.md",
         }
@@ -91,7 +92,10 @@ class StateTests(Fixture):
                 {
                     "trial": "by-repo",
                     "task": "one",
-                    "urls": ["https://github.com/example/bench/blob/main/README.md"],
+                    "urls": [
+                        "https://github.com/example/bench",
+                        "https://github.com/example/bench/blob/main/README.md",
+                    ],
                 },
             ],
         )

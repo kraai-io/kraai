@@ -27,6 +27,7 @@ def source_urls(trial: Path, task: str, known: set[str]) -> list[str]:
             continue
         text = path.read_bytes().decode(errors="replace")
         for url in _URL.findall(text):
+            url = url.rstrip(".,;:!?")
             if name.search(url) or (known and repository.search(url)):
                 found.add(url)
     return sorted(found)
