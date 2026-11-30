@@ -27,7 +27,10 @@ impl RequestMeasurement {
             .get("path")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if !path.ends_with("/responses") && !path.ends_with("/chat/completions") {
+        if !["/responses", "/chat/completions", "/v1/messages"]
+            .iter()
+            .any(|endpoint| path.ends_with(endpoint))
+        {
             return Ok(None);
         }
         let rejected = event

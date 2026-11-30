@@ -102,7 +102,7 @@ struct RunArgs {
     #[arg(
         long,
         help = "Harness TOML profile; defaults to Kraai",
-        long_help = "Harness TOML profile with schema_version = 1, name, program, and args. Arguments support {model}, {prompt}, {workspace}, and {proxy_url}. reasoning_args use {reasoning} and go before args when --reasoning is set. Set proxy to none, openai, or codex_subscription. openai sends requests to base_url, https://api.openai.com/v1 by default, with the key from api_key_env. Kraai profiles set sanitize_kraai_provider = true instead, use {provider_id} and {provider_config}, and get the proxy that matches the selected provider's type. Relative executable paths resolve from the profile directory; bare names resolve on PATH. See evals/harnesses for examples."
+        long_help = "Harness TOML profile with schema_version = 1, name, program, and args. Arguments support {model}, {prompt}, {workspace}, and {proxy_url}. reasoning_args use {reasoning} and go before args when --reasoning is set. Set proxy to none, openai, anthropic, or codex_subscription. openai and anthropic send requests to base_url, https://api.openai.com/v1 or https://api.anthropic.com by default, with the key from api_key_env, OPENAI_API_KEY or ANTHROPIC_API_KEY by default. Kraai profiles set sanitize_kraai_provider = true instead, use {provider_id} and {provider_config}, and get the proxy that matches the selected provider's type. Relative executable paths resolve from the profile directory; bare names resolve on PATH. See evals/harnesses for examples."
     )]
     harness: Option<PathBuf>,
     #[arg(

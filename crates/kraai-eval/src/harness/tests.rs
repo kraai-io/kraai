@@ -153,7 +153,7 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
         },
         HarnessProfile {
             proxy: ProxyKind::Openai,
-            api_key_env: String::from("invalid=key"),
+            api_key_env: Some(String::from("invalid=key")),
             sanitize_kraai_provider: false,
             ..profile.clone()
         },
@@ -203,6 +203,44 @@ fn rejects_non_executable_programs() {
             .resolve("test-model", None, Some(&fixture.0.join("absent")))
             .is_err()
     );
+}
+
+#[test]
+fn claude_code_profile_sends_every_model_request_to_the_evaluated_model() {
+    let profile =
+        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/claude-code.toml"))
+            .unwrap();
+    assert!(profile.proxy == ProxyKind::Anthropic);
+    assert!(profile.api_key_env() == "ANTHROPIC_API_KEY");
+    let program = std::env::current_exe().unwrap();
+    let resolved = profile
+        .resolve("test/model:free", Some("low"), Some(&program))
+        .unwrap();
+    assert!(
+        resolved
+            .args
+            .starts_with(&[String::from("--effort"), String::from("low")])
+    );
+    let settings = resolved
+        .args
+        .iter()
+        .skip_while(|arg| *arg != "--settings")
+        .nth(1)
+        .unwrap();
+    let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+    let env = settings
+        .get("env")
+        .and_then(serde_json::Value::as_object)
+        .unwrap();
+    for name in [
+        "ANTHROPIC_DEFAULT_FABLE_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "CLAUDE_CODE_SUBAGENT_MODEL",
+    ] {
+        assert!(env.get(name).and_then(serde_json::Value::as_str) == Some("test/model:free"));
+    }
 }
 
 #[test]

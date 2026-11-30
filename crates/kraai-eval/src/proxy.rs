@@ -28,12 +28,12 @@ pub(crate) mod service;
 mod telemetry;
 mod usage;
 
-use credentials::{ProxyCredentialRequest, UpstreamCredentials};
+use credentials::{ApiFormat, ProxyCredentialRequest, UpstreamCredentials};
 use forwarding::{forward_request, rejection, write_error};
 use recording::RequestRecord;
 use request::{ParsedRequest, read_request_head};
 use telemetry::{CacheState, write_event};
-use usage::{ResponseUsage, usage_from_response_body};
+use usage::{ResponseUsage, anthropic_usage_from_response_body, usage_from_response_body};
 
 const PROXY_TRANSPORT_REVISION: u32 = 1;
 const MAX_RESPONSE_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -122,7 +122,19 @@ pub struct ModelProxyIdentity {
 impl ModelProxyRequest {
     pub fn openai(credential_env: String, base_url: Option<String>, max_requests: u64) -> Self {
         Self {
-            credentials: ProxyCredentialRequest::OpenAiApiKey {
+            credentials: ProxyCredentialRequest::ApiKey {
+                format: ApiFormat::OpenAi,
+                credential_env,
+                base_url,
+            },
+            max_requests,
+        }
+    }
+
+    pub fn anthropic(credential_env: String, base_url: Option<String>, max_requests: u64) -> Self {
+        Self {
+            credentials: ProxyCredentialRequest::ApiKey {
+                format: ApiFormat::Anthropic,
                 credential_env,
                 base_url,
             },
@@ -156,7 +168,7 @@ impl ModelProxyRequest {
             ProxyCredentialRequest::ChatCompletions { .. } => {
                 Some(crate::KraaiProviderKind::ChatCompletions)
             }
-            ProxyCredentialRequest::OpenAiApiKey { .. } => None,
+            ProxyCredentialRequest::ApiKey { .. } => None,
         }
     }
 
@@ -267,6 +279,11 @@ impl ModelProxy {
                     self.token.clone(),
                 ),
                 (String::from("KRAAI_EVAL_CODEX_BASE_URL"), base_url),
+            ])
+        } else if self.record.kind == "anthropic" {
+            BTreeMap::from([
+                (String::from("ANTHROPIC_AUTH_TOKEN"), self.token.clone()),
+                (String::from("ANTHROPIC_BASE_URL"), base_url),
             ])
         } else {
             BTreeMap::from([
@@ -575,7 +592,11 @@ where
 }
 
 fn record_usage_metrics(state: &ProxyState, body: &[u8]) -> Result<Option<ResponseUsage>> {
-    let Some(usage) = usage_from_response_body(body) else {
+    let usage = match state.credentials.format() {
+        ApiFormat::OpenAi => usage_from_response_body(body),
+        ApiFormat::Anthropic => anthropic_usage_from_response_body(body),
+    };
+    let Some(usage) = usage else {
         return Ok(None);
     };
     let mut metrics = state

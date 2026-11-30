@@ -63,6 +63,7 @@ fn fingerprint(bytes: &[u8]) -> String {
 fn reasoning_effort(body: &serde_json::Value) -> Option<&str> {
     body.pointer("/reasoning/effort")
         .or_else(|| body.get("reasoning_effort"))
+        .or_else(|| body.pointer("/output_config/effort"))
         .and_then(serde_json::Value::as_str)
 }
 

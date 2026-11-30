@@ -16,13 +16,16 @@ pub(super) struct ProxyArgs {
     advertise_host: String,
     #[arg(
         long,
-        value_parser = ["codex_subscription", "openai"],
+        value_parser = ["codex_subscription", "openai", "anthropic"],
         conflicts_with = "provider_config",
         help = "Proxy for a non-Kraai harness; defaults to codex_subscription. A provider config picks the proxy from the provider's type instead"
     )]
     proxy: Option<String>,
-    #[arg(long, default_value = "OPENAI_API_KEY")]
-    credential_env: String,
+    #[arg(
+        long,
+        help = "Defaults to OPENAI_API_KEY, or ANTHROPIC_API_KEY for --proxy anthropic"
+    )]
+    credential_env: Option<String>,
     #[arg(long)]
     base_url: Option<String>,
     #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..))]
@@ -38,10 +41,19 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
         .provider_config
         .map(|source| KraaiProviderConfigRequest::new(source, args.provider));
     let model_proxy = match (&provider_config, args.proxy.as_deref(), args.base_url) {
-        (None, Some("openai"), base_url) => {
-            ModelProxyRequest::openai(args.credential_env, base_url, args.max_requests)
-        }
-        (_, _, Some(_)) => bail!("--base-url only applies to --proxy openai"),
+        (None, Some("openai"), base_url) => ModelProxyRequest::openai(
+            args.credential_env
+                .unwrap_or_else(|| String::from("OPENAI_API_KEY")),
+            base_url,
+            args.max_requests,
+        ),
+        (None, Some("anthropic"), base_url) => ModelProxyRequest::anthropic(
+            args.credential_env
+                .unwrap_or_else(|| String::from("ANTHROPIC_API_KEY")),
+            base_url,
+            args.max_requests,
+        ),
+        (_, _, Some(_)) => bail!("--base-url only applies to --proxy openai or anthropic"),
         (Some(provider), _, None) => {
             ModelProxyRequest::kraai_provider(provider.clone(), args.max_requests)?
         }

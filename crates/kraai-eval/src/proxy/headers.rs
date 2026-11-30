@@ -5,6 +5,8 @@ use super::ParsedRequest;
 
 const REQUEST_HEADERS: &[&str] = &[
     "accept",
+    "anthropic-beta",
+    "anthropic-version",
     "content-type",
     "openai-beta",
     "user-agent",

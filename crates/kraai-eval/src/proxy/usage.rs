@@ -25,6 +25,62 @@ pub(super) fn usage_from_response_body(body: &[u8]) -> Option<ResponseUsage> {
     usage
 }
 
+pub(super) fn anthropic_usage_from_response_body(body: &[u8]) -> Option<ResponseUsage> {
+    let text = std::str::from_utf8(body).ok()?;
+    let mut usage = serde_json::Map::new();
+    let mut merge = |value: Option<&serde_json::Value>| {
+        if let Some(serde_json::Value::Object(fields)) = value {
+            usage.extend(
+                fields
+                    .iter()
+                    .filter(|(_, value)| !value.is_null())
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            );
+        }
+    };
+    if let Ok(message) = serde_json::from_str::<serde_json::Value>(text) {
+        merge(message.get("usage"));
+    } else {
+        for line in text.lines() {
+            let Some(payload) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(payload.trim()) else {
+                continue;
+            };
+            merge(
+                event
+                    .pointer("/message/usage")
+                    .or_else(|| event.get("usage")),
+            );
+        }
+    }
+    let count = |name: &str| {
+        usage
+            .get(name)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or_default()
+    };
+    let input_tokens = count("input_tokens");
+    let cache_read_tokens = count("cache_read_input_tokens");
+    let cache_write_tokens = count("cache_creation_input_tokens");
+    let output_tokens = count("output_tokens");
+    let total_tokens = [cache_read_tokens, cache_write_tokens, output_tokens]
+        .into_iter()
+        .fold(input_tokens, u64::saturating_add);
+    (total_tokens > 0).then_some(ResponseUsage {
+        tokens: UsageMetrics {
+            total_tokens,
+            input_tokens,
+            output_tokens,
+            reasoning_tokens: 0,
+            cache_read_tokens,
+            cache_write_tokens,
+        },
+        reported_cost: None,
+    })
+}
+
 fn usage_from_json(value: &serde_json::Value) -> Option<ResponseUsage> {
     let usage = value
         .get("response")

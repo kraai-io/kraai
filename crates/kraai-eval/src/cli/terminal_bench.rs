@@ -55,12 +55,17 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
         String::from("--max-requests"),
         profile.max_requests.to_string(),
     ];
-    if profile.proxy == ProxyKind::Openai {
+    let api_key_proxy = match profile.proxy {
+        ProxyKind::Openai => Some("openai"),
+        ProxyKind::Anthropic => Some("anthropic"),
+        ProxyKind::None | ProxyKind::CodexSubscription => None,
+    };
+    if let Some(proxy) = api_key_proxy {
         proxy_command.extend([
             String::from("--proxy"),
-            String::from("openai"),
+            String::from(proxy),
             String::from("--credential-env"),
-            profile.api_key_env.clone(),
+            profile.api_key_env().to_owned(),
         ]);
         if let Some(base_url) = &profile.base_url {
             proxy_command.extend([String::from("--base-url"), base_url.clone()]);

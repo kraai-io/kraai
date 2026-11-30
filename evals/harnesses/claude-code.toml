@@ -1,0 +1,19 @@
+args = [
+  "--print",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--dangerously-skip-permissions",
+  "--no-session-persistence",
+  "--strict-mcp-config",
+  "--model",
+  "{model}",
+  "--settings",
+  '{"env":{"ANTHROPIC_DEFAULT_FABLE_MODEL":"{model}","ANTHROPIC_DEFAULT_OPUS_MODEL":"{model}","ANTHROPIC_DEFAULT_SONNET_MODEL":"{model}","ANTHROPIC_DEFAULT_HAIKU_MODEL":"{model}","CLAUDE_CODE_SUBAGENT_MODEL":"{model}","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"},"permissions":{"deny":["WebFetch","WebSearch"]}}',
+  "{prompt}",
+]
+name = "claude-code"
+program = "claude"
+proxy = "anthropic"
+reasoning_args = ["--effort", "{reasoning}"]
+schema_version = 1

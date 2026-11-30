@@ -68,7 +68,8 @@ fn openai_credentials_send_requests_to_the_base_url() {
             "/v1",
         ),
     ] {
-        let credentials = ProxyCredentialRequest::OpenAiApiKey {
+        let credentials = ProxyCredentialRequest::ApiKey {
+            format: ApiFormat::OpenAi,
             credential_env: String::from("PATH"),
             base_url: base_url.map(str::to_owned),
         }
@@ -79,7 +80,8 @@ fn openai_credentials_send_requests_to_the_base_url() {
         assert!(credentials.allowed_paths().contains("/v1/responses"));
     }
     assert!(
-        ProxyCredentialRequest::OpenAiApiKey {
+        ProxyCredentialRequest::ApiKey {
+            format: ApiFormat::OpenAi,
             credential_env: String::from("PATH"),
             base_url: Some(String::from("http://user:secret@127.0.0.1/v1")),
         }

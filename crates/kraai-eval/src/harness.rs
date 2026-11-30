@@ -19,8 +19,8 @@ pub struct HarnessProfile {
     pub reasoning_args: Vec<String>,
     #[serde(default)]
     pub proxy: ProxyKind,
-    #[serde(default = "default_api_key_env")]
-    pub api_key_env: String,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default = "default_max_requests")]
@@ -36,6 +36,7 @@ pub enum ProxyKind {
     None,
     Openai,
     CodexSubscription,
+    Anthropic,
 }
 
 #[derive(Debug, Clone)]
@@ -97,7 +98,7 @@ impl HarnessProfile {
                 .map(String::from)
                 .to_vec(),
             proxy: ProxyKind::None,
-            api_key_env: default_api_key_env(),
+            api_key_env: None,
             base_url: None,
             max_requests: default_max_requests(),
             sanitize_kraai_provider: true,
@@ -156,13 +157,25 @@ impl HarnessProfile {
         Ok(match self.proxy {
             ProxyKind::None => None,
             ProxyKind::Openai => Some(ModelProxyRequest::openai(
-                self.api_key_env.clone(),
+                self.api_key_env().to_owned(),
+                self.base_url.clone(),
+                self.max_requests,
+            )),
+            ProxyKind::Anthropic => Some(ModelProxyRequest::anthropic(
+                self.api_key_env().to_owned(),
                 self.base_url.clone(),
                 self.max_requests,
             )),
             ProxyKind::CodexSubscription => {
                 Some(ModelProxyRequest::codex_subscription(self.max_requests))
             }
+        })
+    }
+
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env.as_deref().unwrap_or(match self.proxy {
+            ProxyKind::Anthropic => "ANTHROPIC_API_KEY",
+            ProxyKind::None | ProxyKind::Openai | ProxyKind::CodexSubscription => "OPENAI_API_KEY",
         })
     }
 
@@ -205,11 +218,12 @@ impl HarnessProfile {
         if self.max_requests == 0 {
             bail!("harness max_requests must be greater than zero");
         }
-        if self.proxy == ProxyKind::Openai && !valid_environment_name(&self.api_key_env) {
+        let api_key_proxy = matches!(self.proxy, ProxyKind::Openai | ProxyKind::Anthropic);
+        if api_key_proxy && !valid_environment_name(self.api_key_env()) {
             bail!("harness api_key_env must be a valid environment variable name");
         }
-        if self.base_url.is_some() && self.proxy != ProxyKind::Openai {
-            bail!("base_url only applies to proxy = \"openai\"");
+        if self.base_url.is_some() && !api_key_proxy {
+            bail!("base_url only applies to proxy = \"openai\" or \"anthropic\"");
         }
         if self.sanitize_kraai_provider && self.proxy != ProxyKind::None {
             bail!("Kraai profiles take their proxy from the selected provider; remove proxy");
@@ -238,10 +252,6 @@ fn template_value<'a>(name: &str, value: &'a str) -> Result<&'a str> {
         bail!("harness {name} must not contain braces");
     }
     Ok(value)
-}
-
-fn default_api_key_env() -> String {
-    String::from("OPENAI_API_KEY")
 }
 
 fn default_max_requests() -> u64 {
