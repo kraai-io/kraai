@@ -34,39 +34,53 @@ Current priorities, in order:
 
 ---
 
+## CPU and memory
+
+Each agent's terminal UI, started fresh in the same repo and left idle:
+
+<!-- Regenerate the charts with `python3 assets/readme/charts.py`. -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
+  <img alt="Idle terminal UIs: Kraai uses 8.9 times less memory (26.6 MB, against 236.5 MB for Codex 0.171.0 and 269.1 MB for Claude Code 2.1.331), 29 times less CPU in the first 30 seconds (0.05 s, 1.44 s, 2.70 s) and 4.6 times less CPU while idle (0.083%, 2.08%, 0.38%)." src="assets/readme/resources-light.svg" width="900">
+</picture>
+
+Each number is the median of three runs on Linux in a 200×50 tmux pane, with
+idle CPU measured over 60 seconds. Only each agent's own processes count, not
+the MCP servers it starts. Each multiple compares Kraai with the closest other
+agent.
+
+---
+
+## In-house benchmark
+
+Kraai and Codex on six tasks from the in-house benchmark, five attempts each,
+both running `particle-ai/particle-1` at its default reasoning effort:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
+  <img alt="Kraai against Codex 0.171.0 on six in-house benchmark tasks, five attempts each: 28% fewer tokens (4.39M vs 6.12M) and 22% lower estimated cost ($0.28 vs $0.36)." src="assets/readme/in-house-benchmark-light.svg" width="900">
+</picture>
+
+Kraai passed 24 of 30 attempts and Codex passed all 30. In every failed attempt,
+the model stopped partway through the task. The [write-up](docs/in-house-benchmark.md)
+has the details.
+
+---
+
 ## Terminal-Bench 4
 
 Kraai and Codex on the same 20 Terminal-Bench 4 tasks, both running
 `gpt-6-astra` at low reasoning effort:
 
-<!-- The chart numbers live in assets/readme/charts.py. Regenerate the charts with `python3 assets/readme/charts.py`. -->
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/terminal-bench-dark.svg">
-  <img alt="Bar charts comparing Kraai and Codex 0.151.0 on 20 Terminal-Bench 4 tasks: tasks passed 90% vs 94%, input tokens per trial 486k vs 1.63M, output tokens per trial 6.7k vs 13.2k, cost per trial $1.20 vs $2.96." src="assets/readme/terminal-bench-light.svg" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/terminal-bench-4-dark.svg">
+  <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96) and 70% fewer input tokens per trial (486k vs 1.63M)." src="assets/readme/terminal-bench-4-light.svg" width="900">
 </picture>
 
 These are the 20 tasks Codex finds easiest, so they say nothing about the hard
-half of the benchmark. Codex passes 94% of them but only 51% of all 66.
-
-Kraai ran each task twice and passed 36 of 40 trials. The Codex numbers are 94
-of 100 trials from its [published leaderboard run](https://hub.harborframework.com/jobs/a538f69d-7756-444a-9dfe-43a0ab10b3a8),
-filtered to the same tasks. Input tokens include cache reads. Cost is an
-estimate at API prices ($10/M input, $1/M cached input, $50/M output).
-
----
-
-## CPU and memory
-
-Each agent's terminal UI, started fresh in the same repo and left idle:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Bar charts comparing idle terminal UIs: memory 40 MB for Kraai, 274 MB for Codex 0.167.0 and 270 MB for Claude Code 2.1.322; CPU in the first 30 seconds 0.06 s, 0.87 s and 2.9 s; CPU while idle 0.02%, 0.8% and 0.23%." src="assets/readme/resources-light.svg" width="900">
-</picture>
-
-Each number is the median of three runs on Linux in a 200×50 tmux pane, with
-idle CPU measured over 60 seconds. Only each agent's own processes count, not
-the MCP servers it starts.
+half of the benchmark. Kraai passed 36 of 40 trials and Codex 94 of 100, which
+is within the margin of error. The [write-up](docs/terminal-bench-4.md) has the
+details.
 
 ---
 

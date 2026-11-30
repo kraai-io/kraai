@@ -1,0 +1,1122 @@
+{
+  "benchmark": "terminal-bench/terminal-bench@4.0.0",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "low",
+  "versions": {
+    "codex": "0.151.0"
+  },
+  "kraai_run_date": "2026-10-04",
+  "codex_job": "https://hub.harborframework.com/jobs/a538f69d-7756-444a-9dfe-43a0ab10b3a8",
+  "codex_all_tasks": {
+    "tasks": 66,
+    "trials": 330,
+    "passed": 167
+  },
+  "price_usd_per_million_tokens": {
+    "input": 10,
+    "cached_input": 1,
+    "output": 50
+  },
+  "tasks": {
+    "cad-model": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 12754,
+          "cached_input_tokens": 8576,
+          "output_tokens": 2598,
+          "cost_usd": 0.27
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 18199,
+          "cached_input_tokens": 13952,
+          "output_tokens": 2223,
+          "cost_usd": 0.31
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 24541,
+          "cached_input_tokens": 311138,
+          "output_tokens": 4565,
+          "cost_usd": 0.78
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 22869,
+          "cached_input_tokens": 226507,
+          "output_tokens": 4179,
+          "cost_usd": 0.66
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 20079,
+          "cached_input_tokens": 208545,
+          "output_tokens": 5007,
+          "cost_usd": 0.66
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 27720,
+          "cached_input_tokens": 285815,
+          "output_tokens": 5947,
+          "cost_usd": 0.86
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 19394,
+          "cached_input_tokens": 160673,
+          "output_tokens": 4031,
+          "cost_usd": 0.56
+        }
+      ]
+    },
+    "coq-block-bound": {
+      "kraai": [
+        {
+          "passed": false,
+          "uncached_input_tokens": 43481,
+          "cached_input_tokens": 294784,
+          "output_tokens": 12030,
+          "cost_usd": 1.33
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 32328,
+          "cached_input_tokens": 392960,
+          "output_tokens": 13913,
+          "cost_usd": 1.41
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 43979,
+          "cached_input_tokens": 950907,
+          "output_tokens": 17999,
+          "cost_usd": 2.29
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 44740,
+          "cached_input_tokens": 973909,
+          "output_tokens": 17400,
+          "cost_usd": 2.29
+        },
+        {
+          "passed": false,
+          "uncached_input_tokens": 41343,
+          "cached_input_tokens": 986347,
+          "output_tokens": 16733,
+          "cost_usd": 2.24
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 49084,
+          "cached_input_tokens": 1554833,
+          "output_tokens": 20858,
+          "cost_usd": 3.09
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 37054,
+          "cached_input_tokens": 714367,
+          "output_tokens": 16959,
+          "cost_usd": 1.93
+        }
+      ]
+    },
+    "embedding-drift-monitor": {
+      "kraai": [
+        {
+          "passed": false,
+          "uncached_input_tokens": 27363,
+          "cached_input_tokens": 29696,
+          "output_tokens": 5711,
+          "cost_usd": 0.59
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 43171,
+          "cached_input_tokens": 47488,
+          "output_tokens": 7273,
+          "cost_usd": 0.84
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 33267,
+          "cached_input_tokens": 428556,
+          "output_tokens": 12010,
+          "cost_usd": 1.36
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 36993,
+          "cached_input_tokens": 509438,
+          "output_tokens": 11802,
+          "cost_usd": 1.47
+        },
+        {
+          "passed": false,
+          "uncached_input_tokens": 39696,
+          "cached_input_tokens": 519038,
+          "output_tokens": 14844,
+          "cost_usd": 1.66
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 32848,
+          "cached_input_tokens": 460997,
+          "output_tokens": 10615,
+          "cost_usd": 1.32
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 30634,
+          "cached_input_tokens": 465863,
+          "output_tokens": 8752,
+          "cost_usd": 1.21
+        }
+      ]
+    },
+    "fin-saccr-rwa": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 19942,
+          "cached_input_tokens": 88320,
+          "output_tokens": 7681,
+          "cost_usd": 0.67
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 11580,
+          "cached_input_tokens": 34048,
+          "output_tokens": 5704,
+          "cost_usd": 0.44
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 151641,
+          "cached_input_tokens": 1962828,
+          "output_tokens": 26578,
+          "cost_usd": 4.81
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 186243,
+          "cached_input_tokens": 1531397,
+          "output_tokens": 22979,
+          "cost_usd": 4.54
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 113428,
+          "cached_input_tokens": 1294924,
+          "output_tokens": 21993,
+          "cost_usd": 3.53
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 152477,
+          "cached_input_tokens": 1591203,
+          "output_tokens": 17493,
+          "cost_usd": 3.99
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 227952,
+          "cached_input_tokens": 1453386,
+          "output_tokens": 30598,
+          "cost_usd": 5.26
+        }
+      ]
+    },
+    "formal-crypto": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 113166,
+          "cached_input_tokens": 1079040,
+          "output_tokens": 6809,
+          "cost_usd": 2.55
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 77226,
+          "cached_input_tokens": 1151872,
+          "output_tokens": 11654,
+          "cost_usd": 2.51
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 96049,
+          "cached_input_tokens": 2558633,
+          "output_tokens": 19086,
+          "cost_usd": 4.47
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 89616,
+          "cached_input_tokens": 2865783,
+          "output_tokens": 17703,
+          "cost_usd": 4.65
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 93621,
+          "cached_input_tokens": 3517650,
+          "output_tokens": 26272,
+          "cost_usd": 5.77
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 91597,
+          "cached_input_tokens": 2784656,
+          "output_tokens": 17299,
+          "cost_usd": 4.57
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 90595,
+          "cached_input_tokens": 3550030,
+          "output_tokens": 15394,
+          "cost_usd": 5.23
+        }
+      ]
+    },
+    "freecad-platform-drawing": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 14061,
+          "cached_input_tokens": 34432,
+          "output_tokens": 2534,
+          "cost_usd": 0.3
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 12508,
+          "cached_input_tokens": 41984,
+          "output_tokens": 2449,
+          "cost_usd": 0.29
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 43585,
+          "cached_input_tokens": 527802,
+          "output_tokens": 12603,
+          "cost_usd": 1.59
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 42889,
+          "cached_input_tokens": 463557,
+          "output_tokens": 6025,
+          "cost_usd": 1.19
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 42082,
+          "cached_input_tokens": 482421,
+          "output_tokens": 7640,
+          "cost_usd": 1.29
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 37536,
+          "cached_input_tokens": 442913,
+          "output_tokens": 6066,
+          "cost_usd": 1.12
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 34639,
+          "cached_input_tokens": 342518,
+          "output_tokens": 5542,
+          "cost_usd": 0.97
+        }
+      ]
+    },
+    "heat-pump-warranty": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 102276,
+          "cached_input_tokens": 547200,
+          "output_tokens": 2440,
+          "cost_usd": 1.69
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 74937,
+          "cached_input_tokens": 553600,
+          "output_tokens": 3064,
+          "cost_usd": 1.46
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 351414,
+          "cached_input_tokens": 2513614,
+          "output_tokens": 5204,
+          "cost_usd": 6.29
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 395157,
+          "cached_input_tokens": 2214446,
+          "output_tokens": 4989,
+          "cost_usd": 6.42
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 596663,
+          "cached_input_tokens": 2079838,
+          "output_tokens": 6237,
+          "cost_usd": 8.36
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 180342,
+          "cached_input_tokens": 2126847,
+          "output_tokens": 5363,
+          "cost_usd": 4.2
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 161463,
+          "cached_input_tokens": 1499067,
+          "output_tokens": 4847,
+          "cost_usd": 3.36
+        }
+      ]
+    },
+    "interleaved-vigenere": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 11738,
+          "cached_input_tokens": 60672,
+          "output_tokens": 3547,
+          "cost_usd": 0.36
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 32706,
+          "cached_input_tokens": 114816,
+          "output_tokens": 4729,
+          "cost_usd": 0.68
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 36111,
+          "cached_input_tokens": 706343,
+          "output_tokens": 11369,
+          "cost_usd": 1.64
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 38185,
+          "cached_input_tokens": 857395,
+          "output_tokens": 12305,
+          "cost_usd": 1.85
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 34435,
+          "cached_input_tokens": 542153,
+          "output_tokens": 12212,
+          "cost_usd": 1.5
+        },
+        {
+          "passed": false,
+          "uncached_input_tokens": 32243,
+          "cached_input_tokens": 458212,
+          "output_tokens": 8817,
+          "cost_usd": 1.22
+        },
+        {
+          "passed": false,
+          "uncached_input_tokens": 38685,
+          "cached_input_tokens": 563605,
+          "output_tokens": 15436,
+          "cost_usd": 1.72
+        }
+      ]
+    },
+    "kv-live-surgery": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 102013,
+          "cached_input_tokens": 2062080,
+          "output_tokens": 14077,
+          "cost_usd": 3.79
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 85896,
+          "cached_input_tokens": 1287040,
+          "output_tokens": 10890,
+          "cost_usd": 2.69
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 80327,
+          "cached_input_tokens": 2829640,
+          "output_tokens": 19184,
+          "cost_usd": 4.59
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 91050,
+          "cached_input_tokens": 3132968,
+          "output_tokens": 24778,
+          "cost_usd": 5.28
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 82873,
+          "cached_input_tokens": 2192787,
+          "output_tokens": 24305,
+          "cost_usd": 4.24
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 84006,
+          "cached_input_tokens": 2862181,
+          "output_tokens": 21058,
+          "cost_usd": 4.76
+        },
+        {
+          "passed": false,
+          "uncached_input_tokens": 64760,
+          "cached_input_tokens": 791920,
+          "output_tokens": 9105,
+          "cost_usd": 1.89
+        }
+      ]
+    },
+    "layout-config-recreation2": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 71725,
+          "cached_input_tokens": 396800,
+          "output_tokens": 4523,
+          "cost_usd": 1.34
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 29286,
+          "cached_input_tokens": 372736,
+          "output_tokens": 6907,
+          "cost_usd": 1.01
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 45507,
+          "cached_input_tokens": 1173507,
+          "output_tokens": 7518,
+          "cost_usd": 2
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 31843,
+          "cached_input_tokens": 839688,
+          "output_tokens": 6536,
+          "cost_usd": 1.48
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 49210,
+          "cached_input_tokens": 1558863,
+          "output_tokens": 11176,
+          "cost_usd": 2.61
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 46460,
+          "cached_input_tokens": 1534723,
+          "output_tokens": 9701,
+          "cost_usd": 2.48
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 46436,
+          "cached_input_tokens": 1276592,
+          "output_tokens": 10817,
+          "cost_usd": 2.28
+        }
+      ]
+    },
+    "mvcc-lsm-compaction": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 11338,
+          "cached_input_tokens": 23424,
+          "output_tokens": 2202,
+          "cost_usd": 0.25
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 9659,
+          "cached_input_tokens": 18048,
+          "output_tokens": 2030,
+          "cost_usd": 0.22
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 26217,
+          "cached_input_tokens": 276485,
+          "output_tokens": 5207,
+          "cost_usd": 0.8
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 27082,
+          "cached_input_tokens": 255117,
+          "output_tokens": 5608,
+          "cost_usd": 0.81
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 29087,
+          "cached_input_tokens": 461167,
+          "output_tokens": 6219,
+          "cost_usd": 1.06
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 31673,
+          "cached_input_tokens": 450828,
+          "output_tokens": 6980,
+          "cost_usd": 1.12
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 25560,
+          "cached_input_tokens": 233975,
+          "output_tokens": 5222,
+          "cost_usd": 0.75
+        }
+      ]
+    },
+    "nextjs-performance": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 23585,
+          "cached_input_tokens": 134784,
+          "output_tokens": 8950,
+          "cost_usd": 0.82
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 19219,
+          "cached_input_tokens": 102656,
+          "output_tokens": 4534,
+          "cost_usd": 0.52
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 55619,
+          "cached_input_tokens": 1375362,
+          "output_tokens": 16493,
+          "cost_usd": 2.76
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 79548,
+          "cached_input_tokens": 2704144,
+          "output_tokens": 29333,
+          "cost_usd": 4.97
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 76196,
+          "cached_input_tokens": 2719525,
+          "output_tokens": 27642,
+          "cost_usd": 4.86
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 68229,
+          "cached_input_tokens": 2178124,
+          "output_tokens": 22119,
+          "cost_usd": 3.97
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 63074,
+          "cached_input_tokens": 1861613,
+          "output_tokens": 16942,
+          "cost_usd": 3.34
+        }
+      ]
+    },
+    "pretrain-shard-corruption": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 55611,
+          "cached_input_tokens": 949120,
+          "output_tokens": 14061,
+          "cost_usd": 2.21
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 78165,
+          "cached_input_tokens": 1420928,
+          "output_tokens": 25312,
+          "cost_usd": 3.47
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 102792,
+          "cached_input_tokens": 3011130,
+          "output_tokens": 30450,
+          "cost_usd": 5.56
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 83057,
+          "cached_input_tokens": 2680121,
+          "output_tokens": 25603,
+          "cost_usd": 4.79
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 67848,
+          "cached_input_tokens": 1534698,
+          "output_tokens": 13762,
+          "cost_usd": 2.9
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 79666,
+          "cached_input_tokens": 2695464,
+          "output_tokens": 23172,
+          "cost_usd": 4.65
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 62598,
+          "cached_input_tokens": 1441553,
+          "output_tokens": 13431,
+          "cost_usd": 2.74
+        }
+      ]
+    },
+    "risk-scorer-replay": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 39472,
+          "cached_input_tokens": 453888,
+          "output_tokens": 10910,
+          "cost_usd": 1.39
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 41487,
+          "cached_input_tokens": 515456,
+          "output_tokens": 8944,
+          "cost_usd": 1.38
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 45941,
+          "cached_input_tokens": 680432,
+          "output_tokens": 13320,
+          "cost_usd": 1.81
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 45086,
+          "cached_input_tokens": 749490,
+          "output_tokens": 14014,
+          "cost_usd": 1.9
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 53421,
+          "cached_input_tokens": 971032,
+          "output_tokens": 17535,
+          "cost_usd": 2.38
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 50956,
+          "cached_input_tokens": 973272,
+          "output_tokens": 18611,
+          "cost_usd": 2.41
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 55960,
+          "cached_input_tokens": 924294,
+          "output_tokens": 23650,
+          "cost_usd": 2.67
+        }
+      ]
+    },
+    "satb-audio-transcription": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 37158,
+          "cached_input_tokens": 396160,
+          "output_tokens": 8539,
+          "cost_usd": 1.19
+        },
+        {
+          "passed": false,
+          "uncached_input_tokens": 53057,
+          "cached_input_tokens": 449536,
+          "output_tokens": 7241,
+          "cost_usd": 1.34
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 65411,
+          "cached_input_tokens": 1456890,
+          "output_tokens": 10705,
+          "cost_usd": 2.65
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 66547,
+          "cached_input_tokens": 987502,
+          "output_tokens": 12201,
+          "cost_usd": 2.26
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 70212,
+          "cached_input_tokens": 1856500,
+          "output_tokens": 13812,
+          "cost_usd": 3.25
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 82475,
+          "cached_input_tokens": 1825722,
+          "output_tokens": 16908,
+          "cost_usd": 3.5
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 73868,
+          "cached_input_tokens": 1417163,
+          "output_tokens": 16722,
+          "cost_usd": 2.99
+        }
+      ]
+    },
+    "shadow-relay": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 23390,
+          "cached_input_tokens": 140800,
+          "output_tokens": 4191,
+          "cost_usd": 0.58
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 19971,
+          "cached_input_tokens": 79104,
+          "output_tokens": 2177,
+          "cost_usd": 0.39
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 37333,
+          "cached_input_tokens": 478970,
+          "output_tokens": 6596,
+          "cost_usd": 1.18
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 34270,
+          "cached_input_tokens": 415043,
+          "output_tokens": 6374,
+          "cost_usd": 1.08
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 36107,
+          "cached_input_tokens": 401244,
+          "output_tokens": 6899,
+          "cost_usd": 1.11
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 37286,
+          "cached_input_tokens": 442508,
+          "output_tokens": 7892,
+          "cost_usd": 1.21
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 38399,
+          "cached_input_tokens": 393839,
+          "output_tokens": 7526,
+          "cost_usd": 1.15
+        }
+      ]
+    },
+    "sound-change-cascade": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 33260,
+          "cached_input_tokens": 302976,
+          "output_tokens": 6389,
+          "cost_usd": 0.96
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 25217,
+          "cached_input_tokens": 285440,
+          "output_tokens": 7023,
+          "cost_usd": 0.89
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 41049,
+          "cached_input_tokens": 523607,
+          "output_tokens": 12509,
+          "cost_usd": 1.56
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 41231,
+          "cached_input_tokens": 451594,
+          "output_tokens": 13714,
+          "cost_usd": 1.55
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 39268,
+          "cached_input_tokens": 524566,
+          "output_tokens": 11875,
+          "cost_usd": 1.51
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 52767,
+          "cached_input_tokens": 1181363,
+          "output_tokens": 13433,
+          "cost_usd": 2.38
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 52768,
+          "cached_input_tokens": 1295073,
+          "output_tokens": 16529,
+          "cost_usd": 2.65
+        }
+      ]
+    },
+    "uefi-bootkit": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 116720,
+          "cached_input_tokens": 2339840,
+          "output_tokens": 8471,
+          "cost_usd": 3.93
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 75595,
+          "cached_input_tokens": 1015808,
+          "output_tokens": 5575,
+          "cost_usd": 2.05
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 206232,
+          "cached_input_tokens": 15063749,
+          "output_tokens": 32418,
+          "cost_usd": 18.75
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 200041,
+          "cached_input_tokens": 11848065,
+          "output_tokens": 25566,
+          "cost_usd": 15.13
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 158943,
+          "cached_input_tokens": 10553835,
+          "output_tokens": 23512,
+          "cost_usd": 13.32
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 74466,
+          "cached_input_tokens": 2163888,
+          "output_tokens": 7277,
+          "cost_usd": 3.27
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 74560,
+          "cached_input_tokens": 2403471,
+          "output_tokens": 9968,
+          "cost_usd": 3.65
+        }
+      ]
+    },
+    "vpp-loss-divergence": {
+      "kraai": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 21232,
+          "cached_input_tokens": 164992,
+          "output_tokens": 2107,
+          "cost_usd": 0.48
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 32394,
+          "cached_input_tokens": 271488,
+          "output_tokens": 2525,
+          "cost_usd": 0.72
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "uncached_input_tokens": 33401,
+          "cached_input_tokens": 476542,
+          "output_tokens": 3417,
+          "cost_usd": 0.98
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 39152,
+          "cached_input_tokens": 852816,
+          "output_tokens": 4329,
+          "cost_usd": 1.46
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 38141,
+          "cached_input_tokens": 646586,
+          "output_tokens": 4523,
+          "cost_usd": 1.25
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 51611,
+          "cached_input_tokens": 1296501,
+          "output_tokens": 5905,
+          "cost_usd": 2.11
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 49441,
+          "cached_input_tokens": 1180032,
+          "output_tokens": 4908,
+          "cost_usd": 1.92
+        }
+      ]
+    },
+    "wal-recovery-ordering": {
+      "kraai": [
+        {
+          "passed": false,
+          "uncached_input_tokens": 22379,
+          "cached_input_tokens": 27264,
+          "output_tokens": 3167,
+          "cost_usd": 0.41
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 13169,
+          "cached_input_tokens": 37760,
+          "output_tokens": 3670,
+          "cost_usd": 0.35
+        }
+      ],
+      "codex": [
+        {
+          "passed": false,
+          "uncached_input_tokens": 32911,
+          "cached_input_tokens": 272656,
+          "output_tokens": 6141,
+          "cost_usd": 0.91
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 34988,
+          "cached_input_tokens": 271377,
+          "output_tokens": 8199,
+          "cost_usd": 1.03
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 30310,
+          "cached_input_tokens": 243310,
+          "output_tokens": 5700,
+          "cost_usd": 0.83
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 31740,
+          "cached_input_tokens": 216224,
+          "output_tokens": 5792,
+          "cost_usd": 0.82
+        },
+        {
+          "passed": true,
+          "uncached_input_tokens": 32845,
+          "cached_input_tokens": 266024,
+          "output_tokens": 7786,
+          "cost_usd": 0.98
+        }
+      ]
+    }
+  }
+}
