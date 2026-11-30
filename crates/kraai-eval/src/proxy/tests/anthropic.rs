@@ -24,6 +24,10 @@ fn extracts_anthropic_streaming_and_message_usage() {
         Some(expected)
     );
     assert!(anthropic_usage_from_response_body(b"{\"type\":\"error\"}").is_none());
+    assert!(
+        anthropic_usage_from_response_body(br#"{"usage":{"input_tokens":-1,"output_tokens":45}}"#)
+            .is_none()
+    );
 }
 
 #[test]

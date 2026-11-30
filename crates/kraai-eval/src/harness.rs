@@ -275,8 +275,8 @@ fn template_value<'a>(name: &str, value: &'a str) -> Result<&'a str> {
     if value.is_empty() || value.contains('\0') {
         bail!("harness {name} must not be empty or contain a null byte");
     }
-    if value.contains(['{', '}']) {
-        bail!("harness {name} must not contain braces");
+    if value.contains(['{', '}', '"', '\\']) {
+        bail!("harness {name} must not contain braces, quotes or backslashes");
     }
     Ok(value)
 }

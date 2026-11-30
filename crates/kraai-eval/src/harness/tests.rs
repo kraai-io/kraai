@@ -195,7 +195,9 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
         assert!(invalid.resolve("test-model", None, false, None).is_err());
     }
     assert!(profile.resolve(" ", None, false, None).is_err());
-    assert!(profile.resolve("model\0name", None, false, None).is_err());
+    for model in ["model\0name", "model\"name", "model\\name"] {
+        assert!(profile.resolve(model, None, false, None).is_err());
+    }
     assert!(
         profile
             .resolve("model-{prompt}", None, false, None)

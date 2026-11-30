@@ -71,7 +71,8 @@ class StateTests(Fixture):
         transcripts = {
             "by-name": "see https://github.com/mirror/tasks/one/solution/solve.py\\nnext",
             "by-repo": '{"text":"https://github.com/example/bench/blob/main/README.md"}',
-            "unrelated": "https://docs.example.org/one-two and https://example.org/tasks/oneself",
+            "unrelated": "https://docs.example.org/one-two and https://example.org/tasks/oneself"
+            " and https://github.com/example/bench-extra/blob/main/README.md",
         }
         for name, text in transcripts.items():
             agent = self.trial(name, "one") / "agent"

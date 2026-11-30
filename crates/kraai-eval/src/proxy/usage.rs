@@ -55,16 +55,11 @@ pub(super) fn anthropic_usage_from_response_body(body: &[u8]) -> Option<Response
             );
         }
     }
-    let count = |name: &str| {
-        usage
-            .get(name)
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or_default()
-    };
-    let input_tokens = count("input_tokens");
-    let cache_read_tokens = count("cache_read_input_tokens");
-    let cache_write_tokens = count("cache_creation_input_tokens");
-    let output_tokens = count("output_tokens");
+    let count = |name: &str| usage.get(name).map_or(Some(0), serde_json::Value::as_u64);
+    let input_tokens = count("input_tokens")?;
+    let cache_read_tokens = count("cache_read_input_tokens")?;
+    let cache_write_tokens = count("cache_creation_input_tokens")?;
+    let output_tokens = count("output_tokens")?;
     let total_tokens = [cache_read_tokens, cache_write_tokens, output_tokens]
         .into_iter()
         .fold(input_tokens, u64::saturating_add);
