@@ -109,19 +109,20 @@ fn count(value: &Value) -> Result<Option<u128>> {
 }
 
 fn duration(start: &Value, end: &Value) -> Result<Option<u128>> {
-    let parse = |value: &Value| -> Result<Option<chrono::DateTime<chrono::FixedOffset>>> {
+    let parse = |value: &Value| -> Result<Option<jiff::Timestamp>> {
         if value.is_null() {
             return Ok(None);
         }
-        Ok(Some(chrono::DateTime::parse_from_rfc3339(
+        Ok(Some(
             value
                 .as_str()
-                .ok_or_else(|| color_eyre::eyre::eyre!("invalid Harbor timestamp"))?,
-        )?))
+                .ok_or_else(|| color_eyre::eyre::eyre!("invalid Harbor timestamp"))?
+                .parse()?,
+        ))
     };
     match (parse(start)?, parse(end)?) {
         (Some(start), Some(end)) => {
-            let elapsed = end.signed_duration_since(start).num_milliseconds();
+            let elapsed = end.duration_since(start).as_millis();
             ensure!(elapsed >= 0, "Harbor timestamps run backwards");
             Ok(Some(elapsed as u128))
         }

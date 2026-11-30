@@ -5,10 +5,7 @@ fn fixture() -> (PathBuf, ProxyState, ParsedRequest) {
     fs::create_dir(&root).unwrap();
     let state = ProxyState {
         upstream: String::from("http://upstream.invalid"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("upstream-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("upstream-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         token: String::from("client-token"),
         client: Client::builder().redirect(Policy::none()).build().unwrap(),

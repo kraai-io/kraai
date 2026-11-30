@@ -630,3 +630,70 @@ async fn a_fetch_renews_its_claim_and_stops_once_another_fetch_takes_it() {
     drop(gate);
     process.harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn loading_a_list_waits_for_the_fetch_already_running_and_reports_failures() {
+    let upstream = Upstream::default();
+    let process = Process::start(&upstream, None).await;
+    let gate = upstream.gate.clone().lock_owned().await;
+    let fetching = {
+        let runtime = process.harness.runtime.clone();
+        tokio::spawn(async move { runtime.refetch_model_list(&ProviderId::new("listed")).await })
+    };
+    kraai_test_support::hang_guard(async {
+        while process.attempts() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut loading = {
+        let handle = process.harness.handle.clone();
+        tokio::spawn(async move { handle.load_model_list("listed".into()).await })
+    };
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut loading)
+            .await
+            .is_err(),
+        "the load finished while its fetch was blocked"
+    );
+    drop(gate);
+    kraai_test_support::hang_guard(loading)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    fetching.await.unwrap();
+    assert!(!process.listed().await.is_empty());
+
+    let attempts = process.attempts();
+    process
+        .harness
+        .handle
+        .load_model_list("listed".into())
+        .await
+        .unwrap();
+    assert_eq!(process.attempts(), attempts);
+    assert!(
+        process
+            .harness
+            .handle
+            .load_model_list("missing".into())
+            .await
+            .is_err()
+    );
+    process.harness.shutdown().await;
+
+    upstream.failing.store(true, Ordering::SeqCst);
+    let failing = Process::start(&upstream, None).await;
+    let error =
+        kraai_test_support::hang_guard(failing.harness.handle.load_model_list("listed".into()))
+            .await
+            .unwrap()
+            .unwrap_err();
+    assert!(
+        error.to_string().contains("upstream unavailable"),
+        "{error}"
+    );
+    failing.harness.shutdown().await;
+}

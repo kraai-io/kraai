@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
-use color_eyre::eyre::Result;
+use color_eyre::eyre::{Result, bail};
 use kraai_eval::{KraaiProviderConfigRequest, ModelProxyRequest, ProxyServiceRequest};
 
 #[derive(Debug, Args)]
@@ -23,6 +23,8 @@ pub(super) struct ProxyArgs {
     proxy: Option<String>,
     #[arg(long, default_value = "OPENAI_API_KEY")]
     credential_env: String,
+    #[arg(long)]
+    base_url: Option<String>,
     #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..))]
     max_requests: u64,
     #[arg(long)]
@@ -35,12 +37,15 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
     let provider_config = args
         .provider_config
         .map(|source| KraaiProviderConfigRequest::new(source, args.provider));
-    let model_proxy = match (&provider_config, args.proxy.as_deref()) {
-        (Some(provider), _) => {
+    let model_proxy = match (&provider_config, args.proxy.as_deref(), args.base_url) {
+        (None, Some("openai"), base_url) => {
+            ModelProxyRequest::openai(args.credential_env, base_url, args.max_requests)
+        }
+        (_, _, Some(_)) => bail!("--base-url only applies to --proxy openai"),
+        (Some(provider), _, None) => {
             ModelProxyRequest::kraai_provider(provider.clone(), args.max_requests)?
         }
-        (None, Some("openai")) => ModelProxyRequest::openai(args.credential_env, args.max_requests),
-        (None, _) => ModelProxyRequest::codex_subscription(args.max_requests),
+        (None, _, None) => ModelProxyRequest::codex_subscription(args.max_requests),
     };
     kraai_eval::serve_model_proxy(ProxyServiceRequest {
         model_proxy,

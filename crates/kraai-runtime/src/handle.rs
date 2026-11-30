@@ -108,10 +108,17 @@ impl RuntimeHandle {
     }
 
     pub async fn refetch_model_list(&self, provider_id: String) -> RuntimeResult<()> {
-        let provider_id = ProviderId::try_new(provider_id).map_err(|error| {
-            RuntimeError::invalid_argument(format!("invalid provider_id: {error}"))
-        })?;
+        let provider_id = parse_provider_id(provider_id)?;
         self.request(|response| Command::RefetchModelList {
+            provider_id,
+            response,
+        })
+        .await
+    }
+
+    pub async fn load_model_list(&self, provider_id: String) -> RuntimeResult<()> {
+        let provider_id = parse_provider_id(provider_id)?;
+        self.request(|response| Command::LoadModelList {
             provider_id,
             response,
         })
@@ -289,9 +296,7 @@ impl RuntimeHandle {
         let model_id = ModelId::try_new(model_id).map_err(|error| {
             RuntimeError::invalid_argument(format!("invalid model_id: {error}"))
         })?;
-        let provider_id = ProviderId::try_new(provider_id).map_err(|error| {
-            RuntimeError::invalid_argument(format!("invalid provider_id: {error}"))
-        })?;
+        let provider_id = parse_provider_id(provider_id)?;
         self.request(|response| Command::SendMessage {
             session_id,
             message,
@@ -585,4 +590,9 @@ macro_rules! runtime_methods {
             }
         }
     };
+}
+
+fn parse_provider_id(provider_id: String) -> RuntimeResult<ProviderId> {
+    ProviderId::try_new(provider_id)
+        .map_err(|error| RuntimeError::invalid_argument(format!("invalid provider_id: {error}")))
 }

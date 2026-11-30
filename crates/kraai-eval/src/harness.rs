@@ -21,6 +21,8 @@ pub struct HarnessProfile {
     pub proxy: ProxyKind,
     #[serde(default = "default_api_key_env")]
     pub api_key_env: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
     #[serde(default = "default_max_requests")]
     pub max_requests: u64,
     #[serde(default)]
@@ -96,6 +98,7 @@ impl HarnessProfile {
                 .to_vec(),
             proxy: ProxyKind::None,
             api_key_env: default_api_key_env(),
+            base_url: None,
             max_requests: default_max_requests(),
             sanitize_kraai_provider: true,
         }
@@ -154,6 +157,7 @@ impl HarnessProfile {
             ProxyKind::None => None,
             ProxyKind::Openai => Some(ModelProxyRequest::openai(
                 self.api_key_env.clone(),
+                self.base_url.clone(),
                 self.max_requests,
             )),
             ProxyKind::CodexSubscription => {
@@ -203,6 +207,9 @@ impl HarnessProfile {
         }
         if self.proxy == ProxyKind::Openai && !valid_environment_name(&self.api_key_env) {
             bail!("harness api_key_env must be a valid environment variable name");
+        }
+        if self.base_url.is_some() && self.proxy != ProxyKind::Openai {
+            bail!("base_url only applies to proxy = \"openai\"");
         }
         if self.sanitize_kraai_provider && self.proxy != ProxyKind::None {
             bail!("Kraai profiles take their proxy from the selected provider; remove proxy");

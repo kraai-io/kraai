@@ -6,10 +6,7 @@ fn start_proxy(limits: ConnectionLimits) -> (PathBuf, ModelProxy) {
     let proxy = ModelProxy::start(ProxyServerConfig {
         listen: ProxyListen::loopback(),
         upstream: String::from("http://proxy-test.invalid"),
-        credentials: UpstreamCredentials::OpenAiApiKey {
-            credential: String::from("real-secret"),
-            credential_env: String::from("TEST_API_KEY"),
-        },
+        credentials: api_key_credentials("real-secret"),
         allowed_paths: BTreeSet::from([String::from("/v1/responses")]),
         kind: String::from("openai"),
         base_path: String::from("/v1"),

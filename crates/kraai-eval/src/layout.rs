@@ -64,8 +64,8 @@ impl EvalRoot {
         let suffix = format!("-{}-{short}", path_segment(harness, "harness"));
         let parent = PathBuf::from(benchmark).join(model);
         let existing = existing_harness_dir(&self.root.join(&parent), &suffix)?;
-        let name =
-            existing.unwrap_or_else(|| format!("{}{suffix}", chrono::Local::now().format(DATE)));
+        let name = existing
+            .unwrap_or_else(|| format!("{}{suffix}", jiff::ZonedDateTime::now().strftime(DATE)));
         let relative = parent.join(name);
         Ok(HarnessDir {
             path: self.root.join(&relative),
@@ -94,7 +94,7 @@ fn existing_harness_dir(parent: &Path, suffix: &str) -> Result<Option<String>> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let dated = name
             .strip_suffix(suffix)
-            .is_some_and(|date| chrono::NaiveDate::parse_from_str(date, DATE).is_ok());
+            .is_some_and(|date| jiff::civil::Date::strptime(DATE, date).is_ok());
         if dated && entry.file_type()?.is_dir() {
             matches.push(name);
         }

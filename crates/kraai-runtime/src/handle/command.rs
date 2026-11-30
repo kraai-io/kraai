@@ -36,6 +36,10 @@ pub(crate) enum Command {
         provider_id: ProviderId,
         response: oneshot::Sender<RuntimeResult<()>>,
     },
+    LoadModelList {
+        provider_id: ProviderId,
+        response: oneshot::Sender<RuntimeResult<()>>,
+    },
     ListProviderDefinitions {
         response: oneshot::Sender<RuntimeResult<Vec<ProviderDefinition>>>,
     },

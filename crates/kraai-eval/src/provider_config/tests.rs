@@ -134,7 +134,7 @@ type = "openai-codex"
 id = "local"
 type = "openai-chat-completions"
 api_key = "must-not-leak"
-base_url = "http://127.0.0.1:10014/v1"
+base_url = "http://127.0.0.1:8080/v1"
 only_listed_models = false
 custom_header = "must-not-leak-either"
 
@@ -153,7 +153,7 @@ provider_id = "local"
     assert!(request.kind().unwrap() == KraaiProviderKind::ChatCompletions);
     let upstream = request.chat_completions_upstream().unwrap();
     assert!(upstream.provider_id == "local");
-    assert!(upstream.base_url == "http://127.0.0.1:10014/v1");
+    assert!(upstream.base_url == "http://127.0.0.1:8080/v1");
     assert!(upstream.api_key == "must-not-leak");
 
     let path = request
@@ -218,7 +218,7 @@ fn task_context_limit_caps_the_evaluated_model() {
     let source = root.join("providers.toml");
     fs::write(
         &source,
-        "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\napi_key = 'key'\nbase_url = 'http://127.0.0.1:10014/v1'\n[[model]]\nid = 'small'\nprovider_id = 'local'\nmax_context = 8000\n",
+        "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\napi_key = 'key'\nbase_url = 'http://127.0.0.1:8080/v1'\n[[model]]\nid = 'small'\nprovider_id = 'local'\nmax_context = 8000\n",
     ).unwrap();
     let limit = |model: &str, max_context| -> Result<Option<i64>> {
         let path = KraaiProviderConfigRequest::new(source.clone(), None)

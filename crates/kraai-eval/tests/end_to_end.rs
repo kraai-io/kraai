@@ -109,7 +109,7 @@ command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
         .resolve("fixture/model", None, None)
         .unwrap()
         .version;
-    let date = chrono::Local::now().format("%Y-%m-%d");
+    let date = jiff::ZonedDateTime::now().strftime("%Y-%m-%d");
     let folder = Path::new("in-house/fixture-model").join(format!(
         "{date}-external-shell-{}",
         version.get(..8).unwrap_or_default()
