@@ -4,3 +4,17 @@ environment = "inherit"
 escalation_policy = "allow"
 extends = "coding"
 id = "eval-coding"
+
+[[profiles]]
+capabilities = ["no-sandbox"]
+commands = [
+  "kraai-open-files",
+  "kraai-close-files",
+  "kraai-mcp",
+  "kraai-view-image",
+  "kraai-edit-file",
+]
+environment = "inherit"
+escalation_policy = "allow"
+extends = "coding"
+id = "eval-coding-no-web"

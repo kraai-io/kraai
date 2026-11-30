@@ -45,7 +45,9 @@ api_key_env = "KRAAI_EVAL_TEST_NONEXISTENT_API_KEY"
     )
     .unwrap();
     let profile = HarnessProfile::load(&path).unwrap();
-    let resolved = profile.resolve("model with spaces", None, None).unwrap();
+    let resolved = profile
+        .resolve("model with spaces", None, false, None)
+        .unwrap();
     assert!(resolved.program == executable.canonicalize().unwrap());
     assert!(resolved.name == "custom");
     assert!(resolved.model_label() == "model with spaces");
@@ -66,10 +68,14 @@ fn version_is_the_program_sha256() {
     let fixture = Fixture::new();
     let program = fixture.executable("agent", "abc");
     let profile = HarnessProfile::kraai();
-    let initial = profile.resolve("test-model", None, Some(&program)).unwrap();
+    let initial = profile
+        .resolve("test-model", None, false, Some(&program))
+        .unwrap();
     assert!(initial.version == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
-    let changed = profile.resolve("test-model", None, Some(&program)).unwrap();
+    let changed = profile
+        .resolve("test-model", None, false, Some(&program))
+        .unwrap();
     assert!(initial.version != changed.version);
 }
 
@@ -77,11 +83,13 @@ fn version_is_the_program_sha256() {
 fn reasoning_args_come_first_and_only_with_reasoning() {
     let program = std::env::current_exe().unwrap();
     let profile = HarnessProfile::kraai();
-    let plain = profile.resolve("test-model", None, Some(&program)).unwrap();
-    assert!(plain.args.first().map(String::as_str) == Some("--provider"));
+    let plain = profile
+        .resolve("test-model", None, false, Some(&program))
+        .unwrap();
+    assert!(plain.args.first().map(String::as_str) == Some("--agent-profile"));
     assert!(plain.model_label() == "test-model");
     let high = profile
-        .resolve("test-model", Some("high"), Some(&program))
+        .resolve("test-model", Some("high"), false, Some(&program))
         .unwrap();
     assert!(
         high.args.get(..3)
@@ -89,7 +97,7 @@ fn reasoning_args_come_first_and_only_with_reasoning() {
                 &[
                     String::from("--option"),
                     String::from("reasoning_effort=high"),
-                    String::from("--provider"),
+                    String::from("--agent-profile"),
                 ][..]
             )
     );
@@ -100,9 +108,27 @@ fn reasoning_args_come_first_and_only_with_reasoning() {
     };
     assert!(
         without
-            .resolve("test-model", Some("high"), Some(&program))
+            .resolve("test-model", Some("high"), false, Some(&program))
             .is_err()
     );
+}
+
+#[test]
+fn web_access_picks_web_args_or_no_web_args() {
+    let program = std::env::current_exe().unwrap();
+    let profile = HarnessProfile::kraai();
+    let agent_profile = |web| {
+        let args = profile
+            .resolve("test-model", None, web, Some(&program))
+            .unwrap()
+            .args;
+        args.iter()
+            .skip_while(|arg| *arg != "--agent-profile")
+            .nth(1)
+            .cloned()
+    };
+    assert!(agent_profile(true).as_deref() == Some("eval-coding"));
+    assert!(agent_profile(false).as_deref() == Some("eval-coding-no-web"));
 }
 
 #[test]
@@ -111,7 +137,7 @@ fn resolves_bare_program_on_path() {
         program: PathBuf::from("sh"),
         ..HarnessProfile::kraai()
     };
-    let resolved = profile.resolve("test-model", None, None).unwrap();
+    let resolved = profile.resolve("test-model", None, false, None).unwrap();
     assert!(resolved.program.is_absolute());
     assert!(is_executable(&resolved.program));
 }
@@ -144,6 +170,10 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             ..profile.clone()
         },
         HarnessProfile {
+            no_web_args: vec![String::from("{reasoning}")],
+            ..profile.clone()
+        },
+        HarnessProfile {
             max_requests: 0,
             ..profile.clone()
         },
@@ -162,12 +192,20 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             ..profile.clone()
         },
     ] {
-        assert!(invalid.resolve("test-model", None, None).is_err());
+        assert!(invalid.resolve("test-model", None, false, None).is_err());
     }
-    assert!(profile.resolve(" ", None, None).is_err());
-    assert!(profile.resolve("model\0name", None, None).is_err());
-    assert!(profile.resolve("model-{prompt}", None, None).is_err());
-    assert!(profile.resolve("model", Some("{prompt}"), None).is_err());
+    assert!(profile.resolve(" ", None, false, None).is_err());
+    assert!(profile.resolve("model\0name", None, false, None).is_err());
+    assert!(
+        profile
+            .resolve("model-{prompt}", None, false, None)
+            .is_err()
+    );
+    assert!(
+        profile
+            .resolve("model", Some("{prompt}"), false, None)
+            .is_err()
+    );
 }
 
 #[test]
@@ -181,7 +219,7 @@ fn rejects_unavailable_runtime_placeholders() {
             sanitize_kraai_provider: false,
             ..HarnessProfile::kraai()
         };
-        assert!(profile.resolve("test-model", None, None).is_err());
+        assert!(profile.resolve("test-model", None, false, None).is_err());
     }
 }
 
@@ -193,14 +231,18 @@ fn rejects_non_executable_programs() {
     let profile = HarnessProfile::kraai();
     assert!(
         profile
-            .resolve("test-model", None, Some(&fixture.0))
+            .resolve("test-model", None, false, Some(&fixture.0))
             .is_err()
     );
     #[cfg(unix)]
-    assert!(profile.resolve("test-model", None, Some(&program)).is_err());
     assert!(
         profile
-            .resolve("test-model", None, Some(&fixture.0.join("absent")))
+            .resolve("test-model", None, false, Some(&program))
+            .is_err()
+    );
+    assert!(
+        profile
+            .resolve("test-model", None, false, Some(&fixture.0.join("absent")))
             .is_err()
     );
 }
@@ -214,12 +256,20 @@ fn claude_code_profile_sends_every_model_request_to_the_evaluated_model() {
     assert!(profile.api_key_env() == "ANTHROPIC_API_KEY");
     let program = std::env::current_exe().unwrap();
     let resolved = profile
-        .resolve("test/model:free", Some("low"), Some(&program))
+        .resolve("test/model:free", Some("low"), false, Some(&program))
         .unwrap();
+    assert!(resolved.args.starts_with(&[
+        String::from("--effort"),
+        String::from("low"),
+        String::from("--disallowedTools"),
+        String::from("WebFetch"),
+    ]));
     assert!(
-        resolved
+        !profile
+            .resolve("test/model:free", None, true, Some(&program))
+            .unwrap()
             .args
-            .starts_with(&[String::from("--effort"), String::from("low")])
+            .contains(&String::from("--disallowedTools"))
     );
     let settings = resolved
         .args
@@ -241,6 +291,7 @@ fn claude_code_profile_sends_every_model_request_to_the_evaluated_model() {
     ] {
         assert!(env.get(name).and_then(serde_json::Value::as_str) == Some("test/model:free"));
     }
+    assert!(settings.pointer("/permissions/deny") == Some(&serde_json::json!(["WebSearch"])));
 }
 
 #[test]

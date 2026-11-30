@@ -18,6 +18,10 @@ pub struct HarnessProfile {
     #[serde(default)]
     pub reasoning_args: Vec<String>,
     #[serde(default)]
+    pub web_args: Vec<String>,
+    #[serde(default)]
+    pub no_web_args: Vec<String>,
+    #[serde(default)]
     pub proxy: ProxyKind,
     #[serde(default)]
     pub api_key_env: Option<String>,
@@ -85,8 +89,6 @@ impl HarnessProfile {
                 "{provider_id}",
                 "--model",
                 "{model}",
-                "--agent-profile",
-                "eval-coding",
                 "--message",
                 "{prompt}",
                 "--provider-config",
@@ -95,6 +97,12 @@ impl HarnessProfile {
             .map(String::from)
             .to_vec(),
             reasoning_args: ["--option", "reasoning_effort={reasoning}"]
+                .map(String::from)
+                .to_vec(),
+            web_args: ["--agent-profile", "eval-coding"]
+                .map(String::from)
+                .to_vec(),
+            no_web_args: ["--agent-profile", "eval-coding-no-web"]
                 .map(String::from)
                 .to_vec(),
             proxy: ProxyKind::None,
@@ -109,6 +117,7 @@ impl HarnessProfile {
         &self,
         model: &str,
         reasoning: Option<&str>,
+        web: bool,
         program_override: Option<&Path>,
     ) -> Result<ResolvedHarness> {
         self.validate()?;
@@ -129,12 +138,18 @@ impl HarnessProfile {
                 .map(|arg| arg.replace("{reasoning}", reasoning))
                 .collect()
         });
+        let web_args = if web {
+            &self.web_args
+        } else {
+            &self.no_web_args
+        };
         Ok(ResolvedHarness {
             name: self.name.trim().to_owned(),
             version: sha256_file(&program)?,
             program,
             args: reasoning_args
                 .iter()
+                .chain(web_args)
                 .chain(&self.args)
                 .map(|arg| arg.replace("{model}", model))
                 .collect(),
@@ -197,14 +212,16 @@ impl HarnessProfile {
             bail!("harness program must not be empty");
         }
         if self
-            .args
-            .iter()
+            .non_reasoning_args()
             .chain(&self.reasoning_args)
             .any(|arg| arg.contains('\0'))
         {
             bail!("harness arguments must not contain null bytes");
         }
-        if self.args.iter().any(|arg| arg.contains("{reasoning}")) {
+        if self
+            .non_reasoning_args()
+            .any(|arg| arg.contains("{reasoning}"))
+        {
             bail!("put {{reasoning}} in reasoning_args, which are only passed with --reasoning");
         }
         if !self.reasoning_args.is_empty()
@@ -230,16 +247,26 @@ impl HarnessProfile {
         }
         if !self.sanitize_kraai_provider
             && self
-                .args
-                .iter()
+                .non_reasoning_args()
                 .any(|arg| arg.contains("{provider_id}") || arg.contains("{provider_config}"))
         {
             bail!("provider placeholders require sanitize_kraai_provider = true");
         }
-        if !self.has_model_proxy() && self.args.iter().any(|arg| arg.contains("{proxy_url}")) {
+        if !self.has_model_proxy()
+            && self
+                .non_reasoning_args()
+                .any(|arg| arg.contains("{proxy_url}"))
+        {
             bail!("the proxy_url placeholder requires a model proxy");
         }
         Ok(())
+    }
+
+    fn non_reasoning_args(&self) -> impl Iterator<Item = &String> {
+        self.args
+            .iter()
+            .chain(&self.web_args)
+            .chain(&self.no_web_args)
     }
 }
 

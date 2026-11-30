@@ -3251,6 +3251,7 @@ dependencies = [
  "color-eyre",
  "futures",
  "jiff 1.0.2",
+ "kraai-commands",
  "kraai-headless",
  "kraai-io",
  "kraai-persistence",

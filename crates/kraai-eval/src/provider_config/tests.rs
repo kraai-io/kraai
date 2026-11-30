@@ -245,3 +245,35 @@ fn task_context_limit_caps_the_evaluated_model() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn no_web_agent_profile_is_eval_coding_without_web_search() {
+    let file: toml::Table = toml::from_str(EVAL_AGENT_PROFILES).unwrap();
+    let profiles = file
+        .get("profiles")
+        .and_then(toml::Value::as_array)
+        .unwrap();
+    let profile = |id: &str| {
+        let mut profile = profiles
+            .iter()
+            .filter_map(toml::Value::as_table)
+            .find(|profile| profile.get("id").and_then(toml::Value::as_str) == Some(id))
+            .unwrap()
+            .clone();
+        profile.remove("id");
+        profile
+    };
+    let mut no_web = profile("eval-coding-no-web");
+    let commands = no_web
+        .remove("commands")
+        .and_then(|commands| {
+            commands
+                .try_into::<std::collections::HashSet<String>>()
+                .ok()
+        })
+        .unwrap();
+    let mut expected = kraai_commands::command_id_set();
+    expected.remove("kraai-web-search");
+    assert!(commands == expected);
+    assert!(no_web == profile("eval-coding"));
+}

@@ -196,8 +196,17 @@ fn format_summary(summary: &serde_json::Value, results: &Path) -> String {
         }
     }
     let [passed, failed, errors, remaining] = totals;
+    let leaks = summary
+        .get("leaks")
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    let leaks = match leaks {
+        0 => String::new(),
+        1 => String::from("\n1 attempt saw benchmark source URLs; summary.json lists it"),
+        leaks => format!("\n{leaks} attempts saw benchmark source URLs; summary.json lists them"),
+    };
     format!(
-        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining\nResults folder: {}",
+        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining{leaks}\nResults folder: {}",
         results.display()
     )
 }
