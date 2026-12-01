@@ -153,7 +153,8 @@ async fn stalled_effect_after_host_death(cancel: bool) {
     let dropped = CancellationToken::new();
     let mut plan = plan(
         "print 'before effect'; print --stderr 'effect pending'; \
-         ps | where ppid == ($env.KRAAI_TEST_AGENT_PID | into int) and name =~ 'kraai-nushell-host' \
+         ps --long | where ppid == ($env.KRAAI_TEST_AGENT_PID | into int) \
+         and ($it.cwd | default '' | path basename) == ($env.PWD | path basename) \
          | get pid | to json | save host.pid; kraai-open-files fixture.txt",
         &workspace,
     );
