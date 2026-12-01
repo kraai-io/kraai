@@ -8,8 +8,6 @@ const AGENT: &str = "KRAAI_TEST_PARENT_DEATH_AGENT";
 const DESCENDANT: &str = "KRAAI_TEST_PARENT_DEATH_DESCENDANT";
 const CAPABILITY: &str = "KRAAI_TEST_PARENT_DEATH_CAPABILITY";
 const EXECUTABLE: &str = "KRAAI_TEST_PARENT_DEATH_EXECUTABLE";
-const LAUNCH: &str = "KRAAI_TEST_PARENT_DEATH_LAUNCH";
-const DESCENDANT_COMMAND: &str = "^$env.KRAAI_TEST_PARENT_DEATH_EXECUTABLE --exact parent_death::parent_death_descendant --nocapture";
 
 #[tokio::test]
 async fn parent_death_agent() {
@@ -21,10 +19,8 @@ async fn parent_death_agent() {
         _ => SandboxCapability::NoSandbox,
     };
     let test_executable = std::env::current_exe().expect("test executable");
-    let source = match std::env::var(LAUNCH).as_deref() {
-        Ok("job") => format!("job spawn {{ {DESCENDANT_COMMAND} }}; sleep 1min"),
-        _ => String::from(DESCENDANT_COMMAND),
-    };
+    let source =
+        format!("^$env.{EXECUTABLE} --exact parent_death::parent_death_descendant --nocapture");
     let mut execution = ScriptExecutionPlan::new(
         kraai_execution_types::ScriptExecutionId::new(Ulid::generate()),
         host_executable(),
@@ -67,7 +63,7 @@ fn parent_death_descendant() {
     };
     std::fs::write(workspace.join("ready"), "").expect("record descendant start");
     let deadline = Instant::now() + HANG_TIMEOUT * 2;
-    while !workspace.join("released").exists() {
+    while !workspace.join("agent-killed").exists() {
         if Instant::now() > deadline {
             return;
         }
@@ -77,13 +73,12 @@ fn parent_death_descendant() {
     std::fs::write(workspace.join("survived"), "").expect("record survival");
 }
 
-async fn assert_script_stops_with_its_agent(capability: &str, launch: &str) {
+async fn assert_script_stops_with_its_agent(capability: &str) {
     let workspace = TestWorkspace::new();
     let mut agent = Command::new(std::env::current_exe().expect("test executable"))
         .args(["--exact", "parent_death::parent_death_agent", "--nocapture"])
         .env(AGENT, &workspace.0)
         .env(CAPABILITY, capability)
-        .env(LAUNCH, launch)
         .stdout(Stdio::null())
         .spawn()
         .expect("spawn agent");
@@ -94,11 +89,11 @@ async fn assert_script_stops_with_its_agent(capability: &str, launch: &str) {
     agent.kill().expect("kill agent");
     agent.wait().expect("reap agent");
     tokio::time::sleep(Duration::from_secs(1)).await;
-    std::fs::write(workspace.0.join("released"), "").expect("release descendant");
+    std::fs::write(workspace.0.join("agent-killed"), "").expect("release descendant");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(
         !workspace.0.join("survived").exists(),
-        "{capability} {launch}: the script outlived its agent"
+        "{capability}: the script outlived its agent"
     );
 }
 
@@ -123,58 +118,11 @@ async fn wait_for(workspace: &Path, agent: &mut std::process::Child) -> bool {
 
 #[tokio::test]
 async fn an_unsandboxed_script_stops_when_its_agent_is_killed() {
-    assert_script_stops_with_its_agent("no-sandbox", "foreground").await;
+    assert_script_stops_with_its_agent("no-sandbox").await;
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_sandboxed_script_stops_when_its_agent_is_killed() {
-    assert_script_stops_with_its_agent("workspace-write", "foreground").await;
-}
-
-#[tokio::test]
-async fn a_background_job_stops_when_its_agent_is_killed() {
-    assert_script_stops_with_its_agent("no-sandbox", "job").await;
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[tokio::test]
-async fn a_sandboxed_background_job_stops_when_its_agent_is_killed() {
-    assert_script_stops_with_its_agent("workspace-write", "job").await;
-}
-
-#[tokio::test]
-async fn a_background_job_stops_when_its_script_finishes() {
-    let workspace = TestWorkspace::new();
-    let mut execution = plan(
-        format!(
-            "job spawn {{ {DESCENDANT_COMMAND} }}\n\
-             while not ($env.{DESCENDANT} | path join ready | path exists) {{ sleep 20ms }}"
-        ),
-        &workspace,
-    );
-    execution
-        .environment
-        .insert(String::from(DESCENDANT), workspace.0.display().to_string());
-    execution.environment.insert(
-        String::from(EXECUTABLE),
-        std::env::current_exe()
-            .expect("test executable")
-            .display()
-            .to_string(),
-    );
-    let result = execute(execution, CancellationToken::new())
-        .await
-        .expect("script ran");
-    assert_eq!(
-        result.output.termination,
-        Termination::Exited { code: Some(0) },
-        "{result:?}"
-    );
-    std::fs::write(workspace.0.join("released"), "").expect("release descendant");
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(
-        !workspace.0.join("survived").exists(),
-        "the background job outlived its script"
-    );
+    assert_script_stops_with_its_agent("workspace-write").await;
 }

@@ -1,4 +1,3 @@
-mod background_jobs;
 mod bash_habits;
 mod effects;
 mod execution;
@@ -27,7 +26,6 @@ pub const INTERNAL_HOST_ARGUMENT: &str = "--kraai-internal-nushell-host";
 pub fn run_host_process() -> i32 {
     #[cfg(unix)]
     let parent = parent_watch::Parent::current();
-    let background_jobs = background_jobs::BackgroundJobs::default();
     let transport_path = match host_transport_path() {
         Ok(path) => path,
         Err(message) => {
@@ -59,7 +57,7 @@ pub fn run_host_process() -> i32 {
         return 70;
     }
     #[cfg(unix)]
-    if let Err(error) = parent.stop_when_it_exits(background_jobs.clone()) {
+    if let Err(error) = parent.stop_when_it_exits() {
         report_host_error(format!("unable to watch the parent process: {error}"));
         return 70;
     }
@@ -81,7 +79,7 @@ pub fn run_host_process() -> i32 {
             return 70;
         }
     };
-    match host::run_request(request, &registry, host_client, &background_jobs) {
+    match host::run_request(request, &registry, host_client) {
         Ok(exit_code) => exit_code,
         Err(error) => {
             report_host_error(error);
