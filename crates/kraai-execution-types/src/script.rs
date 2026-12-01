@@ -14,6 +14,7 @@ pub enum ScriptExecutionStatus {
     FailedToStart,
     HostUnavailable,
     RuntimeError,
+    Interrupted,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -42,6 +43,7 @@ impl ScriptExecutionStatus {
             Self::FailedToStart => "failed-to-start",
             Self::HostUnavailable => "host-unavailable",
             Self::RuntimeError => "runtime-error",
+            Self::Interrupted => "interrupted",
         }
     }
 }

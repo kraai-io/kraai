@@ -190,7 +190,7 @@ def killed_owner(fixture):
     completed(second, second.prompt(session, "crash-takeover-input"))
     fixture.idle(session)
     record = fixture.records(session, "execution")[execution["id"]]
-    assert record["phase"] == "finished" and record["status"] == "runtime-error", record
+    assert record["phase"] == "finished" and record["status"] == "interrupted", record
     assert record["result_message_id"] in fixture.records(session), record
     fixture.provider.add(text="recovery-remains-usable")
     completed(second, second.prompt(session, "after-crash-recovery-input"))

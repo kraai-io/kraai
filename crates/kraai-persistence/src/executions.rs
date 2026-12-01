@@ -508,9 +508,9 @@ fn require_completion_transition(
             current,
             ScriptExecutionPhase::AwaitingApproval | ScriptExecutionPhase::Running
         ),
-        ScriptExecutionStatus::Completed | ScriptExecutionStatus::TimedOut => {
-            current == ScriptExecutionPhase::Running
-        }
+        ScriptExecutionStatus::Completed
+        | ScriptExecutionStatus::TimedOut
+        | ScriptExecutionStatus::Interrupted => current == ScriptExecutionPhase::Running,
     };
     if valid {
         Ok(())

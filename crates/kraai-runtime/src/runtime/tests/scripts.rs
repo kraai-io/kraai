@@ -1099,3 +1099,61 @@ async fn script_calls_in_one_response_merge_into_the_first_call() {
     );
     harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn recovery_reports_a_script_that_was_running_as_interrupted() {
+    let harness = RuntimeTestHarness::new(vec![vec![ScriptedChunk::native_call(
+        "call-1",
+        "# timeout=30sec permissions=workspace-write\n'changed' | save result.txt",
+    )]])
+    .await;
+    let session_id = create_session_with_profile(&harness.handle, "test-profile").await;
+    harness
+        .handle
+        .send_message(
+            session_id.clone(),
+            String::from("change it"),
+            String::from("mock-model"),
+            String::from("mock"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    harness
+        .events
+        .wait_for("approval", |events| {
+            events.iter().any(|event| {
+                matches!(event, Event::ScriptApprovalRequested { session_id: event_session, .. } if event_session == &session_id)
+            })
+        })
+        .await;
+    let pending = super::harness::take_pending_approval(&harness.runtime, &session_id).await;
+    harness
+        .runtime
+        .execution_store
+        .mark_running(&pending.request.id)
+        .await
+        .unwrap();
+
+    harness
+        .runtime
+        .recover_session_executions(&session_id)
+        .await
+        .unwrap();
+
+    let records = SqliteScriptExecutionStore::new(&harness.data_dir)
+        .list_for_session(&session_id)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, Some(ScriptExecutionStatus::Interrupted));
+    let history = harness.handle.get_chat_history(session_id).await;
+    let result = history
+        .values()
+        .find(|message| message.role() == ChatRole::ToolCallResult)
+        .expect("recovered script result");
+    assert!(result.display_text().contains("status=\"interrupted\""));
+    assert!(result.display_text().contains("may have partly or fully run"));
+
+    harness.shutdown().await;
+}
