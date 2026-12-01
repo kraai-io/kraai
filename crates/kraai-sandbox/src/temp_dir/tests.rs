@@ -63,3 +63,23 @@ fn a_live_directory_survives_another_sweep_of_its_base() {
 
     assert!(created.path().join("output").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_removed_keeps_its_lock_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = Base::new("stuck");
+    let created = PrivateTempDir::create(Some(&base.0)).expect("create private temp");
+    let path = created.path().to_path_buf();
+    let stuck = path.join("stuck");
+    std::fs::create_dir(&stuck).expect("create stuck directory");
+    std::fs::write(stuck.join("output"), "stuck").expect("write stuck file");
+    std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o500))
+        .expect("make directory read-only");
+
+    drop(created);
+
+    assert_eq!(path.exists(), path.with_extension(LOCK_EXTENSION).exists());
+    let _ = std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o700));
+}

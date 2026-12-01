@@ -14,6 +14,7 @@ use kraai_commands::{CommandRegistry, CommandRegistryError};
 use kraai_execution_types::NushellStartup;
 use nu_protocol::engine::{EngineState, Stack, StateWorkingSet};
 
+use crate::background_jobs::BackgroundJobs;
 use crate::host_calls::DescriptorClient;
 use crate::request::{HOST_PROTOCOL_VERSION, HostRequest};
 use sink::OutputSink;
@@ -22,6 +23,7 @@ pub(crate) fn run_request(
     request: HostRequest,
     registry: &CommandRegistry,
     client: Arc<DescriptorClient>,
+    background_jobs: &BackgroundJobs,
 ) -> Result<i32, HostError> {
     validate_request(&request)?;
     let sink = OutputSink::new(client, request.output_marker.clone()).map_err(|error| {
@@ -38,11 +40,13 @@ pub(crate) fn run_request(
         .select(&request.active_commands)
         .map_err(HostError::Commands)?;
     let mut engine_state = build_engine(&request, commands, &sink)?;
+    background_jobs.track(engine_state.jobs.clone());
     let mut stack = Stack::new();
     load_startup_files(&request, &mut engine_state, &mut stack)?;
     output::configure(&mut engine_state, &mut stack);
     engine_state.report_log = Default::default();
     let exit_code = script::evaluate(&sink, &mut engine_state, &mut stack, &request.source);
+    background_jobs.stop();
     std::mem::forget(stack);
     std::mem::forget(engine_state);
     Ok(exit_code)

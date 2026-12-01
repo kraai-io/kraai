@@ -130,7 +130,11 @@ fn sweep_abandoned(base_dir: &Path) {
 
 impl Drop for PrivateTempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
+        match std::fs::remove_dir_all(&self.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return,
+        }
         let _ = std::fs::remove_file(self.path.with_extension(LOCK_EXTENSION));
     }
 }
