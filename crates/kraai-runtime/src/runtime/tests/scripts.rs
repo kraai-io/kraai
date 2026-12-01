@@ -1153,7 +1153,11 @@ async fn recovery_reports_a_script_that_was_running_as_interrupted() {
         .find(|message| message.role() == ChatRole::ToolCallResult)
         .expect("recovered script result");
     assert!(result.display_text().contains("status=\"interrupted\""));
-    assert!(result.display_text().contains("may have partly or fully run"));
+    assert!(
+        result
+            .display_text()
+            .contains("may have partly or fully run")
+    );
 
     harness.shutdown().await;
 }

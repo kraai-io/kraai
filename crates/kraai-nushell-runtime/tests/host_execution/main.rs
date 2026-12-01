@@ -620,3 +620,5 @@ mod exit_status;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sandbox_hints;
+
+mod parent_death;
