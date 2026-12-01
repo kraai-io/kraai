@@ -38,16 +38,19 @@ Current priorities, in order:
 
 Each agent's terminal UI, started fresh in the same repo and left idle:
 
-<!-- Regenerate the charts with `python3 assets/readme/charts.py`. -->
+<!-- Remeasure with `python3 assets/readme/resources.py`, then regenerate the charts with `python3 assets/readme/charts.py`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Idle terminal UIs: Kraai uses 8.9 times less memory (26.6 MB, against 236.5 MB for Codex 0.171.0 and 269.1 MB for Claude Code 2.1.331), 29 times less CPU in the first 30 seconds (0.05 s, 1.44 s, 2.70 s) and 4.6 times less CPU while idle (0.083%, 2.08%, 0.38%)." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Idle terminal UIs: Kraai uses 5.2 times less memory (25.6 MB, against 215.7 MB for Codex 0.172.0, 250.1 MB for Claude Code 2.1.332, 133.3 MB for Pi 1.6.1 and 379.5 MB for OpenCode 2.4.1) and 8.4 times less CPU in the first 30 seconds (0.10 s, 1.17 s, 2.84 s, 0.84 s, 6.61 s). Idle CPU is 0.05% for Kraai, 0.13% for Codex, 0.37% for Claude Code, under 0.02% for Pi and 1.07% for OpenCode." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
-Each number is the median of three runs on Linux in a 200×50 tmux pane, with
-idle CPU measured over 60 seconds. Only each agent's own processes count, not
-the MCP servers it starts. Each multiple compares Kraai with the closest other
-agent.
+Each number is the median of three runs on Linux in a 200×50 tmux pane.
+Startup CPU covers the first 30 seconds, idle CPU the 60 seconds after that, and
+memory is the proportional set size at the end. Each agent runs in a sandbox
+with a fresh home directory and a dummy API key, so it has no logins, plugins,
+or MCP servers. An unmeasured launch comes first, so first-run setup doesn't
+count. Every process an agent starts counts, including OpenCode's background
+server. Each multiple compares Kraai with the closest other agent.
 
 ---
 

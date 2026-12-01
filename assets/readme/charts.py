@@ -1,13 +1,15 @@
-"""The benchmark numbers come from docs/in-house-benchmark.json and
-docs/terminal-bench-4.json; the resource numbers live only in this file. After a
-new run, update them and any README prose that quotes them, then run
+"""The numbers come from docs/in-house-benchmark.json, docs/terminal-bench-4.json,
+and docs/resources.json, which `python3 assets/readme/resources.py` writes. After
+a new run, update any README prose that quotes them, then run
 `python3 assets/readme/charts.py` from the repository root.
 
-The Codex and Claude logos in logos/ come from LobeHub's icon set (MIT).
+The Codex, Claude, Pi and OpenCode logos in logos/ come from LobeHub's icon set
+(MIT).
 """
 
 import json
 import re
+import statistics
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
@@ -19,6 +21,8 @@ LOGOS = {
     "kraai": ROOT / "assets" / "brand" / "svg" / "kraai-symbol-currentColor.svg",
     "codex": OUTPUT / "logos" / "codex.svg",
     "claude": OUTPUT / "logos" / "claude.svg",
+    "pi": OUTPUT / "logos" / "pi.svg",
+    "opencode": OUTPUT / "logos" / "opencode.svg",
 }
 
 THEMES = {
@@ -247,21 +251,47 @@ def terminal_bench() -> Figure:
     )
 
 
-def resources() -> Figure:
-    tools = ["kraai", "codex", "claude"]
+RESOURCE_TOOLS = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
 
-    def bars(values, labels):
-        return [Bar(tool, value, label) for tool, value, label in zip(tools, values, labels)]
+
+def multiple(values: dict[str, float]) -> str | None:
+    closest = min(value for tool, value in values.items() if tool != "kraai")
+    if values["kraai"] >= closest:
+        return None
+    ratio = closest / values["kraai"]
+    return f"{ratio:.0f}×" if ratio >= 10 else f"{ratio:.1f}×"
+
+
+def resources() -> Figure:
+    data = json.loads((DOCS / "resources.json").read_text(encoding="utf-8"))
+    tools = list(RESOURCE_TOOLS)
+
+    def panel(metric: str, caption: str, label) -> Panel:
+        values = {tool: statistics.median(run[metric] for run in data["runs"][tool]) for tool in tools}
+        headline = multiple(values)
+        return Panel(
+            headline or label(values["kraai"]),
+            f"less {caption}" if headline else caption,
+            [Bar(tool, values[tool], label(values[tool])) for tool in tools],
+        )
+
+    idle_resolution = 100 * data["cpu_tick_seconds"] / data["idle_seconds"]
+
+    def idle_label(value: float) -> str:
+        return f"<{idle_resolution:.2f}%" if value == 0 else f"{value:.2f}%"
 
     return Figure(
         name="resources",
-        title="Idle terminal UI memory and CPU for Kraai, Codex and Claude Code",
+        title="Idle terminal UI memory and CPU for " + ", ".join(RESOURCE_TOOLS.values()),
         panels=[
-            Panel("8.9×", "less memory", bars([26.6, 236.5, 269.1], ["26.6 MB", "236.5 MB", "269.1 MB"])),
-            Panel("29×", "less CPU at startup", bars([0.05, 1.44, 2.70], ["0.05 s", "1.44 s", "2.70 s"])),
-            Panel("4.6×", "less CPU at idle", bars([0.083, 2.08, 0.38], ["0.083%", "2.08%", "0.38%"])),
+            panel("memory_mb", "memory", lambda value: f"{value:.1f} MB"),
+            panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.2f} s"),
+            panel("idle_cpu_percent", "CPU at idle", idle_label),
         ],
-        tool_names={"kraai": "Kraai", "codex": "Codex 0.171.0", "claude": "Claude Code 2.1.331"},
+        tool_names={
+            tool: name if tool == "kraai" else f"{name} {data['versions'][tool]}"
+            for tool, name in RESOURCE_TOOLS.items()
+        },
     )
 
 

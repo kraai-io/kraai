@@ -1,0 +1,100 @@
+{
+  "date": "2026-12-01",
+  "terminal": "200x50",
+  "startup_seconds": 30,
+  "idle_seconds": 60,
+  "cpu_tick_seconds": 0.01,
+  "versions": {
+    "codex": "0.172.0",
+    "claude": "2.1.332",
+    "pi": "1.6.1",
+    "opencode": "2.4.1"
+  },
+  "runs": {
+    "kraai": [
+      {
+        "memory_mb": 25.5,
+        "startup_cpu_s": 0.1,
+        "idle_cpu_percent": 0.05
+      },
+      {
+        "memory_mb": 25.6,
+        "startup_cpu_s": 0.1,
+        "idle_cpu_percent": 0.05
+      },
+      {
+        "memory_mb": 25.6,
+        "startup_cpu_s": 0.12,
+        "idle_cpu_percent": 0.05
+      }
+    ],
+    "codex": [
+      {
+        "memory_mb": 220.4,
+        "startup_cpu_s": 2.03,
+        "idle_cpu_percent": 0.1333
+      },
+      {
+        "memory_mb": 215.7,
+        "startup_cpu_s": 1.17,
+        "idle_cpu_percent": 0.1
+      },
+      {
+        "memory_mb": 214.6,
+        "startup_cpu_s": 1.16,
+        "idle_cpu_percent": 0.1333
+      }
+    ],
+    "claude": [
+      {
+        "memory_mb": 247.3,
+        "startup_cpu_s": 2.93,
+        "idle_cpu_percent": 0.4
+      },
+      {
+        "memory_mb": 250.1,
+        "startup_cpu_s": 2.84,
+        "idle_cpu_percent": 0.3667
+      },
+      {
+        "memory_mb": 250.4,
+        "startup_cpu_s": 2.81,
+        "idle_cpu_percent": 0.35
+      }
+    ],
+    "pi": [
+      {
+        "memory_mb": 128.2,
+        "startup_cpu_s": 0.83,
+        "idle_cpu_percent": 0.0167
+      },
+      {
+        "memory_mb": 133.3,
+        "startup_cpu_s": 0.9,
+        "idle_cpu_percent": 0.0
+      },
+      {
+        "memory_mb": 134.5,
+        "startup_cpu_s": 0.84,
+        "idle_cpu_percent": 0.0
+      }
+    ],
+    "opencode": [
+      {
+        "memory_mb": 379.5,
+        "startup_cpu_s": 6.69,
+        "idle_cpu_percent": 1.0667
+      },
+      {
+        "memory_mb": 384.0,
+        "startup_cpu_s": 6.61,
+        "idle_cpu_percent": 1.1333
+      },
+      {
+        "memory_mb": 378.3,
+        "startup_cpu_s": 6.29,
+        "idle_cpu_percent": 1.05
+      }
+    ]
+  }
+}
