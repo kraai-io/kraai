@@ -142,8 +142,10 @@ pub(super) fn interrupted_execution_outcome(
             String::from("Kraai stopped while the script was awaiting approval; it was not run"),
         ),
         ScriptExecutionPhase::Running => (
-            ScriptExecutionStatus::RuntimeError,
-            String::from("Kraai stopped while the script was running"),
+            ScriptExecutionStatus::Interrupted,
+            String::from(
+                "Kraai stopped while the script was running, so it may have partly or fully run",
+            ),
         ),
         ScriptExecutionPhase::Finished => (
             ScriptExecutionStatus::RuntimeError,

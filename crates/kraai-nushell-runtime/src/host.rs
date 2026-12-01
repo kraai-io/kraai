@@ -97,9 +97,20 @@ fn build_engine(
 }
 
 pub(crate) fn default_engine() -> EngineState {
-    nu_cli::add_cli_context(nu_command::add_shell_command_context(
+    let mut engine_state = nu_cli::add_cli_context(nu_command::add_shell_command_context(
         nu_cmd_lang::create_default_context(),
-    ))
+    ));
+    for (_, overlay) in &mut Arc::make_mut(&mut engine_state.scope).overlays {
+        overlay.decls = std::mem::take(&mut overlay.decls)
+            .into_iter()
+            .filter(|(name, _)| !is_job_command(name))
+            .collect();
+    }
+    engine_state
+}
+
+fn is_job_command(name: &[u8]) -> bool {
+    name == b"job" || name.starts_with(b"job ")
 }
 
 fn configure_startup_paths(

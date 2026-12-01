@@ -4,6 +4,8 @@ mod execution;
 mod host;
 mod host_calls;
 mod images;
+#[cfg(unix)]
+mod parent_watch;
 mod rendering;
 pub mod request;
 mod sandbox_hints;
@@ -22,6 +24,8 @@ pub const INTERNAL_HOST_ARGUMENT: &str = "--kraai-internal-nushell-host";
 
 #[doc(hidden)]
 pub fn run_host_process() -> i32 {
+    #[cfg(unix)]
+    let parent = parent_watch::Parent::current();
     let transport_path = match host_transport_path() {
         Ok(path) => path,
         Err(message) => {
@@ -50,6 +54,11 @@ pub fn run_host_process() -> i32 {
         request::StartupRestriction::HostIpc => kraai_sandbox::restrict_host_ipc_after_startup(),
     } {
         report_host_error(error);
+        return 70;
+    }
+    #[cfg(unix)]
+    if let Err(error) = parent.stop_when_it_exits() {
+        report_host_error(format!("unable to watch the parent process: {error}"));
         return 70;
     }
     let host_client = std::sync::Arc::new(host_calls::DescriptorClient::from_transport(

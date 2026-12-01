@@ -123,19 +123,44 @@ async fn dropping_execution_cancels_an_in_progress_state_effect() {
     hang_guard(dropped.cancelled()).await.unwrap();
 }
 
-async fn stalled_effect_after_host_exit(exit_code: i32, cancel: bool) {
+fn kill_host(workspace: &TestWorkspace) {
+    let pids: Vec<u32> =
+        serde_json::from_str(&std::fs::read_to_string(workspace.0.join("host.pid")).unwrap())
+            .unwrap();
+    let [pid] = pids[..] else {
+        panic!("expected one host process, found {pids:?}");
+    };
+    #[cfg(unix)]
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(i32::try_from(pid).unwrap()),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+async fn stalled_effect_after_host_death(cancel: bool) {
     let workspace = TestWorkspace::new();
     std::fs::write(workspace.0.join("fixture.txt"), "fixture").unwrap();
     let entered = CancellationToken::new();
     let dropped = CancellationToken::new();
     let mut plan = plan(
-        format!(
-            "print 'before effect'; print --stderr 'effect pending'; \
-             job spawn {{ kraai-open-files fixture.txt }} | ignore; \
-             while not ('exit-now' | path exists) {{ sleep 1ms }}; exit {exit_code}"
-        )
-        .into_bytes(),
+        "print 'before effect'; print --stderr 'effect pending'; \
+         ps --long | where ppid == ($env.KRAAI_TEST_AGENT_PID | into int) \
+         and ($it.cwd | default '' | path basename) == ($env.PWD | path basename) \
+         | get pid | to json | save host.pid; kraai-open-files fixture.txt",
         &workspace,
+    );
+    plan.environment.insert(
+        String::from("KRAAI_TEST_AGENT_PID"),
+        std::process::id().to_string(),
     );
     let timeout_gate = (!cancel).then(|| {
         plan.timeout = Duration::from_secs(3);
@@ -158,7 +183,7 @@ async fn stalled_effect_after_host_exit(exit_code: i32, cancel: bool) {
         }
         entered = hang_guard(entered.cancelled()) => entered.unwrap(),
     }
-    std::fs::write(workspace.0.join("exit-now"), "").unwrap();
+    kill_host(&workspace);
     match timeout_gate {
         None => cancellation.cancel(),
         Some((mut output, start_timeout)) => {
@@ -193,15 +218,13 @@ async fn stalled_effect_after_host_exit(exit_code: i32, cancel: bool) {
 }
 
 #[tokio::test]
-async fn script_timeout_still_bounds_effect_completion_after_host_exit() {
-    for exit_code in [0, 7] {
-        stalled_effect_after_host_exit(exit_code, false).await;
-    }
+async fn script_timeout_still_bounds_effect_completion_after_host_death() {
+    stalled_effect_after_host_death(false).await;
 }
 
 #[tokio::test]
 async fn cancellation_drops_a_pending_state_effect() {
-    stalled_effect_after_host_exit(0, true).await
+    stalled_effect_after_host_death(true).await
 }
 
 #[tokio::test]
@@ -620,3 +643,5 @@ mod exit_status;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sandbox_hints;
+
+mod parent_death;
