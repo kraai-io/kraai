@@ -61,16 +61,13 @@ fn parent_death_descendant() {
     let Some(workspace) = std::env::var_os(DESCENDANT).map(PathBuf::from) else {
         return;
     };
+    let alive = std::fs::File::create(workspace.join("alive")).expect("create liveness lock");
+    alive.lock().expect("hold liveness lock");
     std::fs::write(workspace.join("ready"), "").expect("record descendant start");
-    let deadline = Instant::now() + HANG_TIMEOUT * 2;
-    while !workspace.join("agent-killed").exists() {
-        if Instant::now() > deadline {
-            return;
-        }
+    let deadline = Instant::now() + HANG_TIMEOUT * 3;
+    while Instant::now() < deadline && workspace.exists() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_millis(200));
-    std::fs::write(workspace.join("survived"), "").expect("record survival");
 }
 
 async fn assert_script_stops_with_its_agent(capability: &str) {
@@ -88,13 +85,14 @@ async fn assert_script_stops_with_its_agent(capability: &str) {
     }
     agent.kill().expect("kill agent");
     agent.wait().expect("reap agent");
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    std::fs::write(workspace.0.join("agent-killed"), "").expect("release descendant");
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(
-        !workspace.0.join("survived").exists(),
-        "{capability}: the script outlived its agent"
-    );
+    let alive = std::fs::File::open(workspace.0.join("alive")).expect("open liveness lock");
+    hang_guard(async {
+        while alive.try_lock().is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{capability}: the script outlived its agent"));
 }
 
 async fn wait_for(workspace: &Path, agent: &mut std::process::Child) -> bool {
