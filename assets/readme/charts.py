@@ -123,7 +123,7 @@ def defs(theme: dict, tools) -> str:
         f'<stop offset="0" stop-color="{theme["halo"]}" stop-opacity="{theme["halo_opacity"]}"/>'
         f'<stop offset="1" stop-color="{theme["halo"]}" stop-opacity="0"/>'
         "</radialGradient>"
-        '<filter id="glow" x="-30%" y="-150%" width="160%" height="400%">'
+        '<filter id="glow" filterUnits="userSpaceOnUse">'
         '<feGaussianBlur stdDeviation="8"/>'
         "</filter>"
         + "".join(logo_symbol(tool) for tool in tools)
