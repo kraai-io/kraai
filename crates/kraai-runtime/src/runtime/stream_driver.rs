@@ -331,9 +331,15 @@ impl StreamReader {
                         Err(failure) => return failure.during_stream(),
                     }
                 }
-                ResponseEnd::Finished
-                    if response.is_empty() && empty_retries < MAX_EMPTY_RESPONSE_RETRIES =>
-                {
+                ResponseEnd::Finished if response.is_empty() => {
+                    if empty_retries == MAX_EMPTY_RESPONSE_RETRIES {
+                        return StreamDriveResult::FailedDuringStream {
+                            error: format!(
+                                "The model sent {} empty responses in a row",
+                                MAX_EMPTY_RESPONSE_RETRIES + 1
+                            ),
+                        };
+                    }
                     if empty_retries == 0 {
                         provider_request
                             .messages

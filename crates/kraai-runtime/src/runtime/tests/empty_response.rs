@@ -90,12 +90,20 @@ async fn whitespace_counts_as_an_empty_response() {
 }
 
 #[tokio::test]
-async fn repeated_empty_responses_end_the_turn() {
+async fn repeated_empty_responses_fail_the_turn() {
     let (harness, session_id, events) = run_turn(vec![Vec::new(), Vec::new(), Vec::new()]).await;
     assert_eq!(notices(&harness), [0, 1, 1]);
     assert_eq!(restarts(&events).len(), 2);
-    assert!(events.iter().any(
-        |event| matches!(event, Event::TurnCompleted { session_id: id } if id == &session_id)
-    ));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::StreamError { session_id: id, error, .. }
+            if id == &session_id && error == "The model sent 3 empty responses in a row"
+    )));
+    let snapshot = harness
+        .handle
+        .get_session_snapshot(session_id)
+        .await
+        .unwrap();
+    assert!(!snapshot.session.is_running);
     harness.shutdown().await;
 }

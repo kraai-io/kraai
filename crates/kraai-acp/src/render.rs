@@ -223,7 +223,9 @@ impl Renderer {
                 message_id, reason, ..
             } => {
                 self.sent.retain(|(id, _), _| id != &message_id);
-                self.notice(format!("{reason}; retrying the response."))?;
+                if self.shown.remove(&message_id) {
+                    self.notice(format!("{reason}; retrying the response."))?;
+                }
             }
             Event::ContextStateChanged { notifications, .. } => {
                 for notification in notifications {
