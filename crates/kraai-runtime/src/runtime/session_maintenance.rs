@@ -147,7 +147,6 @@ impl RuntimeCore {
                     .collect();
                 expired_leases
                     .retain(|session| watched.iter().any(|(watched, _)| watched == session));
-                let now = Instant::now();
                 for (session, previous) in watched {
                     let observation = match runtime.session_store.observe(&session).await {
                         Ok(Some(observation)) => observation,
@@ -163,7 +162,11 @@ impl RuntimeCore {
                             continue;
                         }
                     };
-                    if expired_leases.ready_for_takeover(&session, observation.lease_expired, now) {
+                    if expired_leases.ready_for_takeover(
+                        &session,
+                        observation.lease_expired,
+                        Instant::now(),
+                    ) {
                         match runtime.session_store.owns_turn(&session).await {
                             Ok(false) => {
                                 runtime.recover_expired_session(session).await;
