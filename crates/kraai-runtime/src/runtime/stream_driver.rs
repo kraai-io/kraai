@@ -20,6 +20,8 @@ use crate::api::Event;
 use crate::handle::RuntimeEventSender;
 
 const MAX_STREAM_REISSUES: u32 = 2;
+const MAX_EMPTY_RESPONSE_RETRIES: u32 = 2;
+const EMPTY_RESPONSE_NOTICE: &str = "Your previous response was empty. Continue.";
 pub(super) const POST_BOUNDARY_DRAIN_YIELD_INTERVAL: usize = 256;
 
 struct CompletedProtocolBoundary {
@@ -225,6 +227,7 @@ impl StreamReader {
         let mut response = ResponseState::default();
         let mut reissues = 0_u32;
         let mut warned_about_output_limit = false;
+        let mut empty_retries = 0_u32;
         loop {
             let started = Instant::now();
             let stream = match self
@@ -327,6 +330,31 @@ impl StreamReader {
                         }
                         Err(failure) => return failure.during_stream(),
                     }
+                }
+                ResponseEnd::Finished
+                    if response.is_empty() && empty_retries < MAX_EMPTY_RESPONSE_RETRIES =>
+                {
+                    if empty_retries == 0 {
+                        provider_request
+                            .messages
+                            .push(ConversationItem::FileContext {
+                                text: String::from(EMPTY_RESPONSE_NOTICE),
+                            });
+                    }
+                    empty_retries += 1;
+                    if let Err(failure) = self
+                        .restart(
+                            Some(String::from("The response was empty")),
+                            None,
+                            &mut provider_request,
+                            &provider_id,
+                            &model_id,
+                        )
+                        .await
+                    {
+                        return failure.during_stream();
+                    }
+                    response = ResponseState::default();
                 }
                 ResponseEnd::Finished => return response.finish(),
                 ResponseEnd::Stopped => return StreamDriveResult::Stopped,
@@ -482,7 +510,7 @@ impl StreamReader {
                         );
                         continue;
                     }
-                    response.answered = true;
+                    response.answered |= !delta.trim().is_empty();
                     self.forward(StreamEvent::Text {
                         item_id,
                         phase,
@@ -541,6 +569,10 @@ impl ResponseState {
         self.boundary
             .as_ref()
             .is_some_and(|boundary| boundary.protocol_error.is_none())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.boundary.is_none() && !self.answered
     }
 
     fn finish(self) -> StreamDriveResult {

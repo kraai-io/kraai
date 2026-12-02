@@ -219,11 +219,11 @@ impl Renderer {
                         .message_id(acp::MessageId::new(message_id)),
                 ))?;
             }
-            Event::StreamRestarted { message_id, .. } => {
+            Event::StreamRestarted {
+                message_id, reason, ..
+            } => {
                 self.sent.retain(|(id, _), _| id != &message_id);
-                self.notice(String::from(
-                    "Provider stream failed; retrying the response.",
-                ))?;
+                self.notice(format!("{reason}; retrying the response."))?;
             }
             Event::ContextStateChanged { notifications, .. } => {
                 for notification in notifications {
