@@ -1,8 +1,9 @@
 use super::core::RuntimeCore;
 use crate::{Event, RuntimeEvent};
+use kraai_persistence::LEASE_RENEWAL_INTERVAL;
 use kraai_types::SessionId;
-use std::collections::BTreeSet;
-use std::time::Duration;
+use std::collections::{BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -70,7 +71,7 @@ impl RuntimeCore {
     pub(crate) fn spawn_lease_heartbeat(&self) -> JoinHandle<()> {
         let runtime = self.clone();
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(kraai_persistence::LEASE_RENEWAL_INTERVAL);
+            let mut interval = tokio::time::interval(LEASE_RENEWAL_INTERVAL);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut cancelling = BTreeSet::new();
             let mut cancellations: JoinSet<(SessionId, color_eyre::Result<bool>)> = JoinSet::new();
@@ -131,6 +132,7 @@ impl RuntimeCore {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(250));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut expired_leases = ExpiredLeases::default();
             loop {
                 interval.tick().await;
                 for (session, error) in runtime.agent_manager.publish_streaming_snapshots().await {
@@ -143,50 +145,66 @@ impl RuntimeCore {
                     .iter()
                     .map(|(session, observation)| (session.clone(), observation.clone()))
                     .collect();
+                expired_leases
+                    .retain(|session| watched.iter().any(|(watched, _)| watched == session));
+                let now = Instant::now();
                 for (session, previous) in watched {
-                    match runtime.session_store.observe(&session).await {
-                        Ok(Some(observation))
-                            if observation.revision != previous.revision
-                                || observation.lease_active != previous.lease_active
-                                || observation.turn_timer != previous.turn_timer =>
-                        {
-                            runtime
-                                .observed_sessions
-                                .lock()
-                                .await
-                                .insert(session.clone(), observation.clone());
-                            match runtime.session_store.owns_turn(&session).await {
-                                Ok(false) => {
-                                    if (observation.turn_timer != previous.turn_timer
-                                        || observation.lease_active != previous.lease_active)
-                                        && let Some(timer) =
-                                            stored_turn_timer(&session, &observation)
-                                    {
-                                        runtime.send_event(Event::TurnTimingChanged {
-                                            session_id: session.clone(),
-                                            timer,
-                                        });
-                                    }
-                                    if observation.revision != previous.revision
-                                        || observation.lease_active != previous.lease_active
-                                    {
-                                        runtime.send_event(Event::HistoryUpdated {
-                                            session_id: session,
-                                        });
-                                    }
-                                }
-                                Err(error) => runtime.send_session_error(&session, error),
-                                _ => {}
-                            }
-                        }
+                    let observation = match runtime.session_store.observe(&session).await {
+                        Ok(Some(observation)) => observation,
                         Ok(None) => {
                             runtime.observed_sessions.lock().await.remove(&session);
                             runtime.send_event(Event::HistoryUpdated {
                                 session_id: session,
                             });
+                            continue;
                         }
+                        Err(error) => {
+                            runtime.send_session_error(&session, error);
+                            continue;
+                        }
+                    };
+                    if expired_leases.ready_for_takeover(&session, observation.lease_expired, now) {
+                        match runtime.session_store.owns_turn(&session).await {
+                            Ok(false) => {
+                                runtime.recover_expired_session(session).await;
+                                continue;
+                            }
+                            Ok(true) => {}
+                            Err(error) => runtime.send_session_error(&session, error),
+                        }
+                    }
+                    if observation.revision == previous.revision
+                        && observation.lease_active == previous.lease_active
+                        && observation.turn_timer == previous.turn_timer
+                    {
+                        continue;
+                    }
+                    runtime
+                        .observed_sessions
+                        .lock()
+                        .await
+                        .insert(session.clone(), observation.clone());
+                    match runtime.session_store.owns_turn(&session).await {
+                        Ok(false) => {
+                            if (observation.turn_timer != previous.turn_timer
+                                || observation.lease_active != previous.lease_active)
+                                && let Some(timer) = stored_turn_timer(&session, &observation)
+                            {
+                                runtime.send_event(Event::TurnTimingChanged {
+                                    session_id: session.clone(),
+                                    timer,
+                                });
+                            }
+                            if observation.revision != previous.revision
+                                || observation.lease_active != previous.lease_active
+                            {
+                                runtime.send_event(Event::HistoryUpdated {
+                                    session_id: session,
+                                });
+                            }
+                        }
+                        Ok(true) => {}
                         Err(error) => runtime.send_session_error(&session, error),
-                        _ => {}
                     }
                 }
             }
@@ -204,22 +222,57 @@ impl RuntimeCore {
             }
         };
         for session_id in sessions {
-            if self.session_store.claim_turn(&session_id).await.is_err() {
-                continue;
-            }
-            let recovered = async {
-                self.recover_session_executions(&session_id).await?;
-                self.agent_manager
-                    .recover_interrupted_session(&session_id)
-                    .await
-            }
-            .await;
-            if let Err(error) = recovered {
-                self.send_session_report_error(&session_id, error);
-            }
-            self.release_turn(&session_id).await;
-            self.send_event(Event::HistoryUpdated { session_id });
+            self.recover_expired_session(session_id).await;
         }
+    }
+
+    async fn recover_expired_session(&self, session_id: SessionId) {
+        if self.session_store.claim_turn(&session_id).await.is_err() {
+            return;
+        }
+        let recovered = async {
+            self.recover_session_executions(&session_id).await?;
+            self.agent_manager
+                .recover_interrupted_session(&session_id)
+                .await
+        }
+        .await;
+        if let Err(error) = recovered {
+            self.send_session_report_error(&session_id, error);
+        }
+        self.release_turn(&session_id).await;
+        self.send_event(Event::HistoryUpdated { session_id });
+    }
+}
+
+// The owner of an expired lease may be alive and about to renew it, for example right after the
+// machine resumes from suspend, so an observer waits two renewal intervals before taking over.
+const LEASE_TAKEOVER_GRACE: Duration = LEASE_RENEWAL_INTERVAL.saturating_mul(2);
+
+#[derive(Default)]
+pub(crate) struct ExpiredLeases(HashMap<SessionId, Instant>);
+
+impl ExpiredLeases {
+    pub(crate) fn ready_for_takeover(
+        &mut self,
+        session: &SessionId,
+        expired: bool,
+        now: Instant,
+    ) -> bool {
+        if !expired {
+            self.0.remove(session);
+            return false;
+        }
+        let since = *self.0.entry(session.clone()).or_insert(now);
+        if now.saturating_duration_since(since) < LEASE_TAKEOVER_GRACE {
+            return false;
+        }
+        self.0.remove(session);
+        true
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&SessionId) -> bool) {
+        self.0.retain(|session, _| keep(session));
     }
 }
 
