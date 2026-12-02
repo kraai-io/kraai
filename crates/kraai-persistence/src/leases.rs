@@ -12,6 +12,7 @@ pub const LEASE_RENEWAL_INTERVAL: Duration = Duration::from_secs(5);
 pub struct SessionObservation {
     pub revision: i64,
     pub lease_active: bool,
+    pub lease_expired: bool,
     pub lease_expires_at: i64,
     pub turn_timer: Option<String>,
 }
@@ -51,16 +52,17 @@ impl SqliteSessionStore {
             .read(move |connection, _| {
                 Ok(connection
                     .query_row(
-                        "SELECT revision, lease_active AND lease_expires_at >= ?2, lease_expires_at,
-                             turn_timer
+                        "SELECT revision, lease_active AND lease_expires_at >= ?2,
+                             lease_active AND lease_expires_at < ?2, lease_expires_at, turn_timer
                          FROM sessions WHERE id = ?1",
                         params![session.as_str(), now_nanos()?],
                         |row| {
                             Ok(SessionObservation {
                                 revision: row.get(0)?,
                                 lease_active: row.get(1)?,
-                                lease_expires_at: row.get(2)?,
-                                turn_timer: row.get(3)?,
+                                lease_expired: row.get(2)?,
+                                lease_expires_at: row.get(3)?,
+                                turn_timer: row.get(4)?,
                             })
                         },
                     )

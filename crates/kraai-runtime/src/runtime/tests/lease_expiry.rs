@@ -172,6 +172,7 @@ fn a_timer_left_running_by_an_expired_lease_stops_at_the_expiry() {
     let mut observation = kraai_persistence::SessionObservation {
         revision: 0,
         lease_active: true,
+        lease_expired: false,
         lease_expires_at: i64::try_from(
             expired_at
                 .duration_since(std::time::UNIX_EPOCH)
@@ -192,4 +193,22 @@ fn a_timer_left_running_by_an_expired_lease_stops_at_the_expiry() {
     assert!(stopped.last_duration().is_some_and(|duration| {
         duration >= Duration::from_secs(29) && duration <= Duration::from_secs(31)
     }));
+}
+
+#[test]
+fn observers_wait_for_a_missed_renewal_before_taking_over_an_expired_lease() {
+    use crate::runtime::session_maintenance::ExpiredLeases;
+    use kraai_persistence::LEASE_RENEWAL_INTERVAL;
+
+    let session = kraai_types::SessionId::new("session");
+    let mut leases = ExpiredLeases::default();
+    let start = std::time::Instant::now();
+    let at = |intervals: u32| start + LEASE_RENEWAL_INTERVAL * intervals;
+    assert!(!leases.ready_for_takeover(&session, true, at(0)));
+    assert!(!leases.ready_for_takeover(&session, true, at(1)));
+    assert!(!leases.ready_for_takeover(&session, false, at(2)));
+    assert!(!leases.ready_for_takeover(&session, true, at(3)));
+    assert!(!leases.ready_for_takeover(&session, true, at(4)));
+    assert!(leases.ready_for_takeover(&session, true, at(5)));
+    assert!(!leases.ready_for_takeover(&session, true, at(5)));
 }
