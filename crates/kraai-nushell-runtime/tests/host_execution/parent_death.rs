@@ -9,7 +9,7 @@ use super::*;
 
 const AGENT: &str = "KRAAI_TEST_PARENT_DEATH_AGENT";
 const MCP_AGENT: &str = "KRAAI_TEST_PARENT_DEATH_MCP_AGENT";
-const MCP_SERVER: &str = "KRAAI_TEST_PARENT_DEATH_MCP_SERVER";
+const INTERMEDIATE: &str = "KRAAI_TEST_PARENT_DEATH_INTERMEDIATE";
 const DESCENDANT: &str = "KRAAI_TEST_PARENT_DEATH_DESCENDANT";
 const DETACHED: &str = "KRAAI_TEST_PARENT_DEATH_DETACHED";
 const CAPABILITY: &str = "KRAAI_TEST_PARENT_DEATH_CAPABILITY";
@@ -26,7 +26,7 @@ async fn parent_death_agent() {
     };
     let test_executable = std::env::current_exe().expect("test executable");
     let source =
-        format!("^$env.{EXECUTABLE} --exact parent_death::parent_death_descendant --nocapture");
+        format!("^$env.{EXECUTABLE} --exact parent_death::parent_death_intermediate --nocapture");
     let mut execution = ScriptExecutionPlan::new(
         kraai_execution_types::ScriptExecutionId::new(Ulid::generate()),
         host_executable(),
@@ -38,7 +38,7 @@ async fn parent_death_agent() {
     execution.startup_timeout = HANG_TIMEOUT * 2;
     execution
         .environment
-        .insert(String::from(DESCENDANT), workspace.display().to_string());
+        .insert(String::from(INTERMEDIATE), workspace.display().to_string());
     execution.environment.insert(
         String::from(EXECUTABLE),
         test_executable.display().to_string(),
@@ -79,12 +79,12 @@ async fn parent_death_mcp_agent() {
             command: test_executable.display().to_string(),
             args: [
                 "--exact",
-                "parent_death::parent_death_mcp_server",
+                "parent_death::parent_death_intermediate",
                 "--nocapture",
             ]
             .map(String::from)
             .into(),
-            env: [(String::from(MCP_SERVER), workspace.display().to_string())].into(),
+            env: [(String::from(INTERMEDIATE), workspace.display().to_string())].into(),
             cwd: Some(workspace.clone()),
         })
     };
@@ -105,10 +105,14 @@ async fn parent_death_mcp_agent() {
 }
 
 #[test]
-fn parent_death_mcp_server() {
-    let Some(workspace) = std::env::var_os(MCP_SERVER) else {
+fn parent_death_intermediate() {
+    let Some(workspace) = std::env::var_os(INTERMEDIATE) else {
         return;
     };
+    #[cfg(unix)]
+    if std::env::var_os(DETACHED).is_some() {
+        nix::unistd::setsid().expect("leave the process group");
+    }
     Command::new(std::env::current_exe().expect("test executable"))
         .args([
             "--exact",
@@ -118,6 +122,7 @@ fn parent_death_mcp_server() {
         .env(DESCENDANT, workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .expect("run descendant");
 }
@@ -127,10 +132,6 @@ fn parent_death_descendant() {
     let Some(workspace) = std::env::var_os(DESCENDANT).map(PathBuf::from) else {
         return;
     };
-    #[cfg(unix)]
-    if std::env::var_os(DETACHED).is_some() {
-        nix::unistd::setsid().expect("leave the process group");
-    }
     let alive = std::fs::File::create(workspace.join("alive")).expect("create liveness lock");
     alive.lock().expect("hold liveness lock");
     std::fs::write(workspace.join("ready"), "").expect("record descendant start");
