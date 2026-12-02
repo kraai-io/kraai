@@ -14,6 +14,7 @@ futures.workspace = true
 http.workspace = true
 kraai-execution-types.workspace = true
 kraai-io = { workspace = true, features = ["http"] }
+kraai-sandbox.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
 serde.workspace = true

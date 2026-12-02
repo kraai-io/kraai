@@ -149,7 +149,8 @@ async fn credential_directory_sync_failure_survives_new_stores_and_managers() {
     )
     .unwrap();
     let manager =
-        crate::McpManager::with_auth_storage(config.clone(), anchor.clone(), root.clone()).unwrap();
+        crate::McpManager::with_auth_storage(config.clone(), anchor.clone(), root.clone(), None)
+            .unwrap();
     let first = manager.auth("first").unwrap();
     let second = manager.auth("second").unwrap();
 
@@ -164,7 +165,7 @@ async fn credential_directory_sync_failure_survives_new_stores_and_managers() {
         let sibling_failed = second.store()?.lock().await.is_err();
         let retry_failed = first.store()?.lock().await.is_err();
         let independent =
-            crate::McpManager::with_auth_storage(config, anchor.clone(), root.clone())?;
+            crate::McpManager::with_auth_storage(config, anchor.clone(), root.clone(), None)?;
         let independent_failed = independent
             .auth("first")
             .map_err(|error| error.to_string())?

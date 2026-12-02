@@ -3,8 +3,11 @@ mod config_guard;
 mod error;
 mod output;
 mod output_capture;
+#[cfg(unix)]
+pub mod parent_watch;
 mod platform;
 mod process;
+mod process_guard;
 mod process_spawn;
 mod temp_dir;
 
@@ -15,7 +18,10 @@ pub use output::{ExecutionOutput, OutputEvent, OutputStream, Termination};
 pub use output_capture::{MAX_CAPTURE_BYTES, OutputCapture};
 pub use platform::availability_warning;
 pub use process::run;
-pub use process_spawn::{spawn_command, spawn_tokio_command};
+#[cfg(unix)]
+pub use process_guard::run_process_guard;
+pub use process_guard::{PROCESS_GUARD_ARGUMENT, ProcessGuard, process_tree};
+pub use process_spawn::{spawn_command, spawn_tokio_command, spawn_with};
 
 #[cfg(target_os = "linux")]
 pub use platform::linux::{restrict_host_ipc_after_startup, restrict_network_after_startup};

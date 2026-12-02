@@ -22,7 +22,7 @@ fn host_spawn_waits_until_private_handle_inheritance_is_restored() {
     let executable = std::env::current_exe().unwrap();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let thread = with_lock(|| {
+    let thread = spawn_with(|| {
         assert_ne!(
             unsafe {
                 SetHandleInformation(

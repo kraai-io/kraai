@@ -4,8 +4,6 @@ mod execution;
 mod host;
 mod host_calls;
 mod images;
-#[cfg(unix)]
-mod parent_watch;
 mod rendering;
 pub mod request;
 mod sandbox_hints;
@@ -25,7 +23,11 @@ pub const INTERNAL_HOST_ARGUMENT: &str = "--kraai-internal-nushell-host";
 #[doc(hidden)]
 pub fn run_host_process() -> i32 {
     #[cfg(unix)]
-    let parent = parent_watch::Parent::current();
+    if let Some(arguments) = process_guard_arguments(std::env::args_os().skip(1)) {
+        return kraai_sandbox::run_process_guard(arguments);
+    }
+    #[cfg(unix)]
+    let parent = kraai_sandbox::parent_watch::Parent::current();
     let transport_path = match host_transport_path() {
         Ok(path) => path,
         Err(message) => {
@@ -86,6 +88,20 @@ pub fn run_host_process() -> i32 {
             70
         }
     }
+}
+
+#[cfg(unix)]
+fn process_guard_arguments(
+    arguments: impl Iterator<Item = std::ffi::OsString>,
+) -> Option<impl Iterator<Item = std::ffi::OsString>> {
+    let mut arguments = arguments.peekable();
+    if arguments
+        .peek()
+        .is_some_and(|argument| argument == INTERNAL_HOST_ARGUMENT)
+    {
+        arguments.next();
+    }
+    (arguments.next()? == kraai_sandbox::PROCESS_GUARD_ARGUMENT).then_some(arguments)
 }
 
 fn report_host_error(message: impl std::fmt::Display) {

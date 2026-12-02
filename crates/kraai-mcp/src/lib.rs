@@ -30,6 +30,7 @@ pub struct McpManager {
     aliases: BTreeSet<String>,
     prompt_max_bytes: usize,
     auth_events: tokio::sync::broadcast::Sender<McpAuthStatus>,
+    process_guard: Option<kraai_sandbox::ProcessGuard>,
 }
 
 impl Default for McpManager {
@@ -40,21 +41,29 @@ impl Default for McpManager {
             aliases: BTreeSet::new(),
             prompt_max_bytes: 16384,
             auth_events: tokio::sync::broadcast::channel(64).0,
+            process_guard: None,
         }
     }
 }
 
 impl McpManager {
     pub fn new(config: McpConfig) -> Result<Self, String> {
-        Self::build(config, None, tokio::sync::broadcast::channel(64).0)
+        Self::build(config, None, tokio::sync::broadcast::channel(64).0, None)
     }
 
     pub fn with_auth_storage(
         config: McpConfig,
         storage_root: std::path::PathBuf,
         root: std::path::PathBuf,
+        process_guard: Option<kraai_sandbox::ProcessGuard>,
     ) -> Result<Self, String> {
-        Self::with_auth_storage_lock_timeout(config, storage_root, root, auth::DEFAULT_LOCK_TIMEOUT)
+        Self::with_storage(
+            config,
+            storage_root,
+            root,
+            auth::DEFAULT_LOCK_TIMEOUT,
+            process_guard,
+        )
     }
 
     pub fn with_auth_storage_lock_timeout(
@@ -63,6 +72,16 @@ impl McpManager {
         root: std::path::PathBuf,
         lock_timeout: std::time::Duration,
     ) -> Result<Self, String> {
+        Self::with_storage(config, storage_root, root, lock_timeout, None)
+    }
+
+    fn with_storage(
+        config: McpConfig,
+        storage_root: std::path::PathBuf,
+        root: std::path::PathBuf,
+        lock_timeout: std::time::Duration,
+        process_guard: Option<kraai_sandbox::ProcessGuard>,
+    ) -> Result<Self, String> {
         Self::build(
             config,
             Some(Arc::new(auth::Storage::new(
@@ -70,6 +89,7 @@ impl McpManager {
                 lock_timeout,
             ))),
             tokio::sync::broadcast::channel(64).0,
+            process_guard,
         )
     }
 
@@ -77,6 +97,7 @@ impl McpManager {
         config: McpConfig,
         root: Option<Arc<auth::Storage>>,
         auth_events: tokio::sync::broadcast::Sender<McpAuthStatus>,
+        process_guard: Option<kraai_sandbox::ProcessGuard>,
     ) -> Result<Self, String> {
         config.validate()?;
         let aliases = config.servers.keys().cloned().collect();
@@ -92,6 +113,7 @@ impl McpManager {
                         root.clone(),
                         weak.clone(),
                         auth_events.clone(),
+                        process_guard.clone(),
                     )
                 });
                 (name, server)
@@ -103,6 +125,7 @@ impl McpManager {
             servers,
             aliases,
             auth_events,
+            process_guard,
         })
     }
 
@@ -114,7 +137,12 @@ impl McpManager {
         {
             return Err(format!("MCP server alias {alias:?} is already configured"));
         }
-        let mut overlay = Self::new(config)?;
+        let mut overlay = Self::build(
+            config,
+            None,
+            tokio::sync::broadcast::channel(64).0,
+            self.process_guard.clone(),
+        )?;
         overlay.servers.extend(self.servers.clone());
         overlay.aliases.extend(self.aliases.iter().cloned());
         overlay.prompt_max_bytes = self.prompt_max_bytes;

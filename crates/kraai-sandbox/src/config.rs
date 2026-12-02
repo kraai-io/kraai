@@ -24,6 +24,8 @@ pub struct LaunchPlan {
     pub process_spawned: Option<tokio::sync::oneshot::Sender<tokio::time::Instant>>,
     pub execution_started: Option<tokio::sync::oneshot::Receiver<tokio::time::Instant>>,
     pub private_temp: PrivateTempConfig,
+    /// Kills a macOS seatbelt run when this process dies without cleaning up.
+    pub process_guard: Option<crate::ProcessGuard>,
     #[cfg(windows)]
     pub private_ipc_handles: Vec<std::os::windows::io::OwnedHandle>,
     #[cfg(unix)]
@@ -57,6 +59,7 @@ impl LaunchPlan {
             process_spawned: None,
             execution_started: None,
             private_temp: PrivateTempConfig::default(),
+            process_guard: None,
             #[cfg(windows)]
             private_ipc_handles: Vec::new(),
             #[cfg(unix)]
@@ -136,6 +139,8 @@ pub(crate) struct PreparedCommand {
     pub(crate) seccomp_filter: Option<std::fs::File>,
     #[cfg(target_os = "macos")]
     pub(crate) run_marker: Option<String>,
+    #[cfg(target_os = "macos")]
+    pub(crate) process_guard: Option<crate::ProcessGuard>,
 }
 
 impl PreparedCommand {
@@ -170,6 +175,8 @@ impl PreparedCommand {
             seccomp_filter: None,
             #[cfg(target_os = "macos")]
             run_marker: None,
+            #[cfg(target_os = "macos")]
+            process_guard: None,
         }
     }
 }
