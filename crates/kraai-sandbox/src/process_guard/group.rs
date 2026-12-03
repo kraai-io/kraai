@@ -11,20 +11,29 @@ pub(super) fn kill_other_members() {
     if getpgrp() != own {
         return;
     }
+    let mut empty_before = false;
     for _ in 0..ROUNDS {
         let others: Vec<Pid> = live_members(own)
             .into_iter()
             .filter(|pid| *pid != own)
             .collect();
         if others.is_empty() {
-            return;
+            if empty_before {
+                return;
+            }
+            empty_before = true;
+            continue;
         }
+        empty_before = false;
         for pid in others {
             let _ = kill(pid, Signal::SIGKILL);
         }
         std::thread::sleep(ROUND_INTERVAL);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
 
 #[cfg(target_os = "linux")]
 fn live_members(group: Pid) -> Vec<Pid> {
@@ -34,8 +43,9 @@ fn live_members(group: Pid) -> Vec<Pid> {
     entries
         .filter_map(|entry| {
             let pid = entry.ok()?.file_name().to_str()?.parse::<i32>().ok()?;
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            let (_, fields) = stat.rsplit_once(')')?;
+            let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+            let name_end = stat.iter().rposition(|byte| *byte == b')')?;
+            let fields = std::str::from_utf8(stat.get(name_end + 1..)?).ok()?;
             let mut fields = fields.split_whitespace();
             let state = fields.next()?;
             let pgrp = fields.nth(1)?.parse::<i32>().ok()?;

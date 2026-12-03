@@ -11961,6 +11961,11 @@ rec {
             target = { target, features }: ("linux" == target."os" or null);
             features = [ "fs" "net" "pipe" ];
           }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
         ];
 
       };

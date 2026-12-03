@@ -297,6 +297,13 @@ impl RuntimeBuilder {
             host_options.nushell_host_path.as_deref(),
             host_options.use_current_executable_as_nushell_host,
         )
+        .inspect_err(|error| {
+            #[cfg(unix)]
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "MCP servers may outlive Kraai because the Nushell host is unavailable"
+            );
+        })
         .ok()
         .map(|host| kraai_sandbox::ProcessGuard::new(host.executable, host.arguments));
         let mcp = kraai_mcp::McpManager::with_auth_storage(

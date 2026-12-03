@@ -24,9 +24,9 @@ impl Parent {
         self.stop_when_it_exits_after(|| {})
     }
 
-    pub(crate) fn stop_when_it_exits_after(
+    pub(crate) fn stop_when_it_exits_after<Held>(
         self,
-        cleanup: impl FnOnce() + Send + 'static,
+        cleanup: impl FnOnce() -> Held + Send + 'static,
     ) -> std::io::Result<()> {
         std::thread::Builder::new()
             .name(String::from("kraai-parent-watch"))
@@ -34,7 +34,7 @@ impl Parent {
                 while self.is_alive() {
                     std::thread::sleep(POLL_INTERVAL);
                 }
-                cleanup();
+                let _held = cleanup();
                 stop_process_tree();
             })
             .map(drop)

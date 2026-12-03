@@ -172,14 +172,21 @@ mod guard {
     use std::ffi::OsString;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
-    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
     use nix::sys::resource::{Resource, setrlimit};
     use nix::sys::signal::{SigHandler, Signal, raise, signal};
     use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout};
 
     use crate::parent_watch::Parent;
+
+    // The watcher keeps this until the guard dies, so the program can't start after its cleanup.
+    static STARTING: Mutex<()> = Mutex::new(());
+
+    fn starting() -> MutexGuard<'static, ()> {
+        STARTING.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     struct Request {
         parent: i32,
@@ -262,12 +269,15 @@ mod guard {
             run_marker: request.run_marker,
         };
         let watcher_cleanup = cleanup.clone();
-        if let Err(error) =
-            Parent::from_raw(request.parent).stop_when_it_exits_after(move || watcher_cleanup.run())
-        {
+        if let Err(error) = Parent::from_raw(request.parent).stop_when_it_exits_after(move || {
+            let held = starting();
+            watcher_cleanup.run();
+            held
+        }) {
             report(&format!("unable to watch the parent process: {error}"));
             return 70;
         }
+        let started = starting();
         let mut child = match std::process::Command::new(&request.program)
             .args(&request.args)
             .spawn()
@@ -281,6 +291,7 @@ mod guard {
                 return 127;
             }
         };
+        drop(started);
         release_stdio();
         let status = child.wait();
         cleanup.run();
