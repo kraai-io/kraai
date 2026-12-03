@@ -20,6 +20,8 @@ use crate::api::Event;
 use crate::handle::RuntimeEventSender;
 
 const MAX_STREAM_REISSUES: u32 = 2;
+const MAX_EMPTY_RESPONSE_RETRIES: u32 = 2;
+const EMPTY_RESPONSE_NOTICE: &str = "Your previous response was empty. Continue.";
 pub(super) const POST_BOUNDARY_DRAIN_YIELD_INTERVAL: usize = 256;
 
 struct CompletedProtocolBoundary {
@@ -225,6 +227,7 @@ impl StreamReader {
         let mut response = ResponseState::default();
         let mut reissues = 0_u32;
         let mut warned_about_output_limit = false;
+        let mut empty_retries = 0_u32;
         loop {
             let started = Instant::now();
             let stream = match self
@@ -294,10 +297,7 @@ impl StreamReader {
                     });
                     let compaction = match compaction.take_if(|_| context_bound) {
                         Some(compaction) => Some(compaction),
-                        None if !warned_about_output_limit
-                            && response.boundary.is_none()
-                            && !response.answered =>
-                        {
+                        None if !warned_about_output_limit && response.is_empty() => {
                             warned_about_output_limit = true;
                             let limit = model
                                 .and_then(|model| model.output_limit(&provider_request.messages));
@@ -307,6 +307,21 @@ impl StreamReader {
                                     text: output_limit_notice(limit),
                                 });
                             None
+                        }
+                        None if response.is_empty() => {
+                            if let Some(result) = self
+                                .retry_empty_response(
+                                    &mut empty_retries,
+                                    &mut provider_request,
+                                    &provider_id,
+                                    &model_id,
+                                )
+                                .await
+                            {
+                                return result;
+                            }
+                            response = ResponseState::default();
+                            continue;
                         }
                         None => return response.finish(),
                     };
@@ -321,12 +336,29 @@ impl StreamReader {
                         .await
                     {
                         Ok(()) => response = ResponseState::default(),
+                        Err(RestartFailure::Compaction(error)) if response.is_empty() => {
+                            return StreamDriveResult::FailedDuringStream { error };
+                        }
                         Err(RestartFailure::Compaction(error)) => {
                             tracing::warn!(%error, "Compaction after a cut off response failed; keeping the response");
                             return response.finish();
                         }
                         Err(failure) => return failure.during_stream(),
                     }
+                }
+                ResponseEnd::Finished if response.is_empty() => {
+                    if let Some(result) = self
+                        .retry_empty_response(
+                            &mut empty_retries,
+                            &mut provider_request,
+                            &provider_id,
+                            &model_id,
+                        )
+                        .await
+                    {
+                        return result;
+                    }
+                    response = ResponseState::default();
                 }
                 ResponseEnd::Finished => return response.finish(),
                 ResponseEnd::Stopped => return StreamDriveResult::Stopped,
@@ -371,6 +403,41 @@ impl StreamReader {
                 }
             }
         }
+    }
+
+    async fn retry_empty_response(
+        &self,
+        retries: &mut u32,
+        provider_request: &mut ProviderRequest,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) -> Option<StreamDriveResult> {
+        if *retries == MAX_EMPTY_RESPONSE_RETRIES {
+            return Some(StreamDriveResult::FailedDuringStream {
+                error: format!(
+                    "The model sent {} empty responses in a row",
+                    MAX_EMPTY_RESPONSE_RETRIES + 1
+                ),
+            });
+        }
+        if *retries == 0 {
+            provider_request
+                .messages
+                .push(ConversationItem::FileContext {
+                    text: String::from(EMPTY_RESPONSE_NOTICE),
+                });
+        }
+        *retries += 1;
+        self.restart(
+            Some(String::from("The response was empty")),
+            None,
+            provider_request,
+            provider_id,
+            model_id,
+        )
+        .await
+        .err()
+        .map(RestartFailure::during_stream)
     }
 
     async fn restart(
@@ -482,7 +549,7 @@ impl StreamReader {
                         );
                         continue;
                     }
-                    response.answered = true;
+                    response.answered |= !delta.trim().is_empty();
                     self.forward(StreamEvent::Text {
                         item_id,
                         phase,
@@ -541,6 +608,10 @@ impl ResponseState {
         self.boundary
             .as_ref()
             .is_some_and(|boundary| boundary.protocol_error.is_none())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.boundary.is_none() && !self.answered
     }
 
     fn finish(self) -> StreamDriveResult {

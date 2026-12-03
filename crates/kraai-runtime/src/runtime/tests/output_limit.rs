@@ -229,10 +229,29 @@ async fn a_response_cut_off_by_the_model_limit_retries_with_a_notice() {
 }
 
 #[tokio::test]
-async fn a_second_cut_off_after_the_notice_ends_the_response() {
-    let (result, requests, _) = drive(None, Some(1_000), CutOff::Nothing, false, false).await;
-    assert_eq!(reached_output_limit(&result), Some(true), "{result:?}");
-    assert_eq!(requests, ["original", "warned"]);
+async fn empty_cut_offs_after_the_notice_use_the_empty_response_retries() {
+    let (result, requests, notices) = drive(None, Some(1_000), CutOff::Nothing, false, false).await;
+    let StreamDriveResult::FailedDuringStream { error } = &result else {
+        panic!("expected a failed response, got {result:?}");
+    };
+    assert_eq!(error, "The model sent 3 empty responses in a row");
+    assert_eq!(requests, ["original", "warned", "warned", "warned"]);
+    assert!(!notices[0].contains("previous response was empty"));
+    assert!(
+        notices[1..]
+            .iter()
+            .all(|notice| notice.contains("previous response was empty"))
+    );
+}
+
+#[tokio::test]
+async fn an_empty_cut_off_fails_when_compaction_fails() {
+    let (result, requests, _) = drive(Some(32_768), None, CutOff::Nothing, true, true).await;
+    let StreamDriveResult::FailedDuringStream { error } = &result else {
+        panic!("expected a failed response, got {result:?}");
+    };
+    assert!(error.contains("summary request failed"), "{error}");
+    assert_eq!(requests, ["original", "summary"]);
 }
 
 #[tokio::test]

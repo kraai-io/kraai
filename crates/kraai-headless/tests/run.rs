@@ -185,3 +185,39 @@ async fn a_scheduled_provider_retry_is_written_to_the_output() {
     );
     assert!(output.contains(" s (retry 1)]\n\nDone."), "{output}");
 }
+
+fn replies(texts: &'static [&'static str]) -> Router {
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Router::new().route(
+        "/chat/completions",
+        post(async move || {
+            let attempt = attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let text = texts[attempt.min(texts.len() - 1)];
+            let chunk =
+                json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+        }),
+    )
+}
+
+#[tokio::test]
+async fn an_empty_response_is_retried_without_output() {
+    let (RunOutcome { failure, .. }, output) = run_against(replies(&["", "Done."])).await;
+    assert!(failure.is_none(), "{failure:?}");
+    assert_eq!(output, "Done.");
+}
+
+#[tokio::test]
+async fn repeated_empty_responses_fail_the_run() {
+    let (RunOutcome { failure, .. }, output) = run_against(replies(&[""])).await;
+    assert_eq!(output, "");
+    assert!(
+        failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("3 empty responses in a row")),
+        "{failure:?}"
+    );
+}

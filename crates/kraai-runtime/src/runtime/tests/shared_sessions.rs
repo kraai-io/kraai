@@ -244,6 +244,13 @@ async fn queued_turn_claims_ownership_before_starting_the_next_request() {
             .unwrap(),
         crate::SubmitMessageOutcome::Queued { .. }
     ));
+    first_sender
+        .send(Ok(ProviderStreamEvent::TextDelta {
+            item_id: "first-text".into(),
+            phase: AssistantPhase::FinalAnswer,
+            delta: "first request is done".into(),
+        }))
+        .unwrap();
     drop(first_sender);
     second_sender
         .send(Ok(ProviderStreamEvent::TextDelta {
@@ -422,6 +429,13 @@ async fn delayed_lease_cancellation_does_not_cancel_a_replacement_turn() {
             .unwrap()
     );
     assert!(owner.runtime.agent_manager.is_turn_active(&session));
+    sender
+        .send(Ok(ProviderStreamEvent::TextDelta {
+            item_id: "replacement-text".into(),
+            phase: AssistantPhase::FinalAnswer,
+            delta: "replacement turn is done".into(),
+        }))
+        .unwrap();
     drop(sender);
     owner.events.wait_for("replacement completion", |events| events.iter().any(|event| matches!(event, Event::TurnCompleted { session_id, .. } if session_id == &session))).await;
     owner.shutdown().await;

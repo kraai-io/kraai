@@ -102,11 +102,12 @@ pub async fn run(
                 delta,
                 ..
             } => transcript.text(output, &message_id, item_index, &delta)?,
-            Event::StreamRestarted { .. } => {
-                write!(
-                    output,
-                    "\n\n[provider stream failed; retrying the response]\n\n"
-                )?;
+            Event::StreamRestarted {
+                message_id, reason, ..
+            } => {
+                if transcript.shown.remove(&message_id).is_some() {
+                    write!(output, "\n\n[{reason}; retrying the response]\n\n")?;
+                }
             }
             Event::ProviderRetryScheduled {
                 retry_number,
