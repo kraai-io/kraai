@@ -13,6 +13,7 @@ fn a_member_whose_name_is_not_utf8_is_found() {
     let program = directory.path().join(OsStr::from_bytes(b"sh\xff"));
     std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
     let mut child = std::process::Command::new(&program)
+        .arg0("sh")
         .args(["-c", "read line"])
         .stdin(Stdio::piped())
         .process_group(0)
