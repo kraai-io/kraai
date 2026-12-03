@@ -30,6 +30,7 @@ pub(crate) async fn prepare(
         output_events: plan.output_events,
         private_temp: Some(private_temp),
         run_marker: Some(seatbelt.run_marker),
+        process_guard: plan.process_guard,
     })
 }
 

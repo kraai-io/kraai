@@ -194,12 +194,33 @@ fn spawn(command: &mut PreparedCommand) -> Result<tokio::process::Child, Sandbox
             Stdio::null()
         }
     };
-    let mut process = Command::new(&command.executable);
+    #[cfg(target_os = "macos")]
+    let guarded_run = command
+        .process_guard
+        .as_ref()
+        .zip(command.run_marker.as_deref());
+    #[cfg(not(target_os = "macos"))]
+    let guarded_run: Option<(&crate::ProcessGuard, &str)> = None;
+    let mut process = match guarded_run {
+        Some((guard, run_marker)) => guard.launch(
+            command.executable.as_os_str(),
+            &command.args,
+            Some(run_marker),
+        ),
+        None => {
+            let mut process = Command::new(&command.executable);
+            process.args(&command.args);
+            process
+        }
+    };
+    // sandbox-exec drops loader variables, so the guard outside the sandbox must not see them.
+    let environment = command.environment.iter().filter(|(name, _)| {
+        guarded_run.is_none() || !name.as_encoded_bytes().starts_with(b"DYLD_")
+    });
     process
-        .args(&command.args)
         .current_dir(&command.cwd)
         .env_clear()
-        .envs(&command.environment)
+        .envs(environment)
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

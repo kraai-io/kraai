@@ -136,6 +136,8 @@ pub async fn execute(
     let mut listener = transport::Listener::bind(transport_directory)
         .map_err(|error| RuntimeError::Transport(error.to_string()))?;
 
+    let process_guard =
+        kraai_sandbox::ProcessGuard::new(plan.host_executable.clone(), plan.host_arguments.clone());
     let mut launch = LaunchPlan::new(
         plan.host_executable,
         workspace_root,
@@ -164,6 +166,7 @@ pub async fn execute(
         plan.output_events,
     )));
     launch.private_temp = private_temp;
+    launch.process_guard = Some(process_guard);
     launch.args(plan.host_arguments);
     listener.configure_launch(&mut launch);
     let (spawned_tx, spawned_rx) = tokio::sync::oneshot::channel();

@@ -25,6 +25,7 @@ pub(crate) struct Server {
     pub(crate) auth: Option<Arc<crate::auth::Auth>>,
     state: Mutex<State>,
     generation: Arc<AtomicU64>,
+    process_guard: Option<kraai_sandbox::ProcessGuard>,
 }
 
 #[derive(Default)]
@@ -60,6 +61,7 @@ impl Server {
         root: Option<Arc<crate::auth::Storage>>,
         server: std::sync::Weak<Self>,
         events: tokio::sync::broadcast::Sender<crate::McpAuthStatus>,
+        process_guard: Option<kraai_sandbox::ProcessGuard>,
     ) -> Self {
         let auth = match &config.transport {
             TransportConfig::Http {
@@ -84,6 +86,7 @@ impl Server {
             auth,
             state: Mutex::default(),
             generation: Arc::new(AtomicU64::new(1)),
+            process_guard,
         }
     }
 
@@ -141,15 +144,18 @@ impl Server {
                 env,
                 cwd,
             } => {
-                let mut process = tokio::process::Command::new(command);
-                process.args(args).envs(env).kill_on_drop(true);
+                let mut process =
+                    kraai_sandbox::process_tree(command, args, self.process_guard.as_ref());
+                process.command_mut().envs(env);
                 if let Some(cwd) = cwd {
-                    process.current_dir(cwd);
+                    process.command_mut().current_dir(cwd);
                 }
-                let (transport, _) = TokioChildProcess::builder(process)
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|error| format!("Unable to start MCP process: {error}"))?;
+                let (transport, _) = kraai_sandbox::spawn_with(|| {
+                    TokioChildProcess::builder(process)
+                        .stderr(Stdio::null())
+                        .spawn()
+                })
+                .map_err(|error| format!("Unable to start MCP process: {error}"))?;
                 handler
                     .serve_with_lifecycle(transport, lifecycle)
                     .await

@@ -132,16 +132,29 @@ fn process_state(pid: libc::pid_t) -> ProcessState {
     }
 }
 
+pub(crate) fn live_group_members(group: libc::pid_t) -> Result<Vec<libc::pid_t>, SandboxError> {
+    // SAFETY: the buffer, when present, holds `bytes` bytes of writable PID slots.
+    let mut pids =
+        list_pids(|buffer, bytes| unsafe { libc::proc_listpgrppids(group, buffer, bytes) })?;
+    pids.retain(|pid| process_state(*pid) != ProcessState::Gone);
+    Ok(pids)
+}
+
 fn all_pids() -> Result<Vec<libc::pid_t>, SandboxError> {
-    // SAFETY: a null buffer asks only for the current number of processes.
-    let mut estimate = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    // SAFETY: the buffer, when present, holds `bytes` bytes of writable PID slots.
+    list_pids(|buffer, bytes| unsafe { libc::proc_listallpids(buffer, bytes) })
+}
+
+fn list_pids(
+    list: impl Fn(*mut std::ffi::c_void, c_int) -> c_int,
+) -> Result<Vec<libc::pid_t>, SandboxError> {
+    let mut estimate = list(std::ptr::null_mut(), 0);
     loop {
         let slots = usize::try_from(estimate).map_err(|_overflow| list_error())? + 256;
         let mut pids = vec![0; slots];
         let bytes = c_int::try_from(slots * size_of::<libc::pid_t>())
             .map_err(|error| SandboxError::Wait(error.to_string()))?;
-        // SAFETY: the buffer holds `bytes` bytes of writable PID slots.
-        let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        let count = list(pids.as_mut_ptr().cast(), bytes);
         if count <= 0 {
             return Err(list_error());
         }

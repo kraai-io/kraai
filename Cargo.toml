@@ -156,7 +156,7 @@ jiff = "1.0.2"
 libc = "0.2.186"
 markdown = "1.0.0"
 miette = "7.6.0"
-nix = { version = "0.32.0", features = ["process", "signal"] }
+nix = { version = "0.32.0", features = ["process", "resource", "signal"] }
 notify = "8.2.0"
 nu-cli = "=0.117.0"
 nu-cmd-lang = "=0.117.0"
@@ -170,6 +170,12 @@ object = { version = "0.41.0", default-features = false, features = [
   "elf",
   "read_core",
   "std",
+] }
+process-wrap = { version = "10.0.1", default-features = false, features = [
+  "job-object",
+  "kill-on-drop",
+  "process-group",
+  "tokio1",
 ] }
 rand = "0.10.2"
 ratatui = { version = "0.30.2", features = [

@@ -10515,7 +10515,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "signal" "fs" ];
+            features = [ "process" "resource" "signal" "fs" ];
           }
           {
             name = "tempfile";
@@ -10851,7 +10851,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "signal" "fs" ];
+            features = [ "process" "resource" "signal" "fs" ];
           }
           {
             name = "tempfile";
@@ -10905,6 +10905,10 @@ rec {
             name = "kraai-io";
             packageId = "kraai-io";
             features = [ "http" ];
+          }
+          {
+            name = "kraai-sandbox";
+            packageId = "kraai-sandbox";
           }
           {
             name = "reqwest";
@@ -11036,7 +11040,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "signal" ];
+            features = [ "process" "resource" "signal" ];
           }
           {
             name = "nu-cli";
@@ -11206,7 +11210,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "signal" "fs" "resource" ];
+            features = [ "process" "resource" "signal" "fs" ];
           }
           {
             name = "rustix";
@@ -11343,7 +11347,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "signal" "fs" ];
+            features = [ "process" "resource" "signal" "fs" ];
           }
           {
             name = "tempfile";
@@ -11907,7 +11911,13 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "signal" ];
+            features = [ "process" "resource" "signal" "fs" ];
+          }
+          {
+            name = "process-wrap";
+            packageId = "process-wrap";
+            usesDefaultFeatures = false;
+            features = [ "job-object" "kill-on-drop" "process-group" "tokio1" ];
           }
           {
             name = "rand";
@@ -11918,6 +11928,11 @@ rec {
             name = "sha2";
             packageId = "sha2 0.11.1";
             target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "signal-hook";
+            packageId = "signal-hook 0.4.6";
+            target = { target, features }: (target."unix" or false);
           }
           {
             name = "tokio";
@@ -11945,6 +11960,11 @@ rec {
             packageId = "rustix 1.1.6";
             target = { target, features }: ("linux" == target."os" or null);
             features = [ "fs" "net" "pipe" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+            target = { target, features }: ("linux" == target."os" or null);
           }
         ];
 
