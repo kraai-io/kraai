@@ -5,6 +5,7 @@ use nix::unistd::{Pid, getpgrp, getpid, getppid};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+#[derive(Clone, Copy)]
 pub struct Parent(Pid);
 
 impl Parent {
@@ -16,8 +17,10 @@ impl Parent {
         Self(Pid::from_raw(pid))
     }
 
-    /// Once the parent exits, kills this process and, when it leads its process group, the
-    /// rest of that group.
+    pub(crate) fn is_alive(self) -> bool {
+        getppid() == self.0
+    }
+
     pub fn stop_when_it_exits(self) -> std::io::Result<()> {
         self.stop_when_it_exits_after(|| {})
     }
@@ -29,16 +32,20 @@ impl Parent {
         std::thread::Builder::new()
             .name(String::from("kraai-parent-watch"))
             .spawn(move || {
-                while getppid() == self.0 {
+                while self.is_alive() {
                     std::thread::sleep(POLL_INTERVAL);
                 }
                 cleanup();
-                let own = getpid();
-                if getpgrp() == own {
-                    let _ = killpg(own, Signal::SIGKILL);
-                }
-                let _ = kill(own, Signal::SIGKILL);
+                stop_process_tree();
             })
             .map(drop)
     }
+}
+
+pub(crate) fn stop_process_tree() {
+    let own = getpid();
+    if getpgrp() == own {
+        let _ = killpg(own, Signal::SIGKILL);
+    }
+    let _ = kill(own, Signal::SIGKILL);
 }

@@ -220,3 +220,114 @@ async fn an_mcp_server_stops_when_its_agent_is_killed() {
     assert_descendant_stops_with_its_agent("parent_death::parent_death_mcp_agent", MCP_AGENT, &[])
         .await;
 }
+
+#[cfg(unix)]
+fn guarded_mcp_server(workspace: &Path, script: &str) -> McpManager {
+    let server = ServerConfig {
+        startup_timeout_secs: (HANG_TIMEOUT * 4).as_secs(),
+        ..ServerConfig::new(TransportConfig::Stdio {
+            command: String::from("sh"),
+            args: vec![String::from("-c"), String::from(script)],
+            env: [
+                (String::from(DESCENDANT), workspace.display().to_string()),
+                (
+                    String::from(EXECUTABLE),
+                    std::env::current_exe()
+                        .expect("test executable")
+                        .display()
+                        .to_string(),
+                ),
+            ]
+            .into(),
+            cwd: Some(workspace.to_path_buf()),
+        })
+    };
+    let config = McpConfig {
+        servers: [(String::from("server"), server)].into(),
+        ..McpConfig::default()
+    };
+    let storage = workspace.join("storage");
+    McpManager::with_auth_storage(
+        config,
+        storage.clone(),
+        storage.join("mcp-auth"),
+        Some(ProcessGuard::new(host_executable(), Vec::new())),
+    )
+    .expect("MCP manager")
+}
+
+#[cfg(unix)]
+const MCP_SERVER: &str = r#"
+trap '' TERM
+"$KRAAI_TEST_PARENT_DEATH_EXECUTABLE" --exact parent_death::parent_death_descendant --nocapture </dev/null >/dev/null 2>&1 &
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+        *server/discover*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"legacy"}}\n' "$id" ;;
+        *initialize\"*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1.0.0"}}}\n' "$id" ;;
+        *tools/list*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id" ;;
+    esac
+done
+wait
+"#;
+
+#[cfg(unix)]
+async fn start_mcp_server(workspace: &Path) -> (McpManager, std::fs::File) {
+    let manager = guarded_mcp_server(workspace, MCP_SERVER);
+    let warnings = manager.prompt().await.warnings;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    hang_guard(async {
+        while !workspace.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("descendant started");
+    let alive = std::fs::File::open(workspace.join("alive")).expect("open liveness lock");
+    (manager, alive)
+}
+
+#[cfg(unix)]
+async fn assert_unlocked(alive: &std::fs::File) {
+    hang_guard(async {
+        while alive.try_lock().is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a descendant outlived its MCP server");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_mcp_server_that_ignores_sigterm_stops_when_it_is_shut_down() {
+    let workspace = TestWorkspace::new();
+    let (manager, alive) = start_mcp_server(&workspace.0).await;
+    manager.shutdown().await;
+    assert_unlocked(&alive).await;
+}
+
+#[cfg(unix)]
+#[test]
+fn an_mcp_server_stops_when_its_runtime_shuts_down() {
+    let workspace = TestWorkspace::new();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let (manager, alive) = runtime.block_on(start_mcp_server(&workspace.0));
+    drop(runtime);
+    drop(manager);
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(assert_unlocked(&alive));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_mcp_server_that_closes_its_output_disconnects() {
+    let workspace = TestWorkspace::new();
+    let manager = guarded_mcp_server(&workspace.0, "exec >&-; exec sleep 600");
+    let warnings = hang_guard(manager.prompt())
+        .await
+        .expect("the closed output was noticed")
+        .warnings;
+    assert!(!warnings.is_empty());
+}

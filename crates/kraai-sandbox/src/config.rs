@@ -24,7 +24,6 @@ pub struct LaunchPlan {
     pub process_spawned: Option<tokio::sync::oneshot::Sender<tokio::time::Instant>>,
     pub execution_started: Option<tokio::sync::oneshot::Receiver<tokio::time::Instant>>,
     pub private_temp: PrivateTempConfig,
-    /// Kills a macOS seatbelt run when this process dies without cleaning up.
     pub process_guard: Option<crate::ProcessGuard>,
     #[cfg(windows)]
     pub private_ipc_handles: Vec<std::os::windows::io::OwnedHandle>,

@@ -11210,7 +11210,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "resource" "signal" "fs" "resource" ];
+            features = [ "process" "resource" "signal" "fs" ];
           }
           {
             name = "rustix";
@@ -11928,6 +11928,11 @@ rec {
             name = "sha2";
             packageId = "sha2 0.11.1";
             target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "signal-hook";
+            packageId = "signal-hook 0.4.6";
+            target = { target, features }: (target."unix" or false);
           }
           {
             name = "tokio";

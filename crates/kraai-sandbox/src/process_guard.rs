@@ -1,13 +1,10 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use process_wrap::tokio::{CommandWrap, KillOnDrop};
+use process_wrap::tokio::CommandWrap;
 
 pub const PROCESS_GUARD_ARGUMENT: &str = "--kraai-internal-process-guard";
 
-/// Starts Kraai's helper executable as the parent of a process tree. The helper kills the tree
-/// once the process that started it exits, including after SIGKILL. Windows needs no helper
-/// because a kill-on-close job object does the same.
 #[derive(Clone, Debug)]
 pub struct ProcessGuard {
     #[cfg(unix)]
@@ -17,8 +14,6 @@ pub struct ProcessGuard {
 }
 
 impl ProcessGuard {
-    /// `executable` started with `arguments` and then [`PROCESS_GUARD_ARGUMENT`] must pass the
-    /// arguments that follow it to [`run_process_guard`].
     pub fn new(executable: PathBuf, arguments: Vec<OsString>) -> Self {
         #[cfg(windows)]
         drop((executable, arguments));
@@ -51,8 +46,6 @@ impl ProcessGuard {
     }
 }
 
-/// A command whose whole process tree is killed when its child is dropped. With a guard, the
-/// tree is also killed when this process dies without cleaning up.
 pub fn process_tree(
     program: impl AsRef<OsStr>,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
@@ -71,7 +64,7 @@ pub fn process_tree(
         let mut command = CommandWrap::from(command);
         command
             .wrap(process_wrap::tokio::ProcessGroup::leader())
-            .wrap(KillOnDrop);
+            .wrap(group_kill::KillGroupOnDrop);
         command
     }
     #[cfg(windows)]
@@ -82,8 +75,66 @@ pub fn process_tree(
         let mut command = CommandWrap::from(command);
         command
             .wrap(process_wrap::tokio::JobObject)
-            .wrap(KillOnDrop);
+            .wrap(process_wrap::tokio::KillOnDrop);
         command
+    }
+}
+
+#[cfg(unix)]
+mod group_kill {
+    use process_wrap::tokio::{ChildWrapper, CommandWrap, CommandWrapper};
+
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct KillGroupOnDrop;
+
+    impl CommandWrapper for KillGroupOnDrop {
+        fn wrap_child(
+            &mut self,
+            child: Box<dyn ChildWrapper>,
+            _core: &CommandWrap,
+        ) -> std::io::Result<Box<dyn ChildWrapper>> {
+            let group = child
+                .id()
+                .and_then(|id| i32::try_from(id).ok())
+                .map(nix::unistd::Pid::from_raw);
+            Ok(Box::new(GroupChild {
+                inner: child,
+                kill: KillGroup(group),
+            }))
+        }
+    }
+
+    #[derive(Debug)]
+    struct GroupChild {
+        inner: Box<dyn ChildWrapper>,
+        kill: KillGroup,
+    }
+
+    impl ChildWrapper for GroupChild {
+        fn inner(&self) -> &dyn ChildWrapper {
+            self.inner.as_ref()
+        }
+
+        fn inner_mut(&mut self) -> &mut dyn ChildWrapper {
+            self.inner.as_mut()
+        }
+
+        fn into_inner(self: Box<Self>) -> Box<dyn ChildWrapper> {
+            let Self { inner, mut kill } = *self;
+            kill.0 = None;
+            inner
+        }
+    }
+
+    #[derive(Debug)]
+    struct KillGroup(Option<nix::unistd::Pid>);
+
+    impl Drop for KillGroup {
+        fn drop(&mut self) {
+            if let Some(group) = self.0 {
+                let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+            }
+        }
     }
 }
 
@@ -95,11 +146,14 @@ mod guard {
     use std::ffi::OsString;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     use nix::sys::resource::{Resource, setrlimit};
     use nix::sys::signal::{SigHandler, Signal, raise, signal};
+    use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout};
 
-    use crate::parent_watch::Parent;
+    use crate::parent_watch::{Parent, stop_process_tree};
 
     struct Request {
         parent: i32,
@@ -145,8 +199,21 @@ mod guard {
         }
     }
 
-    /// Runs the program from the arguments that follow [`super::PROCESS_GUARD_ARGUMENT`] and
-    /// exits the same way it does.
+    #[derive(Clone)]
+    struct Cleanup {
+        #[cfg(target_os = "macos")]
+        run_marker: Option<String>,
+    }
+
+    impl Cleanup {
+        fn run(&self) {
+            #[cfg(target_os = "macos")]
+            if let Some(run_marker) = &self.run_marker {
+                let _ = crate::platform::macos::members::terminate_blocking(run_marker);
+            }
+        }
+    }
+
     pub fn run_process_guard(args: impl Iterator<Item = OsString>) -> i32 {
         let request = match Request::parse(args) {
             Ok(request) => request,
@@ -155,30 +222,57 @@ mod guard {
                 return 64;
             }
         };
-        #[cfg(target_os = "macos")]
-        let run_marker = request.run_marker;
-        let cleanup = move || {
+        // A graceful shutdown sends SIGTERM to the whole group. Outliving it leaves the program
+        // to decide, and keeps the group around for the caller's SIGKILL if it ignores SIGTERM.
+        if let Err(error) = signal_hook::flag::register(
+            signal_hook::consts::SIGTERM,
+            Arc::new(AtomicBool::new(false)),
+        ) {
+            report(&format!("unable to handle SIGTERM: {error}"));
+            return 70;
+        }
+        let parent = Parent::from_raw(request.parent);
+        let cleanup = Cleanup {
             #[cfg(target_os = "macos")]
-            if let Some(run_marker) = &run_marker {
-                let _ = crate::platform::macos::members::terminate_blocking(run_marker);
-            }
+            run_marker: request.run_marker,
         };
-        if let Err(error) = Parent::from_raw(request.parent).stop_when_it_exits_after(cleanup) {
+        let watcher_cleanup = cleanup.clone();
+        if let Err(error) = parent.stop_when_it_exits_after(move || watcher_cleanup.run()) {
             report(&format!("unable to watch the parent process: {error}"));
             return 70;
         }
-        match std::process::Command::new(&request.program)
+        let mut child = match std::process::Command::new(&request.program)
             .args(&request.args)
-            .status()
+            .spawn()
         {
-            Ok(status) => exit_like(status),
+            Ok(child) => child,
             Err(error) => {
                 report(&format!(
                     "unable to start {}: {error}",
                     request.program.display()
                 ));
-                127
+                return 127;
             }
+        };
+        release_stdio();
+        let status = child.wait();
+        if !parent.is_alive() {
+            cleanup.run();
+            stop_process_tree();
+        }
+        status.map_or(70, exit_like)
+    }
+
+    // The caller sees the program close its output only once no other process holds it.
+    fn release_stdio() {
+        if let Ok(null) = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/null")
+        {
+            let _ = dup2_stdin(&null);
+            let _ = dup2_stdout(&null);
+            let _ = dup2_stderr(&null);
         }
     }
 
