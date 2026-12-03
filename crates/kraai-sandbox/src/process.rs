@@ -213,10 +213,14 @@ fn spawn(command: &mut PreparedCommand) -> Result<tokio::process::Child, Sandbox
             process
         }
     };
+    // sandbox-exec drops loader variables, so the guard outside the sandbox must not see them.
+    let environment = command.environment.iter().filter(|(name, _)| {
+        guarded_run.is_none() || !name.as_encoded_bytes().starts_with(b"DYLD_")
+    });
     process
         .current_dir(&command.cwd)
         .env_clear()
-        .envs(&command.environment)
+        .envs(environment)
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -324,10 +324,47 @@ fn an_mcp_server_stops_when_its_runtime_shuts_down() {
 #[tokio::test]
 async fn an_mcp_server_that_closes_its_output_disconnects() {
     let workspace = TestWorkspace::new();
-    let manager = guarded_mcp_server(&workspace.0, "exec >&-; exec sleep 600");
+    let manager = guarded_mcp_server(&workspace.0, ": > started; exec >&-; exec sleep 600");
     let warnings = hang_guard(manager.prompt())
         .await
         .expect("the closed output was noticed")
         .warnings;
-    assert!(!warnings.is_empty());
+    assert!(workspace.0.join("started").exists());
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("connection closed")),
+        "{warnings:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_stops_when_its_mcp_server_exits() {
+    const SERVER: &str = r#"
+"$KRAAI_TEST_PARENT_DEATH_EXECUTABLE" --exact parent_death::parent_death_descendant --nocapture </dev/null 2>/dev/null &
+while [ ! -e ready ]; do sleep 0.05; done
+"#;
+    let workspace = TestWorkspace::new();
+    let manager = guarded_mcp_server(&workspace.0, SERVER);
+    let prompt = tokio::spawn(async move { manager.prompt().await.warnings });
+    hang_guard(async {
+        while !workspace.0.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("descendant started");
+    let alive = std::fs::File::open(workspace.0.join("alive")).expect("open liveness lock");
+    assert_unlocked(&alive).await;
+    let warnings = hang_guard(prompt)
+        .await
+        .expect("the server's exit was noticed")
+        .expect("prompt task");
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("connection closed")),
+        "{warnings:?}"
+    );
 }

@@ -11911,7 +11911,7 @@ rec {
             name = "nix";
             packageId = "nix 0.32.0";
             target = { target, features }: (target."unix" or false);
-            features = [ "process" "resource" "signal" ];
+            features = [ "process" "resource" "signal" "fs" ];
           }
           {
             name = "process-wrap";

@@ -5,7 +5,6 @@ use nix::unistd::{Pid, getpgrp, getpid, getppid};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-#[derive(Clone, Copy)]
 pub struct Parent(Pid);
 
 impl Parent {
@@ -17,7 +16,7 @@ impl Parent {
         Self(Pid::from_raw(pid))
     }
 
-    pub(crate) fn is_alive(self) -> bool {
+    fn is_alive(&self) -> bool {
         getppid() == self.0
     }
 
@@ -42,7 +41,7 @@ impl Parent {
     }
 }
 
-pub(crate) fn stop_process_tree() {
+fn stop_process_tree() {
     let own = getpid();
     if getpgrp() == own {
         let _ = killpg(own, Signal::SIGKILL);

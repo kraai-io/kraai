@@ -81,7 +81,13 @@ pub fn process_tree(
 }
 
 #[cfg(unix)]
+mod group;
+
+#[cfg(unix)]
 mod group_kill {
+    use std::pin::Pin;
+    use std::process::ExitStatus;
+
     use process_wrap::tokio::{ChildWrapper, CommandWrap, CommandWrapper};
 
     #[derive(Clone, Copy, Debug)]
@@ -98,16 +104,16 @@ mod group_kill {
                 .and_then(|id| i32::try_from(id).ok())
                 .map(nix::unistd::Pid::from_raw);
             Ok(Box::new(GroupChild {
-                inner: child,
                 kill: KillGroup(group),
+                inner: child,
             }))
         }
     }
 
     #[derive(Debug)]
     struct GroupChild {
-        inner: Box<dyn ChildWrapper>,
         kill: KillGroup,
+        inner: Box<dyn ChildWrapper>,
     }
 
     impl ChildWrapper for GroupChild {
@@ -123,6 +129,26 @@ mod group_kill {
             let Self { inner, mut kill } = *self;
             kill.0 = None;
             inner
+        }
+
+        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            let status = self.inner.try_wait();
+            if matches!(status, Ok(Some(_))) {
+                self.kill.0 = None;
+            }
+            status
+        }
+
+        fn wait(
+            &mut self,
+        ) -> Pin<Box<dyn Future<Output = std::io::Result<ExitStatus>> + Send + '_>> {
+            Box::pin(async move {
+                let status = self.inner.wait().await;
+                if status.is_ok() {
+                    self.kill.0 = None;
+                }
+                status
+            })
         }
     }
 
@@ -153,7 +179,7 @@ mod guard {
     use nix::sys::signal::{SigHandler, Signal, raise, signal};
     use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout};
 
-    use crate::parent_watch::{Parent, stop_process_tree};
+    use crate::parent_watch::Parent;
 
     struct Request {
         parent: i32,
@@ -231,13 +257,14 @@ mod guard {
             report(&format!("unable to handle SIGTERM: {error}"));
             return 70;
         }
-        let parent = Parent::from_raw(request.parent);
         let cleanup = Cleanup {
             #[cfg(target_os = "macos")]
             run_marker: request.run_marker,
         };
         let watcher_cleanup = cleanup.clone();
-        if let Err(error) = parent.stop_when_it_exits_after(move || watcher_cleanup.run()) {
+        if let Err(error) =
+            Parent::from_raw(request.parent).stop_when_it_exits_after(move || watcher_cleanup.run())
+        {
             report(&format!("unable to watch the parent process: {error}"));
             return 70;
         }
@@ -256,10 +283,8 @@ mod guard {
         };
         release_stdio();
         let status = child.wait();
-        if !parent.is_alive() {
-            cleanup.run();
-            stop_process_tree();
-        }
+        cleanup.run();
+        super::group::kill_other_members();
         status.map_or(70, exit_like)
     }
 
