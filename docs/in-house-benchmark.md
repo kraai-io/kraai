@@ -1,61 +1,55 @@
-# In-house benchmark: Kraai and Codex
+# In-house benchmark: Kraai, Codex and Claude Code
 
-Run on 2026-11-26 with Kraai at `cb0bbf8b` and Codex 0.171.0. Both used
-`particle-ai/particle-1` at its default reasoning effort, five attempts per
-task, on `dependency-waves`, `event-stream`, `journal-recovery`,
-`repository-repair`, `transactional-recovery` and `window-reassembly`. Cost is
-an estimate at OpenRouter prices ($0.07/M input, $0.03/M cached input, $0.50/M
-output).
+Run with Kraai at `0000c8ed`, Codex 0.172.0 and Claude Code 2.1.336. All three
+used `gpt-6.2-sol` at medium reasoning effort, five attempts per task, on
+`dependency-waves`, `event-stream`, `journal-recovery`, `repository-repair`,
+`transactional-recovery` and `window-reassembly`. `warehouse-ledger` is left out because it caps the model's
+context window, which only Kraai supports. Cost is an estimate at gpt-6.2-sol's
+list prices ($2/M input, $0.10/M cached input, $10/M output).
 
 ## Results
 
 Means per attempt:
 
-| | Kraai | Codex 0.171.0 |
-|---|---|---|
-| Attempts passed | 24 of 30 | 30 of 30 |
-| Tokens | 146k | 204k |
-| Uncached input | 18.0k | 9.6k |
-| Cached input | 119k | 183k |
-| Output | 4.4k | 4.6k |
-| Reasoning | 4.6k | 7.3k |
-| Requests | 12.0 | 10.0 |
-| Estimated cost | $0.0094 | $0.0121 |
+| | Kraai | Codex 0.172.0 | Claude Code 2.1.336 |
+|---|---|---|---|
+| Attempts passed | 30 of 30 | 30 of 30 | 30 of 30 |
+| Tokens | 27.5k | 106k | 144k |
+| Uncached input | 16.2k | 20.3k | 22.3k |
+| Cached input | 9.1k | 83.0k | 119k |
+| Output | 2.1k | 2.3k | 2.5k |
+| Requests | 5.6 | 6.5 | 10.4 |
+| Time | 53s | 57s | 99s |
+| Estimated cost | $0.055 | $0.072 | $0.082 |
 
-Kraai makes two more requests per attempt than Codex but sends far less cached
-context with each one, which is where almost all of the token gap comes from.
-It sends about twice as much uncached input, so the cost gap is smaller than
-the token gap.
+Output includes reasoning. Claude Code talks to the model in Anthropic's
+format, which doesn't report reasoning separately.
 
-Kraai's failed attempts are short, which pulls its means down. Counting only
-passed attempts, Kraai uses 170k tokens and $0.0107 per attempt, 17% fewer
-tokens and 12% lower cost than Codex.
+Kraai's first request is about 1.6k tokens. Codex's is 12.3k and Claude Code's
+is 11.1k, almost all of it system prompt and tool definitions, and every later
+request carries it again. That is most of the token gap. Claude Code also makes
+the most requests, because its Edit tool replaces one string at a time: it
+averaged 5.7 Edit calls and 5.5 Read calls per attempt.
 
-| Task | Kraai passed | Kraai tokens | Codex passed | Codex tokens |
-|---|---|---|---|---|
-| `dependency-waves` | 3 of 5 | 55k | 5 of 5 | 131k |
-| `event-stream` | 3 of 5 | 266k | 5 of 5 | 228k |
-| `journal-recovery` | 4 of 5 | 117k | 5 of 5 | 210k |
-| `repository-repair` | 5 of 5 | 147k | 5 of 5 | 178k |
-| `transactional-recovery` | 5 of 5 | 236k | 5 of 5 | 384k |
-| `window-reassembly` | 4 of 5 | 55k | 5 of 5 | 91k |
+The cost gap is smaller than the token gap because most of Codex's and Claude
+Code's tokens are cached input, which costs a twentieth of uncached input. The
+backend these runs went through also caches small prompts unreliably. 42% of
+Kraai's requests after the first got no cached tokens, against 5% for Codex and
+4% for Claude Code. When we repeated Kraai's first request unchanged, 6 of 14
+repeats got a cache hit. Padded to 12k tokens, the same request got a hit on 13
+of 14. On a backend that caches small prompts reliably, Kraai's cost would be
+lower.
 
-Tokens are means per attempt. `event-stream` is the only task where Kraai used
-more than Codex.
+| Task | Kraai | Codex | Claude Code |
+|---|---|---|---|
+| `dependency-waves` | 20k | 111k | 128k |
+| `event-stream` | 26k | 91k | 122k |
+| `journal-recovery` | 25k | 93k | 118k |
+| `repository-repair` | 26k | 100k | 154k |
+| `transactional-recovery` | 40k | 131k | 230k |
+| `window-reassembly` | 27k | 108k | 114k |
 
-## Failures
-
-In all six of Kraai's failed attempts, the model stopped partway through the
-task and Kraai submitted unfinished code. In two of them it stopped after two
-or three requests, while still reading the workspace. In the other four it
-stopped before finishing its changes, either with an empty reply or by saying
-what it would do next, such as "I'll write the full file again", without doing
-it. The model stopped the same way in at least three passed attempts, after its
-code already passed the hidden tests.
-
-Codex finished every attempt. Its system prompt tells the model to keep going
-until the task is solved. Kraai's doesn't, since you can tell the model to keep
-going when it stops early.
+Tokens are means per attempt.
 
 ## Data
 

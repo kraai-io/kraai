@@ -1,648 +1,962 @@
 {
-  "model": "particle-ai/particle-1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
   "versions": {
-    "kraai": "cb0bbf8b",
-    "codex": "0.171.0"
+    "kraai": "0000c8ed",
+    "codex": "0.172.0",
+    "claude": "2.1.336"
   },
   "price_usd_per_million_tokens": {
-    "input": 0.07,
-    "cached_input": 0.03,
-    "output": 0.5
+    "input": 2,
+    "cached_input": 0.1,
+    "output": 10
   },
   "tasks": {
     "dependency-waves": {
-      "codex": [
-        {
-          "passed": true,
-          "total_tokens": 167669,
-          "uncached_input_tokens": 14252,
-          "cached_input_tokens": 144640,
-          "output_tokens": 3283,
-          "reasoning_tokens": 5494,
-          "requests": 10,
-          "cost_usd": 0.009725
-        },
-        {
-          "passed": true,
-          "total_tokens": 167076,
-          "uncached_input_tokens": 13483,
-          "cached_input_tokens": 147456,
-          "output_tokens": 3062,
-          "reasoning_tokens": 3075,
-          "requests": 11,
-          "cost_usd": 0.008436
-        },
-        {
-          "passed": true,
-          "total_tokens": 67267,
-          "uncached_input_tokens": 2154,
-          "cached_input_tokens": 58368,
-          "output_tokens": 1891,
-          "reasoning_tokens": 4854,
-          "requests": 5,
-          "cost_usd": 0.005274
-        },
-        {
-          "passed": true,
-          "total_tokens": 88896,
-          "uncached_input_tokens": 3242,
-          "cached_input_tokens": 78080,
-          "output_tokens": 2660,
-          "reasoning_tokens": 4914,
-          "requests": 6,
-          "cost_usd": 0.006356
-        },
-        {
-          "passed": true,
-          "total_tokens": 164892,
-          "uncached_input_tokens": 12227,
-          "cached_input_tokens": 141824,
-          "output_tokens": 4597,
-          "reasoning_tokens": 6244,
-          "requests": 9,
-          "cost_usd": 0.010531
-        }
-      ],
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 58997,
-          "uncached_input_tokens": 13723,
-          "cached_input_tokens": 40704,
-          "output_tokens": 2328,
-          "reasoning_tokens": 2242,
-          "requests": 9,
-          "cost_usd": 0.004467
-        },
-        {
-          "passed": false,
-          "total_tokens": 38478,
-          "uncached_input_tokens": 6212,
-          "cached_input_tokens": 28928,
-          "output_tokens": 1500,
-          "reasoning_tokens": 1838,
-          "requests": 8,
-          "cost_usd": 0.002972
+          "total_tokens": 23924,
+          "uncached_input_tokens": 12158,
+          "cached_input_tokens": 9728,
+          "output_tokens": 2038,
+          "reasoning_tokens": 77,
+          "requests": 6,
+          "cost_usd": 0.045669
         },
         {
           "passed": true,
-          "total_tokens": 141882,
-          "uncached_input_tokens": 7468,
-          "cached_input_tokens": 127488,
-          "output_tokens": 5077,
-          "reasoning_tokens": 1849,
-          "requests": 16,
-          "cost_usd": 0.00781
+          "total_tokens": 18503,
+          "uncached_input_tokens": 16445,
+          "cached_input_tokens": 0,
+          "output_tokens": 2058,
+          "reasoning_tokens": 101,
+          "requests": 5,
+          "cost_usd": 0.05347
         },
         {
           "passed": true,
-          "total_tokens": 32323,
-          "uncached_input_tokens": 10162,
-          "cached_input_tokens": 18688,
-          "output_tokens": 2657,
-          "reasoning_tokens": 816,
+          "total_tokens": 18623,
+          "uncached_input_tokens": 8779,
+          "cached_input_tokens": 7808,
+          "output_tokens": 2036,
+          "reasoning_tokens": 94,
+          "requests": 5,
+          "cost_usd": 0.038699
+        },
+        {
+          "passed": true,
+          "total_tokens": 19430,
+          "uncached_input_tokens": 13791,
+          "cached_input_tokens": 3328,
+          "output_tokens": 2311,
+          "reasoning_tokens": 360,
+          "requests": 5,
+          "cost_usd": 0.051025
+        },
+        {
+          "passed": true,
+          "total_tokens": 21535,
+          "uncached_input_tokens": 15684,
+          "cached_input_tokens": 3584,
+          "output_tokens": 2267,
+          "reasoning_tokens": 212,
+          "requests": 6,
+          "cost_usd": 0.054396
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "total_tokens": 85562,
+          "uncached_input_tokens": 16597,
+          "cached_input_tokens": 66816,
+          "output_tokens": 2149,
+          "reasoning_tokens": 236,
+          "requests": 6,
+          "cost_usd": 0.061366
+        },
+        {
+          "passed": true,
+          "total_tokens": 102194,
+          "uncached_input_tokens": 30088,
+          "cached_input_tokens": 69632,
+          "output_tokens": 2474,
+          "reasoning_tokens": 250,
           "requests": 7,
-          "cost_usd": 0.003008
+          "cost_usd": 0.091879
         },
         {
-          "passed": false,
-          "total_tokens": 7831,
-          "uncached_input_tokens": 2977,
-          "cached_input_tokens": 4608,
-          "output_tokens": 243,
-          "reasoning_tokens": 3,
-          "requests": 3,
-          "cost_usd": 0.00047
+          "passed": true,
+          "total_tokens": 119235,
+          "uncached_input_tokens": 31822,
+          "cached_input_tokens": 85248,
+          "output_tokens": 2165,
+          "reasoning_tokens": 231,
+          "requests": 8,
+          "cost_usd": 0.093819
+        },
+        {
+          "passed": true,
+          "total_tokens": 104280,
+          "uncached_input_tokens": 5527,
+          "cached_input_tokens": 96000,
+          "output_tokens": 2753,
+          "reasoning_tokens": 469,
+          "requests": 7,
+          "cost_usd": 0.048184
+        },
+        {
+          "passed": true,
+          "total_tokens": 141749,
+          "uncached_input_tokens": 22348,
+          "cached_input_tokens": 115200,
+          "output_tokens": 4201,
+          "reasoning_tokens": 424,
+          "requests": 9,
+          "cost_usd": 0.098226
+        }
+      ],
+      "claude": [
+        {
+          "passed": true,
+          "total_tokens": 141283,
+          "uncached_input_tokens": 27841,
+          "cached_input_tokens": 110848,
+          "output_tokens": 2594,
+          "reasoning_tokens": null,
+          "requests": 11,
+          "cost_usd": 0.092707
+        },
+        {
+          "passed": true,
+          "total_tokens": 126632,
+          "uncached_input_tokens": 15702,
+          "cached_input_tokens": 108544,
+          "output_tokens": 2386,
+          "reasoning_tokens": null,
+          "requests": 10,
+          "cost_usd": 0.066118
+        },
+        {
+          "passed": true,
+          "total_tokens": 129386,
+          "uncached_input_tokens": 28968,
+          "cached_input_tokens": 97536,
+          "output_tokens": 2882,
+          "reasoning_tokens": null,
+          "requests": 10,
+          "cost_usd": 0.09651
+        },
+        {
+          "passed": true,
+          "total_tokens": 114317,
+          "uncached_input_tokens": 14594,
+          "cached_input_tokens": 97280,
+          "output_tokens": 2443,
+          "reasoning_tokens": null,
+          "requests": 9,
+          "cost_usd": 0.063346
+        },
+        {
+          "passed": true,
+          "total_tokens": 127245,
+          "uncached_input_tokens": 16326,
+          "cached_input_tokens": 108544,
+          "output_tokens": 2375,
+          "reasoning_tokens": null,
+          "requests": 10,
+          "cost_usd": 0.067256
         }
       ]
     },
     "event-stream": {
-      "codex": [
-        {
-          "passed": true,
-          "total_tokens": 180395,
-          "uncached_input_tokens": 14481,
-          "cached_input_tokens": 147968,
-          "output_tokens": 4860,
-          "reasoning_tokens": 13086,
-          "requests": 8,
-          "cost_usd": 0.014426
-        },
-        {
-          "passed": true,
-          "total_tokens": 265975,
-          "uncached_input_tokens": 4452,
-          "cached_input_tokens": 244736,
-          "output_tokens": 4647,
-          "reasoning_tokens": 12140,
-          "requests": 12,
-          "cost_usd": 0.016047
-        },
-        {
-          "passed": true,
-          "total_tokens": 247487,
-          "uncached_input_tokens": 4942,
-          "cached_input_tokens": 218112,
-          "output_tokens": 8878,
-          "reasoning_tokens": 15555,
-          "requests": 9,
-          "cost_usd": 0.019106
-        },
-        {
-          "passed": true,
-          "total_tokens": 246620,
-          "uncached_input_tokens": 4911,
-          "cached_input_tokens": 222464,
-          "output_tokens": 5390,
-          "reasoning_tokens": 13855,
-          "requests": 10,
-          "cost_usd": 0.01664
-        },
-        {
-          "passed": true,
-          "total_tokens": 201484,
-          "uncached_input_tokens": 4486,
-          "cached_input_tokens": 176128,
-          "output_tokens": 4428,
-          "reasoning_tokens": 16442,
-          "requests": 8,
-          "cost_usd": 0.016033
-        }
-      ],
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 790972,
-          "uncached_input_tokens": 18722,
-          "cached_input_tokens": 748544,
-          "output_tokens": 11541,
-          "reasoning_tokens": 12165,
-          "requests": 34,
-          "cost_usd": 0.03562
-        },
-        {
-          "passed": false,
-          "total_tokens": 190368,
-          "uncached_input_tokens": 10213,
-          "cached_input_tokens": 166912,
-          "output_tokens": 5760,
-          "reasoning_tokens": 7483,
-          "requests": 15,
-          "cost_usd": 0.012344
+          "total_tokens": 30750,
+          "uncached_input_tokens": 26537,
+          "cached_input_tokens": 1408,
+          "output_tokens": 2805,
+          "reasoning_tokens": 150,
+          "requests": 7,
+          "cost_usd": 0.081265
         },
         {
           "passed": true,
-          "total_tokens": 124453,
-          "uncached_input_tokens": 43245,
-          "cached_input_tokens": 68096,
-          "output_tokens": 3744,
-          "reasoning_tokens": 9368,
-          "requests": 9,
-          "cost_usd": 0.011626
-        },
-        {
-          "passed": false,
-          "total_tokens": 57872,
-          "uncached_input_tokens": 4482,
-          "cached_input_tokens": 41216,
-          "output_tokens": 5638,
-          "reasoning_tokens": 6536,
+          "total_tokens": 24740,
+          "uncached_input_tokens": 9543,
+          "cached_input_tokens": 12800,
+          "output_tokens": 2397,
+          "reasoning_tokens": 112,
           "requests": 6,
-          "cost_usd": 0.007637
+          "cost_usd": 0.044336
         },
         {
           "passed": true,
-          "total_tokens": 169144,
-          "uncached_input_tokens": 14999,
-          "cached_input_tokens": 140544,
-          "output_tokens": 4875,
-          "reasoning_tokens": 8726,
+          "total_tokens": 17414,
+          "uncached_input_tokens": 7349,
+          "cached_input_tokens": 7552,
+          "output_tokens": 2513,
+          "reasoning_tokens": 192,
+          "requests": 5,
+          "cost_usd": 0.040583
+        },
+        {
+          "passed": true,
+          "total_tokens": 32243,
+          "uncached_input_tokens": 22552,
+          "cached_input_tokens": 6656,
+          "output_tokens": 3035,
+          "reasoning_tokens": 292,
+          "requests": 7,
+          "cost_usd": 0.07612
+        },
+        {
+          "passed": true,
+          "total_tokens": 25218,
+          "uncached_input_tokens": 11836,
+          "cached_input_tokens": 10624,
+          "output_tokens": 2758,
+          "reasoning_tokens": 127,
+          "requests": 6,
+          "cost_usd": 0.052314
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "total_tokens": 88556,
+          "uncached_input_tokens": 30013,
+          "cached_input_tokens": 55808,
+          "output_tokens": 2735,
+          "reasoning_tokens": 350,
+          "requests": 6,
+          "cost_usd": 0.092957
+        },
+        {
+          "passed": true,
+          "total_tokens": 87968,
+          "uncached_input_tokens": 11596,
+          "cached_input_tokens": 73472,
+          "output_tokens": 2900,
+          "reasoning_tokens": 379,
+          "requests": 6,
+          "cost_usd": 0.059539
+        },
+        {
+          "passed": true,
+          "total_tokens": 106444,
+          "uncached_input_tokens": 12274,
+          "cached_input_tokens": 91392,
+          "output_tokens": 2778,
+          "reasoning_tokens": 143,
+          "requests": 7,
+          "cost_usd": 0.061467
+        },
+        {
+          "passed": true,
+          "total_tokens": 86937,
+          "uncached_input_tokens": 32125,
+          "cached_input_tokens": 52224,
+          "output_tokens": 2588,
+          "reasoning_tokens": 181,
+          "requests": 6,
+          "cost_usd": 0.095352
+        },
+        {
+          "passed": true,
+          "total_tokens": 87394,
+          "uncached_input_tokens": 4423,
+          "cached_input_tokens": 80128,
+          "output_tokens": 2843,
+          "reasoning_tokens": 197,
+          "requests": 6,
+          "cost_usd": 0.045289
+        }
+      ],
+      "claude": [
+        {
+          "passed": true,
+          "total_tokens": 108339,
+          "uncached_input_tokens": 29761,
+          "cached_input_tokens": 75520,
+          "output_tokens": 3058,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.097654
+        },
+        {
+          "passed": true,
+          "total_tokens": 109365,
+          "uncached_input_tokens": 16375,
+          "cached_input_tokens": 89856,
+          "output_tokens": 3134,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.073076
+        },
+        {
+          "passed": true,
+          "total_tokens": 103209,
+          "uncached_input_tokens": 22251,
+          "cached_input_tokens": 78336,
+          "output_tokens": 2622,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.078556
+        },
+        {
+          "passed": true,
+          "total_tokens": 127953,
+          "uncached_input_tokens": 26574,
+          "cached_input_tokens": 98816,
+          "output_tokens": 2563,
+          "reasoning_tokens": null,
+          "requests": 10,
+          "cost_usd": 0.08866
+        },
+        {
+          "passed": true,
+          "total_tokens": 159798,
+          "uncached_input_tokens": 44207,
+          "cached_input_tokens": 112640,
+          "output_tokens": 2951,
+          "reasoning_tokens": null,
           "requests": 12,
-          "cost_usd": 0.012067
+          "cost_usd": 0.129188
         }
       ]
     },
     "journal-recovery": {
-      "codex": [
-        {
-          "passed": true,
-          "total_tokens": 206572,
-          "uncached_input_tokens": 16777,
-          "cached_input_tokens": 182784,
-          "output_tokens": 3290,
-          "reasoning_tokens": 3721,
-          "requests": 12,
-          "cost_usd": 0.010163
-        },
-        {
-          "passed": true,
-          "total_tokens": 224094,
-          "uncached_input_tokens": 16217,
-          "cached_input_tokens": 197888,
-          "output_tokens": 4316,
-          "reasoning_tokens": 5673,
-          "requests": 12,
-          "cost_usd": 0.012066
-        },
-        {
-          "passed": true,
-          "total_tokens": 165022,
-          "uncached_input_tokens": 6798,
-          "cached_input_tokens": 150272,
-          "output_tokens": 3971,
-          "reasoning_tokens": 3981,
-          "requests": 10,
-          "cost_usd": 0.00896
-        },
-        {
-          "passed": true,
-          "total_tokens": 211853,
-          "uncached_input_tokens": 8549,
-          "cached_input_tokens": 195840,
-          "output_tokens": 3450,
-          "reasoning_tokens": 4014,
-          "requests": 12,
-          "cost_usd": 0.010206
-        },
-        {
-          "passed": true,
-          "total_tokens": 247384,
-          "uncached_input_tokens": 8513,
-          "cached_input_tokens": 229376,
-          "output_tokens": 4048,
-          "reasoning_tokens": 5447,
-          "requests": 13,
-          "cost_usd": 0.012225
-        }
-      ],
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 185986,
-          "uncached_input_tokens": 12484,
-          "cached_input_tokens": 164096,
-          "output_tokens": 7005,
-          "reasoning_tokens": 2401,
-          "requests": 17,
-          "cost_usd": 0.0105
+          "total_tokens": 35766,
+          "uncached_input_tokens": 20952,
+          "cached_input_tokens": 12928,
+          "output_tokens": 1886,
+          "reasoning_tokens": 102,
+          "requests": 7,
+          "cost_usd": 0.062057
         },
         {
           "passed": true,
-          "total_tokens": 68624,
-          "uncached_input_tokens": 9279,
-          "cached_input_tokens": 52736,
-          "output_tokens": 3505,
-          "reasoning_tokens": 3104,
-          "requests": 9,
-          "cost_usd": 0.005536
-        },
-        {
-          "passed": false,
-          "total_tokens": 13128,
-          "uncached_input_tokens": 4232,
-          "cached_input_tokens": 6400,
-          "output_tokens": 2486,
-          "reasoning_tokens": 10,
-          "requests": 3,
-          "cost_usd": 0.001736
+          "total_tokens": 20156,
+          "uncached_input_tokens": 12481,
+          "cached_input_tokens": 5888,
+          "output_tokens": 1787,
+          "reasoning_tokens": 63,
+          "requests": 5,
+          "cost_usd": 0.043421
         },
         {
           "passed": true,
-          "total_tokens": 77144,
-          "uncached_input_tokens": 8828,
-          "cached_input_tokens": 61696,
-          "output_tokens": 4491,
-          "reasoning_tokens": 2129,
+          "total_tokens": 19313,
+          "uncached_input_tokens": 6465,
+          "cached_input_tokens": 11136,
+          "output_tokens": 1712,
+          "reasoning_tokens": 11,
+          "requests": 5,
+          "cost_usd": 0.031164
+        },
+        {
+          "passed": true,
+          "total_tokens": 22495,
+          "uncached_input_tokens": 9126,
+          "cached_input_tokens": 11648,
+          "output_tokens": 1721,
+          "reasoning_tokens": 77,
+          "requests": 5,
+          "cost_usd": 0.036627
+        },
+        {
+          "passed": true,
+          "total_tokens": 26551,
+          "uncached_input_tokens": 11994,
+          "cached_input_tokens": 12800,
+          "output_tokens": 1757,
+          "reasoning_tokens": 68,
+          "requests": 6,
+          "cost_usd": 0.042838
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "total_tokens": 75234,
+          "uncached_input_tokens": 17282,
+          "cached_input_tokens": 56064,
+          "output_tokens": 1888,
+          "reasoning_tokens": 76,
+          "requests": 5,
+          "cost_usd": 0.05905
+        },
+        {
+          "passed": true,
+          "total_tokens": 113819,
+          "uncached_input_tokens": 18303,
+          "cached_input_tokens": 93696,
+          "output_tokens": 1820,
+          "reasoning_tokens": 44,
+          "requests": 7,
+          "cost_usd": 0.064176
+        },
+        {
+          "passed": true,
+          "total_tokens": 109140,
+          "uncached_input_tokens": 34156,
+          "cached_input_tokens": 73216,
+          "output_tokens": 1768,
+          "reasoning_tokens": 83,
+          "requests": 7,
+          "cost_usd": 0.093314
+        },
+        {
+          "passed": true,
+          "total_tokens": 89812,
+          "uncached_input_tokens": 16890,
+          "cached_input_tokens": 71168,
+          "output_tokens": 1754,
+          "reasoning_tokens": 45,
+          "requests": 6,
+          "cost_usd": 0.058437
+        },
+        {
+          "passed": true,
+          "total_tokens": 74750,
+          "uncached_input_tokens": 16019,
+          "cached_input_tokens": 57088,
+          "output_tokens": 1643,
+          "reasoning_tokens": 119,
+          "requests": 5,
+          "cost_usd": 0.054177
+        }
+      ],
+      "claude": [
+        {
+          "passed": true,
+          "total_tokens": 106593,
+          "uncached_input_tokens": 29602,
+          "cached_input_tokens": 75264,
+          "output_tokens": 1727,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.084
+        },
+        {
+          "passed": true,
+          "total_tokens": 132730,
+          "uncached_input_tokens": 24248,
+          "cached_input_tokens": 106240,
+          "output_tokens": 2242,
+          "reasoning_tokens": null,
           "requests": 10,
-          "cost_usd": 0.005779
+          "cost_usd": 0.08154
         },
         {
           "passed": true,
-          "total_tokens": 241060,
-          "uncached_input_tokens": 13275,
-          "cached_input_tokens": 218368,
-          "output_tokens": 5898,
-          "reasoning_tokens": 3519,
-          "requests": 21,
-          "cost_usd": 0.012189
+          "total_tokens": 118857,
+          "uncached_input_tokens": 16330,
+          "cached_input_tokens": 100864,
+          "output_tokens": 1663,
+          "reasoning_tokens": null,
+          "requests": 9,
+          "cost_usd": 0.059376
+        },
+        {
+          "passed": true,
+          "total_tokens": 106643,
+          "uncached_input_tokens": 30084,
+          "cached_input_tokens": 74240,
+          "output_tokens": 2319,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.090782
+        },
+        {
+          "passed": true,
+          "total_tokens": 122958,
+          "uncached_input_tokens": 15398,
+          "cached_input_tokens": 105472,
+          "output_tokens": 2088,
+          "reasoning_tokens": null,
+          "requests": 9,
+          "cost_usd": 0.062223
         }
       ]
     },
     "repository-repair": {
-      "codex": [
-        {
-          "passed": true,
-          "total_tokens": 82386,
-          "uncached_input_tokens": 13071,
-          "cached_input_tokens": 58112,
-          "output_tokens": 4051,
-          "reasoning_tokens": 7152,
-          "requests": 5,
-          "cost_usd": 0.00826
-        },
-        {
-          "passed": true,
-          "total_tokens": 221922,
-          "uncached_input_tokens": 8213,
-          "cached_input_tokens": 201984,
-          "output_tokens": 4257,
-          "reasoning_tokens": 7468,
-          "requests": 11,
-          "cost_usd": 0.012497
-        },
-        {
-          "passed": true,
-          "total_tokens": 249625,
-          "uncached_input_tokens": 7352,
-          "cached_input_tokens": 229632,
-          "output_tokens": 4934,
-          "reasoning_tokens": 7707,
-          "requests": 12,
-          "cost_usd": 0.013724
-        },
-        {
-          "passed": true,
-          "total_tokens": 86559,
-          "uncached_input_tokens": 4096,
-          "cached_input_tokens": 76032,
-          "output_tokens": 3471,
-          "reasoning_tokens": 2960,
-          "requests": 6,
-          "cost_usd": 0.005783
-        },
-        {
-          "passed": true,
-          "total_tokens": 251632,
-          "uncached_input_tokens": 15467,
-          "cached_input_tokens": 220416,
-          "output_tokens": 4308,
-          "reasoning_tokens": 11441,
-          "requests": 11,
-          "cost_usd": 0.01557
-        }
-      ],
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 110294,
-          "uncached_input_tokens": 9076,
-          "cached_input_tokens": 91648,
-          "output_tokens": 4525,
-          "reasoning_tokens": 5045,
+          "total_tokens": 31834,
+          "uncached_input_tokens": 17525,
+          "cached_input_tokens": 12032,
+          "output_tokens": 2277,
+          "reasoning_tokens": 62,
+          "requests": 7,
+          "cost_usd": 0.059023
+        },
+        {
+          "passed": true,
+          "total_tokens": 21552,
+          "uncached_input_tokens": 16198,
+          "cached_input_tokens": 3328,
+          "output_tokens": 2026,
+          "reasoning_tokens": 99,
+          "requests": 5,
+          "cost_usd": 0.052989
+        },
+        {
+          "passed": true,
+          "total_tokens": 29626,
+          "uncached_input_tokens": 17054,
+          "cached_input_tokens": 10112,
+          "output_tokens": 2460,
+          "reasoning_tokens": 178,
+          "requests": 6,
+          "cost_usd": 0.059719
+        },
+        {
+          "passed": true,
+          "total_tokens": 25666,
+          "uncached_input_tokens": 18055,
+          "cached_input_tokens": 5248,
+          "output_tokens": 2363,
+          "reasoning_tokens": 85,
+          "requests": 6,
+          "cost_usd": 0.060265
+        },
+        {
+          "passed": true,
+          "total_tokens": 22183,
+          "uncached_input_tokens": 16931,
+          "cached_input_tokens": 3072,
+          "output_tokens": 2180,
+          "reasoning_tokens": 109,
+          "requests": 5,
+          "cost_usd": 0.055969
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "total_tokens": 91348,
+          "uncached_input_tokens": 22558,
+          "cached_input_tokens": 66816,
+          "output_tokens": 1974,
+          "reasoning_tokens": 44,
+          "requests": 6,
+          "cost_usd": 0.071538
+        },
+        {
+          "passed": true,
+          "total_tokens": 93341,
+          "uncached_input_tokens": 18143,
+          "cached_input_tokens": 72960,
+          "output_tokens": 2238,
+          "reasoning_tokens": 72,
+          "requests": 6,
+          "cost_usd": 0.065962
+        },
+        {
+          "passed": true,
+          "total_tokens": 112293,
+          "uncached_input_tokens": 36554,
+          "cached_input_tokens": 73216,
+          "output_tokens": 2523,
+          "reasoning_tokens": 160,
+          "requests": 7,
+          "cost_usd": 0.10566
+        },
+        {
+          "passed": true,
+          "total_tokens": 92170,
+          "uncached_input_tokens": 17601,
+          "cached_input_tokens": 72192,
+          "output_tokens": 2377,
+          "reasoning_tokens": 104,
+          "requests": 6,
+          "cost_usd": 0.066191
+        },
+        {
+          "passed": true,
+          "total_tokens": 110939,
+          "uncached_input_tokens": 7723,
+          "cached_input_tokens": 100864,
+          "output_tokens": 2352,
+          "reasoning_tokens": 117,
+          "requests": 7,
+          "cost_usd": 0.049052
+        }
+      ],
+      "claude": [
+        {
+          "passed": true,
+          "total_tokens": 123133,
+          "uncached_input_tokens": 16972,
+          "cached_input_tokens": 103680,
+          "output_tokens": 2481,
+          "reasoning_tokens": null,
+          "requests": 9,
+          "cost_usd": 0.069122
+        },
+        {
+          "passed": true,
+          "total_tokens": 122706,
+          "uncached_input_tokens": 30636,
+          "cached_input_tokens": 89600,
+          "output_tokens": 2470,
+          "reasoning_tokens": null,
+          "requests": 9,
+          "cost_usd": 0.094932
+        },
+        {
+          "passed": true,
+          "total_tokens": 149716,
+          "uncached_input_tokens": 16643,
+          "cached_input_tokens": 130560,
+          "output_tokens": 2513,
+          "reasoning_tokens": null,
           "requests": 11,
-          "cost_usd": 0.00817
+          "cost_usd": 0.071472
         },
         {
           "passed": true,
-          "total_tokens": 120557,
-          "uncached_input_tokens": 9889,
-          "cached_input_tokens": 96768,
-          "output_tokens": 4526,
-          "reasoning_tokens": 9374,
-          "requests": 10,
-          "cost_usd": 0.010545
+          "total_tokens": 147639,
+          "uncached_input_tokens": 11353,
+          "cached_input_tokens": 133632,
+          "output_tokens": 2654,
+          "reasoning_tokens": null,
+          "requests": 11,
+          "cost_usd": 0.062609
         },
         {
           "passed": true,
-          "total_tokens": 217196,
-          "uncached_input_tokens": 64236,
-          "cached_input_tokens": 140288,
-          "output_tokens": 7119,
-          "reasoning_tokens": 5553,
+          "total_tokens": 225226,
+          "uncached_input_tokens": 25238,
+          "cached_input_tokens": 196864,
+          "output_tokens": 3124,
+          "reasoning_tokens": null,
           "requests": 16,
-          "cost_usd": 0.015041
-        },
-        {
-          "passed": true,
-          "total_tokens": 108387,
-          "uncached_input_tokens": 14067,
-          "cached_input_tokens": 83968,
-          "output_tokens": 5177,
-          "reasoning_tokens": 5175,
-          "requests": 12,
-          "cost_usd": 0.00868
-        },
-        {
-          "passed": true,
-          "total_tokens": 179706,
-          "uncached_input_tokens": 35308,
-          "cached_input_tokens": 132608,
-          "output_tokens": 5600,
-          "reasoning_tokens": 6190,
-          "requests": 14,
-          "cost_usd": 0.012345
+          "cost_usd": 0.101402
         }
       ]
     },
     "transactional-recovery": {
-      "codex": [
-        {
-          "passed": true,
-          "total_tokens": 308122,
-          "uncached_input_tokens": 24082,
-          "cached_input_tokens": 264448,
-          "output_tokens": 8200,
-          "reasoning_tokens": 11392,
-          "requests": 12,
-          "cost_usd": 0.019415
-        },
-        {
-          "passed": true,
-          "total_tokens": 597168,
-          "uncached_input_tokens": 18507,
-          "cached_input_tokens": 559104,
-          "output_tokens": 10800,
-          "reasoning_tokens": 8757,
-          "requests": 20,
-          "cost_usd": 0.027847
-        },
-        {
-          "passed": true,
-          "total_tokens": 338295,
-          "uncached_input_tokens": 9232,
-          "cached_input_tokens": 307200,
-          "output_tokens": 8598,
-          "reasoning_tokens": 13265,
-          "requests": 12,
-          "cost_usd": 0.020794
-        },
-        {
-          "passed": true,
-          "total_tokens": 283347,
-          "uncached_input_tokens": 9966,
-          "cached_input_tokens": 256256,
-          "output_tokens": 5973,
-          "reasoning_tokens": 11152,
-          "requests": 12,
-          "cost_usd": 0.016948
-        },
-        {
-          "passed": true,
-          "total_tokens": 394609,
-          "uncached_input_tokens": 10419,
-          "cached_input_tokens": 366592,
-          "output_tokens": 7724,
-          "reasoning_tokens": 9874,
-          "requests": 16,
-          "cost_usd": 0.020526
-        }
-      ],
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 193103,
-          "uncached_input_tokens": 13194,
-          "cached_input_tokens": 166144,
-          "output_tokens": 5464,
-          "reasoning_tokens": 8301,
+          "total_tokens": 42234,
+          "uncached_input_tokens": 24718,
+          "cached_input_tokens": 14976,
+          "output_tokens": 2540,
+          "reasoning_tokens": 23,
+          "requests": 6,
+          "cost_usd": 0.076334
+        },
+        {
+          "passed": true,
+          "total_tokens": 36636,
+          "uncached_input_tokens": 23263,
+          "cached_input_tokens": 10368,
+          "output_tokens": 3005,
+          "reasoning_tokens": 58,
+          "requests": 6,
+          "cost_usd": 0.077613
+        },
+        {
+          "passed": true,
+          "total_tokens": 45369,
+          "uncached_input_tokens": 17642,
+          "cached_input_tokens": 24704,
+          "output_tokens": 3023,
+          "reasoning_tokens": 81,
+          "requests": 7,
+          "cost_usd": 0.067984
+        },
+        {
+          "passed": true,
+          "total_tokens": 46290,
+          "uncached_input_tokens": 13952,
+          "cached_input_tokens": 29824,
+          "output_tokens": 2514,
+          "reasoning_tokens": 33,
+          "requests": 7,
+          "cost_usd": 0.056026
+        },
+        {
+          "passed": true,
+          "total_tokens": 29441,
+          "uncached_input_tokens": 15164,
+          "cached_input_tokens": 11392,
+          "output_tokens": 2885,
+          "reasoning_tokens": 32,
+          "requests": 5,
+          "cost_usd": 0.060317
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "total_tokens": 136811,
+          "uncached_input_tokens": 18146,
+          "cached_input_tokens": 115968,
+          "output_tokens": 2697,
+          "reasoning_tokens": 96,
+          "requests": 8,
+          "cost_usd": 0.074859
+        },
+        {
+          "passed": true,
+          "total_tokens": 132782,
+          "uncached_input_tokens": 8931,
+          "cached_input_tokens": 121088,
+          "output_tokens": 2763,
+          "reasoning_tokens": 169,
+          "requests": 8,
+          "cost_usd": 0.057601
+        },
+        {
+          "passed": true,
+          "total_tokens": 131681,
+          "uncached_input_tokens": 14141,
+          "cached_input_tokens": 114944,
+          "output_tokens": 2596,
+          "reasoning_tokens": 61,
+          "requests": 8,
+          "cost_usd": 0.065736
+        },
+        {
+          "passed": true,
+          "total_tokens": 116586,
+          "uncached_input_tokens": 19455,
+          "cached_input_tokens": 94208,
+          "output_tokens": 2923,
+          "reasoning_tokens": 68,
+          "requests": 7,
+          "cost_usd": 0.077561
+        },
+        {
+          "passed": true,
+          "total_tokens": 139587,
+          "uncached_input_tokens": 10972,
+          "cached_input_tokens": 125440,
+          "output_tokens": 3175,
+          "reasoning_tokens": 219,
+          "requests": 8,
+          "cost_usd": 0.066238
+        }
+      ],
+      "claude": [
+        {
+          "passed": true,
+          "total_tokens": 181129,
+          "uncached_input_tokens": 34854,
+          "cached_input_tokens": 143360,
+          "output_tokens": 2915,
+          "reasoning_tokens": null,
+          "requests": 12,
+          "cost_usd": 0.113194
+        },
+        {
+          "passed": true,
+          "total_tokens": 250868,
+          "uncached_input_tokens": 27279,
+          "cached_input_tokens": 218624,
+          "output_tokens": 4965,
+          "reasoning_tokens": null,
+          "requests": 13,
+          "cost_usd": 0.12607
+        },
+        {
+          "passed": true,
+          "total_tokens": 350372,
+          "uncached_input_tokens": 21563,
+          "cached_input_tokens": 324864,
+          "output_tokens": 3945,
+          "reasoning_tokens": null,
+          "requests": 22,
+          "cost_usd": 0.115062
+        },
+        {
+          "passed": true,
+          "total_tokens": 131007,
+          "uncached_input_tokens": 33254,
+          "cached_input_tokens": 95232,
+          "output_tokens": 2521,
+          "reasoning_tokens": null,
+          "requests": 9,
+          "cost_usd": 0.101241
+        },
+        {
+          "passed": true,
+          "total_tokens": 235671,
+          "uncached_input_tokens": 20257,
+          "cached_input_tokens": 211968,
+          "output_tokens": 3446,
+          "reasoning_tokens": null,
           "requests": 15,
-          "cost_usd": 0.01279
-        },
-        {
-          "passed": true,
-          "total_tokens": 467634,
-          "uncached_input_tokens": 58425,
-          "cached_input_tokens": 389120,
-          "output_tokens": 7947,
-          "reasoning_tokens": 12142,
-          "requests": 23,
-          "cost_usd": 0.025808
-        },
-        {
-          "passed": true,
-          "total_tokens": 159009,
-          "uncached_input_tokens": 10946,
-          "cached_input_tokens": 137984,
-          "output_tokens": 3618,
-          "reasoning_tokens": 6461,
-          "requests": 12,
-          "cost_usd": 0.009945
-        },
-        {
-          "passed": true,
-          "total_tokens": 243658,
-          "uncached_input_tokens": 20068,
-          "cached_input_tokens": 210176,
-          "output_tokens": 5750,
-          "reasoning_tokens": 7664,
-          "requests": 16,
-          "cost_usd": 0.014417
-        },
-        {
-          "passed": true,
-          "total_tokens": 119476,
-          "uncached_input_tokens": 48558,
-          "cached_input_tokens": 62464,
-          "output_tokens": 4261,
-          "reasoning_tokens": 4193,
-          "requests": 12,
-          "cost_usd": 0.0095
+          "cost_usd": 0.096171
         }
       ]
     },
     "window-reassembly": {
-      "codex": [
-        {
-          "passed": true,
-          "total_tokens": 125813,
-          "uncached_input_tokens": 14308,
-          "cached_input_tokens": 105216,
-          "output_tokens": 4504,
-          "reasoning_tokens": 1785,
-          "requests": 9,
-          "cost_usd": 0.007303
-        },
-        {
-          "passed": true,
-          "total_tokens": 44376,
-          "uncached_input_tokens": 2509,
-          "cached_input_tokens": 39424,
-          "output_tokens": 994,
-          "reasoning_tokens": 1449,
-          "requests": 4,
-          "cost_usd": 0.00258
-        },
-        {
-          "passed": true,
-          "total_tokens": 55330,
-          "uncached_input_tokens": 3083,
-          "cached_input_tokens": 50432,
-          "output_tokens": 924,
-          "reasoning_tokens": 891,
-          "requests": 5,
-          "cost_usd": 0.002636
-        },
-        {
-          "passed": true,
-          "total_tokens": 107855,
-          "uncached_input_tokens": 4870,
-          "cached_input_tokens": 97536,
-          "output_tokens": 3379,
-          "reasoning_tokens": 2070,
-          "requests": 8,
-          "cost_usd": 0.005991
-        },
-        {
-          "passed": true,
-          "total_tokens": 123669,
-          "uncached_input_tokens": 6790,
-          "cached_input_tokens": 112896,
-          "output_tokens": 2177,
-          "reasoning_tokens": 1806,
-          "requests": 9,
-          "cost_usd": 0.005854
-        }
-      ],
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 41281,
-          "uncached_input_tokens": 22195,
-          "cached_input_tokens": 15360,
-          "output_tokens": 2264,
-          "reasoning_tokens": 1462,
-          "requests": 7,
-          "cost_usd": 0.003877
-        },
-        {
-          "passed": false,
-          "total_tokens": 4604,
-          "uncached_input_tokens": 1556,
-          "cached_input_tokens": 2816,
-          "output_tokens": 222,
-          "reasoning_tokens": 10,
-          "requests": 2,
-          "cost_usd": 0.000309
-        },
-        {
-          "passed": true,
-          "total_tokens": 47345,
-          "uncached_input_tokens": 20893,
-          "cached_input_tokens": 22272,
-          "output_tokens": 2695,
-          "reasoning_tokens": 1485,
-          "requests": 8,
-          "cost_usd": 0.004221
-        },
-        {
-          "passed": true,
-          "total_tokens": 23012,
-          "uncached_input_tokens": 3370,
-          "cached_input_tokens": 16384,
-          "output_tokens": 1679,
-          "reasoning_tokens": 1579,
+          "total_tokens": 30765,
+          "uncached_input_tokens": 18221,
+          "cached_input_tokens": 11392,
+          "output_tokens": 1152,
+          "reasoning_tokens": 8,
           "requests": 5,
-          "cost_usd": 0.002356
+          "cost_usd": 0.049101
         },
         {
           "passed": true,
-          "total_tokens": 159619,
-          "uncached_input_tokens": 28492,
-          "cached_input_tokens": 123648,
-          "output_tokens": 4898,
-          "reasoning_tokens": 2581,
-          "requests": 19,
-          "cost_usd": 0.009443
+          "total_tokens": 21821,
+          "uncached_input_tokens": 17871,
+          "cached_input_tokens": 2816,
+          "output_tokens": 1134,
+          "reasoning_tokens": 23,
+          "requests": 4,
+          "cost_usd": 0.047364
+        },
+        {
+          "passed": true,
+          "total_tokens": 30891,
+          "uncached_input_tokens": 19451,
+          "cached_input_tokens": 10240,
+          "output_tokens": 1200,
+          "reasoning_tokens": 7,
+          "requests": 5,
+          "cost_usd": 0.051926
+        },
+        {
+          "passed": true,
+          "total_tokens": 21996,
+          "uncached_input_tokens": 18248,
+          "cached_input_tokens": 2560,
+          "output_tokens": 1188,
+          "reasoning_tokens": 0,
+          "requests": 4,
+          "cost_usd": 0.048632
+        },
+        {
+          "passed": true,
+          "total_tokens": 30705,
+          "uncached_input_tokens": 26622,
+          "cached_input_tokens": 2816,
+          "output_tokens": 1267,
+          "reasoning_tokens": 0,
+          "requests": 5,
+          "cost_usd": 0.066196
+        }
+      ],
+      "codex": [
+        {
+          "passed": true,
+          "total_tokens": 104773,
+          "uncached_input_tokens": 26737,
+          "cached_input_tokens": 76544,
+          "output_tokens": 1492,
+          "reasoning_tokens": 38,
+          "requests": 5,
+          "cost_usd": 0.076048
+        },
+        {
+          "passed": true,
+          "total_tokens": 120556,
+          "uncached_input_tokens": 40625,
+          "cached_input_tokens": 78592,
+          "output_tokens": 1339,
+          "reasoning_tokens": 51,
+          "requests": 5,
+          "cost_usd": 0.102499
+        },
+        {
+          "passed": true,
+          "total_tokens": 104810,
+          "uncached_input_tokens": 26891,
+          "cached_input_tokens": 76544,
+          "output_tokens": 1375,
+          "reasoning_tokens": 16,
+          "requests": 5,
+          "cost_usd": 0.075186
+        },
+        {
+          "passed": true,
+          "total_tokens": 104250,
+          "uncached_input_tokens": 16115,
+          "cached_input_tokens": 86784,
+          "output_tokens": 1351,
+          "reasoning_tokens": 31,
+          "requests": 5,
+          "cost_usd": 0.054418
+        },
+        {
+          "passed": true,
+          "total_tokens": 103693,
+          "uncached_input_tokens": 26390,
+          "cached_input_tokens": 76032,
+          "output_tokens": 1271,
+          "reasoning_tokens": 22,
+          "requests": 5,
+          "cost_usd": 0.073093
+        }
+      ],
+      "claude": [
+        {
+          "passed": true,
+          "total_tokens": 100775,
+          "uncached_input_tokens": 14201,
+          "cached_input_tokens": 85248,
+          "output_tokens": 1326,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.050187
+        },
+        {
+          "passed": true,
+          "total_tokens": 100734,
+          "uncached_input_tokens": 14185,
+          "cached_input_tokens": 85248,
+          "output_tokens": 1301,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.049905
+        },
+        {
+          "passed": true,
+          "total_tokens": 100802,
+          "uncached_input_tokens": 14233,
+          "cached_input_tokens": 85248,
+          "output_tokens": 1321,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.050201
+        },
+        {
+          "passed": true,
+          "total_tokens": 166147,
+          "uncached_input_tokens": 17098,
+          "cached_input_tokens": 147456,
+          "output_tokens": 1593,
+          "reasoning_tokens": null,
+          "requests": 13,
+          "cost_usd": 0.064872
+        },
+        {
+          "passed": true,
+          "total_tokens": 101242,
+          "uncached_input_tokens": 13840,
+          "cached_input_tokens": 86016,
+          "output_tokens": 1386,
+          "reasoning_tokens": null,
+          "requests": 8,
+          "cost_usd": 0.050142
         }
       ]
     }
