@@ -56,16 +56,15 @@ server. Each multiple compares Kraai with the closest other agent.
 
 ## In-house benchmark
 
-Kraai and Codex on six tasks from the in-house benchmark, five attempts each,
-both running `particle-ai/particle-1` at its default reasoning effort:
+Kraai, Codex and Claude Code on six tasks from the in-house benchmark, five
+attempts each, all running `gpt-6.2-sol` at medium reasoning effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
-  <img alt="Kraai against Codex 0.171.0 on six in-house benchmark tasks, five attempts each: 28% fewer tokens (4.39M vs 6.12M) and 22% lower estimated cost ($0.28 vs $0.36)." src="assets/readme/in-house-benchmark-light.svg" width="900">
+  <img alt="Kraai against Codex 0.172.0 and Claude Code 2.1.336 on six in-house benchmark tasks, five attempts each: 74% fewer tokens than Codex (824k vs 3.17M and 4.32M) and 24% lower estimated cost than Codex ($1.64 vs $2.16 and $2.45)." src="assets/readme/in-house-benchmark-light.svg" width="900">
 </picture>
 
-Kraai passed 24 of 30 attempts and Codex passed all 30. In every failed attempt,
-the model stopped partway through the task. The [write-up](docs/in-house-benchmark.md)
+All three passed all 30 attempts. The [write-up](docs/in-house-benchmark.md)
 has the details.
 
 ---

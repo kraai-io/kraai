@@ -190,10 +190,11 @@ def render(figure: Figure, theme: dict) -> str:
 
 
 TOOLS = ["kraai", "codex"]
+TOOL_NAMES = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
 
 
-def runs(data: dict) -> dict[str, list[dict]]:
-    return {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in TOOLS}
+def runs(data: dict, tools: list[str]) -> dict[str, list[dict]]:
+    return {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in tools}
 
 
 def mean(values: list[float]) -> float:
@@ -201,7 +202,8 @@ def mean(values: list[float]) -> float:
 
 
 def reduction(values: dict[str, float]) -> str:
-    return f"{100 * (1 - values['kraai'] / values['codex']):.0f}%"
+    closest = min(value for tool, value in values.items() if tool != "kraai")
+    return f"{100 * (1 - values['kraai'] / closest):.0f}%"
 
 
 def tokens_label(value: float) -> str:
@@ -210,27 +212,33 @@ def tokens_label(value: float) -> str:
 
 def in_house_benchmark() -> Figure:
     data = json.loads((DOCS / "in-house-benchmark.json").read_text(encoding="utf-8"))
-    attempts = runs(data)
-    tokens = {tool: sum(run["total_tokens"] for run in attempts[tool]) for tool in TOOLS}
-    cost = {tool: sum(run["cost_usd"] for run in attempts[tool]) for tool in TOOLS}
+    tools = list(data["versions"])
+    attempts = runs(data, tools)
+    tokens = {tool: sum(run["total_tokens"] for run in attempts[tool]) for tool in tools}
+    cost = {tool: sum(run["cost_usd"] for run in attempts[tool]) for tool in tools}
+    listed = [TOOL_NAMES[tool] for tool in tools]
+    names = {
+        tool: TOOL_NAMES[tool] if tool == "kraai" else f"{TOOL_NAMES[tool]} {data['versions'][tool]}"
+        for tool in tools
+    }
     return Figure(
         name="in-house-benchmark",
-        title=f"Kraai and Codex on {len(data['tasks'])} in-house benchmark tasks",
+        title=f"{', '.join(listed[:-1])} and {listed[-1]} on {len(data['tasks'])} in-house benchmark tasks",
         panels=[
             Panel(reduction(tokens), "fewer tokens", [
-                Bar(tool, tokens[tool], tokens_label(tokens[tool])) for tool in TOOLS
+                Bar(tool, tokens[tool], tokens_label(tokens[tool])) for tool in tools
             ]),
             Panel(reduction(cost), "lower estimated cost", [
-                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in TOOLS
+                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in tools
             ]),
         ],
-        tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
+        tool_names=names,
     )
 
 
 def terminal_bench() -> Figure:
     data = json.loads((DOCS / "terminal-bench-4.json").read_text(encoding="utf-8"))
-    trials = runs(data)
+    trials = runs(data, TOOLS)
     cost = {tool: mean([run["cost_usd"] for run in trials[tool]]) for tool in TOOLS}
     tokens = {
         tool: mean([run["uncached_input_tokens"] + run["cached_input_tokens"] for run in trials[tool]])
@@ -251,9 +259,6 @@ def terminal_bench() -> Figure:
     )
 
 
-RESOURCE_TOOLS = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
-
-
 def multiple(values: dict[str, float]) -> str | None:
     closest = min(value for tool, value in values.items() if tool != "kraai")
     if values["kraai"] >= closest:
@@ -264,7 +269,7 @@ def multiple(values: dict[str, float]) -> str | None:
 
 def resources() -> Figure:
     data = json.loads((DOCS / "resources.json").read_text(encoding="utf-8"))
-    tools = list(RESOURCE_TOOLS)
+    tools = list(TOOL_NAMES)
 
     def panel(metric: str, caption: str, label) -> Panel:
         values = {tool: statistics.median(run[metric] for run in data["runs"][tool]) for tool in tools}
@@ -282,7 +287,7 @@ def resources() -> Figure:
 
     return Figure(
         name="resources",
-        title="Idle terminal UI memory and CPU for " + ", ".join(RESOURCE_TOOLS.values()),
+        title="Idle terminal UI memory and CPU for " + ", ".join(TOOL_NAMES.values()),
         panels=[
             panel("memory_mb", "memory", lambda value: f"{value:.1f} MB"),
             panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.2f} s"),
@@ -290,7 +295,7 @@ def resources() -> Figure:
         ],
         tool_names={
             tool: name if tool == "kraai" else f"{name} {data['versions'][tool]}"
-            for tool, name in RESOURCE_TOOLS.items()
+            for tool, name in TOOL_NAMES.items()
         },
     )
 
