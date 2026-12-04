@@ -22,8 +22,7 @@ Means per attempt:
 | Time | 53s | 57s | 99s |
 | Estimated cost | $0.055 | $0.072 | $0.082 |
 
-Output includes reasoning. Claude Code talks to the model in Anthropic's
-format, which doesn't report reasoning separately.
+Output includes reasoning.
 
 Kraai's first request is about 1.6k tokens. Codex's is 12.3k and Claude Code's
 is 11.1k, almost all of it system prompt and tool definitions, and every later
