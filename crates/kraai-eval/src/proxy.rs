@@ -26,6 +26,7 @@ mod recording;
 mod request;
 pub(crate) mod service;
 mod telemetry;
+mod tunnel;
 mod usage;
 
 use credentials::{ApiFormat, ProxyCredentialRequest, UpstreamCredentials};
@@ -283,6 +284,10 @@ impl ModelProxy {
         self.url()
     }
 
+    pub(crate) fn tunnel_url(&self) -> String {
+        format!("http://{}", self.address)
+    }
+
     pub(crate) fn environment(&self) -> BTreeMap<String, String> {
         let base_url = self.url();
         if self.record.kind == "openai-codex" {
@@ -320,7 +325,7 @@ impl ModelProxy {
     }
 
     fn url(&self) -> String {
-        format!("http://{}{}", self.address, self.base_path)
+        format!("{}{}", self.tunnel_url(), self.base_path)
     }
 
     pub(crate) fn finish(mut self) -> Result<ProxyMetrics> {
@@ -567,6 +572,9 @@ where
         Ok(head) => head,
         Err(error) => return reject_unreadable(&mut stream, error).await,
     };
+    if head.request.method == "CONNECT" {
+        return tunnel::open(stream, head, tunnel::CATALOG_AUTHORITY).await;
+    }
     if let Some((status, reason)) = rejection(&state, &head.request) {
         let mut record = RequestRecord::new(&state, &head.request, started);
         record.outcome = ForwardOutcome::rejected(status);

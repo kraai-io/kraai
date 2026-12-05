@@ -41,6 +41,10 @@ impl RequestHead {
         Ok(self.request)
     }
 
+    pub(super) fn into_buffered(self) -> Vec<u8> {
+        self.buffered
+    }
+
     pub(super) async fn discard_body(&self, stream: &mut (impl AsyncRead + Unpin)) -> Result<()> {
         tokio::io::copy(
             &mut stream.take(self.missing_body_bytes()),
@@ -104,7 +108,7 @@ pub(super) async fn read_request_head(
     let target = request_parts.next().unwrap_or_default().to_owned();
     let version = request_parts.next().unwrap_or_default();
     if Method::from_bytes(method.as_bytes()).is_err()
-        || !target.starts_with('/')
+        || !(target.starts_with('/') || method == "CONNECT")
         || target.bytes().any(|byte| byte <= b' ' || byte == 0x7f)
         || version != "HTTP/1.1"
         || request_parts.next().is_some()

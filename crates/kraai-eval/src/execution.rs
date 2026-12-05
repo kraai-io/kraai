@@ -168,6 +168,9 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         std::collections::BTreeMap::new,
         proxy::ModelProxy::environment,
     );
+    if let (Some(proxy), Some(_)) = (&proxy, &proxy_bridge) {
+        runner_environment.insert(String::from("HTTPS_PROXY"), proxy.tunnel_url());
+    }
     if provider_config.is_some() {
         runner_environment.insert(
             String::from("KRAAI_AGENT_PROFILES"),
