@@ -5,7 +5,8 @@ use kraai_provider_core::ProviderManager;
 use kraai_types::{MessageContent, ModelSelection};
 
 use super::actor::{
-    Preparation, PreparationOrigin, Responder, SessionActor, SessionMessage, StreamKind, TurnState,
+    CatalogWait, Preparation, PreparationOrigin, Responder, SessionActor, SessionMessage,
+    StreamKind, TurnState,
 };
 use crate::api::Event;
 use crate::{RuntimeError, RuntimeResult, SubmitMessageOutcome};
@@ -32,6 +33,31 @@ impl SessionActor {
     ) {
         if self.stopping {
             let _ = response.send(Err(RuntimeError::unavailable("Runtime is stopping")));
+            return;
+        }
+        if self.catalog_wait.is_some() {
+            self.deferred.push_back(SessionMessage::Send {
+                message,
+                selection,
+                queue,
+                response,
+            });
+            return;
+        }
+        let providers = self.runtime.agent_manager.cloned_provider_manager();
+        if !providers.model_catalog_is_ready() {
+            let mailbox = self.mailbox();
+            let task = tokio::spawn(async move {
+                providers.model_catalog_ready().await;
+                let _ = mailbox.send(SessionMessage::CatalogReady);
+            });
+            self.catalog_wait = Some(CatalogWait {
+                message,
+                selection,
+                queue,
+                response,
+                task,
+            });
             return;
         }
         if let Err(error) = self.validate_submission(&message, &selection).await {
@@ -99,6 +125,20 @@ impl SessionActor {
             false,
             false,
         );
+    }
+
+    pub(super) async fn catalog_ready(&mut self) {
+        let Some(CatalogWait {
+            message,
+            selection,
+            queue,
+            response,
+            ..
+        }) = self.catalog_wait.take()
+        else {
+            return;
+        };
+        self.send(message, selection, queue, response).await;
     }
 
     async fn validate_selection(&self, selection: &ModelSelection) -> RuntimeResult<()> {

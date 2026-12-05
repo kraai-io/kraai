@@ -348,6 +348,7 @@ impl AgentManager {
         session_id: &SessionId,
         selection: kraai_types::ModelSelection,
     ) -> AgentResult<()> {
+        self.cloned_provider_manager().model_catalog_ready().await;
         if self.is_turn_active(session_id) {
             return Err(AgentError::conflict(
                 "Cannot change model while the current turn is active",
@@ -385,11 +386,11 @@ impl AgentManager {
         options: &ModelOptionValues,
         require_all: bool,
     ) -> AgentResult<()> {
-        let providers = self.cloned_provider_manager();
-        let provider = providers
+        self.cloned_provider_manager().model_catalog_ready().await;
+        let provider = self
+            .cloned_provider_manager()
             .get_provider(provider_id)
             .ok_or_else(|| AgentError::not_found(format!("Unknown provider: {provider_id}")))?;
-        providers.model_catalog_ready().await;
         let model = provider
             .get_model(model_id)
             .await

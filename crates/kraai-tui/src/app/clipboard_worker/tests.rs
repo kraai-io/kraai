@@ -9,6 +9,7 @@ fn clipboard_work_does_not_block_ordered_requests_and_rejects_queued_pastes() {
     let (requests, receiver) = unbounded();
     let (queries, _queued) = unbounded();
     let (model_lists, _fetches) = unbounded();
+    let (cancels, _cancellations) = unbounded();
     let (commands, ordinary) = unbounded();
     let (responses, results) = unbounded();
     let (entered, started) = bounded(1);
@@ -32,6 +33,7 @@ fn clipboard_work_does_not_block_ordered_requests_and_rejects_queued_pastes() {
         let lanes = Lanes {
             queries,
             model_lists,
+            cancels,
             commands,
         };
         route_requests(receiver, &lanes, |id| worker.submit(id))
@@ -46,15 +48,16 @@ fn clipboard_work_does_not_block_ordered_requests_and_rejects_queued_pastes() {
         .send(RuntimeRequest::PasteImage { request_id: 2 })
         .unwrap();
     requests
-        .send(RuntimeRequest::CancelStream {
+        .send(RuntimeRequest::ApproveScript {
             session_id: SessionId::new("session"),
+            execution_id: String::from("execution"),
         })
         .unwrap();
     assert!(matches!(
         ordinary
             .recv_timeout(kraai_test_support::HANG_TIMEOUT)
             .unwrap(),
-        RuntimeRequest::CancelStream { .. }
+        RuntimeRequest::ApproveScript { .. }
     ));
     assert!(matches!(
         results

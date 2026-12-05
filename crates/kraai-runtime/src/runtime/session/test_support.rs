@@ -87,3 +87,24 @@ impl SessionActor {
         (generation, cancel)
     }
 }
+
+impl SessionActor {
+    pub(in crate::runtime) fn begin_test_catalog_wait(
+        &mut self,
+        message: kraai_types::MessageContent,
+        selection: kraai_types::ModelSelection,
+        response: super::actor::Responder<crate::SubmitMessageOutcome>,
+    ) {
+        self.catalog_wait = Some(super::actor::CatalogWait {
+            message,
+            selection,
+            queue: false,
+            response,
+            task: tokio::spawn(std::future::pending()),
+        });
+    }
+
+    pub(in crate::runtime) fn deferred_messages(&self) -> usize {
+        self.deferred.len()
+    }
+}

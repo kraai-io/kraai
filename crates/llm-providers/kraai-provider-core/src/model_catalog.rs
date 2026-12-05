@@ -102,6 +102,10 @@ impl ModelCatalog {
         drop(settled.wait_for(|settled| *settled).await);
     }
 
+    pub fn is_ready(&self) -> bool {
+        *self.settled.borrow()
+    }
+
     pub async fn initialize(&self) {
         self.initialized
             .get_or_init(|| async {

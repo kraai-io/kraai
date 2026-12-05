@@ -130,6 +130,7 @@ pub(super) fn spawn_runtime_bridge(
     let lanes = Lanes {
         queries: spawn_lane(runtime.clone(), res_tx.clone(), Arc::clone(&model_save_ids)),
         model_lists: spawn_lane(runtime.clone(), res_tx.clone(), Arc::clone(&model_save_ids)),
+        cancels: spawn_lane(runtime.clone(), res_tx.clone(), Arc::clone(&model_save_ids)),
         commands: spawn_lane(runtime, res_tx, model_save_ids),
     };
     std::thread::spawn(move || route_requests(req_rx, &lanes, |id| clipboard.submit(id)));
@@ -141,6 +142,7 @@ type ModelSaveIds = Arc<Mutex<HashMap<SessionId, u64>>>;
 pub(super) struct Lanes {
     pub(super) queries: Sender<RuntimeRequest>,
     pub(super) model_lists: Sender<RuntimeRequest>,
+    pub(super) cancels: Sender<RuntimeRequest>,
     pub(super) commands: Sender<RuntimeRequest>,
 }
 
@@ -199,8 +201,8 @@ pub(super) fn route_requests(
             | RuntimeRequest::LoadSession { .. }
             | RuntimeRequest::DeleteSession { .. }
             | RuntimeRequest::ApproveScript { .. }
-            | RuntimeRequest::DenyScript { .. }
-            | RuntimeRequest::CancelStream { .. } => &lanes.commands,
+            | RuntimeRequest::DenyScript { .. } => &lanes.commands,
+            RuntimeRequest::CancelStream { .. } => &lanes.cancels,
         };
         if lane.send(request).is_err() {
             return;

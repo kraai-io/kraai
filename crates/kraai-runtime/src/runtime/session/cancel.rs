@@ -21,6 +21,12 @@ impl SessionActor {
             answer(response, Ok(false));
             return;
         }
+        let dropped = self.catalog_wait.take().is_some_and(|wait| {
+            wait.reject(RuntimeError::conflict(
+                "Message was cancelled before its turn started",
+            ));
+            true
+        });
         let discarded = match self.discard_queue(discard_queue).await {
             Ok(discarded) => discarded,
             Err(error) => {
@@ -61,7 +67,7 @@ impl SessionActor {
                     self.finish_turn().await;
                     self.drain().await;
                 }
-                answer(response, Ok(cancelled));
+                answer(response, Ok(cancelled || dropped));
             }
         }
     }

@@ -1,6 +1,7 @@
 mod assistant_text;
 mod basic;
 mod cancellation;
+mod catalog_wait;
 mod client_sync;
 mod compaction;
 mod concurrency;

@@ -105,6 +105,10 @@ impl Pricing {
         }
     }
 
+    pub(crate) fn is_ready(&self) -> bool {
+        !self.uses_catalog() || self.catalog.is_ready()
+    }
+
     fn start_refresh_task(&self, worker: impl Future<Output = ()> + Send + 'static) {
         let mut task = self
             .refresh_task
