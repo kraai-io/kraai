@@ -28,6 +28,7 @@ fn sandbox_keeps_host_shell_aliases_executable_for_native_runners() {
         network: NetworkPolicy::Disabled,
         proxy_bridge: None,
         environment: BTreeMap::new(),
+        home_files: Vec::new(),
         extra_programs: ["find", "xargs", "ls"]
             .into_iter()
             .map(|name| find_program(name).ok_or_else(|| color_eyre::eyre::eyre!("missing {name}")))
@@ -72,6 +73,7 @@ fn sandbox_clears_host_environment_and_passes_only_explicit_values() {
             String::from("EVAL_PROXY_TOKEN"),
             String::from("short-lived"),
         )]),
+        home_files: Vec::new(),
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
@@ -111,6 +113,7 @@ fn sandbox_mounts_a_readable_resolved_ca_bundle() {
         network: NetworkPolicy::Disabled,
         proxy_bridge: None,
         environment: BTreeMap::new(),
+        home_files: Vec::new(),
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
@@ -119,6 +122,51 @@ fn sandbox_mounts_a_readable_resolved_ca_bundle() {
     }).unwrap();
     assert!(outcome.success(), "sandbox CA bundle was not readable");
     fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
+fn sandbox_places_home_files_in_writable_directories() {
+    let Some(shell) = find_program("sh") else {
+        return;
+    };
+    if find_program("bwrap").is_none() {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!(
+        "kraai-eval-sandbox-home-{}",
+        ulid::Ulid::generate()
+    ));
+    let workspace = root.join("workspace");
+    fs::create_dir_all(workspace.join(".git")).unwrap();
+    let config = root.join("config.json");
+    fs::write(&config, "{\"url\":\"http://proxy\"}\n").unwrap();
+    let outcome = run_sandboxed(SandboxRequest {
+        command: vec![
+            shell.to_string_lossy().into_owned(),
+            String::from("-c"),
+            String::from(
+                "read -r config < \"$HOME/.config/tool/config.json\" && [ \"$config\" = '{\"url\":\"http://proxy\"}' ] && : > \"$HOME/.config/tool/state\"",
+            ),
+        ],
+        workspace,
+        timeout: kraai_test_support::HANG_TIMEOUT,
+        network: NetworkPolicy::Disabled,
+        proxy_bridge: None,
+        environment: BTreeMap::new(),
+        home_files: vec![(config, String::from(".config/tool/config.json"))],
+        extra_programs: Vec::new(),
+        cargo_home: None,
+        metrics_output: None,
+        script_executions_dir: None,
+        resource_limits: None,
+    })
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert!(
+        outcome.success(),
+        "home file was not usable: {}",
+        String::from_utf8_lossy(&outcome.stderr)
+    );
 }
 
 #[test]
@@ -150,6 +198,7 @@ fn sandbox_persists_script_execution_artifacts() {
         network: NetworkPolicy::Disabled,
         proxy_bridge: None,
         environment: BTreeMap::new(),
+        home_files: Vec::new(),
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
@@ -197,6 +246,7 @@ fn runner_args(
         network,
         proxy_bridge,
         environment: BTreeMap::new(),
+        home_files: Vec::new(),
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,

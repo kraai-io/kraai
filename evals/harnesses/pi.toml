@@ -1,0 +1,19 @@
+args = [
+  "--print",
+  "--mode",
+  "json",
+  "--no-session",
+  "--offline",
+  "--model",
+  "openai/{model}",
+  "--",
+  "{prompt}",
+]
+name = "pi"
+program = "pi"
+proxy = "openai"
+reasoning_args = ["--thinking", "{reasoning}"]
+schema_version = 1
+
+[files]
+".pi/agent/models.json" = '{"providers":{"openai":{"baseUrl":"{base_url}"}}}'

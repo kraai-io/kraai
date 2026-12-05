@@ -43,4 +43,4 @@ This covers system prompts, tool descriptions, tool output, and error messages t
 
 ## Evals
 
-Only run evals when asked. Output goes to the default eval directory, never `/tmp` or a scratchpad.
+Only run evals when asked. Output goes to the default eval directory, never `/tmp` or a scratchpad. Run them from `nix develop .#eval`, which puts the pinned harnesses on `PATH` for the profiles in `evals/harnesses`.

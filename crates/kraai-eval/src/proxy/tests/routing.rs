@@ -116,6 +116,7 @@ async fn exercise_routing_round_trip(log_path: PathBuf) -> Result<()> {
         base_path: String::from("/v1"),
         log_path: log_path.clone(),
         max_requests: 2,
+        model: None,
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits: ConnectionLimits::default(),
     })?;

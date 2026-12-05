@@ -12,6 +12,7 @@ fn start_proxy(limits: ConnectionLimits) -> (PathBuf, ModelProxy) {
         base_path: String::from("/v1"),
         log_path: root.join("proxy.events.jsonl"),
         max_requests: 1,
+        model: None,
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits,
     })

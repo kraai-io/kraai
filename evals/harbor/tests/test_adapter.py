@@ -60,6 +60,9 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
             "(state/'identity.json').write_text('{}')\n"
         )
         self.spec_data["proxy_command"].append(str(controller))
+        self.spec_data["runner_files"] = {
+            ".config/agent/config.json": '{"url":"{base_url}","model":"{model}"}'
+        }
         self.write_spec()
 
         class Environment:
@@ -67,11 +70,17 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
 
             async def exec(self, **kwargs):
                 commands.append(kwargs)
+                outputs = {"pwd -P": "/task workspace\n", 'printf %s "$HOME"': "/home/task user"}
                 return SimpleNamespace(
                     return_code=0,
-                    stdout="/task workspace\n"
-                    if kwargs["command"].endswith("pwd -P")
-                    else "",
+                    stdout=next(
+                        (
+                            output
+                            for command, output in outputs.items()
+                            if kwargs["command"].endswith(command)
+                        ),
+                        "",
+                    ),
                     stderr="",
                 )
 
@@ -97,6 +106,16 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             uploads["/installed-agent/agents.toml"],
             b'[[profiles]]\nid = "eval-coding"\n',
+        )
+        self.assertEqual(
+            uploads["/home/task user/.config/agent/config.json"],
+            b'{"url":"http://proxy","model":"{model}"}',
+        )
+        self.assertTrue(
+            any(
+                command["command"].endswith("mkdir -p '/home/task user/.config/agent'")
+                for command in commands
+            )
         )
         self.assertTrue(
             any(

@@ -13,6 +13,7 @@ fn fixture() -> (PathBuf, ProxyState, ParsedRequest) {
             File::create(root.join("proxy.events.jsonl")).unwrap(),
         )),
         max_requests: 1,
+        model: None,
         limits: ConnectionLimits::default(),
         request_count: AtomicU64::new(0),
         started_requests: AtomicU64::new(0),

@@ -47,6 +47,7 @@ pub(super) fn run(
             "harness": harness.name,
             "program": harness.program,
             "args": harness.args,
+            "files": harness.files,
             "version": harness.version,
             "model": harness.model,
             "reasoning": harness.reasoning,
@@ -69,7 +70,9 @@ pub(super) fn run(
             })
         })
         .transpose()?;
-    let model_proxy = profile.model_proxy(provider_config.as_ref())?;
+    let model_proxy = profile
+        .model_proxy(provider_config.as_ref())?
+        .map(|proxy| proxy.with_model(&harness.model));
     let proxy_bridge = std::env::current_exe()?;
     let progress = ProgressReporter::new();
     let display = ProgressDisplay::start(progress.clone());
@@ -84,6 +87,7 @@ pub(super) fn run(
                 task_path: task.path.clone(),
                 runner_program: harness.program.clone(),
                 runner_args: harness.args.clone(),
+                runner_files: harness.files.clone(),
                 runner_version: harness.version.clone(),
                 harness_name: Some(harness.name.clone()),
                 model_label: Some(model_label.clone()),

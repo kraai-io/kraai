@@ -34,6 +34,8 @@ pub(super) struct ProxyArgs {
     provider_config: Option<PathBuf>,
     #[arg(long, requires = "provider_config")]
     provider: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
 }
 
 pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
@@ -58,6 +60,10 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
             ModelProxyRequest::kraai_provider(provider.clone(), args.max_requests)?
         }
         (None, _, None) => ModelProxyRequest::codex_subscription(args.max_requests),
+    };
+    let model_proxy = match &args.model {
+        Some(model) => model_proxy.with_model(model),
+        None => model_proxy,
     };
     kraai_eval::serve_model_proxy(ProxyServiceRequest {
         model_proxy,

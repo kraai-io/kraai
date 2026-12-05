@@ -9,6 +9,17 @@ fn reasoning_effort_reads_responses_and_chat_completions_bodies() {
             Some("high"),
         ),
         (serde_json::json!({"reasoning_effort": "low"}), Some("low")),
+        (
+            serde_json::json!({
+                "reasoning": {"effort": "medium"},
+                "input": [
+                    {"type": "configuration_update", "reasoning": {"effort": "low"}},
+                    {"role": "user", "content": "hi"},
+                    {"type": "configuration_update", "reasoning": {"effort": "xhigh"}},
+                ],
+            }),
+            Some("xhigh"),
+        ),
         (serde_json::json!({"model": "model"}), None),
     ] {
         assert_eq!(reasoning_effort(&body), expected);

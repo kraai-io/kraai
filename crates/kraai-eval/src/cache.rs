@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
@@ -22,6 +23,8 @@ pub struct ExperimentIdentity {
     pub model_label: Option<String>,
     pub attempt: u64,
     pub runner_args: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub runner_files: BTreeMap<String, String>,
     pub sandbox_network: NetworkPolicy,
     pub model_proxy: Option<ModelProxyIdentity>,
     pub provider_config_sha256: Option<String>,

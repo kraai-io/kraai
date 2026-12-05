@@ -109,6 +109,7 @@ timeout_seconds = {timeout}
         task_path: task_dir.join("task.toml"),
         runner_program: bash,
         runner_args: vec![String::from("probe.sh")],
+        runner_files: Default::default(),
         runner_version: String::from("proxy-network"),
         harness_name: Some(String::from("proxy-network")),
         model_label: None,

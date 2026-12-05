@@ -5,9 +5,26 @@
     pkgs,
     rustToolchain,
     withMold,
+    self',
     ...
-  }: {
+  }: let
+    multiverse = inputs.multiverse.lib.mkMultiverse {
+      inherit system;
+      config.allowUnfreePredicate = pkg: lib.getName pkg == "claude-code";
+    };
+  in {
     devShells = {
+      eval = self'.devShells.default.overrideAttrs (old: {
+        nativeBuildInputs =
+          old.nativeBuildInputs
+          ++ [
+            multiverse.versions.claude-code."2.1.332"
+            multiverse.fast.versions.codex."0.172.0"
+            multiverse.fast.versions.opencode."2.4.1"
+            multiverse.fast.versions.pi-coding-agent."1.7.0"
+          ];
+      });
+
       default =
         (pkgs.mkShell.override {
           stdenv = withMold pkgs.clangStdenv;

@@ -29,6 +29,7 @@ pub(crate) struct SandboxRequest {
     pub network: NetworkPolicy,
     pub proxy_bridge: Option<BridgeMount>,
     pub environment: BTreeMap<String, String>,
+    pub home_files: Vec<(PathBuf, String)>,
     pub extra_programs: Vec<PathBuf>,
     pub cargo_home: Option<PathBuf>,
     pub metrics_output: Option<PathBuf>,
@@ -267,6 +268,13 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
             String::from("--bind"),
             script_executions_dir.to_string_lossy().into_owned(),
             String::from("/home/eval/.kraai/data/executions"),
+        ]);
+    }
+    for (source, path) in &request.home_files {
+        args.extend([
+            String::from("--bind"),
+            source.canonicalize()?.to_string_lossy().into_owned(),
+            format!("/home/eval/{path}"),
         ]);
     }
     for root in ["/usr", "/bin", "/lib", "/lib64", "/etc/ssl/certs"] {

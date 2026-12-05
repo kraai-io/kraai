@@ -198,6 +198,21 @@
         "type": "github"
       }
     },
+    "multiverse": {
+      "locked": {
+        "lastModified": 1796363139,
+        "narHash": "sha256-KeWjz830XYrX5y/p2mGfqN2ntgPzhizi7FDpKh9RFGs=",
+        "owner": "fzakaria",
+        "repo": "nixpkgs-multiverse",
+        "rev": "93e8c9194b492ad752de92f9f32fc364e051db65",
+        "type": "github"
+      },
+      "original": {
+        "owner": "fzakaria",
+        "repo": "nixpkgs-multiverse",
+        "type": "github"
+      }
+    },
     "nix-test-runner": {
       "flake": false,
       "locked": {
@@ -323,6 +338,7 @@
         "advisory-db": "advisory-db",
         "crate2nix": "crate2nix",
         "flake-parts": "flake-parts",
+        "multiverse": "multiverse",
         "nixpkgs": "nixpkgs_2",
         "pyproject-build-systems": "pyproject-build-systems",
         "pyproject-nix": "pyproject-nix",

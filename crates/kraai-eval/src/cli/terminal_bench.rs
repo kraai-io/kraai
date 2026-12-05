@@ -31,6 +31,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             "harness": harness.name,
             "program": harness.program,
             "args": harness.args,
+            "files": harness.files,
             "version": harness.version,
             "model": harness.model,
             "reasoning": harness.reasoning,
@@ -54,6 +55,8 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
         proxy_host.clone(),
         String::from("--max-requests"),
         profile.max_requests.to_string(),
+        String::from("--model"),
+        harness.model.clone(),
     ];
     let api_key_proxy = match profile.proxy {
         ProxyKind::Openai => Some("openai"),

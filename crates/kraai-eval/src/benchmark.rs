@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,6 +16,7 @@ pub struct BenchmarkSpec {
     pub runner_bundle: PathBuf,
     pub runner_path: PathBuf,
     pub runner_args: Vec<String>,
+    pub runner_files: BTreeMap<String, String>,
     pub model: String,
     pub proxy_command: Vec<String>,
     pub bundle_sha256: String,
@@ -34,6 +36,7 @@ pub fn prepare_benchmark_spec(
         runner_bundle,
         runner_path: harness.program.clone(),
         runner_args: harness.args.clone(),
+        runner_files: harness.files.clone(),
         model: harness.model.clone(),
         proxy_command,
     };

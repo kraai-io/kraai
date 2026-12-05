@@ -9,7 +9,7 @@ args = [
   "--model",
   "{model}",
   "--settings",
-  '{"env":{"ANTHROPIC_DEFAULT_FABLE_MODEL":"{model}","ANTHROPIC_DEFAULT_OPUS_MODEL":"{model}","ANTHROPIC_DEFAULT_SONNET_MODEL":"{model}","ANTHROPIC_DEFAULT_HAIKU_MODEL":"{model}","CLAUDE_CODE_SUBAGENT_MODEL":"{model}","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"},"permissions":{"deny":["WebSearch"]}}',
+  '{"env":{"ANTHROPIC_DEFAULT_FABLE_MODEL":"{model}","ANTHROPIC_DEFAULT_OPUS_MODEL":"{model}","ANTHROPIC_DEFAULT_SONNET_MODEL":"{model}","ANTHROPIC_DEFAULT_HAIKU_MODEL":"{model}","CLAUDE_CODE_SUBAGENT_MODEL":"{model}","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1","DISABLE_NON_ESSENTIAL_MODEL_CALLS":"1"},"permissions":{"deny":["WebSearch"]}}',
   "{prompt}",
 ]
 name = "claude-code"
