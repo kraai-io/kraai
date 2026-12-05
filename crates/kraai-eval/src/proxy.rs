@@ -160,8 +160,9 @@ impl ModelProxyRequest {
     ) -> Result<Self> {
         Ok(match provider.kind()? {
             crate::KraaiProviderKind::Codex => Self::codex_subscription(max_requests),
-            crate::KraaiProviderKind::ChatCompletions => Self {
-                credentials: ProxyCredentialRequest::ChatCompletions { provider },
+            kind @ (crate::KraaiProviderKind::ChatCompletions
+            | crate::KraaiProviderKind::Responses) => Self {
+                credentials: ProxyCredentialRequest::KraaiProvider { kind, provider },
                 max_requests,
                 model: None,
             },
@@ -178,9 +179,7 @@ impl ModelProxyRequest {
     pub(crate) fn kraai_provider_kind(&self) -> Option<crate::KraaiProviderKind> {
         match self.credentials {
             ProxyCredentialRequest::CodexSubscription => Some(crate::KraaiProviderKind::Codex),
-            ProxyCredentialRequest::ChatCompletions { .. } => {
-                Some(crate::KraaiProviderKind::ChatCompletions)
-            }
+            ProxyCredentialRequest::KraaiProvider { kind, .. } => Some(kind),
             ProxyCredentialRequest::ApiKey { .. } => None,
         }
     }

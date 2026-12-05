@@ -98,7 +98,7 @@ struct RunArgs {
     reasoning: Option<String>,
     #[arg(
         long,
-        help = "Kraai provider ID from providers.toml; its type picks the proxy. Inferred when there is only one openai-codex or openai-chat-completions provider"
+        help = "Kraai provider ID from providers.toml; its type picks the proxy. Inferred when there is only one openai-codex, openai-chat-completions or openai-responses provider"
     )]
     provider: Option<String>,
     #[arg(
