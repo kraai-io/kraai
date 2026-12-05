@@ -8,39 +8,20 @@ use crate::handle::RuntimeEventSender;
 impl RuntimeCore {
     pub(crate) fn spawn_model_catalog_forwarder(&self) -> JoinHandle<()> {
         tokio::spawn(forward_model_catalog_updates(
-            self.model_catalog_tx.subscribe(),
+            self.agent_manager
+                .cloned_provider_manager()
+                .subscribe_model_catalog(),
             self.event_tx.clone(),
         ))
     }
 }
 
 async fn forward_model_catalog_updates(
-    mut catalogs: watch::Receiver<watch::Receiver<u64>>,
+    mut updates: watch::Receiver<u64>,
     events: RuntimeEventSender,
 ) {
-    let mut updates = catalogs.borrow().clone();
-    let mut source_open = true;
-    loop {
-        tokio::select! {
-            biased;
-            changed = catalogs.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                updates = catalogs.borrow_and_update().clone();
-                updates.borrow_and_update();
-                source_open = true;
-                events.send(Event::ModelsUpdated);
-            }
-            changed = updates.changed(), if source_open => {
-                if changed.is_err() {
-                    source_open = false;
-                } else {
-                    updates.borrow_and_update();
-                    events.send(Event::ModelsUpdated);
-                }
-            }
-        }
+    while updates.changed().await.is_ok() {
+        events.send(Event::ModelsUpdated);
     }
 }
 

@@ -61,6 +61,11 @@ api_key = "test"
         .storage_root(root.path().join("state"))
         .provider_config_path(root.path().join("providers.toml"))
         .mcp_config_path(root.path().join("mcp.toml"))
+        .model_catalog(std::sync::Arc::new(
+            kraai_runtime::ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec())
+                .await
+                .unwrap(),
+        ))
         .build_on(&tokio::runtime::Handle::current());
     let mut output = Vec::new();
     let outcome = kraai_headless::run(

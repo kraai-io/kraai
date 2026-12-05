@@ -252,3 +252,45 @@ async fn load_config_preserves_active_providers_when_creation_fails() {
     assert_eq!(manager.list_providers(), vec![ProviderId::new("active")]);
     assert_eq!(snapshot.list_providers(), vec![ProviderId::new("active")]);
 }
+
+#[tokio::test]
+async fn reloading_providers_keeps_the_settled_model_catalog() {
+    use futures::FutureExt;
+
+    let mut registry = ProviderRegistry::default();
+    registry.register_factory::<MockFactory>().unwrap();
+    let catalog = Arc::new(
+        crate::ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec())
+            .await
+            .unwrap(),
+    );
+    let mut manager = ProviderManager::with_model_catalog(catalog.clone());
+    for _ in 0..2 {
+        manager
+            .load_config(
+                ProviderManagerConfig {
+                    providers: vec![ProviderConfig {
+                        id: ProviderId::new("mock"),
+                        type_id: "mock".to_string(),
+                        config: DynamicConfig::from([
+                            ("token".to_string(), DynamicValue::from("abc")),
+                            (
+                                "base_url".to_string(),
+                                DynamicValue::from("http://provider.test"),
+                            ),
+                        ]),
+                    }],
+                    models: vec![],
+                },
+                registry.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .subscribe_model_catalog()
+                .same_channel(&catalog.subscribe())
+        );
+        assert!(manager.model_catalog_ready().now_or_never().is_some());
+    }
+}

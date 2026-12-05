@@ -1,5 +1,6 @@
 use super::*;
 use crate::{DynamicConfig, DynamicValue, ModelConfig, ProviderConfig};
+use futures::FutureExt;
 use kraai_types::Usd;
 use tokio_util::sync::CancellationToken;
 
@@ -47,7 +48,7 @@ fn model_index_preserves_provider_order_and_duplicate_rate_precedence() {
             models: config.models.clone(),
         };
         let calls = std::cell::RefCell::new(Vec::new());
-        let actual = Pricing::new(&current, |kind| {
+        let actual = Pricing::new(&current, Arc::default(), |kind| {
             calls.borrow_mut().push(kind.to_owned());
             ProviderPricingPolicy {
                 subscription: kind == "last",
@@ -118,7 +119,7 @@ fn model_index_preserves_first_validation_error_and_policy_callback_order() {
             .to_vec(),
     };
     let calls = std::cell::RefCell::new(Vec::new());
-    let error = Pricing::new(&config, |kind| {
+    let error = Pricing::new(&config, Arc::default(), |kind| {
         calls.borrow_mut().push(kind.to_owned());
         ProviderPricingPolicy::default()
     })
@@ -208,6 +209,7 @@ async fn check_configured_rates(subscription: bool) {
                 ]),
             }],
         },
+        Arc::default(),
         |_| ProviderPricingPolicy {
             subscription,
             ..ProviderPricingPolicy::default()
@@ -253,4 +255,9 @@ async fn check_configured_rates(subscription: bool) {
             .cost
             .is_some_and(|cost| cost.amount == Usd(0) && cost.rates.is_none())
     );
+}
+
+#[test]
+fn ready_does_not_wait_when_no_provider_uses_the_catalog() {
+    assert!(Pricing::default().ready().now_or_never().is_some());
 }

@@ -88,7 +88,7 @@ async fn pricing_prefers_manufacturer_without_replacing_serving_limits() {
                 config.insert(key.into(), DynamicValue::from(value));
             }
         }
-        let mut pricing = Pricing::new(
+        let pricing = Pricing::new(
             &ProviderManagerConfig {
                 providers: vec![ProviderConfig {
                     id: provider.clone(),
@@ -111,10 +111,10 @@ async fn pricing_prefers_manufacturer_without_replacing_serving_limits() {
                     vec![]
                 },
             },
+            std::sync::Arc::new(catalog_from(snapshot()).await),
             |_| ProviderPricingPolicy::default(),
         )
         .unwrap();
-        pricing.catalog = std::sync::Arc::new(catalog_from(snapshot()).await);
         let quote = pricing
             .quote(&provider, &model)
             .await
@@ -159,7 +159,7 @@ async fn pricing_prefers_manufacturer_without_replacing_serving_limits() {
 async fn reported_charges_including_zero_override_catalog_estimates() {
     let provider = ProviderId::new("custom");
     let model = ModelId::new("model");
-    let mut pricing = Pricing::new(
+    let pricing = Pricing::new(
         &ProviderManagerConfig {
             providers: vec![ProviderConfig {
                 id: provider.clone(),
@@ -171,10 +171,10 @@ async fn reported_charges_including_zero_override_catalog_estimates() {
             }],
             models: vec![],
         },
+        std::sync::Arc::new(catalog_from(snapshot()).await),
         |_| ProviderPricingPolicy::default(),
     )
     .unwrap();
-    pricing.catalog = std::sync::Arc::new(catalog_from(snapshot()).await);
     let reported = [Usd(0), Usd(123_456)].map(|amount| RequestCost {
         amount,
         source: "openrouter".into(),

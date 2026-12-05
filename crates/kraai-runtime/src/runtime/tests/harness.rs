@@ -406,8 +406,6 @@ path = \"inherit\"\n",
         let model_lists = Arc::new(super::super::model_lists::ModelListSync::new(
             persistence.model_lists().clone(),
         ));
-        let (model_catalog_tx, _) =
-            tokio::sync::watch::channel(providers.subscribe_model_catalog());
         let agent_manager = Arc::new(AgentManager::new(
             providers,
             data_dir.join("workspace"),
@@ -454,7 +452,6 @@ path = \"inherit\"\n",
                 script_denied_paths: vec![data_dir.clone()],
             }),
             startup_tx,
-            model_catalog_tx,
             model_lists,
         };
 

@@ -36,7 +36,6 @@ pub(crate) struct RuntimeCore {
     pub(crate) provider_auth: Arc<Vec<Arc<dyn kraai_provider_core::ProviderAuth>>>,
     pub(crate) config: Arc<RuntimeConfig>,
     pub(crate) startup_tx: tokio::sync::watch::Sender<RuntimeStartupState>,
-    pub(crate) model_catalog_tx: tokio::sync::watch::Sender<tokio::sync::watch::Receiver<u64>>,
     pub(crate) model_lists: Arc<super::model_lists::ModelListSync>,
 }
 
@@ -201,8 +200,8 @@ impl RuntimeCore {
         let config = self
             .read_and_validate_provider_config(&self.config.provider_config_path)
             .await?;
-        let agent = &self.agent_manager;
-        let result = agent
+        let result = self
+            .agent_manager
             .set_providers(config, self.provider_registry.clone())
             .await;
         let synced = match &result {
@@ -218,15 +217,6 @@ impl RuntimeCore {
             }
             Err(_) => None,
         };
-        let updates = agent.cloned_provider_manager().subscribe_model_catalog();
-        self.model_catalog_tx.send_if_modified(|current| {
-            if current.same_channel(&updates) {
-                false
-            } else {
-                *current = updates;
-                true
-            }
-        });
         result?;
         synced.transpose()?;
         tracing::info!("Loaded config");

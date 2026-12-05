@@ -15,8 +15,8 @@ pub use api::{
 pub use handle::RuntimeHandle;
 pub use kraai_mcp::{McpAuthState, McpAuthStatus, McpConfig};
 pub use kraai_provider_core::{
-    DynamicValue as SettingsValue, FieldDefinition, FieldValueKind, ProviderDefinition,
-    ProviderSet, ProviderSetup,
+    DynamicValue as SettingsValue, FieldDefinition, FieldValueKind, ModelCatalog,
+    ProviderDefinition, ProviderSet, ProviderSetup,
 };
 #[doc(hidden)]
 pub use kraai_types as __types;

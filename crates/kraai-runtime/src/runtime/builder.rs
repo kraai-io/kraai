@@ -4,7 +4,7 @@ use std::sync::Arc;
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use kraai_agent::AgentManager;
 use kraai_persistence::agent_state_root;
-use kraai_provider_core::{ProviderManager, ProviderSet, ProviderSetup};
+use kraai_provider_core::{ModelCatalog, ProviderManager, ProviderSet, ProviderSetup};
 use tokio::sync::mpsc;
 
 use super::core::{RuntimeConfig, RuntimeCore, emit_event};
@@ -14,6 +14,7 @@ use crate::handle::{Command, RuntimeEventSender, RuntimeHandle, RuntimeLifecycle
 
 pub struct RuntimeBuilder {
     providers: Arc<dyn ProviderSet>,
+    model_catalog: Option<Arc<ModelCatalog>>,
     mcp_config_path: Option<PathBuf>,
     provider_config_path: Option<PathBuf>,
     nushell_host_path: Option<PathBuf>,
@@ -34,6 +35,7 @@ struct RuntimeParts {
 
 struct RuntimeHostOptions {
     providers: Arc<dyn ProviderSet>,
+    model_catalog: Arc<ModelCatalog>,
     mcp_config_path: Option<PathBuf>,
     nushell_host_path: Option<PathBuf>,
     script_runtime_roots: Option<Vec<PathBuf>>,
@@ -72,6 +74,7 @@ impl RuntimeBuilder {
     pub fn new(providers: impl ProviderSet + 'static) -> Self {
         Self {
             providers: Arc::new(providers),
+            model_catalog: None,
             mcp_config_path: None,
             provider_config_path: None,
             nushell_host_path: None,
@@ -83,6 +86,11 @@ impl RuntimeBuilder {
 
     pub fn storage_root(mut self, path: PathBuf) -> Self {
         self.storage_root = Some(path);
+        self
+    }
+
+    pub fn model_catalog(mut self, catalog: Arc<ModelCatalog>) -> Self {
+        self.model_catalog = Some(catalog);
         self
     }
 
@@ -125,6 +133,7 @@ impl RuntimeBuilder {
         } = RuntimeParts::new();
         let host_options = RuntimeHostOptions {
             providers: self.providers,
+            model_catalog: self.model_catalog.unwrap_or_default(),
             mcp_config_path: self.mcp_config_path,
             nushell_host_path: self.nushell_host_path,
             script_runtime_roots: self.script_runtime_roots,
@@ -180,6 +189,7 @@ impl RuntimeBuilder {
         } = RuntimeParts::new();
         let host_options = RuntimeHostOptions {
             providers: self.providers,
+            model_catalog: self.model_catalog.unwrap_or_default(),
             mcp_config_path: self.mcp_config_path,
             nushell_host_path: self.nushell_host_path,
             script_runtime_roots: self.script_runtime_roots,
@@ -266,9 +276,7 @@ impl RuntimeBuilder {
             persistence.model_lists().clone(),
         ));
 
-        let providers = ProviderManager::new();
-        let (model_catalog_tx, _) =
-            tokio::sync::watch::channel(providers.subscribe_model_catalog());
+        let providers = ProviderManager::with_model_catalog(host_options.model_catalog);
         let default_workspace_dir = std::env::current_dir()
             .and_then(|path| path.canonicalize())
             .or_else(|_| std::env::current_dir())
@@ -346,7 +354,6 @@ impl RuntimeBuilder {
                 script_denied_paths,
             }),
             startup_tx,
-            model_catalog_tx,
             model_lists,
         };
 

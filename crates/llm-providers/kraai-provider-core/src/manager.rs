@@ -31,8 +31,19 @@ impl ProviderManager {
         Self::default()
     }
 
+    pub fn with_model_catalog(catalog: Arc<crate::ModelCatalog>) -> Self {
+        Self {
+            pricing: crate::pricing::Pricing::with_catalog(catalog),
+            ..Self::default()
+        }
+    }
+
     pub fn subscribe_model_catalog(&self) -> tokio::sync::watch::Receiver<u64> {
         self.pricing.catalog.subscribe()
+    }
+
+    pub async fn model_catalog_ready(&self) {
+        self.pricing.ready().await;
     }
 
     pub fn register_provider(&mut self, id: ProviderId, mut provider: Box<dyn Provider>) {
@@ -70,9 +81,10 @@ impl ProviderManager {
         config: ProviderManagerConfig,
         registry: ProviderRegistry,
     ) -> Result<()> {
-        let pricing = crate::pricing::Pricing::new(&config, |type_id| {
-            registry.pricing_policy(type_id).unwrap_or_default()
-        })?;
+        let pricing =
+            crate::pricing::Pricing::new(&config, self.pricing.catalog.clone(), |type_id| {
+                registry.pricing_policy(type_id).unwrap_or_default()
+            })?;
         let mut provider_configs = BTreeMap::new();
         let mut models_by_provider: BTreeMap<ProviderId, Vec<ModelConfig>> = BTreeMap::new();
 
