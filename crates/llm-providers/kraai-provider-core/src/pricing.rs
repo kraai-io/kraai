@@ -90,6 +90,12 @@ impl Pricing {
         });
     }
 
+    pub(crate) async fn ready(&self) {
+        if self.uses_catalog() {
+            self.catalog.ready().await;
+        }
+    }
+
     fn start_refresh_task(&self, worker: impl Future<Output = ()> + Send + 'static) {
         let mut task = self
             .refresh_task

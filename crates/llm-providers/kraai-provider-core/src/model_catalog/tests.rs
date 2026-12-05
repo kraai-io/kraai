@@ -270,6 +270,8 @@ mod equivalence;
 
 mod store;
 
+mod ready;
+
 async fn catalog_from(snapshot: Value) -> ModelCatalog {
     let catalog = ModelCatalog::new(None);
     install(&catalog, snapshot).await;

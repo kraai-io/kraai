@@ -35,6 +35,10 @@ impl ProviderManager {
         self.pricing.catalog.subscribe()
     }
 
+    pub async fn model_catalog_ready(&self) {
+        self.pricing.ready().await;
+    }
+
     pub fn register_provider(&mut self, id: ProviderId, mut provider: Box<dyn Provider>) {
         provider.set_model_catalog(self.pricing.catalog.clone());
         Arc::make_mut(&mut self.providers).insert(id, Arc::from(provider));

@@ -385,9 +385,11 @@ impl AgentManager {
         options: &ModelOptionValues,
         require_all: bool,
     ) -> AgentResult<()> {
-        let provider = read(&self.providers)
+        let providers = self.cloned_provider_manager();
+        let provider = providers
             .get_provider(provider_id)
             .ok_or_else(|| AgentError::not_found(format!("Unknown provider: {provider_id}")))?;
+        providers.model_catalog_ready().await;
         let model = provider
             .get_model(model_id)
             .await

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{DynamicConfig, DynamicValue, ModelConfig, ProviderConfig};
+use futures::FutureExt;
 use kraai_types::Usd;
 use tokio_util::sync::CancellationToken;
 
@@ -253,4 +254,9 @@ async fn check_configured_rates(subscription: bool) {
             .cost
             .is_some_and(|cost| cost.amount == Usd(0) && cost.rates.is_none())
     );
+}
+
+#[test]
+fn ready_does_not_wait_when_no_provider_uses_the_catalog() {
+    assert!(Pricing::default().ready().now_or_never().is_some());
 }

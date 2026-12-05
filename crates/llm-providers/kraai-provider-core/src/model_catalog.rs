@@ -41,6 +41,7 @@ pub struct ModelCatalog {
     state: Mutex<State>,
     initialized: tokio::sync::OnceCell<()>,
     revision: watch::Sender<u64>,
+    settled: watch::Sender<bool>,
 }
 
 impl Default for ModelCatalog {
@@ -61,6 +62,7 @@ impl ModelCatalog {
             state: Mutex::default(),
             initialized: tokio::sync::OnceCell::default(),
             revision: watch::channel(0).0,
+            settled: watch::channel(false).0,
         }
     }
 
@@ -89,6 +91,11 @@ impl ModelCatalog {
         }
     }
 
+    pub async fn ready(&self) {
+        let mut settled = self.settled.subscribe();
+        drop(settled.wait_for(|settled| *settled).await);
+    }
+
     pub async fn initialize(&self) {
         self.initialized
             .get_or_init(|| async {
@@ -107,6 +114,7 @@ impl ModelCatalog {
         if let Err(error) = self.fetch().await {
             tracing::debug!(%error, "Could not refresh model catalog; retaining cached metadata");
         }
+        self.settle();
         fresh(self.state.lock().await.meta)
     }
 
@@ -138,7 +146,15 @@ impl ModelCatalog {
             self.revision
                 .send_modify(|revision| *revision = revision.wrapping_add(1));
         }
+        if meta.is_some() {
+            self.settle();
+        }
         state.meta = meta;
+    }
+
+    fn settle(&self) {
+        self.settled
+            .send_if_modified(|settled| !std::mem::replace(settled, true));
     }
 
     async fn fetch(&self) -> color_eyre::Result<()> {
