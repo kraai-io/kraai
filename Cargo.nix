@@ -905,7 +905,7 @@ rec {
         dependencies = [
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.61.2";
+            packageId = "windows-sys 0.60.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_System_Console" "Win32_Foundation" ];
           }
@@ -931,7 +931,7 @@ rec {
           }
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.61.2";
+            packageId = "windows-sys 0.60.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_System_Console" "Win32_Foundation" ];
           }
@@ -5228,7 +5228,7 @@ rec {
           }
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.61.2";
+            packageId = "windows-sys 0.60.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Networking_WinSock" "Win32_Foundation" ];
           }
@@ -5941,7 +5941,7 @@ rec {
           }
           {
             name = "notify";
-            packageId = "notify 9.0.0";
+            packageId = "notify 9.0.0-rc.8";
           }
           {
             name = "notify-types";
@@ -6075,7 +6075,7 @@ rec {
           }
           {
             name = "notify";
-            packageId = "notify 9.0.0";
+            packageId = "notify 9.0.0-rc.8";
           }
           {
             name = "parking_lot";
@@ -10939,7 +10939,7 @@ rec {
           }
           {
             name = "sse-stream";
-            packageId = "sse-stream 0.3.0";
+            packageId = "sse-stream";
           }
           {
             name = "tokio";
@@ -11742,7 +11742,7 @@ rec {
           }
           {
             name = "notify";
-            packageId = "notify 9.0.0";
+            packageId = "notify 8.2.0";
           }
           {
             name = "serde";
@@ -11918,7 +11918,7 @@ rec {
           }
           {
             name = "process-wrap";
-            packageId = "process-wrap 11.0.0";
+            packageId = "process-wrap";
             usesDefaultFeatures = false;
             features = [ "job-object" "kill-on-drop" "process-group" "tokio1" ];
           }
@@ -14123,7 +14123,7 @@ rec {
           "user" = [ "feature" ];
           "zerocopy" = [ "fs" "uio" ];
         };
-        resolvedDefaultFeatures = [ "default" "fs" "poll" "process" "resource" "signal" ];
+        resolvedDefaultFeatures = [ "default" "fs" "process" "resource" "signal" ];
       };
       "nohash-hasher" = rec {
         crateName = "nohash-hasher";
@@ -14285,11 +14285,11 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "fsevent-sys" "macos_fsevent" ];
       };
-      "notify 9.0.0" = rec {
+      "notify 9.0.0-rc.8" = rec {
         crateName = "notify";
-        version = "9.0.0";
+        version = "9.0.0-rc.8";
         edition = "2024";
-        sha256 = "0knwb68xdazhmafhj5y2nk7xqnqizr95s3lq45sk66mr26yxb0jl";
+        sha256 = "1xphz5w2vj58k6lbdmqw9f4dnj6kkyjxr2s4xgc5qjd132p4mfly";
         license = "CC0-1.0";
         authors = [
           "Félix Saparelli <me@passcod.name>"
@@ -17823,7 +17823,7 @@ rec {
           }
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.48.0";
+            packageId = "windows-sys 0.52.0";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Foundation" "Win32_System_Pipes" "Win32_Security" ];
           }
@@ -19055,7 +19055,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "proc-macro" ];
       };
-      "process-wrap 10.0.2" = rec {
+      "process-wrap" = rec {
         crateName = "process-wrap";
         version = "10.0.2";
         edition = "2024";
@@ -19118,66 +19118,6 @@ rec {
           "tracing" = [ "dep:tracing" ];
         };
         resolvedDefaultFeatures = [ "creation-flags" "default" "job-object" "kill-on-drop" "process-group" "process-session" "tokio1" "tracing" ];
-      };
-      "process-wrap 11.0.0" = rec {
-        crateName = "process-wrap";
-        version = "11.0.0";
-        edition = "2024";
-        sha256 = "03p3ydkhz2brgw97dxlwwl875c88z5jsq0f4y8jdz44w90c5nrg3";
-        libName = "process_wrap";
-        license = "Apache-2.0 OR MIT";
-        authors = [
-          "Félix Saparelli <felix@passcod.name>"
-        ];
-        dependencies = [
-          {
-            name = "futures";
-            packageId = "futures";
-            optional = true;
-          }
-          {
-            name = "indexmap";
-            packageId = "indexmap 2.14.2";
-            optional = true;
-          }
-          {
-            name = "nix";
-            packageId = "nix 0.32.0";
-            optional = true;
-            usesDefaultFeatures = false;
-            target = { target, features }: (target."unix" or false);
-            features = [ "fs" "poll" "process" "signal" ];
-          }
-          {
-            name = "tokio";
-            packageId = "tokio";
-            optional = true;
-            features = [ "io-util" "macros" "process" "rt" ];
-          }
-          {
-            name = "windows";
-            packageId = "windows";
-            optional = true;
-            target = { target, features }: (target."windows" or false);
-          }
-        ];
-        devDependencies = [
-          {
-            name = "tokio";
-            packageId = "tokio";
-            features = [ "io-util" "macros" "process" "rt" "rt-multi-thread" "time" ];
-          }
-        ];
-        features = {
-          "creation-flags" = [ "dep:windows" "windows/Win32_System_Threading" ];
-          "default" = [ "creation-flags" "job-object" "kill-on-drop" "process-group" "process-session" ];
-          "job-object" = [ "dep:windows" "windows/Win32_Security" "windows/Win32_System_Diagnostics_ToolHelp" "windows/Win32_System_IO" "windows/Win32_System_JobObjects" "windows/Win32_System_Threading" ];
-          "process-session" = [ "process-group" ];
-          "std" = [ "dep:nix" "dep:indexmap" ];
-          "tokio1" = [ "dep:nix" "dep:futures" "dep:indexmap" "dep:tokio" ];
-          "tracing" = [ "dep:tracing" ];
-        };
-        resolvedDefaultFeatures = [ "job-object" "kill-on-drop" "process-group" "tokio1" ];
       };
       "procfs" = rec {
         crateName = "procfs";
@@ -21204,7 +21144,7 @@ rec {
           }
           {
             name = "process-wrap";
-            packageId = "process-wrap 10.0.2";
+            packageId = "process-wrap";
             optional = true;
             features = [ "tokio1" ];
           }
@@ -21230,7 +21170,7 @@ rec {
           }
           {
             name = "sse-stream";
-            packageId = "sse-stream 0.2.6";
+            packageId = "sse-stream";
             optional = true;
           }
           {
@@ -23437,7 +23377,7 @@ rec {
           }
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.61.2";
+            packageId = "windows-sys 0.60.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Foundation" "Win32_Networking_WinSock" "Win32_System_IO" "Win32_System_Threading" "Win32_System_WindowsProgramming" ];
           }
@@ -23511,7 +23451,7 @@ rec {
           "bindgen" = [ "dep:bindgen" ];
         };
       };
-      "sse-stream 0.2.6" = rec {
+      "sse-stream" = rec {
         crateName = "sse-stream";
         version = "0.2.6";
         edition = "2021";
@@ -23547,60 +23487,6 @@ rec {
           "tracing" = [ "dep:tracing" ];
         };
         resolvedDefaultFeatures = [ "default" ];
-      };
-      "sse-stream 0.3.0" = rec {
-        crateName = "sse-stream";
-        version = "0.3.0";
-        edition = "2021";
-        sha256 = "1939rrd18cyzaq9pz4mlgb5f7l0hwiik5vy8kixlza7vq07id1fk";
-        libName = "sse_stream";
-        license = "MIT OR Apache-2.0";
-        authors = [
-          "4t145 <u4t145@163.com>"
-        ];
-        dependencies = [
-          {
-            name = "bytes";
-            packageId = "bytes";
-          }
-          {
-            name = "futures-util";
-            packageId = "futures-util";
-          }
-          {
-            name = "http-body";
-            packageId = "http-body";
-          }
-          {
-            name = "http-body-util";
-            packageId = "http-body-util";
-          }
-          {
-            name = "memchr";
-            packageId = "memchr";
-            optional = true;
-          }
-          {
-            name = "pin-project-lite";
-            packageId = "pin-project-lite";
-          }
-          {
-            name = "simdutf8";
-            packageId = "simdutf8";
-            optional = true;
-          }
-          {
-            name = "thiserror";
-            packageId = "thiserror 2.0.21";
-          }
-        ];
-        features = {
-          "default" = [ "memchr" "simdutf8" ];
-          "memchr" = [ "dep:memchr" ];
-          "simdutf8" = [ "dep:simdutf8" ];
-          "tracing" = [ "dep:tracing" ];
-        };
-        resolvedDefaultFeatures = [ "default" "memchr" "simdutf8" ];
       };
       "stable_deref_trait" = rec {
         crateName = "stable_deref_trait";
@@ -24246,7 +24132,7 @@ rec {
           }
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.61.2";
+            packageId = "windows-sys 0.60.2";
             usesDefaultFeatures = false;
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_System_Console" "Win32_Storage_FileSystem" "Win32_System_IO" "Win32_System_Threading" "Win32_Security" ];
@@ -29329,7 +29215,7 @@ rec {
         dependencies = [
           {
             name = "windows-sys";
-            packageId = "windows-sys 0.48.0";
+            packageId = "windows-sys 0.52.0";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Foundation" "Win32_Storage_FileSystem" "Win32_System_Console" "Win32_System_SystemInformation" ];
           }
@@ -30593,7 +30479,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Pipes" "Win32_System_SystemInformation" "Win32_UI" "Win32_UI_Shell" "default" ];
+        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_System" "Win32_System_Com" "Win32_UI" "Win32_UI_Shell" "default" ];
       };
       "windows-sys 0.52.0" = rec {
         crateName = "windows-sys";
@@ -30842,7 +30728,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_System" "Win32_System_Threading" "default" ];
+        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Console" "Win32_System_Pipes" "Win32_System_SystemInformation" "Win32_System_Threading" "default" ];
       };
       "windows-sys 0.59.0" = rec {
         crateName = "windows-sys";
@@ -31368,7 +31254,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_IO" "Win32_System_Threading" "Win32_System_WindowsProgramming" "default" ];
+        resolvedDefaultFeatures = [ "Win32" "Win32_Foundation" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Console" "Win32_System_IO" "Win32_System_Threading" "Win32_System_WindowsProgramming" "default" ];
       };
       "windows-sys 0.61.2" = rec {
         crateName = "windows-sys";
