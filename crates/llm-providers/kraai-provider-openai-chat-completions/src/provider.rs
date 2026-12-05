@@ -16,9 +16,7 @@ use reqwest::{Client, Response};
 
 use crate::cache::{CacheHints, mark_breakpoints};
 use crate::messages::normalize_chat_messages;
-use crate::profile::{
-    ChatCompletionsProfile, GenericChatCompletionsProfile, OpenAiChatCompletionsProfile,
-};
+use crate::profile::{ChatCompletionsProfile, GenericChatCompletionsProfile};
 use crate::streaming::adapt_chat_completion_stream;
 use crate::wire::{ChatCompletionRequest, ChatCompletionStreamOptions, RequestMessage};
 
@@ -374,36 +372,6 @@ impl ProviderFactory for OpenAiChatCompletionsFactory {
 
     fn validate_model_config(config: &DynamicConfig) -> Vec<kraai_provider_core::ValidationError> {
         GenericChatCompletionsProfile::validate_model_config(config)
-    }
-}
-
-pub struct OpenAiFactory;
-
-impl ProviderFactory for OpenAiFactory {
-    const TYPE_ID: &'static str = OpenAiChatCompletionsProfile::TYPE_ID;
-
-    fn definition() -> kraai_provider_core::ProviderDefinition {
-        OpenAiChatCompletionsProfile::definition()
-    }
-
-    fn pricing_policy() -> ProviderPricingPolicy {
-        OpenAiChatCompletionsProfile::pricing_policy()
-    }
-
-    fn create(id: ProviderId, config: DynamicConfig) -> Result<Box<dyn Provider>> {
-        Ok(Box::new(create_provider::<OpenAiChatCompletionsProfile>(
-            id, config,
-        )?))
-    }
-
-    fn validate_provider_config(
-        config: &DynamicConfig,
-    ) -> Vec<kraai_provider_core::ValidationError> {
-        OpenAiChatCompletionsProfile::validate_provider_config(config)
-    }
-
-    fn validate_model_config(config: &DynamicConfig) -> Vec<kraai_provider_core::ValidationError> {
-        OpenAiChatCompletionsProfile::validate_model_config(config)
     }
 }
 

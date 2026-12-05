@@ -158,7 +158,7 @@ impl OpenAiCodexFactory {
             return Err(eyre!(BACKEND_URL_ERROR));
         }
         Ok(Box::new(OpenAiCodexProvider {
-            responses: Responses::new(id.clone()),
+            responses: Responses::new(id.clone()).with_all_turns_reasoning(),
             id,
             auth: self.auth.clone(),
             client: streaming_http_client_builder().build()?,

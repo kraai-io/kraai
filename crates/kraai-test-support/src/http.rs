@@ -5,9 +5,9 @@ use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 
 pub const PATH: &str = "/kraai-fixture";
 
@@ -102,6 +102,68 @@ pub fn received(listener: &std::net::TcpListener, prefix: &str) -> io::Result<bo
             return Ok(true);
         }
     }
+}
+
+/// Answers one request per scripted `(status, body)` pair and returns the raw requests it read.
+pub async fn scripted(
+    prefix: &str,
+    responses: Vec<(&'static str, String)>,
+) -> io::Result<(String, JoinHandle<io::Result<Vec<String>>>)> {
+    let mut listener = Listener::bind(prefix).await?;
+    let url = listener.url()?;
+    let task = tokio::spawn(async move {
+        crate::hang_guard(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().await?;
+                requests.push(read_request(&mut stream).await?);
+                let content_type = if body.starts_with("data:") {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await?;
+            }
+            Ok(requests)
+        })
+        .await
+        .map_err(io::Error::other)?
+    });
+    Ok((url, task))
+}
+
+async fn read_request(stream: &mut TcpStream) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    loop {
+        let mut buffer = [0_u8; 4096];
+        let read = stream.read(&mut buffer).await?;
+        if read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "request ended early",
+            ));
+        }
+        bytes.extend_from_slice(buffer.get(..read).unwrap_or_default());
+        if let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(bytes.get(..header_end).unwrap_or_default());
+            let content_length = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .map(|(_, value)| value.trim().parse::<usize>())
+                .transpose()
+                .map_err(io::Error::other)?
+                .unwrap_or_default();
+            if bytes.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+    }
+    String::from_utf8(bytes).map_err(io::Error::other)
 }
 
 fn line_end(bytes: &[u8]) -> Option<usize> {

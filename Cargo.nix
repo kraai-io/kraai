@@ -11670,6 +11670,11 @@ rec {
             packageId = "futures";
           }
           {
+            name = "kraai-io";
+            packageId = "kraai-io";
+            features = [ "http" ];
+          }
+          {
             name = "kraai-provider-core";
             packageId = "kraai-provider-core";
           }
@@ -11748,6 +11753,10 @@ rec {
           {
             name = "kraai-provider-openai-codex";
             packageId = "kraai-provider-openai-codex";
+          }
+          {
+            name = "kraai-provider-openai-responses";
+            packageId = "kraai-provider-openai-responses";
           }
           {
             name = "tokio";

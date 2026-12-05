@@ -28,6 +28,7 @@ pub trait ResponsesTransport: Send + Sync {
 
 pub struct Responses {
     provider_id: ProviderId,
+    all_turns_reasoning: bool,
     rejected_reasoning: RwLock<RejectedReasoning>,
 }
 
@@ -35,8 +36,14 @@ impl Responses {
     pub fn new(provider_id: ProviderId) -> Self {
         Self {
             provider_id,
+            all_turns_reasoning: false,
             rejected_reasoning: RwLock::default(),
         }
+    }
+
+    pub fn with_all_turns_reasoning(mut self) -> Self {
+        self.all_turns_reasoning = true;
+        self
     }
 
     pub async fn generate<T: ResponsesTransport + ?Sized>(
@@ -122,7 +129,9 @@ impl Responses {
             .get_mut("reasoning")
             .and_then(serde_json::Value::as_object_mut)
         {
-            reasoning.insert("context".into(), serde_json::json!("all_turns"));
+            if self.all_turns_reasoning {
+                reasoning.insert("context".into(), serde_json::json!("all_turns"));
+            }
             body.as_object_mut()
                 .ok_or_else(|| eyre!("Responses request is not an object"))?
                 .insert(

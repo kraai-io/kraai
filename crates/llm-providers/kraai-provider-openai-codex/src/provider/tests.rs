@@ -1,47 +1,16 @@
 use super::*;
 use crate::auth::OpenAiCodexAuthControllerOptions;
-use color_eyre::eyre::ensure;
 use futures::{StreamExt, TryStreamExt};
 use kraai_provider_core::ScriptToolDefinition;
 use kraai_test_support::http;
 use kraai_types::{AssistantPhase, ConversationItem, TokenUsage};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::JoinHandle;
 
 async fn server(
     responses: Vec<(&'static str, String)>,
-) -> (String, JoinHandle<Result<Vec<String>>>) {
-    let mut listener = http::Listener::bind("/backend-api").await.unwrap();
-    let base_url = listener.url().unwrap();
-    let task = tokio::spawn(async move {
-        kraai_test_support::hang_guard(async move {
-            let mut requests = Vec::new();
-            for (status, body) in responses {
-                let (mut stream, _) = listener.accept().await?;
-                let mut bytes = Vec::new();
-                loop {
-                    let mut buffer = [0_u8; 4096];
-                    let read = stream.read(&mut buffer).await?;
-                    ensure!(read > 0, "request ended early");
-                    bytes.extend_from_slice(buffer.get(..read).ok_or_else(|| eyre!("invalid read length"))?);
-                    if let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
-                        let headers = String::from_utf8_lossy(bytes.get(..header_end).ok_or_else(|| eyre!("missing headers"))?);
-                        let content_length = headers.lines().filter_map(|line| line.split_once(':'))
-                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                            .map(|(_, value)| value.trim().parse::<usize>()).transpose()?.unwrap_or_default();
-                        if bytes.len() >= header_end + 4 + content_length { break; }
-                    }
-                }
-                requests.push(String::from_utf8(bytes)?);
-                let content_type = if body.starts_with("data:") { "text/event-stream" } else { "application/json" };
-                let response = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                stream.write_all(response.as_bytes()).await?;
-            }
-            Ok::<_, color_eyre::Report>(requests)
-        }).await?
-    });
-    (base_url, task)
+) -> (String, JoinHandle<std::io::Result<Vec<String>>>) {
+    http::scripted("/backend-api", responses).await.unwrap()
 }
 
 async fn send(
@@ -65,7 +34,7 @@ async fn send(
 fn provider(base_url: String) -> OpenAiCodexProvider {
     OpenAiCodexProvider {
         id: ProviderId::new("test-codex"),
-        responses: Responses::new(ProviderId::new("test-codex")),
+        responses: Responses::new(ProviderId::new("test-codex")).with_all_turns_reasoning(),
         auth: Arc::new(
             OpenAiCodexAuthController::new_with_options(OpenAiCodexAuthControllerOptions::new(
                 std::env::temp_dir(),
