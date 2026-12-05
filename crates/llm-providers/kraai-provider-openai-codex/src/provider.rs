@@ -8,20 +8,18 @@ use kraai_provider_core::{
     ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue,
     FieldDefinition, FieldValueKind, Model, ModelConfig, Provider, ProviderDefinition,
     ProviderPricingPolicy, ProviderRequest, ProviderRequestContext, ProviderStreamEvent,
-    ValidationError, send_with_retry as send_http_with_retry, stream_sse_data,
+    ValidationError, send_with_retry as send_http_with_retry,
 };
+use kraai_provider_openai_responses::{Responses, ResponsesTransport};
 use kraai_types::{ModelId, ProviderId};
 use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use tokio::sync::RwLock;
-use tracing::{error, warn};
+use tracing::warn;
 
 use crate::auth::{OpenAiCodexAuthController, OpenAiCodexRequestAuth};
-use crate::messages::normalize_conversation;
 use crate::models::DiscoveredModels;
-use crate::rejected_reasoning::RejectedReasoning;
-use crate::streaming::adapt_responses_stream;
-use crate::wire::{ListModelsResponse, ResponsesCustomTool, ResponsesRequest};
+use crate::wire::ListModelsResponse;
 
 const DEFAULT_CHATGPT_BACKEND_URL: &str = "https://chatgpt.com/backend-api";
 const CODEX_CLIENT_VERSION: &str = "0.159.2";
@@ -160,11 +158,11 @@ impl OpenAiCodexFactory {
             return Err(eyre!(BACKEND_URL_ERROR));
         }
         Ok(Box::new(OpenAiCodexProvider {
+            responses: Responses::new(id.clone()),
             id,
             auth: self.auth.clone(),
             client: streaming_http_client_builder().build()?,
             models: RwLock::new(DiscoveredModels::default()),
-            rejected_reasoning: RwLock::new(RejectedReasoning::default()),
             model_configs: BTreeMap::new(),
             base_url,
             proxy_token,
@@ -177,7 +175,7 @@ pub struct OpenAiCodexProvider {
     auth: Arc<OpenAiCodexAuthController>,
     client: Client,
     models: RwLock<DiscoveredModels>,
-    rejected_reasoning: RwLock<RejectedReasoning>,
+    responses: Responses,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     base_url: String,
     proxy_token: Option<String>,
@@ -243,18 +241,10 @@ impl Provider for OpenAiCodexProvider {
         request: ProviderRequest,
         request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
-        let mut request = request;
-        crate::compaction::trim_tool_outputs(
-            &mut request,
-            self.get_model(model_id)
-                .await
-                .and_then(|model| model.max_context),
-        );
-        let context = request_context.clone().with_max_attempts(3);
-        let response = self
-            .send_responses_request(model_id, request, &context, true)
-            .await?;
-        Ok(adapt_responses_stream(stream_sse_data(response)))
+        let model = self.request_model(model_id).await?;
+        self.responses
+            .compact(self, &model, request, request_context)
+            .await
     }
 
     async fn generate_reply_stream(
@@ -263,10 +253,32 @@ impl Provider for OpenAiCodexProvider {
         request: ProviderRequest,
         request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
-        let response = self
-            .send_responses_request(model_id, request, request_context, false)
-            .await?;
-        Ok(adapt_responses_stream(stream_sse_data(response)))
+        let model = self.request_model(model_id).await?;
+        self.responses
+            .generate(self, &model, request, request_context)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ResponsesTransport for OpenAiCodexProvider {
+    async fn post_responses(
+        &self,
+        body: &serde_json::Value,
+        headers: &BTreeMap<String, String>,
+        request_context: &ProviderRequestContext,
+    ) -> Result<Response> {
+        self.send_authenticated_request("responses", request_context, |auth| {
+            let mut builder = self
+                .authenticated_post(&self.endpoint("codex/responses"), auth)
+                .header(ACCEPT, responses_accept_header())
+                .json(body);
+            for (name, value) in headers {
+                builder = builder.header(name, value);
+            }
+            apply_responses_session_headers(builder, request_context.prompt_cache_key())
+        })
+        .await
     }
 }
 
@@ -294,147 +306,12 @@ impl OpenAiCodexProvider {
         auth.apply(builder)
     }
 
-    async fn send_responses_request(
-        &self,
-        model_id: &ModelId,
-        provider_request: ProviderRequest,
-        request_context: &ProviderRequestContext,
-        compact: bool,
-    ) -> Result<Response> {
-        let model = self
-            .models
+    async fn request_model(&self, model_id: &ModelId) -> Result<Model> {
+        self.models
             .read()
             .await
             .get(model_id, &self.model_configs)
-            .ok_or_else(|| eyre!("OpenAI Codex model '{model_id}' is unavailable"))?;
-        kraai_types::validate_model_options(&model.options, &provider_request.options)
-            .map_err(|errors| eyre!("Invalid model options: {errors:?}"))?;
-        kraai_provider_core::validate_model_option_effects(
-            &model.options,
-            &provider_request.options,
-        )?;
-        let options = provider_request.options;
-        let images = kraai_provider_core::ResolvedImages::for_model(
-            &provider_request.messages,
-            model_id,
-            model.supports_images,
-            request_context,
-        )
-        .await?;
-        let has_tool = provider_request.script_tool.is_some();
-        let tools = provider_request
-            .script_tool
-            .into_iter()
-            .map(|tool| ResponsesCustomTool {
-                kind: "custom",
-                name: tool.name,
-                description: tool.description,
-            })
-            .collect();
-        let max_output_tokens = (!compact)
-            .then(|| model.output_limit(&provider_request.messages))
-            .flatten();
-        let normalized = normalize_conversation(provider_request.messages, &self.id, &images)?;
-        let mut request = ResponsesRequest {
-            model: model_id.to_string(),
-            service_tier: None,
-            instructions: normalized.instructions,
-            input: normalized.input,
-            reasoning: None,
-            tools,
-            tool_choice: Some(if has_tool { "auto" } else { "none" }),
-            parallel_tool_calls: has_tool.then_some(false),
-            max_output_tokens,
-            stream: true,
-            store: false,
-            include: Vec::new(),
-            prompt_cache_key: request_context.prompt_cache_key().map(ToString::to_string),
-        };
-        let mut body = serde_json::to_value(&request)?;
-        let headers =
-            kraai_provider_core::apply_model_options(&model.options, &options, &mut body)?;
-        let has_reasoning = body.get("reasoning").is_some();
-        if let Some(reasoning) = body
-            .get_mut("reasoning")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            reasoning.insert("context".into(), serde_json::json!("all_turns"));
-            body.as_object_mut()
-                .ok_or_else(|| eyre!("Responses request is not an object"))?
-                .insert(
-                    "include".into(),
-                    serde_json::json!(["reasoning.encrypted_content"]),
-                );
-        }
-
-        if !has_reasoning {
-            request.input.retain(|item| {
-                !matches!(item, crate::messages::ResponsesRequestItem::Reasoning(_))
-            });
-        } else {
-            self.rejected_reasoning
-                .read()
-                .await
-                .filter(&mut request.input);
-        }
-        if compact {
-            request
-                .input
-                .push(crate::messages::ResponsesRequestItem::Compaction(
-                    serde_json::json!({"type": "compaction_trigger"}),
-                ));
-        }
-        *body
-            .get_mut("input")
-            .ok_or_else(|| eyre!("Responses request input is missing"))? =
-            serde_json::to_value(&request.input)?;
-        let response = self.post_responses(&body, &headers, request_context).await;
-        if let Some(error) = response
-            .as_ref()
-            .err()
-            .and_then(|error| error.downcast_ref::<InvalidEncryptedContent>())
-            && request
-                .input
-                .iter()
-                .any(|item| matches!(item, crate::messages::ResponsesRequestItem::Reasoning(_)))
-        {
-            self.rejected_reasoning
-                .write()
-                .await
-                .reject(&request.input, &error.0);
-            if compact {
-                return response;
-            }
-            request.input.retain(|item| {
-                !matches!(item, crate::messages::ResponsesRequestItem::Reasoning(_))
-            });
-            *body
-                .get_mut("input")
-                .ok_or_else(|| eyre!("Responses request input is missing"))? =
-                serde_json::to_value(&request.input)?;
-            warn!("Provider rejected encrypted reasoning; retrying once without reasoning history");
-            return self.post_responses(&body, &headers, request_context).await;
-        }
-        response
-    }
-
-    async fn post_responses(
-        &self,
-        body: &serde_json::Value,
-        headers: &BTreeMap<String, String>,
-        request_context: &ProviderRequestContext,
-    ) -> Result<Response> {
-        self.send_authenticated_request("responses", request_context, |auth| {
-            let mut builder = self
-                .authenticated_post(&self.endpoint("codex/responses"), auth)
-                .header(ACCEPT, responses_accept_header())
-                .json(body);
-            for (name, value) in headers {
-                builder = builder.header(name, value);
-            }
-            apply_responses_session_headers(builder, request_context.prompt_cache_key())
-        })
-        .await
+            .ok_or_else(|| eyre!("OpenAI Codex model '{model_id}' is unavailable"))
     }
 
     async fn send_authenticated_request<F>(
@@ -513,52 +390,7 @@ async fn log_retryable_auth_failure(operation: &str, response: Response) {
     );
 }
 
-#[derive(Debug)]
-struct InvalidEncryptedContent(String);
-
-impl std::fmt::Display for InvalidEncryptedContent {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "OpenAI Codex rejected encrypted reasoning: {}",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for InvalidEncryptedContent {}
-
 async fn ensure_success_response(operation: &str, response: Response) -> Result<Response> {
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-
-    let url = response.url().to_string();
-    let headers = response.headers().clone();
-    let body = kraai_provider_core::read_error_body(response).await;
-    error!(
-        operation,
-        %status,
-        url,
-        body,
-        "OpenAI Codex request failed"
-    );
-    if status == StatusCode::BAD_REQUEST
-        && serde_json::from_str::<serde_json::Value>(&body)
-            .ok()
-            .as_ref()
-            .and_then(|value| value.pointer("/error/code"))
-            .and_then(serde_json::Value::as_str)
-            == Some("invalid_encrypted_content")
-    {
-        return Err(InvalidEncryptedContent(body).into());
-    }
-    Err(kraai_provider_core::ProviderError::from_body(
-        status,
-        &headers,
-        &body,
-        format!("OpenAI Codex {operation} failed with status {status} at {url}: {body}"),
-    )
-    .into())
+    kraai_provider_openai_responses::ensure_success_response("OpenAI Codex", operation, response)
+        .await
 }

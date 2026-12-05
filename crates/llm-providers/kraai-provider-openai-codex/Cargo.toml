@@ -11,9 +11,9 @@ async-trait = { workspace = true }
 base64 = { workspace = true }
 color-eyre = { workspace = true }
 futures = { workspace = true }
-kraai-execution-types.workspace = true
 kraai-io = { workspace = true, features = ["http"] }
 kraai-provider-core = { workspace = true }
+kraai-provider-openai-responses = { workspace = true }
 kraai-types = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }

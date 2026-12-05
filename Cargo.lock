@@ -3490,9 +3490,9 @@ dependencies = [
  "base64 0.23.1",
  "color-eyre",
  "futures",
- "kraai-execution-types",
  "kraai-io",
  "kraai-provider-core",
+ "kraai-provider-openai-responses",
  "kraai-test-support",
  "kraai-types",
  "rand 0.10.4",
@@ -3506,6 +3506,26 @@ dependencies = [
  "ulid",
  "url",
  "urlencoding",
+]
+
+[[package]]
+name = "kraai-provider-openai-responses"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "color-eyre",
+ "futures",
+ "kraai-execution-types",
+ "kraai-provider-core",
+ "kraai-test-support",
+ "kraai-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

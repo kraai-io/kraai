@@ -1,7 +1,7 @@
 use super::*;
 use crate::auth::OpenAiCodexAuthControllerOptions;
 use color_eyre::eyre::ensure;
-use futures::TryStreamExt;
+use futures::{StreamExt, TryStreamExt};
 use kraai_provider_core::ScriptToolDefinition;
 use kraai_test_support::http;
 use kraai_types::{AssistantPhase, ConversationItem, TokenUsage};
@@ -44,9 +44,28 @@ async fn server(
     (base_url, task)
 }
 
+async fn send(
+    provider: &OpenAiCodexProvider,
+    model_id: &ModelId,
+    request: ProviderRequest,
+    compact: bool,
+) -> Result<()> {
+    let context = ProviderRequestContext::default();
+    let stream = if compact {
+        provider.compact_stream(model_id, request, &context).await?
+    } else {
+        provider
+            .generate_reply_stream(model_id, request, &context)
+            .await?
+    };
+    stream.collect::<Vec<_>>().await;
+    Ok(())
+}
+
 fn provider(base_url: String) -> OpenAiCodexProvider {
     OpenAiCodexProvider {
         id: ProviderId::new("test-codex"),
+        responses: Responses::new(ProviderId::new("test-codex")),
         auth: Arc::new(
             OpenAiCodexAuthController::new_with_options(OpenAiCodexAuthControllerOptions::new(
                 std::env::temp_dir(),
@@ -58,7 +77,6 @@ fn provider(base_url: String) -> OpenAiCodexProvider {
         ),
         client: streaming_http_client_builder().build().unwrap(),
         models: RwLock::new(DiscoveredModels::default()),
-        rejected_reasoning: RwLock::new(RejectedReasoning::default()),
         model_configs: BTreeMap::new(),
         base_url,
         proxy_token: Some("test-token".into()),
@@ -275,18 +293,7 @@ async fn discovery_drives_requests_and_reports_refresh_failures() {
             description: "Run a script".into(),
         }),
     };
-    provider
-        .send_responses_request(
-            &model.id,
-            request,
-            &ProviderRequestContext::default(),
-            false,
-        )
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
+    send(&provider, &model.id, request, false).await.unwrap();
     assert!(provider.refresh_model_list().await.is_err());
     assert!(
         provider
@@ -666,19 +673,18 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
         options
     }] {
         assert!(
-            provider
-                .send_responses_request(
-                    &model_id,
-                    ProviderRequest {
-                        messages: Vec::new(),
-                        script_tool: None,
-                        options,
-                    },
-                    &ProviderRequestContext::default(),
-                    false
-                )
-                .await
-                .is_err()
+            send(
+                &provider,
+                &model_id,
+                ProviderRequest {
+                    messages: Vec::new(),
+                    script_tool: None,
+                    options,
+                },
+                false,
+            )
+            .await
+            .is_err()
         );
     }
     for tier in [None, Some("priority")] {
@@ -694,21 +700,20 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
                     kraai_types::ModelOptionValue::Choice(tier.into()),
                 );
             }
-            provider
-                .send_responses_request(
-                    &model_id,
-                    ProviderRequest {
-                        messages: vec![ConversationItem::User {
-                            content: "Hello".into(),
-                        }],
-                        script_tool: None,
-                        options,
-                    },
-                    &ProviderRequestContext::default(),
-                    compact,
-                )
-                .await
-                .unwrap();
+            send(
+                &provider,
+                &model_id,
+                ProviderRequest {
+                    messages: vec![ConversationItem::User {
+                        content: "Hello".into(),
+                    }],
+                    script_tool: None,
+                    options,
+                },
+                compact,
+            )
+            .await
+            .unwrap();
         }
     }
     for (request, tier) in server.await.unwrap().unwrap().iter().skip(1).zip([

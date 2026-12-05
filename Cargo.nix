@@ -183,6 +183,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "kraai-provider-openai-responses" = rec {
+      packageId = "kraai-provider-openai-responses";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "kraai-provider-openai-responses";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "kraai-providers" = rec {
       packageId = "kraai-providers";
       build = internal.buildRustCrateWithFeatures {
@@ -11563,10 +11573,6 @@ rec {
             packageId = "futures";
           }
           {
-            name = "kraai-execution-types";
-            packageId = "kraai-execution-types";
-          }
-          {
             name = "kraai-io";
             packageId = "kraai-io";
             features = [ "http" ];
@@ -11574,6 +11580,10 @@ rec {
           {
             name = "kraai-provider-core";
             packageId = "kraai-provider-core";
+          }
+          {
+            name = "kraai-provider-openai-responses";
+            packageId = "kraai-provider-openai-responses";
           }
           {
             name = "kraai-types";
@@ -11632,6 +11642,78 @@ rec {
           {
             name = "ulid";
             packageId = "ulid";
+          }
+        ];
+
+      };
+      "kraai-provider-openai-responses" = rec {
+        crateName = "kraai-provider-openai-responses";
+        version = "0.1.0";
+        edition = "2024";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./crates/llm-providers/kraai-provider-openai-responses; };
+        libName = "kraai_provider_openai_responses";
+        license = "Apache-2.0";
+        dependencies = [
+          {
+            name = "async-trait";
+            packageId = "async-trait";
+          }
+          {
+            name = "color-eyre";
+            packageId = "color-eyre";
+          }
+          {
+            name = "futures";
+            packageId = "futures";
+          }
+          {
+            name = "kraai-provider-core";
+            packageId = "kraai-provider-core";
+          }
+          {
+            name = "kraai-types";
+            packageId = "kraai-types";
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            features = [ "json" "stream" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.1";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "full" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.23.1";
+          }
+          {
+            name = "kraai-execution-types";
+            packageId = "kraai-execution-types";
+          }
+          {
+            name = "kraai-test-support";
+            packageId = "kraai-test-support";
           }
         ];
 
