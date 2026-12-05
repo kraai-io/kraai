@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -43,6 +44,8 @@ pub struct ProxyMetrics {
     pub accounting: Option<crate::RequestAccounting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounting_error: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unexpected_models: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

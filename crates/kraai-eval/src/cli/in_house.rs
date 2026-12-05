@@ -70,7 +70,9 @@ pub(super) fn run(
             })
         })
         .transpose()?;
-    let model_proxy = profile.model_proxy(provider_config.as_ref())?;
+    let model_proxy = profile
+        .model_proxy(provider_config.as_ref())?
+        .map(|proxy| proxy.with_model(&harness.model));
     let proxy_bridge = std::env::current_exe()?;
     let progress = ProgressReporter::new();
     let display = ProgressDisplay::start(progress.clone());

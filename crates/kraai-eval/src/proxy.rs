@@ -106,6 +106,7 @@ impl BoundListener {
 pub struct ModelProxyRequest {
     credentials: ProxyCredentialRequest,
     max_requests: u64,
+    model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +129,7 @@ impl ModelProxyRequest {
                 base_url,
             },
             max_requests,
+            model: None,
         }
     }
 
@@ -139,6 +141,7 @@ impl ModelProxyRequest {
                 base_url,
             },
             max_requests,
+            model: None,
         }
     }
 
@@ -146,6 +149,7 @@ impl ModelProxyRequest {
         Self {
             credentials: ProxyCredentialRequest::CodexSubscription,
             max_requests,
+            model: None,
         }
     }
 
@@ -158,8 +162,16 @@ impl ModelProxyRequest {
             crate::KraaiProviderKind::ChatCompletions => Self {
                 credentials: ProxyCredentialRequest::ChatCompletions { provider },
                 max_requests,
+                model: None,
             },
         })
+    }
+
+    pub fn with_model(self, model: &str) -> Self {
+        Self {
+            model: Some(model.to_owned()),
+            ..self
+        }
     }
 
     pub(crate) fn kraai_provider_kind(&self) -> Option<crate::KraaiProviderKind> {
@@ -199,6 +211,7 @@ impl ModelProxyRequest {
             credentials,
             log_path,
             max_requests: self.max_requests,
+            model: self.model.clone(),
             shutdown_drain_timeout: SHUTDOWN_DRAIN_TIMEOUT,
             limits: ConnectionLimits::default(),
         })
@@ -366,6 +379,7 @@ struct ProxyServerConfig {
     base_path: String,
     log_path: PathBuf,
     max_requests: u64,
+    model: Option<String>,
     shutdown_drain_timeout: Duration,
     limits: ConnectionLimits,
 }
@@ -445,6 +459,7 @@ async fn run_server(
         .build()?,
         log,
         max_requests: config.max_requests,
+        model: config.model,
         limits: config.limits,
         request_count: AtomicU64::new(0),
         started_requests: AtomicU64::new(0),
@@ -535,6 +550,7 @@ struct ProxyState {
     client: Client,
     log: Arc<Mutex<File>>,
     max_requests: u64,
+    model: Option<String>,
     limits: ConnectionLimits,
     request_count: AtomicU64,
     started_requests: AtomicU64,
@@ -564,12 +580,44 @@ where
         Err(error) => return reject_unreadable(&mut stream, error).await,
     };
     let mut record = RequestRecord::new(&state, &request, started);
+    if let Some(error) = unexpected_model(&state, &request)? {
+        record.outcome = ForwardOutcome::rejected(400);
+        record.outcome.error = Some(error);
+        record.finish(write_error(&mut stream, 400, "Bad Request").await)?;
+        stream.shutdown().await?;
+        return Ok(());
+    }
     let result = forward_request(&mut stream, &state, &request, &mut record.outcome).await;
     record.finish(result)?;
     if record.outcome.delivery == DownstreamDelivery::Complete {
         stream.shutdown().await?;
     }
     Ok(())
+}
+
+fn unexpected_model(state: &ProxyState, request: &ParsedRequest) -> Result<Option<String>> {
+    let Some(expected) = &state.model else {
+        return Ok(None);
+    };
+    let requested = serde_json::from_slice::<serde_json::Value>(&request.body)
+        .ok()
+        .and_then(|body| {
+            body.get("model")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        });
+    let Some(requested) = requested.filter(|requested| requested != expected) else {
+        return Ok(None);
+    };
+    state
+        .metrics
+        .lock()
+        .map_err(|error| color_eyre::eyre::eyre!("proxy metrics mutex poisoned: {error}"))?
+        .unexpected_models
+        .insert(requested.clone());
+    Ok(Some(format!(
+        "the harness requested model {requested}, not the evaluated model {expected}"
+    )))
 }
 
 async fn read_before<T>(

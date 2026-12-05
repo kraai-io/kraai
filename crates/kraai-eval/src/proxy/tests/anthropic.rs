@@ -137,6 +137,7 @@ async fn exercise_anthropic_round_trip(log_path: PathBuf) -> Result<()> {
         credentials,
         log_path: log_path.clone(),
         max_requests: 1,
+        model: None,
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits: ConnectionLimits::default(),
     })?;

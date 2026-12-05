@@ -1,6 +1,7 @@
 mod anthropic;
 mod failures;
 mod limits;
+mod models;
 mod routing;
 
 use super::forwarding::relay_response;
@@ -134,6 +135,7 @@ async fn listener_failure_drains_tasks_and_records_failed_requests() {
             File::create(root.join("proxy.events.jsonl")).unwrap(),
         )),
         max_requests: 1,
+        model: None,
         limits: ConnectionLimits::default(),
         request_count: AtomicU64::new(0),
         started_requests: AtomicU64::new(0),
@@ -267,6 +269,7 @@ async fn proxy_injects_real_credential_streams_and_rejects_unallowed_requests() 
         base_path: String::from("/v1"),
         log_path: log_path.clone(),
         max_requests: 1,
+        model: None,
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits: ConnectionLimits::default(),
     })
@@ -394,6 +397,7 @@ async fn finish_drains_in_flight_response_before_snapshotting_metrics() {
         base_path: String::from("/v1"),
         log_path: log_path.clone(),
         max_requests: 1,
+        model: None,
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits: ConnectionLimits::default(),
     })
@@ -467,6 +471,7 @@ async fn rejected_requests_cannot_hide_model_calls_aborted_during_shutdown() {
         base_path: String::from("/v1"),
         log_path: root.join("proxy.events.jsonl"),
         max_requests: 2,
+        model: None,
         shutdown_drain_timeout: Duration::from_millis(50),
         limits: ConnectionLimits::default(),
     })
@@ -546,6 +551,7 @@ async fn accounting_errors_preserve_measured_proxy_metrics() {
             base_path: String::from("/v1"),
             log_path: log_path.clone(),
             max_requests: 1,
+            model: None,
             shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
             limits: ConnectionLimits::default(),
         })
@@ -595,6 +601,7 @@ async fn client_disconnect_still_records_usage_metrics_and_event() {
         client: Client::builder().redirect(Policy::none()).build().unwrap(),
         log: Arc::new(Mutex::new(File::create(&log_path).unwrap())),
         max_requests: 1,
+        model: None,
         limits: ConnectionLimits::default(),
         request_count: AtomicU64::new(0),
         started_requests: AtomicU64::new(0),
@@ -789,6 +796,7 @@ async fn codex_proxy_keeps_subscription_tokens_outside_client_and_adds_account_h
         base_path: String::from("/backend-api"),
         log_path: log_path.clone(),
         max_requests: 1,
+        model: None,
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits: ConnectionLimits::default(),
     })

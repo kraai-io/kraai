@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use color_eyre::eyre::Result;
+use color_eyre::eyre::{Result, bail};
 
 use crate::event_log::{EventLog, unix_timestamp_ms};
 use crate::provider_config::PreparedKraaiProviderConfig;
@@ -206,6 +206,19 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
     };
     write_process_logs(artifact_dir, "runner", &runner_outcome)?;
     events.write("runner_finished", outcome_json(&runner_outcome))?;
+    if let Some(metrics) = &proxy_metrics
+        && !metrics.unexpected_models.is_empty()
+    {
+        bail!(
+            "the harness requested models other than the evaluated one: {}",
+            metrics
+                .unexpected_models
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
 
     set_progress(request, "capturing submission");
     let submission_path = artifact_dir.join("submission.patch");
