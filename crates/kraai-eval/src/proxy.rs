@@ -599,6 +599,9 @@ fn unexpected_model(state: &ProxyState, request: &ParsedRequest) -> Result<Optio
     let Some(expected) = &state.model else {
         return Ok(None);
     };
+    if request.path.ends_with("/count_tokens") {
+        return Ok(None);
+    }
     let requested = serde_json::from_slice::<serde_json::Value>(&request.body)
         .ok()
         .and_then(|body| {
