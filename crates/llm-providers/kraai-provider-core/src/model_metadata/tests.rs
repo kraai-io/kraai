@@ -8,6 +8,7 @@ fn explicit_settings_override_catalog_capabilities() {
         max_output: Some(32768),
         supports_images: Some(true),
         supports_tools: None,
+        model_type: None,
         options: Vec::new(),
     };
     let id = kraai_types::ModelId::new("model");

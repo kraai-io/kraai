@@ -66,9 +66,10 @@ impl ModelResolver<'_> {
                 ModelListing::ToolCapable => {
                     let found = self.lookup(&entry.id, Some(entry), catalog);
                     (configured
-                        || found
-                            .as_ref()
-                            .is_some_and(|(metadata, _)| metadata.supports_tools == Some(true)))
+                        || found.as_ref().is_some_and(|(metadata, _)| {
+                            metadata.supports_tools == Some(true)
+                                && matches!(metadata.model_type.as_deref(), None | Some("chat"))
+                        }))
                     .then_some(found)
                 }
             };

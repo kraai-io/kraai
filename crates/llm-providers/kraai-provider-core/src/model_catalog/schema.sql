@@ -22,6 +22,7 @@ CREATE TABLE models (
     max_output INTEGER,
     supports_images INTEGER,
     supports_tools INTEGER,
+    model_type TEXT,
     options TEXT,
     priced INTEGER NOT NULL,
     unknown_cost_dimensions INTEGER NOT NULL,

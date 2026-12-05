@@ -10,14 +10,16 @@ fn entries(ids: &[&str]) -> Vec<OpenAiModelEntry> {
 }
 
 #[tokio::test]
-async fn tool_capable_listing_keeps_configured_and_catalog_tool_models() {
+async fn tool_capable_listing_keeps_configured_models_and_catalog_text_models_with_tools() {
     let catalog = ModelCatalog::new(None);
     catalog
         .install(
             serde_json::to_vec(&serde_json::json!({
                 "openai": {"api": "https://api.openai.com/v1", "models": {
                     "chat": {"tool_call": true},
-                    "embedding": {"tool_call": false},
+                    "typed-chat": {"type": "chat", "tool_call": true},
+                    "image": {"type": "image", "tool_call": true},
+                    "embedding": {"type": "embedding", "tool_call": false},
                     "silent": {}
                 }}
             }))
@@ -37,17 +39,36 @@ async fn tool_capable_listing_keeps_configured_and_catalog_tool_models() {
             protocol: ModelOptionsProtocol::OpenAiResponses,
         }
         .resolve(
-            &entries(&["chat", "embedding", "silent", "unknown", "custom"]),
+            &entries(&[
+                "chat",
+                "typed-chat",
+                "image",
+                "embedding",
+                "silent",
+                "unknown",
+                "custom",
+            ]),
             Some(&view),
         )
         .into_keys()
         .map(|id| id.to_string())
         .collect::<Vec<_>>()
     };
-    assert_eq!(listed(ModelListing::ToolCapable), ["chat", "custom"]);
+    assert_eq!(
+        listed(ModelListing::ToolCapable),
+        ["chat", "custom", "typed-chat"]
+    );
     assert_eq!(listed(ModelListing::Configured), ["custom"]);
     assert_eq!(
         listed(ModelListing::Discovered),
-        ["chat", "custom", "embedding", "silent", "unknown"]
+        [
+            "chat",
+            "custom",
+            "embedding",
+            "image",
+            "silent",
+            "typed-chat",
+            "unknown"
+        ]
     );
 }

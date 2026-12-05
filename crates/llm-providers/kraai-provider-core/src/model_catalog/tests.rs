@@ -217,6 +217,7 @@ async fn capabilities_are_scoped_to_the_serving_provider_and_preserve_unknowns()
             max_output: Some(8192),
             supports_images: Some(true),
             supports_tools: Some(true),
+            model_type: None,
         })
     );
     assert_eq!(

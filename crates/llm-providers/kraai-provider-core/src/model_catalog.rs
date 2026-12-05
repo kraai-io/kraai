@@ -22,6 +22,7 @@ pub struct CatalogModelMetadata {
     pub max_output: Option<usize>,
     pub supports_images: Option<bool>,
     pub supports_tools: Option<bool>,
+    pub model_type: Option<String>,
     pub options: Vec<kraai_types::ModelOptionDefinition>,
 }
 
@@ -319,6 +320,7 @@ fn metadata_with_discovery(
         max_output,
         supports_images,
         supports_tools,
+        model_type,
         ..
     } = entry;
     let metadata = CatalogModelMetadata {
@@ -327,6 +329,7 @@ fn metadata_with_discovery(
         max_output,
         supports_images,
         supports_tools,
+        model_type,
         options: Vec::new(),
     };
     Ok(Some((metadata, discovery)))
