@@ -20,7 +20,8 @@ fn chat_completions_credentials_split_the_provider_base_url() {
                 "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\napi_key = 'key'\nbase_url = '{base_url}'\n"
             ),
         ).unwrap();
-        let credentials = ProxyCredentialRequest::ChatCompletions {
+        let credentials = ProxyCredentialRequest::KraaiProvider {
+            kind: KraaiProviderKind::ChatCompletions,
             provider: KraaiProviderConfigRequest::new(source.clone(), None),
         }
         .resolve()
@@ -48,12 +49,54 @@ fn chat_completions_credentials_split_the_provider_base_url() {
             ),
         ).unwrap();
         assert!(
-            ProxyCredentialRequest::ChatCompletions {
+            ProxyCredentialRequest::KraaiProvider {
+                kind: KraaiProviderKind::ChatCompletions,
                 provider: KraaiProviderConfigRequest::new(source.clone(), None),
             }
             .resolve()
             .is_err()
         );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn responses_credentials_default_to_the_openai_api_and_only_allow_responses() {
+    let root = std::env::temp_dir().join(format!(
+        "kraai-eval-responses-credentials-{}",
+        ulid::Ulid::generate()
+    ));
+    fs::create_dir(&root).unwrap();
+    let source = root.join("providers.toml");
+    for (base_url, upstream, base_path) in [
+        ("", "https://api.openai.com", "/v1"),
+        (
+            "base_url = 'http://127.0.0.1:8080/proxy/v1'\n",
+            "http://127.0.0.1:8080",
+            "/proxy/v1",
+        ),
+    ] {
+        fs::write(
+            &source,
+            format!("[[provider]]\nid = 'openai'\ntype = 'openai-responses'\napi_key = 'key'\n{base_url}"),
+        )
+        .unwrap();
+        let credentials = ProxyCredentialRequest::KraaiProvider {
+            kind: KraaiProviderKind::Responses,
+            provider: KraaiProviderConfigRequest::new(source.clone(), None),
+        }
+        .resolve()
+        .unwrap();
+        assert!(credentials.kind() == "openai-responses");
+        assert!(credentials.upstream() == upstream);
+        assert!(
+            credentials.allowed_paths()
+                == BTreeSet::from([
+                    format!("{base_path}/models"),
+                    format!("{base_path}/responses"),
+                ])
+        );
+        assert!(credentials.credential_source() == "kraai-provider:openai");
     }
     fs::remove_dir_all(root).unwrap();
 }

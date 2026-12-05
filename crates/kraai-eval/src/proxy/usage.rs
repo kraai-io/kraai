@@ -84,7 +84,7 @@ fn usage_from_json(value: &serde_json::Value) -> Option<ResponseUsage> {
     let usage = if usage.get("prompt_tokens").is_some() {
         kraai_provider_openai_chat_completions::usage_from_json(usage, true)
     } else {
-        kraai_provider_openai_codex::usage_from_json(usage)
+        kraai_provider_openai_responses::usage_from_json(usage)
     }?;
     let count = |tokens: usize| u64::try_from(tokens).unwrap_or(u64::MAX);
     Some(ResponseUsage {

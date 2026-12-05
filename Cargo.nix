@@ -10613,6 +10613,10 @@ rec {
             packageId = "kraai-provider-openai-codex";
           }
           {
+            name = "kraai-provider-openai-responses";
+            packageId = "kraai-provider-openai-responses";
+          }
+          {
             name = "kraai-sandbox";
             packageId = "kraai-sandbox";
           }

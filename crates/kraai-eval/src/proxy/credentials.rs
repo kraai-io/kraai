@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use color_eyre::eyre::{Context, Result, bail};
 use kraai_provider_openai_codex::{OpenAiCodexAuthController, OpenAiCodexAuthControllerOptions};
 
-use crate::KraaiProviderConfigRequest;
+use crate::{KraaiProviderConfigRequest, KraaiProviderKind};
 
 const CHATGPT_UPSTREAM: &str = "https://chatgpt.com";
 
@@ -30,7 +30,8 @@ pub(super) enum ProxyCredentialRequest {
         base_url: Option<String>,
     },
     CodexSubscription,
-    ChatCompletions {
+    KraaiProvider {
+        kind: KraaiProviderKind,
         provider: KraaiProviderConfigRequest,
     },
 }
@@ -64,8 +65,8 @@ impl ProxyCredentialRequest {
                 })
             }
             ProxyCredentialRequest::CodexSubscription => codex_credentials(),
-            ProxyCredentialRequest::ChatCompletions { provider } => {
-                chat_completions_credentials(provider)
+            ProxyCredentialRequest::KraaiProvider { kind, provider } => {
+                kraai_provider_credentials(*kind, provider)
             }
         }
     }
@@ -84,7 +85,8 @@ pub(super) enum UpstreamCredentials {
         controller: OpenAiCodexAuthController,
         account_id: String,
     },
-    ChatCompletions {
+    KraaiProvider {
+        kind: KraaiProviderKind,
         credential: String,
         provider_id: String,
         upstream: String,
@@ -104,28 +106,28 @@ impl UpstreamCredentials {
                 ..
             } => "anthropic",
             Self::Codex { .. } => "openai-codex",
-            Self::ChatCompletions { .. } => "openai-chat-completions",
+            Self::KraaiProvider { kind, .. } => kind.type_id(),
         }
     }
 
     pub(super) fn format(&self) -> ApiFormat {
         match self {
             Self::ApiKey { format, .. } => *format,
-            Self::Codex { .. } | Self::ChatCompletions { .. } => ApiFormat::OpenAi,
+            Self::Codex { .. } | Self::KraaiProvider { .. } => ApiFormat::OpenAi,
         }
     }
 
     pub(super) fn upstream(&self) -> &str {
         match self {
             Self::Codex { .. } => CHATGPT_UPSTREAM,
-            Self::ApiKey { upstream, .. } | Self::ChatCompletions { upstream, .. } => upstream,
+            Self::ApiKey { upstream, .. } | Self::KraaiProvider { upstream, .. } => upstream,
         }
     }
 
     pub(super) fn base_path(&self) -> &str {
         match self {
             Self::Codex { .. } => "/backend-api",
-            Self::ApiKey { base_path, .. } | Self::ChatCompletions { base_path, .. } => base_path,
+            Self::ApiKey { base_path, .. } | Self::KraaiProvider { base_path, .. } => base_path,
         }
     }
 
@@ -150,8 +152,15 @@ impl UpstreamCredentials {
                 format!("{base_path}/v1/models"),
             ]),
             Self::Codex { .. } => codex_allowed_paths(),
-            Self::ChatCompletions { base_path, .. } => BTreeSet::from([
-                format!("{base_path}/chat/completions"),
+            Self::KraaiProvider {
+                kind, base_path, ..
+            } => BTreeSet::from([
+                match kind {
+                    KraaiProviderKind::Responses => format!("{base_path}/responses"),
+                    KraaiProviderKind::Codex | KraaiProviderKind::ChatCompletions => {
+                        format!("{base_path}/chat/completions")
+                    }
+                },
                 format!("{base_path}/models"),
             ]),
         }
@@ -161,13 +170,13 @@ impl UpstreamCredentials {
         match self {
             Self::ApiKey { credential_env, .. } => format!("env:{credential_env}"),
             Self::Codex { account_id, .. } => format!("codex-account:{account_id}"),
-            Self::ChatCompletions { provider_id, .. } => format!("kraai-provider:{provider_id}"),
+            Self::KraaiProvider { provider_id, .. } => format!("kraai-provider:{provider_id}"),
         }
     }
 
     pub(super) fn fingerprint(&self) -> String {
         let material = match self {
-            Self::ApiKey { credential, .. } | Self::ChatCompletions { credential, .. } => {
+            Self::ApiKey { credential, .. } | Self::KraaiProvider { credential, .. } => {
                 credential.as_bytes()
             }
             Self::Codex { account_id, .. } => account_id.as_bytes(),
@@ -176,15 +185,17 @@ impl UpstreamCredentials {
     }
 }
 
-fn chat_completions_credentials(
+fn kraai_provider_credentials(
+    kind: KraaiProviderKind,
     provider: &KraaiProviderConfigRequest,
 ) -> Result<UpstreamCredentials> {
-    let upstream = provider.chat_completions_upstream()?;
+    let upstream = provider.api_key_upstream()?;
     let (origin, base_path) = split_base_url(
         &upstream.base_url,
         &format!("provider {}", upstream.provider_id),
     )?;
-    Ok(UpstreamCredentials::ChatCompletions {
+    Ok(UpstreamCredentials::KraaiProvider {
+        kind,
         credential: upstream.api_key,
         provider_id: upstream.provider_id,
         upstream: origin,
