@@ -203,3 +203,37 @@ async fn sends_held_behind_a_catalog_wait_keep_their_order_through_preparation()
     ));
     harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn cancelling_a_held_send_rejects_it_and_leaves_the_waiting_send() {
+    let harness = RuntimeTestHarness::new(Vec::new()).await;
+    let session = create_session_with_profile(&harness.handle, "test-profile").await;
+    let mut outcome = wait_for_catalog(&harness, &session, CancellationToken::new()).await;
+    let cancel = CancellationToken::new();
+    let held = {
+        let handle = harness.handle.clone();
+        let session = session.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            handle
+                .send_content_cancellable(
+                    session,
+                    "held".into(),
+                    "mock-model".into(),
+                    "mock".into(),
+                    Default::default(),
+                    cancel,
+                )
+                .await
+        })
+    };
+    held_until(&harness, &session, 1).await;
+
+    cancel.cancel();
+    assert!(cancelled(hang_guard(held).await.unwrap().unwrap()));
+    assert!(matches!(
+        outcome.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    harness.shutdown().await;
+}

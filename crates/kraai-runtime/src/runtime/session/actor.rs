@@ -254,7 +254,19 @@ pub(super) fn spawn(
 
 impl SessionActor {
     async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<SessionMessage>) {
-        while let Some(message) = receiver.recv().await {
+        loop {
+            let received = tokio::select! {
+                message = receiver.recv() => Some(message),
+                () = held_send_cancelled(&self.deferred) => None,
+            };
+            let message = match received {
+                Some(Some(message)) => message,
+                Some(None) => break,
+                None => {
+                    self.reject_cancelled_sends();
+                    continue;
+                }
+            };
             let mut exit = if matches!(message, SessionMessage::Send { .. }) && self.holds_sends() {
                 self.deferred.push_back(message);
                 false
@@ -400,6 +412,18 @@ impl SessionActor {
                 .any(|message| matches!(message, SessionMessage::Send { .. }))
     }
 
+    fn reject_cancelled_sends(&mut self) {
+        for message in std::mem::take(&mut self.deferred) {
+            if matches!(&message, SessionMessage::Send { cancel, .. } if cancel.is_cancelled()) {
+                if let SessionMessage::Send { response, .. } = message {
+                    let _ = response.send(Err(cancelled_before_start()));
+                }
+            } else {
+                self.deferred.push_back(message);
+            }
+        }
+    }
+
     fn has_child(&self) -> bool {
         matches!(
             self.state,
@@ -418,4 +442,21 @@ impl SessionActor {
             TurnState::Idle | TurnState::Preparing(_) | TurnState::AwaitingApproval(_) => {}
         }
     }
+}
+
+async fn held_send_cancelled(deferred: &VecDeque<SessionMessage>) {
+    let cancelled: Vec<_> = deferred
+        .iter()
+        .filter_map(|message| {
+            if let SessionMessage::Send { cancel, .. } = message {
+                Some(Box::pin(cancel.cancelled()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if cancelled.is_empty() {
+        std::future::pending::<()>().await;
+    }
+    futures::future::select_all(cancelled).await;
 }

@@ -126,12 +126,10 @@ fn disconnected_background_submissions_recover_in_submission_order() {
     );
 }
 
-#[test]
-fn escape_cancels_a_send_the_runtime_has_not_answered() {
-    let mut harness = test_harness();
+fn send_with_token(harness: &mut TestHarness) -> tokio_util::sync::CancellationToken {
     harness.app.reset_chat_session(Some(SessionId::new("old")));
-    send(&mut harness, "old message");
-    let cancel = harness
+    send(harness, "old message");
+    harness
         .drain_requests()
         .into_iter()
         .find_map(|request| {
@@ -141,8 +139,11 @@ fn escape_cancels_a_send_the_runtime_has_not_answered() {
                 None
             }
         })
-        .expect("missing send");
-    key(&mut harness, KeyCode::Esc);
+        .expect("missing send")
+}
+
+fn assert_escape_cancels(harness: &mut TestHarness, cancel: &tokio_util::sync::CancellationToken) {
+    key(harness, KeyCode::Esc);
     assert!(cancel.is_cancelled());
     assert!(
         harness
@@ -150,4 +151,19 @@ fn escape_cancels_a_send_the_runtime_has_not_answered() {
             .iter()
             .any(|request| matches!(request, RuntimeRequest::CancelStream { .. }))
     );
+}
+
+#[test]
+fn escape_cancels_a_send_the_runtime_has_not_answered() {
+    let mut harness = test_harness();
+    let cancel = send_with_token(&mut harness);
+    assert_escape_cancels(&mut harness, &cancel);
+}
+
+#[test]
+fn escape_cancels_an_unanswered_send_after_the_session_reports_idle() {
+    let mut harness = test_harness();
+    let cancel = send_with_token(&mut harness);
+    harness.app.state.turn.is_streaming = false;
+    assert_escape_cancels(&mut harness, &cancel);
 }

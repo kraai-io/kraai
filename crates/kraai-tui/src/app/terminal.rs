@@ -173,18 +173,25 @@ impl App {
                 self.reset_command_selection();
                 return;
             }
+            let held: Vec<_> = self
+                .state
+                .sessions
+                .pending_messages
+                .iter()
+                .filter(|pending| {
+                    self.state.current_session_id.as_ref() == Some(&pending.session_id)
+                })
+                .filter_map(|pending| pending.cancel.clone())
+                .collect();
             if self.state.mode == UiMode::Chat
                 && (self.state.turn.is_streaming
                     || self.state.turn.retry_waiting
-                    || self.state.turn.script_phase == ScriptPhase::Executing)
+                    || self.state.turn.script_phase == ScriptPhase::Executing
+                    || !held.is_empty())
             {
                 if let Some(session_id) = &self.state.current_session_id {
-                    for pending in &self.state.sessions.pending_messages {
-                        if &pending.session_id == session_id
-                            && let Some(cancel) = &pending.cancel
-                        {
-                            cancel.cancel();
-                        }
+                    for cancel in held {
+                        cancel.cancel();
                     }
                     self.request(RuntimeRequest::CancelStream {
                         session_id: session_id.clone(),
