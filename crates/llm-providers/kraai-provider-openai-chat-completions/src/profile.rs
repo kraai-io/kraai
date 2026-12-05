@@ -1,8 +1,9 @@
 use crate::cache::{BREAKPOINTS_KEY, PROMPT_CACHE_KEY_KEY};
 use color_eyre::eyre::{Result, eyre};
 use kraai_provider_core::{
-    ConfiguredModelMetadata, DynamicConfig, DynamicValue, FieldDefinition, FieldValueKind,
-    ProviderDefinition, ProviderPricingCatalog, ProviderPricingPolicy, ValidationError,
+    ApiKeyAuth, ConfiguredModelMetadata, DynamicConfig, DynamicValue, FieldDefinition,
+    FieldValueKind, ProviderDefinition, ProviderPricingCatalog, ProviderPricingPolicy,
+    ValidationError,
 };
 
 pub trait ChatCompletionsProfile: Send + Sync + 'static {
@@ -55,26 +56,10 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
                     )),
                     default_value: Self::default_base_url().map(DynamicValue::String),
                 },
-                FieldDefinition {
-                    key: String::from("api_key"),
-                    label: String::from("Inline API Key"),
-                    value_kind: FieldValueKind::SecretString,
-                    required: false,
-                    secret: true,
-                    help_text: Some(String::from("Inline bearer token for API-key auth")),
-                    default_value: None,
-                },
-                FieldDefinition {
-                    key: String::from("env_var_api_key"),
-                    label: String::from("Env Var"),
-                    value_kind: FieldValueKind::String,
-                    required: false,
-                    secret: false,
-                    help_text: Some(String::from(
-                        "Environment variable that stores the API key. Clear it for servers that need no auth",
-                    )),
-                    default_value: Some(DynamicValue::from("OPENAI_API_KEY")),
-                },
+            ]
+            .into_iter()
+            .chain(ApiKeyAuth::fields())
+            .chain([
                 FieldDefinition {
                     key: String::from("only_listed_models"),
                     label: String::from("Only Listed Models"),
@@ -108,7 +93,8 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
                     )),
                     default_value: None,
                 },
-            ],
+            ])
+            .collect(),
             model_fields: ConfiguredModelMetadata::fields(),
             supports_model_discovery: true,
             default_provider_id_prefix: Self::DEFAULT_PROVIDER_ID_PREFIX.to_string(),

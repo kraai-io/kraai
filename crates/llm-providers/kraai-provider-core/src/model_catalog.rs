@@ -21,6 +21,8 @@ pub struct CatalogModelMetadata {
     pub max_context: Option<usize>,
     pub max_output: Option<usize>,
     pub supports_images: Option<bool>,
+    pub supports_tools: Option<bool>,
+    pub model_type: Option<String>,
     pub options: Vec<kraai_types::ModelOptionDefinition>,
 }
 
@@ -160,7 +162,7 @@ impl ModelCatalog {
         self.install(bytes, crate::pricing::now()).await
     }
 
-    async fn install(&self, bytes: Vec<u8>, fetched_at: u64) -> color_eyre::Result<()> {
+    pub(crate) async fn install(&self, bytes: Vec<u8>, fetched_at: u64) -> color_eyre::Result<()> {
         let path = self.path.clone();
         let (reader, meta) =
             tokio::task::spawn_blocking(move || store::write(path.as_deref(), &bytes, fetched_at))
@@ -317,6 +319,8 @@ fn metadata_with_discovery(
         max_context,
         max_output,
         supports_images,
+        supports_tools,
+        model_type,
         ..
     } = entry;
     let metadata = CatalogModelMetadata {
@@ -324,6 +328,8 @@ fn metadata_with_discovery(
         max_context,
         max_output,
         supports_images,
+        supports_tools,
+        model_type,
         options: Vec::new(),
     };
     Ok(Some((metadata, discovery)))

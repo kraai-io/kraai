@@ -1,7 +1,5 @@
-mod auth;
 mod cache;
 mod messages;
-mod models;
 mod profile;
 mod provider;
 mod reasoning;

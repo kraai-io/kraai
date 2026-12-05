@@ -1,6 +1,7 @@
 use color_eyre::eyre::{Result, eyre};
-use kraai_provider_core::{DynamicConfig, DynamicValue};
 use reqwest::RequestBuilder;
+
+use crate::{DynamicConfig, DynamicValue, FieldDefinition, FieldValueKind};
 
 #[derive(Clone)]
 pub struct ApiKeyAuth {
@@ -31,6 +32,31 @@ impl ApiKeyAuth {
             (None, None) => None,
         };
         Ok(Self { api_key })
+    }
+
+    pub fn fields() -> [FieldDefinition; 2] {
+        [
+            FieldDefinition {
+                key: String::from("api_key"),
+                label: String::from("Inline API Key"),
+                value_kind: FieldValueKind::SecretString,
+                required: false,
+                secret: true,
+                help_text: Some(String::from("Inline bearer token for API-key auth")),
+                default_value: None,
+            },
+            FieldDefinition {
+                key: String::from("env_var_api_key"),
+                label: String::from("Env Var"),
+                value_kind: FieldValueKind::String,
+                required: false,
+                secret: false,
+                help_text: Some(String::from(
+                    "Environment variable that stores the API key. Clear it for servers that need no auth",
+                )),
+                default_value: Some(DynamicValue::from("OPENAI_API_KEY")),
+            },
+        ]
     }
 
     pub fn apply(&self, request: RequestBuilder) -> RequestBuilder {

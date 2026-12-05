@@ -27,6 +27,10 @@ struct CatalogModel {
     #[serde(default)]
     modalities: Option<Modalities>,
     #[serde(default)]
+    tool_call: Option<bool>,
+    #[serde(default, rename = "type")]
+    model_type: Option<String>,
+    #[serde(default)]
     limit: Option<Limits>,
     #[serde(flatten)]
     options: crate::DiscoveredModelOptions,
@@ -96,9 +100,9 @@ fn insert_provider(
         ])?;
     let mut models = transaction.prepare_cached(
         "INSERT INTO models (provider, model, canonical_model_id, name, max_context, max_output,
-             supports_images, options, priced, unknown_cost_dimensions,
+             supports_images, supports_tools, model_type, options, priced, unknown_cost_dimensions,
              input, output, cache_read, cache_write, reasoning)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?;
     let mut tiers = transaction.prepare_cached(
         "INSERT INTO cost_tiers (provider, model, position, size,
@@ -129,6 +133,8 @@ fn insert_provider(
                 .modalities
                 .as_ref()
                 .map(|modalities| modalities.input.iter().any(|input| input == "image")),
+            model.tool_call,
+            model.model_type,
             (options != "{}").then_some(options),
             cost.is_some(),
             cost.as_ref().is_some_and(Option::is_none),

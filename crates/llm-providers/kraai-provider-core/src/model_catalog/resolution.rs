@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use super::cost::{CatalogCost, CostTier};
 
 const ENTRY_COLUMNS: &str = "provider, model, canonical_model_id, name, max_context, max_output,
-    supports_images, options, priced, unknown_cost_dimensions,
+    supports_images, supports_tools, model_type, options, priced, unknown_cost_dimensions,
     input, output, cache_read, cache_write, reasoning";
 
 pub(super) struct Entry {
@@ -15,6 +15,8 @@ pub(super) struct Entry {
     pub(super) max_context: Option<usize>,
     pub(super) max_output: Option<usize>,
     pub(super) supports_images: Option<bool>,
+    pub(super) supports_tools: Option<bool>,
+    pub(super) model_type: Option<String>,
     options: Option<String>,
     priced: bool,
     unknown_cost_dimensions: bool,
@@ -48,10 +50,12 @@ impl Entry {
             max_context: limit(4)?,
             max_output: limit(5)?,
             supports_images: row.get(6)?,
-            options: row.get(7)?,
-            priced: row.get(8)?,
-            unknown_cost_dimensions: row.get(9)?,
-            base: rates(row, 10)?,
+            supports_tools: row.get(7)?,
+            model_type: row.get(8)?,
+            options: row.get(9)?,
+            priced: row.get(10)?,
+            unknown_cost_dimensions: row.get(11)?,
+            base: rates(row, 12)?,
         })
     }
 

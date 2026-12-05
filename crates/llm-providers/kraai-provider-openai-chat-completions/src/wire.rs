@@ -225,25 +225,5 @@ pub struct CompletionTokenDetails {
     pub reasoning_tokens: Option<usize>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct ListModelsResponse {
-    pub data: Vec<ListModelEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ListModelEntry {
-    pub id: String,
-    pub owned_by: Option<String>,
-    #[serde(flatten)]
-    pub options: kraai_provider_core::DiscoveredModelOptions,
-    #[serde(default)]
-    pub supported_reasoning_levels: Vec<ReasoningLevel>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ReasoningLevel {
-    pub effort: String,
-}
-
 #[cfg(test)]
 mod tests;
