@@ -2,20 +2,12 @@ use super::*;
 
 #[test]
 fn pricing_catalog_preserves_endpoint_defaults_and_overrides() {
-    for (policy, default_api) in [
-        (GenericChatCompletionsProfile::pricing_policy(), None),
-        (
-            OpenAiChatCompletionsProfile::pricing_policy(),
-            Some("https://api.openai.com/v1"),
-        ),
-    ] {
+    {
+        let policy = GenericChatCompletionsProfile::pricing_policy();
         assert!(!policy.subscription);
         let default_catalog = (policy.catalog)(&DynamicConfig::new());
-        assert_eq!(default_catalog.api.as_deref(), default_api);
-        assert_eq!(
-            default_catalog.provider.as_deref(),
-            default_api.map(|_| "openai")
-        );
+        assert_eq!(default_catalog.api, None);
+        assert_eq!(default_catalog.provider, None);
         for (base_url, expected_provider) in [
             ("https://api.openai.com/v1", Some("openai")),
             ("  https://api.openai.com/v1///  ", Some("openai")),

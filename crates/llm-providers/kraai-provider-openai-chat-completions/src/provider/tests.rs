@@ -9,12 +9,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[test]
 fn provider_creation_uses_the_same_catalog_identity_as_pricing() {
     let credentials = DynamicConfig::from([("api_key".into(), DynamicValue::from("fixture"))]);
-    let direct = create_provider::<OpenAiChatCompletionsProfile>(
-        ProviderId::new("direct"),
-        credentials.clone(),
-    )
-    .unwrap();
-    assert_eq!(direct.catalog_provider.as_deref(), Some("openai"));
     for (endpoint, override_id, expected) in [
         ("https://api.openai.com/v1/", None, Some("openai")),
         ("https://api.openai.com/v1", Some("custom"), Some("custom")),

@@ -1,5 +1,4 @@
 use super::*;
-use tokio::io::AsyncReadExt;
 
 async fn connect(address: SocketAddr, request: String) -> io::Result<TcpStream> {
     let mut client = TcpStream::connect(address).await?;
