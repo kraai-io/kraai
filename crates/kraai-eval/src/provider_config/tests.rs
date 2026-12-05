@@ -151,7 +151,7 @@ provider_id = "local"
     );
     let request = KraaiProviderConfigRequest::new(source, Some(String::from("local")));
     assert!(request.kind().unwrap() == KraaiProviderKind::ChatCompletions);
-    let upstream = request.chat_completions_upstream().unwrap();
+    let upstream = request.api_key_upstream().unwrap();
     assert!(upstream.provider_id == "local");
     assert!(upstream.base_url == "http://127.0.0.1:8080/v1");
     assert!(upstream.api_key == "must-not-leak");
@@ -164,6 +164,47 @@ provider_id = "local"
     let materialized: ProviderManagerConfig = toml::from_slice(&fs::read(path).unwrap()).unwrap();
     let expected: ProviderManagerConfig = toml::from_str(
         "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\nbase_url = 'http://127.0.0.1:1234/v1'\ncache_breakpoints = false\nenv_var_api_key = 'OPENAI_API_KEY'\nonly_listed_models = false\nprompt_cache_key = false\n[[model]]\nid = 'local-model'\nprovider_id = 'local'\n",
+    ).unwrap();
+    assert!(toml::to_string(&materialized).unwrap() == toml::to_string(&expected).unwrap());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn sanitizer_routes_responses_provider_through_proxy_token() {
+    let root = std::env::temp_dir().join(format!(
+        "kraai-eval-responses-provider-config-{}",
+        ulid::Ulid::generate()
+    ));
+    fs::create_dir(&root).unwrap();
+    let source = root.join("providers.toml");
+    fs::write(
+        &source,
+        r#"
+[[provider]]
+id = "openai"
+type = "openai-responses"
+api_key = "must-not-leak"
+
+[[model]]
+id = "gpt-test"
+provider_id = "openai"
+"#,
+    )
+    .unwrap();
+    let request = KraaiProviderConfigRequest::new(source, None);
+    assert!(request.kind().unwrap() == KraaiProviderKind::Responses);
+    let upstream = request.api_key_upstream().unwrap();
+    assert!(upstream.base_url == kraai_provider_openai_responses::DEFAULT_BASE_URL);
+    assert!(upstream.api_key == "must-not-leak");
+
+    let path = request
+        .prepare()
+        .unwrap()
+        .materialize(&root, "http://127.0.0.1:1234/v1", None)
+        .unwrap();
+    let materialized: ProviderManagerConfig = toml::from_slice(&fs::read(path).unwrap()).unwrap();
+    let expected: ProviderManagerConfig = toml::from_str(
+        "[[provider]]\nid = 'openai'\ntype = 'openai-responses'\nbase_url = 'http://127.0.0.1:1234/v1'\nenv_var_api_key = 'OPENAI_API_KEY'\n[[model]]\nid = 'gpt-test'\nprovider_id = 'openai'\n",
     ).unwrap();
     assert!(toml::to_string(&materialized).unwrap() == toml::to_string(&expected).unwrap());
     fs::remove_dir_all(root).unwrap();

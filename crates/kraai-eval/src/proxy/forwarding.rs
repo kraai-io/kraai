@@ -178,7 +178,7 @@ async fn send_upstream(
             .send()
             .await?),
         UpstreamCredentials::ApiKey { credential, .. }
-        | UpstreamCredentials::ChatCompletions { credential, .. } => {
+        | UpstreamCredentials::KraaiProvider { credential, .. } => {
             Ok(upstream_request(state, method, request)
                 .bearer_auth(credential)
                 .send()

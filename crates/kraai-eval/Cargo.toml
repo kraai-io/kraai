@@ -24,6 +24,7 @@ kraai-persistence = { workspace = true }
 kraai-provider-core = { workspace = true }
 kraai-provider-openai-chat-completions = { workspace = true }
 kraai-provider-openai-codex = { workspace = true }
+kraai-provider-openai-responses = { workspace = true }
 kraai-sandbox = { workspace = true }
 kraai-types = { workspace = true }
 reqwest = { workspace = true }

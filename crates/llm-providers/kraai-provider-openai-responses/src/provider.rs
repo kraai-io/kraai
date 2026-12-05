@@ -17,7 +17,7 @@ use reqwest::{Client, Response, Url};
 
 use crate::request::{Responses, ResponsesTransport, ensure_success_response};
 
-const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const CATALOG_PROVIDER: &str = "openai";
 const LABEL: &str = "OpenAI Responses";
 const BASE_URL_ERROR: &str =

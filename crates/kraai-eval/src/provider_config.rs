@@ -17,17 +17,26 @@ const EVAL_AGENT_PROFILES: &str = include_str!("eval-agents.toml");
 pub(crate) enum KraaiProviderKind {
     Codex,
     ChatCompletions,
+    Responses,
 }
 
 impl KraaiProviderKind {
+    const ALL: [Self; 3] = [Self::Codex, Self::ChatCompletions, Self::Responses];
+
     fn from_type_id(type_id: &str) -> Option<Self> {
-        match type_id {
-            "openai-codex" => Some(Self::Codex),
-            "openai-chat-completions" => Some(Self::ChatCompletions),
-            _ => None,
+        Self::ALL.into_iter().find(|kind| kind.type_id() == type_id)
+    }
+
+    pub(crate) fn type_id(self) -> &'static str {
+        match self {
+            Self::Codex => "openai-codex",
+            Self::ChatCompletions => "openai-chat-completions",
+            Self::Responses => "openai-responses",
         }
     }
 }
+
+const SUPPORTED_TYPES: &str = "openai-codex, openai-chat-completions or openai-responses";
 
 #[derive(Debug, Clone)]
 pub struct KraaiProviderConfigRequest {
@@ -42,7 +51,7 @@ pub(crate) struct PreparedKraaiProviderConfig {
     model_id: Option<String>,
 }
 
-pub(crate) struct ChatCompletionsUpstream {
+pub(crate) struct ApiKeyUpstream {
     pub(crate) provider_id: String,
     pub(crate) base_url: String,
     pub(crate) api_key: String,
@@ -84,13 +93,8 @@ impl KraaiProviderConfigRequest {
             models,
         } = self.select()?;
         let mut config = std::mem::take(&mut provider.config);
-        match kind {
-            KraaiProviderKind::Codex => {
-                provider.config.insert(
-                    String::from("proxy_token_env"),
-                    DynamicValue::String(String::from(CODEX_PROXY_TOKEN_ENV)),
-                );
-            }
+        let (token_key, token_env) = match kind {
+            KraaiProviderKind::Codex => ("proxy_token_env", CODEX_PROXY_TOKEN_ENV),
             KraaiProviderKind::ChatCompletions => {
                 // The proxy replaces base_url, which would change the endpoint-based defaults.
                 provider
@@ -101,12 +105,14 @@ impl KraaiProviderConfigRequest {
                         provider.config.insert(String::from(key), value);
                     }
                 }
-                provider.config.insert(
-                    String::from("env_var_api_key"),
-                    DynamicValue::String(String::from(OPENAI_PROXY_TOKEN_ENV)),
-                );
+                ("env_var_api_key", OPENAI_PROXY_TOKEN_ENV)
             }
-        }
+            KraaiProviderKind::Responses => ("env_var_api_key", OPENAI_PROXY_TOKEN_ENV),
+        };
+        provider.config.insert(
+            String::from(token_key),
+            DynamicValue::String(String::from(token_env)),
+        );
         Ok(PreparedKraaiProviderConfig {
             provider,
             models,
@@ -114,10 +120,10 @@ impl KraaiProviderConfigRequest {
         })
     }
 
-    pub(crate) fn chat_completions_upstream(&self) -> Result<ChatCompletionsUpstream> {
+    pub(crate) fn api_key_upstream(&self) -> Result<ApiKeyUpstream> {
         let SelectedProvider { kind, provider, .. } = self.select()?;
-        if kind != KraaiProviderKind::ChatCompletions {
-            bail!("only chat-completions providers have a configured upstream");
+        if kind == KraaiProviderKind::Codex {
+            bail!("openai-codex providers sign in with ChatGPT, not an API key");
         }
         let setting = |key: &str| {
             provider
@@ -127,9 +133,13 @@ impl KraaiProviderConfigRequest {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
         };
-        let base_url = setting("base_url")
-            .ok_or_else(|| eyre!("provider {} has no base_url", provider.id.as_str()))?
-            .to_owned();
+        let base_url = match (setting("base_url"), kind) {
+            (Some(base_url), _) => base_url.to_owned(),
+            (None, KraaiProviderKind::Responses) => {
+                kraai_provider_openai_responses::DEFAULT_BASE_URL.to_owned()
+            }
+            (None, _) => bail!("provider {} has no base_url", provider.id.as_str()),
+        };
         let api_key = match (setting("api_key"), setting("env_var_api_key")) {
             (Some(key), _) => key.to_owned(),
             (None, Some(name)) => std::env::var(name)
@@ -141,7 +151,7 @@ impl KraaiProviderConfigRequest {
                 provider.id.as_str()
             ),
         };
-        Ok(ChatCompletionsUpstream {
+        Ok(ApiKeyUpstream {
             provider_id: provider.id.as_str().to_owned(),
             base_url,
             api_key,
@@ -173,11 +183,11 @@ impl KraaiProviderConfigRequest {
                 .join(", ");
             match &self.provider_id {
                 Some(id) => bail!(
-                    "{} has no openai-codex or openai-chat-completions provider {id}",
+                    "{} has no {SUPPORTED_TYPES} provider {id}",
                     self.source.display()
                 ),
                 None => bail!(
-                    "pass --provider to pick one openai-codex or openai-chat-completions provider from {}; found: {found}",
+                    "pass --provider to pick one {SUPPORTED_TYPES} provider from {}; found: {found}",
                     self.source.display()
                 ),
             }
