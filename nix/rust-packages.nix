@@ -238,7 +238,7 @@
       crate = releaseCrates.crates.${member};
     in
       pkgs.runCommand "${binary}-${crate.version}" {
-        nativeBuildInputs = [pkgs.makeWrapper];
+        nativeBuildInputs = [pkgs.makeBinaryWrapper];
         passthru.unwrapped = crate;
         meta = (crate.meta or {}) // {mainProgram = binary;};
       } ''
