@@ -11,6 +11,7 @@ class RunnerSpec:
     runner_bundle: Path
     runner_path: str
     runner_args: tuple[str, ...]
+    runner_files: dict[str, str]
     model: str
     proxy_command: tuple[str, ...]
     bundle_sha256: str
@@ -32,6 +33,17 @@ class RunnerSpec:
             ):
                 raise ValueError(f"Runner spec requires a string list for {key}")
             data[key] = tuple(data[key])
+        files = data.get("runner_files")
+        if not isinstance(files, dict) or any(
+            not isinstance(path, str)
+            or not isinstance(contents, str)
+            or "\0" in contents
+            or not valid_home_path(path)
+            for path, contents in files.items()
+        ):
+            raise ValueError(
+                "Runner files must map relative home paths to text without null bytes"
+            )
         if not any("{prompt}" in arg for arg in data["runner_args"]):
             raise ValueError("Runner arguments must include {prompt}")
         if (
@@ -62,7 +74,7 @@ class RunnerSpec:
         self,
         instruction: str,
         workspace: str,
-        proxy_url: str,
+        base_url: str,
         provider_id: str,
         provider_config: str,
     ) -> list[str]:
@@ -70,14 +82,29 @@ class RunnerSpec:
             "prompt": instruction,
             "model": self.model,
             "workspace": workspace,
-            "proxy_url": proxy_url,
+            "base_url": base_url,
             "provider_id": provider_id,
             "provider_config": provider_config,
         }
         pattern = re.compile(
-            r"\{(prompt|model|workspace|proxy_url|provider_id|provider_config)\}"
+            r"\{(prompt|model|workspace|base_url|provider_id|provider_config)\}"
         )
         return [
             pattern.sub(lambda match: replacements[match[1]], arg)
             for arg in self.runner_args
         ]
+
+    def files(self, base_url: str) -> dict[str, str]:
+        return {
+            path: contents.replace("{base_url}", base_url)
+            for path, contents in self.runner_files.items()
+        }
+
+
+def valid_home_path(path: str) -> bool:
+    return (
+        bool(path)
+        and "\0" not in path
+        and "\\" not in path
+        and all(part not in ("", ".", "..") for part in path.split("/"))
+    )

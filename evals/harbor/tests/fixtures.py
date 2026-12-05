@@ -32,6 +32,7 @@ class Fixture(unittest.TestCase):
                 "--provider-config",
                 "{provider_config}",
             ],
+            "runner_files": {},
             "model": "gpt-6-astra-low",
             "proxy_command": [sys.executable],
             "bundle_sha256": hashlib.sha256(self.bundle.read_bytes()).hexdigest(),

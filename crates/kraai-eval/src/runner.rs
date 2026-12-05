@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ pub struct RunRequest {
     pub task_path: PathBuf,
     pub runner_program: PathBuf,
     pub runner_args: Vec<String>,
+    pub runner_files: BTreeMap<String, String>,
     pub runner_version: String,
     pub harness_name: Option<String>,
     pub model_label: Option<String>,
@@ -136,6 +138,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         model_label: model_label.clone(),
         attempt: request.attempt,
         runner_args: request.runner_args.clone(),
+        runner_files: request.runner_files.clone(),
         sandbox_network: task.runner.network.clone(),
         model_proxy: request
             .model_proxy
@@ -277,9 +280,9 @@ pub(crate) fn expand_runner_command(
         && request
             .runner_args
             .iter()
-            .any(|argument| argument.contains("{proxy_url}"))
+            .any(|argument| argument.contains("{base_url}"))
     {
-        bail!("runner arguments use {{proxy_url}} without enabling a model proxy");
+        bail!("runner arguments use {{base_url}} without enabling a model proxy");
     }
     if provider_config.is_none()
         && request
@@ -309,7 +312,7 @@ pub(crate) fn expand_runner_command(
     let replacements = [
         ("{workspace}", workspace.as_ref()),
         ("{prompt}", task.prompt.as_str()),
-        ("{proxy_url}", proxy_url.unwrap_or_default()),
+        ("{base_url}", proxy_url.unwrap_or_default()),
         ("{provider_id}", provider_id.unwrap_or_default()),
         ("{provider_config}", config.as_ref()),
     ];
@@ -320,6 +323,33 @@ pub(crate) fn expand_runner_command(
             .map(|arg| expand_argument(arg, &replacements)),
     );
     Ok(command)
+}
+
+pub(crate) fn expand_runner_files(
+    request: &RunRequest,
+    proxy_url: Option<&str>,
+) -> Result<BTreeMap<String, String>> {
+    if let Some(path) = request
+        .runner_files
+        .keys()
+        .find(|path| !crate::harness::valid_home_path(path))
+    {
+        bail!("runner file {path} must be a relative path without . or .. components");
+    }
+    if proxy_url.is_none()
+        && request
+            .runner_files
+            .values()
+            .any(|contents| contents.contains("{base_url}"))
+    {
+        bail!("runner files use {{base_url}} without enabling a model proxy");
+    }
+    let replacements = [("{base_url}", proxy_url.unwrap_or_default())];
+    Ok(request
+        .runner_files
+        .iter()
+        .map(|(path, contents)| (path.clone(), expand_argument(contents, &replacements)))
+        .collect())
 }
 
 fn expand_argument(argument: &str, replacements: &[(&str, &str)]) -> String {
@@ -398,6 +428,7 @@ fn identity_json(
         "task_path": request.task_path,
         "runner_program": request.runner_program,
         "runner_args": request.runner_args,
+        "runner_files": request.runner_files,
         "task": task,
         "result": result,
     }))

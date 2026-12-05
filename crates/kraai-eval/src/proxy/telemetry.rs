@@ -61,7 +61,17 @@ fn fingerprint(bytes: &[u8]) -> String {
 }
 
 fn reasoning_effort(body: &serde_json::Value) -> Option<&str> {
-    body.pointer("/reasoning/effort")
+    body.get("input")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|input| {
+            input.iter().rev().find_map(|item| {
+                (item.get("type").and_then(serde_json::Value::as_str)
+                    == Some("configuration_update"))
+                .then(|| item.pointer("/reasoning/effort"))
+                .flatten()
+            })
+        })
+        .or_else(|| body.pointer("/reasoning/effort"))
         .or_else(|| body.get("reasoning_effort"))
         .or_else(|| body.pointer("/output_config/effort"))
         .and_then(serde_json::Value::as_str)

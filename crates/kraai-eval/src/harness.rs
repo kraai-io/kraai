@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,10 @@ pub struct HarnessProfile {
     pub web_args: Vec<String>,
     #[serde(default)]
     pub no_web_args: Vec<String>,
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub reasoning_files: BTreeMap<String, String>,
     #[serde(default)]
     pub proxy: ProxyKind,
     #[serde(default)]
@@ -48,6 +53,7 @@ pub struct ResolvedHarness {
     pub name: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    pub files: BTreeMap<String, String>,
     pub version: String,
     pub model: String,
     pub reasoning: Option<String>,
@@ -105,6 +111,8 @@ impl HarnessProfile {
             no_web_args: ["--agent-profile", "eval-coding-no-web"]
                 .map(String::from)
                 .to_vec(),
+            files: BTreeMap::new(),
+            reasoning_files: BTreeMap::new(),
             proxy: ProxyKind::None,
             api_key_env: None,
             base_url: None,
@@ -125,9 +133,10 @@ impl HarnessProfile {
         let reasoning = reasoning
             .map(|reasoning| template_value("reasoning", reasoning))
             .transpose()?;
-        if reasoning.is_some() && self.reasoning_args.is_empty() {
+        if reasoning.is_some() && self.reasoning_args.is_empty() && self.reasoning_files.is_empty()
+        {
             bail!(
-                "harness profile {} has no reasoning_args, so it cannot set --reasoning",
+                "harness profile {} has no reasoning_args or reasoning_files, so it cannot set --reasoning",
                 self.name
             );
         }
@@ -143,6 +152,12 @@ impl HarnessProfile {
         } else {
             &self.no_web_args
         };
+        let reasoning_files = reasoning.map_or_else(BTreeMap::new, |reasoning| {
+            self.reasoning_files
+                .iter()
+                .map(|(path, contents)| (path.clone(), contents.replace("{reasoning}", reasoning)))
+                .collect()
+        });
         Ok(ResolvedHarness {
             name: self.name.trim().to_owned(),
             version: sha256_file(&program)?,
@@ -152,6 +167,13 @@ impl HarnessProfile {
                 .chain(web_args)
                 .chain(&self.args)
                 .map(|arg| arg.replace("{model}", model))
+                .collect(),
+            files: self
+                .files
+                .clone()
+                .into_iter()
+                .chain(reasoning_files)
+                .map(|(path, contents)| (path, contents.replace("{model}", model)))
                 .collect(),
             model: model.to_owned(),
             reasoning: reasoning.map(str::to_owned),
@@ -220,9 +242,12 @@ impl HarnessProfile {
         }
         if self
             .non_reasoning_args()
+            .chain(self.files.values())
             .any(|arg| arg.contains("{reasoning}"))
         {
-            bail!("put {{reasoning}} in reasoning_args, which are only passed with --reasoning");
+            bail!(
+                "put {{reasoning}} in reasoning_args or reasoning_files, which are only used with --reasoning"
+            );
         }
         if !self.reasoning_args.is_empty()
             && !self
@@ -231,6 +256,31 @@ impl HarnessProfile {
                 .any(|arg| arg.contains("{reasoning}"))
         {
             bail!("reasoning_args must use the {{reasoning}} placeholder");
+        }
+        if !self.reasoning_files.is_empty()
+            && !self
+                .reasoning_files
+                .values()
+                .any(|contents| contents.contains("{reasoning}"))
+        {
+            bail!("reasoning_files must use the {{reasoning}} placeholder");
+        }
+        if self
+            .files
+            .iter()
+            .chain(&self.reasoning_files)
+            .any(|(path, contents)| !valid_home_path(path) || contents.contains('\0'))
+        {
+            bail!(
+                "harness file paths must be relative to the home directory without . or .. components, and files must not contain null bytes"
+            );
+        }
+        if let Some(path) = self
+            .reasoning_files
+            .keys()
+            .find(|path| self.files.contains_key(*path))
+        {
+            bail!("{path} is in both files and reasoning_files");
         }
         if self.max_requests == 0 {
             bail!("harness max_requests must be greater than zero");
@@ -255,9 +305,11 @@ impl HarnessProfile {
         if !self.has_model_proxy()
             && self
                 .non_reasoning_args()
-                .any(|arg| arg.contains("{proxy_url}"))
+                .chain(self.files.values())
+                .chain(self.reasoning_files.values())
+                .any(|arg| arg.contains("{base_url}"))
         {
-            bail!("the proxy_url placeholder requires a model proxy");
+            bail!("the base_url placeholder requires a model proxy");
         }
         Ok(())
     }
@@ -291,6 +343,14 @@ fn valid_environment_name(name: &str) -> bool {
         .next()
         .is_some_and(|character| character.is_ascii_alphabetic() || character == '_')
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+pub(crate) fn valid_home_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\0', '\\'])
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn is_bare_program(program: &Path) -> bool {

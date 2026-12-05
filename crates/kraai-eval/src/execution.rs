@@ -7,8 +7,8 @@ use color_eyre::eyre::Result;
 use crate::event_log::{EventLog, unix_timestamp_ms};
 use crate::provider_config::PreparedKraaiProviderConfig;
 use crate::runner::{
-    apply_patch, expand_runner_command, outcome_json, process_record, resource_limits,
-    set_progress, write_process_logs,
+    apply_patch, expand_runner_command, expand_runner_files, outcome_json, process_record,
+    resource_limits, set_progress, write_process_logs,
 };
 use crate::sandbox::{self, SandboxRequest, run_sandboxed};
 use crate::workspace::{
@@ -145,6 +145,16 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         provider_config_path.as_deref(),
         provider_id,
     )?;
+    let home_root = run_root.join("home");
+    let mut home_files = Vec::new();
+    for (path, contents) in expand_runner_files(request, proxy_url.as_deref())? {
+        let host_path = home_root.join(&path);
+        if let Some(parent) = host_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&host_path, contents)?;
+        home_files.push((host_path, path));
+    }
     let harness_metrics_path = artifact_dir.join("harness-metrics.json");
     File::create(&harness_metrics_path)?;
     let script_executions_dir = artifact_dir.join("script-executions");
@@ -171,6 +181,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         network: task.runner.network.clone(),
         proxy_bridge: proxy_bridge.as_ref().map(sandbox::ProxyBridge::mount),
         environment: runner_environment,
+        home_files,
         extra_programs: rust_environment
             .map(|environment| environment.programs.clone())
             .unwrap_or_default(),
@@ -242,6 +253,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
                 network: NetworkPolicy::Disabled,
                 proxy_bridge: None,
                 environment: std::collections::BTreeMap::new(),
+                home_files: Vec::new(),
                 extra_programs: rust_environment
                     .map(|environment| environment.programs.clone())
                     .unwrap_or_default(),

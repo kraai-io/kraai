@@ -1,0 +1,35 @@
+args = [
+  "run",
+  "--standalone",
+  "--format",
+  "json",
+  "--auto",
+  "--model",
+  "openai/{model}",
+  "{prompt}",
+]
+name = "opencode"
+no_web_args = ["--agent", "eval-no-web"]
+program = "opencode"
+proxy = "openai"
+schema_version = 1
+web_args = ["--agent", "eval"]
+
+[files]
+".config/opencode/opencode.json" = '''
+{
+  "autoupdate": false,
+  "share": "disabled",
+  "small_model": "openai/{model}",
+  "provider": {"openai": {"options": {"baseURL": "{base_url}", "transport": "http"}}},
+  "permission": {"websearch": "deny"},
+  "agent": {
+    "eval": {"mode": "primary"},
+    "eval-no-web": {"mode": "primary", "permission": {"webfetch": "deny"}},
+    "title": {"disable": true}
+  }
+}
+'''
+
+[reasoning_files]
+".config/opencode/opencode.jsonc" = '{"provider":{"openai":{"models":{"{model}":{"options":{"reasoningEffort":"{reasoning}"}}}}}}'

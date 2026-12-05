@@ -38,7 +38,7 @@ fn resolves_relative_profile_program_and_preserves_argument_boundaries() {
         r#"schema_version = 1
 name = "custom"
 program = "./agent with spaces"
-args = ["--model={model}", "{prompt}", "{model}", "{proxy_url}"]
+args = ["--model={model}", "{prompt}", "{model}", "{base_url}"]
 proxy = "openai"
 api_key_env = "KRAAI_EVAL_TEST_NONEXISTENT_API_KEY"
 "#,
@@ -57,7 +57,7 @@ api_key_env = "KRAAI_EVAL_TEST_NONEXISTENT_API_KEY"
                 "--model=model with spaces",
                 "{prompt}",
                 "model with spaces",
-                "{proxy_url}",
+                "{base_url}",
             ]
     );
     assert!(profile.model_proxy(None).unwrap().is_some());
@@ -191,7 +191,38 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             base_url: Some(String::from("http://127.0.0.1:8080/v1")),
             ..profile.clone()
         },
+        HarnessProfile {
+            files: BTreeMap::from([(String::from("config"), String::from("{reasoning}"))]),
+            ..profile.clone()
+        },
+        HarnessProfile {
+            reasoning_files: BTreeMap::from([(String::from("config"), String::from("effort"))]),
+            ..profile.clone()
+        },
+        HarnessProfile {
+            files: BTreeMap::from([(String::from("config"), String::new())]),
+            reasoning_files: BTreeMap::from([(
+                String::from("config"),
+                String::from("{reasoning}"),
+            )]),
+            ..profile.clone()
+        },
     ] {
+        assert!(invalid.resolve("test-model", None, false, None).is_err());
+    }
+    for path in [
+        "",
+        "/etc/config",
+        "../config",
+        "a/../config",
+        "a//config",
+        "./config",
+        "a\\config",
+    ] {
+        let invalid = HarnessProfile {
+            files: BTreeMap::from([(String::from(path), String::new())]),
+            ..profile.clone()
+        };
         assert!(invalid.resolve("test-model", None, false, None).is_err());
     }
     assert!(profile.resolve(" ", None, false, None).is_err());
@@ -213,7 +244,7 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
 #[test]
 fn rejects_unavailable_runtime_placeholders() {
     let program = std::env::current_exe().unwrap();
-    for placeholder in ["{provider_id}", "{provider_config}", "{proxy_url}"] {
+    for placeholder in ["{provider_id}", "{provider_config}", "{base_url}"] {
         let profile = HarnessProfile {
             program: program.clone(),
             args: vec![format!("--option={placeholder}")],
@@ -223,6 +254,14 @@ fn rejects_unavailable_runtime_placeholders() {
         };
         assert!(profile.resolve("test-model", None, false, None).is_err());
     }
+    let profile = HarnessProfile {
+        program,
+        files: BTreeMap::from([(String::from("config"), String::from("{base_url}"))]),
+        proxy: ProxyKind::None,
+        sanitize_kraai_provider: false,
+        ..HarnessProfile::kraai()
+    };
+    assert!(profile.resolve("test-model", None, false, None).is_err());
 }
 
 #[test]
@@ -305,4 +344,120 @@ fn example_profile_matches_builtin() {
             == serde_json::to_value(HarnessProfile::kraai()).unwrap()
     );
     assert!(example.model_proxy(None).is_err());
+}
+
+#[test]
+fn reasoning_files_are_written_only_with_reasoning() {
+    let profile = HarnessProfile {
+        program: std::env::current_exe().unwrap(),
+        files: BTreeMap::from([(
+            String::from(".config/agent/config.json"),
+            String::from("{model} {base_url}"),
+        )]),
+        reasoning_files: BTreeMap::from([(
+            String::from(".config/agent/effort.json"),
+            String::from("{model} {reasoning}"),
+        )]),
+        ..HarnessProfile::kraai()
+    };
+    let plain = profile.resolve("test-model", None, false, None).unwrap();
+    assert!(
+        plain.files
+            == BTreeMap::from([(
+                String::from(".config/agent/config.json"),
+                String::from("test-model {base_url}"),
+            )])
+    );
+    let high = profile
+        .resolve("test-model", Some("high"), false, None)
+        .unwrap();
+    assert!(
+        high.files
+            .get(".config/agent/effort.json")
+            .map(String::as_str)
+            == Some("test-model high")
+    );
+}
+
+fn rendered_json(resolved: &ResolvedHarness, path: &str) -> serde_json::Value {
+    let contents = resolved
+        .files
+        .get(path)
+        .unwrap()
+        .replace("{base_url}", "http://proxy.invalid/v1");
+    serde_json::from_str(&contents).unwrap()
+}
+
+#[test]
+fn pi_profile_routes_the_openai_provider_through_the_proxy() {
+    let profile =
+        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/pi.toml")).unwrap();
+    assert!(profile.proxy == ProxyKind::Openai);
+    let resolved = profile
+        .resolve(
+            "test-model",
+            Some("high"),
+            false,
+            Some(&std::env::current_exe().unwrap()),
+        )
+        .unwrap();
+    assert!(
+        resolved
+            .args
+            .starts_with(&[String::from("--thinking"), String::from("high")])
+    );
+    assert!(
+        resolved
+            .args
+            .ends_with(&[String::from("--"), String::from("{prompt}")])
+    );
+    assert!(
+        rendered_json(&resolved, ".pi/agent/models.json").pointer("/providers/openai/baseUrl")
+            == Some(&serde_json::json!("http://proxy.invalid/v1"))
+    );
+}
+
+#[test]
+fn opencode_profile_sends_every_request_to_the_evaluated_model_through_the_proxy() {
+    let profile =
+        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/opencode.toml"))
+            .unwrap();
+    assert!(profile.proxy == ProxyKind::Openai);
+    let program = std::env::current_exe().unwrap();
+    let resolved = profile
+        .resolve("test-model", Some("high"), false, Some(&program))
+        .unwrap();
+    assert!(
+        resolved
+            .args
+            .starts_with(&[String::from("--agent"), String::from("eval-no-web")])
+    );
+    let config = rendered_json(&resolved, ".config/opencode/opencode.json");
+    assert!(
+        config.pointer("/provider/openai/options/baseURL")
+            == Some(&serde_json::json!("http://proxy.invalid/v1"))
+    );
+    assert!(
+        config.pointer("/provider/openai/options/transport") == Some(&serde_json::json!("http"))
+    );
+    assert!(config.get("small_model") == Some(&serde_json::json!("openai/test-model")));
+    assert!(config.pointer("/agent/title/disable") == Some(&serde_json::json!(true)));
+    assert!(
+        config.pointer("/agent/eval-no-web/permission/webfetch")
+            == Some(&serde_json::json!("deny"))
+    );
+    assert!(config.pointer("/agent/eval/permission").is_none());
+    assert!(
+        rendered_json(&resolved, ".config/opencode/opencode.jsonc")
+            .pointer("/provider/openai/models/test-model/options/reasoningEffort")
+            == Some(&serde_json::json!("high"))
+    );
+    let web = profile
+        .resolve("test-model", None, true, Some(&program))
+        .unwrap();
+    assert!(
+        web.args
+            .starts_with(&[String::from("--agent"), String::from("eval")])
+    );
+    assert!(!web.files.contains_key(".config/opencode/opencode.jsonc"));
 }

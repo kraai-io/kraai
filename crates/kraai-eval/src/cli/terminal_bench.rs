@@ -31,6 +31,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             "harness": harness.name,
             "program": harness.program,
             "args": harness.args,
+            "files": harness.files,
             "version": harness.version,
             "model": harness.model,
             "reasoning": harness.reasoning,

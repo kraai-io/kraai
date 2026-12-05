@@ -1,7 +1,7 @@
 import json
 import shlex
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from harbor.agents.installed.base import BaseInstalledAgent
 from harbor.environments.base import BaseEnvironment
@@ -70,6 +70,26 @@ class ProfileAgent(BaseInstalledAgent):
                     remote_path=remote_profiles,
                     filename="agents.toml",
                 )
+            files = self.spec.files(ready["base_url"])
+            if files:
+                result = await self.exec_as_agent(
+                    environment, command='printf %s "$HOME"'
+                )
+                home = PurePosixPath(result.stdout or "")
+                if not home.is_absolute():
+                    raise ValueError("The agent user has no absolute home directory")
+                for path, content in files.items():
+                    remote_path = home / path
+                    await self.exec_as_agent(
+                        environment,
+                        command=f"mkdir -p {shlex.quote(str(remote_path.parent))}",
+                    )
+                    await self._upload_config_text(
+                        environment,
+                        content=content,
+                        remote_path=str(remote_path),
+                        filename=remote_path.name,
+                    )
             cwd_result = await self.exec_as_agent(environment, command="pwd -P")
             workspace = cwd_result.stdout.rstrip("\n")
             argv = [
@@ -90,7 +110,7 @@ class ProfileAgent(BaseInstalledAgent):
                 logs / "kraai-metrics.json"
             )
             command = (
-                f"{shlex.join(argv)} > {shlex.quote(str(logs / 'runner.stdout.jsonl'))} "
+                f"{shlex.join(argv)} < /dev/null > {shlex.quote(str(logs / 'runner.stdout.jsonl'))} "
                 f"2> {shlex.quote(str(logs / 'runner.stderr.log'))}"
             )
             started = time.monotonic_ns()

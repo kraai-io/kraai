@@ -268,9 +268,13 @@ timeout_seconds = {timeout}
         runner_args: vec![
             String::from("-c"),
             String::from(
-                "test ! -e hidden.expected; printf 'fixed\\n' > answer.txt; printf '%s' '{\"schema_version\":1,\"turns\":1,\"script_executions\":2,\"final_context_tokens\":30,\"usage\":{\"total_tokens\":30,\"input_tokens\":20,\"output_tokens\":10,\"reasoning_tokens\":0,\"cache_read_tokens\":0}}' > \"$KRAAI_EVAL_METRICS_PATH\"",
+                "test ! -e hidden.expected; read -r setting < \"$HOME/.config/fixture/settings\"; [ \"$setting\" = configured ] || exit 3; printf 'fixed\\n' > answer.txt; printf '%s' '{\"schema_version\":1,\"turns\":1,\"script_executions\":2,\"final_context_tokens\":30,\"usage\":{\"total_tokens\":30,\"input_tokens\":20,\"output_tokens\":10,\"reasoning_tokens\":0,\"cache_read_tokens\":0}}' > \"$KRAAI_EVAL_METRICS_PATH\"",
             ),
         ],
+        runner_files: std::collections::BTreeMap::from([(
+            String::from(".config/fixture/settings"),
+            String::from("configured\n"),
+        )]),
         runner_version: String::from("test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -348,6 +352,7 @@ timeout_seconds = {timeout}
         task_path: task_dir.join("task.toml"),
         runner_program: shell.clone(),
         runner_args: vec![String::from("-c"), String::from("exit 7")],
+        runner_files: Default::default(),
         runner_version: String::from("test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -376,7 +381,8 @@ timeout_seconds = {timeout}
     let controller_failed = kraai_eval::run(&RunRequest {
         task_path: task_dir.join("task.toml"),
         runner_program: shell.clone(),
-        runner_args: vec![String::from("{proxy_url}")],
+        runner_args: vec![String::from("{base_url}")],
+        runner_files: Default::default(),
         runner_version: String::from("controller-failure-test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -403,7 +409,8 @@ timeout_seconds = {timeout}
     let retried = kraai_eval::run(&RunRequest {
         task_path: task_dir.join("task.toml"),
         runner_program: shell,
-        runner_args: vec![String::from("{proxy_url}")],
+        runner_args: vec![String::from("{base_url}")],
+        runner_files: Default::default(),
         runner_version: String::from("controller-failure-test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -455,6 +462,7 @@ timeout_seconds = {timeout}
         task_path: task_dir.join("missing.toml"),
         runner_program: PathBuf::from("/bin/sh"),
         runner_args: Vec::new(),
+        runner_files: Default::default(),
         runner_version: String::from("launch-failure"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: None,

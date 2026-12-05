@@ -12,7 +12,7 @@ args = [
   "--config",
   'model_providers.eval.name="Kraai evaluation proxy"',
   "--config",
-  'model_providers.eval.base_url="{proxy_url}"',
+  'model_providers.eval.base_url="{base_url}"',
   "--config",
   'model_providers.eval.env_key="OPENAI_API_KEY"',
   "--config",

@@ -63,6 +63,7 @@ pub fn validate_task(path: &Path) -> Result<TaskValidation> {
                 network: NetworkPolicy::Disabled,
                 proxy_bridge: None,
                 environment: std::collections::BTreeMap::new(),
+                home_files: Vec::new(),
                 extra_programs: rust
                     .as_ref()
                     .map(|rust| rust.programs.clone())

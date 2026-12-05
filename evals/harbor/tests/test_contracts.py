@@ -21,7 +21,7 @@ class SpecTests(Fixture):
         self,
     ):
         spec = RunnerSpec.load(self.spec_path)
-        instruction = "Keep {model} and {proxy_url} literally; $(touch /bad)\n'quoted'"
+        instruction = "Keep {model} and {base_url} literally; $(touch /bad)\n'quoted'"
         argv = spec.arguments(
             instruction, "/workspace", "http://proxy", "provider", "/config"
         )
