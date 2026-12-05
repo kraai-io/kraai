@@ -65,6 +65,11 @@ provider_id = "mock"
             .storage_root(root.path().join("state"))
             .provider_config_path(config)
             .mcp_config_path(root.path().join("mcp.toml"))
+            .model_catalog(std::sync::Arc::new(
+                kraai_runtime::ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec())
+                    .await
+                    .unwrap(),
+            ))
             .build_on(&tokio::runtime::Handle::current());
         assert_eq!(
             runtime.wait_for_startup().await.unwrap(),

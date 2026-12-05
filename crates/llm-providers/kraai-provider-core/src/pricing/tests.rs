@@ -48,7 +48,7 @@ fn model_index_preserves_provider_order_and_duplicate_rate_precedence() {
             models: config.models.clone(),
         };
         let calls = std::cell::RefCell::new(Vec::new());
-        let actual = Pricing::new(&current, |kind| {
+        let actual = Pricing::new(&current, Arc::default(), |kind| {
             calls.borrow_mut().push(kind.to_owned());
             ProviderPricingPolicy {
                 subscription: kind == "last",
@@ -119,7 +119,7 @@ fn model_index_preserves_first_validation_error_and_policy_callback_order() {
             .to_vec(),
     };
     let calls = std::cell::RefCell::new(Vec::new());
-    let error = Pricing::new(&config, |kind| {
+    let error = Pricing::new(&config, Arc::default(), |kind| {
         calls.borrow_mut().push(kind.to_owned());
         ProviderPricingPolicy::default()
     })
@@ -209,6 +209,7 @@ async fn check_configured_rates(subscription: bool) {
                 ]),
             }],
         },
+        Arc::default(),
         |_| ProviderPricingPolicy {
             subscription,
             ..ProviderPricingPolicy::default()

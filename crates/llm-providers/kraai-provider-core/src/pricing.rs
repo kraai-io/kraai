@@ -27,8 +27,17 @@ pub struct Pricing {
 }
 
 impl Pricing {
+    pub(crate) fn with_catalog(catalog: Arc<Catalog>) -> Self {
+        Self {
+            configs: Arc::default(),
+            catalog,
+            refresh_task: Arc::default(),
+        }
+    }
+
     pub fn new(
         config: &ProviderManagerConfig,
+        catalog: Arc<Catalog>,
         policy_for: impl Fn(&str) -> ProviderPricingPolicy,
     ) -> color_eyre::Result<Self> {
         let indexed_models = (config.providers.len() > 1).then(|| {
@@ -56,7 +65,7 @@ impl Pricing {
             .collect::<color_eyre::Result<_>>()?;
         Ok(Self {
             configs: Arc::new(configs),
-            catalog: Arc::new(Catalog::default()),
+            catalog,
             refresh_task: Arc::default(),
         })
     }

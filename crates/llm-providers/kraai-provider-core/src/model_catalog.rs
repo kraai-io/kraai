@@ -66,6 +66,12 @@ impl ModelCatalog {
         }
     }
 
+    pub async fn from_snapshot(providers: Vec<u8>) -> color_eyre::Result<Self> {
+        let catalog = Self::new(None);
+        catalog.install(providers, crate::pricing::now()).await?;
+        Ok(catalog)
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.revision.subscribe()
     }

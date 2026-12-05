@@ -103,6 +103,11 @@ async fn build_runtime(root: &std::path::Path, providers: &std::path::Path) -> R
         .storage_root(root.join("state"))
         .provider_config_path(providers.to_path_buf())
         .mcp_config_path(root.join("mcp.toml"))
+        .model_catalog(std::sync::Arc::new(
+            kraai_runtime::ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec())
+                .await
+                .unwrap(),
+        ))
         .build_on(&tokio::runtime::Handle::current());
     let startup = runtime.wait_for_startup().await.unwrap();
     assert!(
