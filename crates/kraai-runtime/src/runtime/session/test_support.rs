@@ -93,15 +93,30 @@ impl SessionActor {
         &mut self,
         message: kraai_types::MessageContent,
         selection: kraai_types::ModelSelection,
+        cancel: tokio_util::sync::CancellationToken,
         response: super::actor::Responder<crate::SubmitMessageOutcome>,
     ) {
+        let mailbox = self.mailbox();
+        let cancelled = cancel.clone();
+        let task = tokio::spawn(async move {
+            cancelled.cancelled().await;
+            let _ = mailbox.send(super::SessionMessage::CatalogReady);
+        });
         self.catalog_wait = Some(super::actor::CatalogWait {
             message,
             selection,
             queue: false,
+            cancel,
             response,
-            task: tokio::spawn(std::future::pending()),
+            task,
         });
+    }
+
+    pub(in crate::runtime) fn begin_test_preparation_after_catalog_wait(&mut self) {
+        if let Some(wait) = self.catalog_wait.take() {
+            wait.reject(super::actor::cancelled_before_start());
+        }
+        self.begin_test_preparation();
     }
 
     pub(in crate::runtime) fn deferred_messages(&self) -> usize {

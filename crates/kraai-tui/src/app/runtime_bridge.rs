@@ -362,14 +362,16 @@ impl RequestBridge {
                 model_id,
                 provider_id,
                 options,
+                cancel,
             } => {
                 let result = self.execute(|runtime| {
-                    runtime.send_content(
+                    runtime.send_content_cancellable(
                         session_id.clone(),
                         message,
                         model_id,
                         provider_id,
                         options,
+                        cancel,
                     )
                 });
                 RuntimeResponse::SendMessage { session_id, result }

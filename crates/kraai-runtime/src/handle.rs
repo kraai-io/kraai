@@ -5,6 +5,7 @@ use kraai_execution_types::ScriptExecutionId;
 use kraai_provider_core::ProviderDefinition;
 use kraai_types::{MessageId, ModelId, ModelOptionValues, ProviderId, SessionId};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 
 use crate::RuntimeError;
 use crate::{
@@ -261,7 +262,28 @@ impl RuntimeHandle {
         provider_id: String,
         options: ModelOptionValues,
     ) -> RuntimeResult<SubmitMessageOutcome> {
-        self.submit(session_id, message, model_id, provider_id, options, true)
+        self.send_content_cancellable(
+            session_id,
+            message,
+            model_id,
+            provider_id,
+            options,
+            CancellationToken::new(),
+        )
+        .await
+    }
+
+    pub async fn send_content_cancellable(
+        &self,
+        session_id: SessionId,
+        message: kraai_types::MessageContent,
+        model_id: String,
+        provider_id: String,
+        options: ModelOptionValues,
+        cancel: CancellationToken,
+    ) -> RuntimeResult<SubmitMessageOutcome> {
+        let selection = model_selection(model_id, provider_id, options)?;
+        self.submit(session_id, message, selection, true, cancel)
             .await
     }
 
@@ -273,8 +295,29 @@ impl RuntimeHandle {
         provider_id: String,
         options: ModelOptionValues,
     ) -> RuntimeResult<String> {
+        self.start_content_cancellable(
+            session_id,
+            message,
+            model_id,
+            provider_id,
+            options,
+            CancellationToken::new(),
+        )
+        .await
+    }
+
+    pub async fn start_content_cancellable(
+        &self,
+        session_id: SessionId,
+        message: kraai_types::MessageContent,
+        model_id: String,
+        provider_id: String,
+        options: ModelOptionValues,
+        cancel: CancellationToken,
+    ) -> RuntimeResult<String> {
+        let selection = model_selection(model_id, provider_id, options)?;
         match self
-            .submit(session_id, message, model_id, provider_id, options, false)
+            .submit(session_id, message, selection, false, cancel)
             .await?
         {
             SubmitMessageOutcome::Started { message_id } => Ok(message_id),
@@ -288,22 +331,18 @@ impl RuntimeHandle {
         &self,
         session_id: SessionId,
         message: kraai_types::MessageContent,
-        model_id: String,
-        provider_id: String,
-        options: ModelOptionValues,
+        selection: kraai_types::ModelSelection,
         queue: bool,
+        cancel: CancellationToken,
     ) -> RuntimeResult<SubmitMessageOutcome> {
-        let model_id = ModelId::try_new(model_id).map_err(|error| {
-            RuntimeError::invalid_argument(format!("invalid model_id: {error}"))
-        })?;
-        let provider_id = parse_provider_id(provider_id)?;
         self.request(|response| Command::SendMessage {
             session_id,
             message,
-            model_id,
-            provider_id,
-            options,
+            model_id: selection.model_id,
+            provider_id: selection.provider_id,
+            options: selection.options,
             queue,
+            cancel,
             response,
         })
         .await
@@ -590,6 +629,20 @@ macro_rules! runtime_methods {
             }
         }
     };
+}
+
+fn model_selection(
+    model_id: String,
+    provider_id: String,
+    options: ModelOptionValues,
+) -> RuntimeResult<kraai_types::ModelSelection> {
+    let model_id = ModelId::try_new(model_id)
+        .map_err(|error| RuntimeError::invalid_argument(format!("invalid model_id: {error}")))?;
+    Ok(kraai_types::ModelSelection {
+        provider_id: parse_provider_id(provider_id)?,
+        model_id,
+        options,
+    })
 }
 
 fn parse_provider_id(provider_id: String) -> RuntimeResult<ProviderId> {

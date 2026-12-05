@@ -73,6 +73,7 @@ pub(super) struct PendingMessage {
     pub(super) session_id: SessionId,
     pub(super) message: MessageContent,
     pub(super) local_id: Option<String>,
+    pub(super) cancel: Option<tokio_util::sync::CancellationToken>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +150,7 @@ pub(super) enum RuntimeRequest {
         model_id: String,
         provider_id: String,
         options: kraai_types::ModelOptionValues,
+        cancel: tokio_util::sync::CancellationToken,
     },
     PasteImage {
         request_id: u64,

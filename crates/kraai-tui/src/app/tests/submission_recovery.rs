@@ -125,3 +125,29 @@ fn disconnected_background_submissions_recover_in_submission_order() {
         MessageContent(expected)
     );
 }
+
+#[test]
+fn escape_cancels_a_send_the_runtime_has_not_answered() {
+    let mut harness = test_harness();
+    harness.app.reset_chat_session(Some(SessionId::new("old")));
+    send(&mut harness, "old message");
+    let cancel = harness
+        .drain_requests()
+        .into_iter()
+        .find_map(|request| {
+            if let RuntimeRequest::SendMessage { cancel, .. } = request {
+                Some(cancel)
+            } else {
+                None
+            }
+        })
+        .expect("missing send");
+    key(&mut harness, KeyCode::Esc);
+    assert!(cancel.is_cancelled());
+    assert!(
+        harness
+            .drain_requests()
+            .iter()
+            .any(|request| matches!(request, RuntimeRequest::CancelStream { .. }))
+    );
+}

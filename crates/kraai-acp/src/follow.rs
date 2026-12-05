@@ -197,27 +197,17 @@ impl Follower {
             let _ = done.send(Err(error));
             return;
         }
-        let started = self.runtime.start_content(
-            self.render.session_id.clone(),
-            message,
-            model.model,
-            model.provider,
-            model.options,
-        );
-        tokio::pin!(started);
-        let started = tokio::select! {
-            started = &mut started => started,
-            () = token.cancelled() => {
-                if let Err(error) = self
-                    .runtime
-                    .cancel_stream(self.render.session_id.clone())
-                    .await
-                {
-                    tracing::warn!(%error, session_id = %self.render.session_id, "Could not cancel the ACP prompt's pending turn");
-                }
-                started.await
-            }
-        };
+        let started = self
+            .runtime
+            .start_content_cancellable(
+                self.render.session_id.clone(),
+                message,
+                model.model,
+                model.provider,
+                model.options,
+                token.clone(),
+            )
+            .await;
         match started {
             Err(_) if token.is_cancelled() => {
                 let _ = done.send(Ok(acp::StopReason::Cancelled));

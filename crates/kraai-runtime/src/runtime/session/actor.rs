@@ -26,6 +26,7 @@ pub(crate) enum SessionMessage {
         message: MessageContent,
         selection: ModelSelection,
         queue: bool,
+        cancel: CancellationToken,
         response: Responder<SubmitMessageOutcome>,
     },
     Cancel {
@@ -163,8 +164,13 @@ pub(super) struct CatalogWait {
     pub(super) message: MessageContent,
     pub(super) selection: ModelSelection,
     pub(super) queue: bool,
+    pub(super) cancel: CancellationToken,
     pub(super) response: Responder<SubmitMessageOutcome>,
     pub(super) task: JoinHandle<()>,
+}
+
+pub(super) fn cancelled_before_start() -> RuntimeError {
+    RuntimeError::conflict("Message was cancelled before its turn started")
 }
 
 impl CatalogWait {
@@ -249,7 +255,12 @@ pub(super) fn spawn(
 impl SessionActor {
     async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<SessionMessage>) {
         while let Some(message) = receiver.recv().await {
-            let mut exit = self.handle(message).await;
+            let mut exit = if matches!(message, SessionMessage::Send { .. }) && self.holds_sends() {
+                self.deferred.push_back(message);
+                false
+            } else {
+                self.handle(message).await
+            };
             while !exit
                 && !matches!(self.state, TurnState::Preparing(_))
                 && self.catalog_wait.is_none()
@@ -285,8 +296,9 @@ impl SessionActor {
                 message,
                 selection,
                 queue,
+                cancel,
                 response,
-            } => self.send(message, selection, queue, response).await,
+            } => self.send(message, selection, queue, cancel, response).await,
             SessionMessage::Cancel {
                 discard_queue,
                 expected_lease,
@@ -378,6 +390,14 @@ impl SessionActor {
     pub(super) async fn finish_turn(&mut self) {
         self.state = TurnState::Idle;
         self.runtime.finish_turn(&self.session_id).await;
+    }
+
+    fn holds_sends(&self) -> bool {
+        self.catalog_wait.is_some()
+            || self
+                .deferred
+                .iter()
+                .any(|message| matches!(message, SessionMessage::Send { .. }))
     }
 
     fn has_child(&self) -> bool {

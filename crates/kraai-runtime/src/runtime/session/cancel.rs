@@ -1,7 +1,10 @@
 use color_eyre::eyre::{Result, eyre};
 use kraai_execution_types::{DomainError, ScriptExecutionStatus};
 
-use super::actor::{CancelRequest, Responder, SessionActor, StreamJob, TurnState};
+use super::actor::{
+    CancelRequest, Responder, SessionActor, SessionMessage, StreamJob, TurnState,
+    cancelled_before_start,
+};
 use crate::RuntimeError;
 use crate::api::Event;
 
@@ -21,12 +24,7 @@ impl SessionActor {
             answer(response, Ok(false));
             return;
         }
-        let dropped = self.catalog_wait.take().is_some_and(|wait| {
-            wait.reject(RuntimeError::conflict(
-                "Message was cancelled before its turn started",
-            ));
-            true
-        });
+        let dropped = discard_queue && self.discard_held_sends();
         let discarded = match self.discard_queue(discard_queue).await {
             Ok(discarded) => discarded,
             Err(error) => {
@@ -70,6 +68,23 @@ impl SessionActor {
                 answer(response, Ok(cancelled || dropped));
             }
         }
+    }
+
+    fn discard_held_sends(&mut self) -> bool {
+        let mut discarded = false;
+        if let Some(wait) = self.catalog_wait.take() {
+            wait.reject(cancelled_before_start());
+            discarded = true;
+        }
+        for message in std::mem::take(&mut self.deferred) {
+            if let SessionMessage::Send { response, .. } = message {
+                let _ = response.send(Err(cancelled_before_start()));
+                discarded = true;
+            } else {
+                self.deferred.push_back(message);
+            }
+        }
+        discarded
     }
 
     async fn discard_queue(&self, discard: bool) -> Result<bool> {

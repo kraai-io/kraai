@@ -408,12 +408,14 @@ impl App {
         let is_foreground = self.state.current_session_id.as_ref() == Some(&session_id);
         let message_was_draft = matches!(source, types::SubmissionSource::Composer { .. });
         let is_queued = matches!(source, types::SubmissionSource::Composer { queued: true });
+        let cancel = tokio_util::sync::CancellationToken::new();
         if self.request(RuntimeRequest::SendMessage {
             session_id: session_id.clone(),
             message: message.clone(),
             model_id,
             provider_id,
             options,
+            cancel: cancel.clone(),
         }) == RuntimeRequestDelivery::Disconnected
         {
             if !message_was_draft {
@@ -432,6 +434,7 @@ impl App {
                 session_id,
                 message: message.clone(),
                 local_id: is_foreground.then(|| local_id.clone()),
+                cancel: (!is_queued).then_some(cancel),
             });
         if !is_foreground {
             return;

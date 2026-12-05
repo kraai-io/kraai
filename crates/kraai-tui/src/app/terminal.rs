@@ -179,6 +179,13 @@ impl App {
                     || self.state.turn.script_phase == ScriptPhase::Executing)
             {
                 if let Some(session_id) = &self.state.current_session_id {
+                    for pending in &self.state.sessions.pending_messages {
+                        if &pending.session_id == session_id
+                            && let Some(cancel) = &pending.cancel
+                        {
+                            cancel.cancel();
+                        }
+                    }
                     self.request(RuntimeRequest::CancelStream {
                         session_id: session_id.clone(),
                     });

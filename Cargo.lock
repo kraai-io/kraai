@@ -3636,6 +3636,7 @@ dependencies = [
  "signal-hook 0.4.6",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
  "unicode-segmentation",
  "unicode-width 0.2.3",

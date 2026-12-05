@@ -327,6 +327,7 @@ fn turn_controls_and_model_fetches_do_not_queue_behind_refreshes() {
             model_id: String::from("model"),
             provider_id: String::from("provider"),
             options: kraai_types::ModelOptionValues::default(),
+            cancel: tokio_util::sync::CancellationToken::new(),
         },
         RuntimeRequest::CancelStream {
             session_id: session_id(),

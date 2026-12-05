@@ -80,6 +80,7 @@ impl RuntimeCore {
                 provider_id,
                 options,
                 queue,
+                cancel,
                 response,
             } => (
                 session_id,
@@ -91,6 +92,7 @@ impl RuntimeCore {
                         options,
                     },
                     queue,
+                    cancel,
                     response,
                 },
             ),

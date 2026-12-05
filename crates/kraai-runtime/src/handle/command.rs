@@ -74,6 +74,7 @@ pub(crate) enum Command {
         provider_id: ProviderId,
         options: ModelOptionValues,
         queue: bool,
+        cancel: tokio_util::sync::CancellationToken,
         response: oneshot::Sender<RuntimeResult<SubmitMessageOutcome>>,
     },
     ImportImage {
