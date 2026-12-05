@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use kraai_provider_core::{ProviderRegistry, ProviderSet, ProviderSetup};
-use kraai_provider_openai_chat_completions::{OpenAiChatCompletionsFactory, OpenAiFactory};
+use kraai_provider_openai_chat_completions::OpenAiChatCompletionsFactory;
 use kraai_provider_openai_codex::{
     OpenAiCodexAuthController, OpenAiCodexAuthControllerOptions, OpenAiCodexFactory,
 };
+use kraai_provider_openai_responses::OpenAiResponsesFactory;
 
 pub struct DefaultProviders;
 
@@ -30,7 +31,7 @@ impl ProviderSet for DefaultProviders {
             .register_factory::<OpenAiChatCompletionsFactory>()
             .map_err(|error| eyre!(error.to_string()))?;
         registry
-            .register_factory::<OpenAiFactory>()
+            .register_factory::<OpenAiResponsesFactory>()
             .map_err(|error| eyre!(error.to_string()))?;
         let codex = OpenAiCodexFactory::new(codex_auth.clone());
         registry

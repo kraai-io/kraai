@@ -23,7 +23,6 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
 
     fn pricing_catalog(config: &DynamicConfig) -> ProviderPricingCatalog {
         let mut catalog = ProviderPricingCatalog::from_config(config);
-        catalog.api = catalog.api.or_else(Self::default_base_url);
         catalog.provider = catalog.provider.or_else(|| {
             (catalog.api.as_deref().map(|url| url.trim_end_matches('/'))
                 == Some("https://api.openai.com/v1"))
@@ -49,12 +48,12 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
                     key: String::from("base_url"),
                     label: String::from("Base URL"),
                     value_kind: FieldValueKind::Url,
-                    required: Self::TYPE_ID == "openai-chat-completions",
+                    required: true,
                     secret: false,
                     help_text: Some(String::from(
                         "API base URL including version path, for example https://api.openai.com/v1",
                     )),
-                    default_value: Self::default_base_url().map(DynamicValue::String),
+                    default_value: None,
                 },
             ]
             .into_iter()
@@ -112,13 +111,12 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
             });
         }
 
-        if Self::TYPE_ID == "openai-chat-completions"
-            && config
-                .get("base_url")
-                .and_then(DynamicValue::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .is_none()
+        if config
+            .get("base_url")
+            .and_then(DynamicValue::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .is_none()
         {
             errors.push(ValidationError {
                 field: String::from("base_url"),
@@ -147,10 +145,6 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
     fn validate_model_config(config: &DynamicConfig) -> Vec<ValidationError> {
         ConfiguredModelMetadata::validate(config)
     }
-
-    fn default_base_url() -> Option<String> {
-        None
-    }
 }
 
 pub struct GenericChatCompletionsProfile;
@@ -169,29 +163,6 @@ impl ChatCompletionsProfile for GenericChatCompletionsProfile {
             .filter(|value| !value.is_empty())
             .map(ToString::to_string)
             .ok_or_else(|| eyre!("Base URL is required"))
-    }
-}
-
-pub struct OpenAiChatCompletionsProfile;
-
-impl ChatCompletionsProfile for OpenAiChatCompletionsProfile {
-    const TYPE_ID: &'static str = "openai";
-    const DISPLAY_NAME: &'static str = "OpenAI Chat Completions";
-    const DESCRIPTION: &'static str = "OpenAI chat-completions provider with OpenAI defaults";
-    const DEFAULT_PROVIDER_ID_PREFIX: &'static str = "openai";
-
-    fn base_url(config: &DynamicConfig) -> Result<String> {
-        Ok(config
-            .get("base_url")
-            .and_then(DynamicValue::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| String::from("https://api.openai.com/v1")))
-    }
-
-    fn default_base_url() -> Option<String> {
-        Some(String::from("https://api.openai.com/v1"))
     }
 }
 

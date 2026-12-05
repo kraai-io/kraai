@@ -3517,6 +3517,7 @@ dependencies = [
  "color-eyre",
  "futures",
  "kraai-execution-types",
+ "kraai-io",
  "kraai-provider-core",
  "kraai-test-support",
  "kraai-types",
@@ -3537,6 +3538,7 @@ dependencies = [
  "kraai-provider-core",
  "kraai-provider-openai-chat-completions",
  "kraai-provider-openai-codex",
+ "kraai-provider-openai-responses",
  "tokio",
 ]
 

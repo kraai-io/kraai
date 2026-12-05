@@ -96,7 +96,7 @@ pub(super) fn is_boolean_field(field: &FieldDefinition) -> bool {
 pub(super) fn provider_definition_rank(definition: &ProviderDefinition) -> (u8, String, String) {
     let display = definition.display_name.to_ascii_lowercase();
     let type_id = definition.type_id.to_ascii_lowercase();
-    let rank = if display == "openai" || type_id == "openai-codex" {
+    let rank = if matches!(type_id.as_str(), "openai-responses" | "openai-codex") {
         0
     } else if display.contains("openai") || type_id.contains("openai") {
         1

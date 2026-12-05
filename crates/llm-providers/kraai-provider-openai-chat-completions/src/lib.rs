@@ -6,7 +6,7 @@ mod reasoning;
 mod streaming;
 mod wire;
 
-pub use provider::{OpenAiChatCompletionsFactory, OpenAiFactory};
+pub use provider::OpenAiChatCompletionsFactory;
 pub use usage::usage_from_json;
 
 mod usage;
