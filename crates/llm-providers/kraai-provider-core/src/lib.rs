@@ -1,3 +1,5 @@
+mod api_key;
+pub use api_key::ApiKeyAuth;
 mod auth;
 pub use auth::{
     LoginMethod, PendingBrowserLogin, PendingDeviceCodeLogin, ProviderAuth, ProviderAuthStatus,
@@ -21,6 +23,10 @@ mod model_discovery;
 mod model_metadata;
 mod model_metadata_cache;
 mod model_options;
+mod openai_models;
+pub use openai_models::{
+    ModelListing, ModelResolver, OpenAiModelEntry, OpenAiModelList, ReasoningLevel,
+};
 mod pricing;
 pub use pricing::{PriceQuote, Pricing, ProviderPricingCatalog, ProviderPricingPolicy};
 mod provider;

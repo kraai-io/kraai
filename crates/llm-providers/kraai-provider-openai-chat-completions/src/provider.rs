@@ -5,26 +5,22 @@ use std::marker::PhantomData;
 use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
-    ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue, Model,
-    ModelConfig, ModelMetadataCache, Provider, ProviderFactory, ProviderPricingPolicy,
-    ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ResolvedImages,
-    ScriptToolDefinition, send_with_retry, stream_sse_data,
+    ApiKeyAuth, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue,
+    Model, ModelConfig, ModelListing, ModelMetadataCache, ModelResolver, OpenAiModelEntry,
+    OpenAiModelList, Provider, ProviderFactory, ProviderPricingPolicy, ProviderRequest,
+    ProviderRequestContext, ProviderStreamEvent, ResolvedImages, ScriptToolDefinition,
+    send_with_retry, stream_sse_data,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::{Client, Response};
 
-use crate::auth::ApiKeyAuth;
 use crate::cache::{CacheHints, mark_breakpoints};
 use crate::messages::normalize_chat_messages;
-use crate::models::ModelResolver;
 use crate::profile::{
     ChatCompletionsProfile, GenericChatCompletionsProfile, OpenAiChatCompletionsProfile,
 };
 use crate::streaming::adapt_chat_completion_stream;
-use crate::wire::{
-    ChatCompletionRequest, ChatCompletionStreamOptions, ListModelEntry, ListModelsResponse,
-    RequestMessage,
-};
+use crate::wire::{ChatCompletionRequest, ChatCompletionStreamOptions, RequestMessage};
 
 pub struct ChatCompletionsProvider<P> {
     id: ProviderId,
@@ -33,7 +29,7 @@ pub struct ChatCompletionsProvider<P> {
     auth: ApiKeyAuth,
     only_listed_models: bool,
     cache_hints: CacheHints,
-    cached_models: ModelMetadataCache<Vec<ListModelEntry>>,
+    cached_models: ModelMetadataCache<Vec<OpenAiModelEntry>>,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     model_catalog: Option<std::sync::Arc<kraai_provider_core::ModelCatalog>>,
     catalog_provider: Option<String>,
@@ -51,7 +47,11 @@ where
     fn model_resolver(&self) -> ModelResolver<'_> {
         ModelResolver {
             configs: &self.model_configs,
-            only_listed: self.only_listed_models,
+            listing: if self.only_listed_models {
+                ModelListing::Configured
+            } else {
+                ModelListing::Discovered
+            },
             provider: self.catalog_provider.as_deref(),
             api: &self.base_url,
             protocol: self.options_protocol(),
@@ -153,7 +153,7 @@ where
     }
 
     async fn install_model_list(&self, list: serde_json::Value) -> Result<()> {
-        let models: ListModelsResponse = serde_json::from_value(list)?;
+        let models: OpenAiModelList = serde_json::from_value(list)?;
         if let Some(catalog) = &self.model_catalog {
             catalog.initialize().await;
         }
