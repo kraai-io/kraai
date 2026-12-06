@@ -63,6 +63,11 @@ impl Unlisted {
             .storage_root(root.join("state"))
             .provider_config_path(config)
             .mcp_config_path(root.join("mcp.toml"))
+            .model_catalog(std::sync::Arc::new(
+                crate::ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec())
+                    .await
+                    .unwrap(),
+            ))
             .build_on(&tokio::runtime::Handle::current());
         Self {
             runtime,

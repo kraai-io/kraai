@@ -130,7 +130,7 @@ async fn catalog_rates_price_every_token_category_and_context_tier() {
     use kraai_types::{ModelId, ProviderId};
 
     let provider = ProviderId::new("subscription");
-    let mut pricing = crate::pricing::Pricing::new(
+    let pricing = crate::pricing::Pricing::new(
         &ProviderManagerConfig {
             providers: vec![ProviderConfig {
                 id: provider.clone(),
@@ -139,6 +139,19 @@ async fn catalog_rates_price_every_token_category_and_context_tier() {
             }],
             models: vec![],
         },
+        std::sync::Arc::new(
+            catalog_from(serde_json::json!({
+                "fetched_at": 123,
+                "providers": {
+                    "openai": {"models": {"gpt-6-astra": {"cost": {
+                        "input": 10, "output": 50, "cache_read": 1, "cache_write": 12.5,
+                        "tiers": [{"tier": {"type": "context", "size": 272000},
+                            "input": 20, "output": 75, "cache_read": 2, "cache_write": 25}]
+                    }}}}
+                }
+            }))
+            .await,
+        ),
         |_| ProviderPricingPolicy {
             subscription: true,
             catalog: |_| ProviderPricingCatalog {
@@ -148,19 +161,6 @@ async fn catalog_rates_price_every_token_category_and_context_tier() {
         },
     )
     .unwrap();
-    pricing.catalog = std::sync::Arc::new(
-        catalog_from(serde_json::json!({
-            "fetched_at": 123,
-            "providers": {
-                "openai": {"models": {"gpt-6-astra": {"cost": {
-                    "input": 10, "output": 50, "cache_read": 1, "cache_write": 12.5,
-                    "tiers": [{"tier": {"type": "context", "size": 272000},
-                        "input": 20, "output": 75, "cache_read": 2, "cache_write": 25}]
-                }}}}
-            }
-        }))
-        .await,
-    );
     for (input_tokens, expected) in [(100, Usd(9_025_000)), (272001, Usd(5_452_320_000))] {
         let source = futures::stream::iter([Ok(ProviderStreamEvent::Usage(TokenUsage {
             input_tokens,
@@ -271,6 +271,8 @@ mod refresh;
 mod equivalence;
 
 mod store;
+
+mod ready;
 
 async fn catalog_from(snapshot: Value) -> ModelCatalog {
     let catalog = ModelCatalog::new(None);

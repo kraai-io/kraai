@@ -26,6 +26,7 @@ pub(crate) enum SessionMessage {
         message: MessageContent,
         selection: ModelSelection,
         queue: bool,
+        cancel: CancellationToken,
         response: Responder<SubmitMessageOutcome>,
     },
     Cancel {
@@ -76,6 +77,7 @@ pub(crate) enum SessionMessage {
         generation: u64,
         result: color_eyre::Result<CompletedScriptExecution>,
     },
+    CatalogReady,
     #[cfg(test)]
     Hook(ActorHook),
 }
@@ -107,7 +109,8 @@ impl SessionMessage {
             | Self::Prepared { .. }
             | Self::Stream { .. }
             | Self::StreamEnded { .. }
-            | Self::ScriptEnded { .. } => {}
+            | Self::ScriptEnded { .. }
+            | Self::CatalogReady => {}
             #[cfg(test)]
             Self::Hook(_) => {}
         }
@@ -157,6 +160,26 @@ pub(super) struct StreamJob {
     pub(super) task: JoinHandle<()>,
 }
 
+pub(super) struct CatalogWait {
+    pub(super) message: MessageContent,
+    pub(super) selection: ModelSelection,
+    pub(super) queue: bool,
+    pub(super) cancel: CancellationToken,
+    pub(super) response: Responder<SubmitMessageOutcome>,
+    pub(super) task: JoinHandle<()>,
+}
+
+pub(super) fn cancelled_before_start() -> RuntimeError {
+    RuntimeError::conflict("Message was cancelled before its turn started")
+}
+
+impl CatalogWait {
+    pub(super) fn reject(self, error: RuntimeError) {
+        self.task.abort();
+        let _ = self.response.send(Err(error));
+    }
+}
+
 pub(super) struct ScriptJob {
     pub(super) generation: u64,
     pub(super) cancel: CancellationToken,
@@ -201,6 +224,7 @@ pub(in crate::runtime) struct SessionActor {
     pub(super) state: TurnState,
     pub(super) next_generation: u64,
     pub(super) deferred: VecDeque<SessionMessage>,
+    pub(super) catalog_wait: Option<CatalogWait>,
     pub(super) stopping: bool,
     stopped: Vec<oneshot::Sender<()>>,
     published: (SessionActivity, bool),
@@ -219,6 +243,7 @@ pub(super) fn spawn(
         state: TurnState::Idle,
         next_generation: 0,
         deferred: VecDeque::new(),
+        catalog_wait: None,
         stopping: false,
         stopped: Vec::new(),
         published: (SessionActivity::Idle, false),
@@ -229,10 +254,28 @@ pub(super) fn spawn(
 
 impl SessionActor {
     async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<SessionMessage>) {
-        while let Some(message) = receiver.recv().await {
-            let mut exit = self.handle(message).await;
+        loop {
+            let received = tokio::select! {
+                message = receiver.recv() => Some(message),
+                () = held_send_cancelled(&self.deferred) => None,
+            };
+            let message = match received {
+                Some(Some(message)) => message,
+                Some(None) => break,
+                None => {
+                    self.reject_cancelled_sends();
+                    continue;
+                }
+            };
+            let mut exit = if matches!(message, SessionMessage::Send { .. }) && self.holds_sends() {
+                self.deferred.push_back(message);
+                false
+            } else {
+                self.handle(message).await
+            };
             while !exit
                 && !matches!(self.state, TurnState::Preparing(_))
+                && self.catalog_wait.is_none()
                 && let Some(message) = self.deferred.pop_front()
             {
                 exit = self.handle(message).await;
@@ -242,6 +285,9 @@ impl SessionActor {
             if exit || (self.stopping && !self.has_child()) {
                 break;
             }
+        }
+        if let Some(wait) = self.catalog_wait.take() {
+            wait.reject(RuntimeError::unavailable("Session actor stopped"));
         }
         for stopped in self.stopped.drain(..) {
             let _ = stopped.send(());
@@ -262,8 +308,9 @@ impl SessionActor {
                 message,
                 selection,
                 queue,
+                cancel,
                 response,
-            } => self.send(message, selection, queue, response).await,
+            } => self.send(message, selection, queue, cancel, response).await,
             SessionMessage::Cancel {
                 discard_queue,
                 expected_lease,
@@ -317,6 +364,7 @@ impl SessionActor {
             SessionMessage::ScriptEnded { generation, result } => {
                 self.script_ended(generation, result).await;
             }
+            SessionMessage::CatalogReady => self.catalog_ready().await,
             #[cfg(test)]
             SessionMessage::Hook(hook) => hook(self).await,
         }
@@ -356,6 +404,26 @@ impl SessionActor {
         self.runtime.finish_turn(&self.session_id).await;
     }
 
+    fn holds_sends(&self) -> bool {
+        self.catalog_wait.is_some()
+            || self
+                .deferred
+                .iter()
+                .any(|message| matches!(message, SessionMessage::Send { .. }))
+    }
+
+    fn reject_cancelled_sends(&mut self) {
+        for message in std::mem::take(&mut self.deferred) {
+            if matches!(&message, SessionMessage::Send { cancel, .. } if cancel.is_cancelled()) {
+                if let SessionMessage::Send { response, .. } = message {
+                    let _ = response.send(Err(cancelled_before_start()));
+                }
+            } else {
+                self.deferred.push_back(message);
+            }
+        }
+    }
+
     fn has_child(&self) -> bool {
         matches!(
             self.state,
@@ -365,10 +433,30 @@ impl SessionActor {
 
     fn stop(&mut self) {
         self.stopping = true;
+        if let Some(wait) = self.catalog_wait.take() {
+            wait.reject(RuntimeError::unavailable("Runtime is stopping"));
+        }
         match &self.state {
             TurnState::Streaming(job) => job.cancel.cancel(),
             TurnState::RunningScript(job) => job.cancel.cancel(),
             TurnState::Idle | TurnState::Preparing(_) | TurnState::AwaitingApproval(_) => {}
         }
     }
+}
+
+async fn held_send_cancelled(deferred: &VecDeque<SessionMessage>) {
+    let cancelled: Vec<_> = deferred
+        .iter()
+        .filter_map(|message| {
+            if let SessionMessage::Send { cancel, .. } = message {
+                Some(Box::pin(cancel.cancelled()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if cancelled.is_empty() {
+        std::future::pending::<()>().await;
+    }
+    futures::future::select_all(cancelled).await;
 }

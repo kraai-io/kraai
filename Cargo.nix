@@ -12217,6 +12217,10 @@ rec {
             features = [ "full" ];
           }
           {
+            name = "tokio-util";
+            packageId = "tokio-util";
+          }
+          {
             name = "tracing";
             packageId = "tracing";
           }

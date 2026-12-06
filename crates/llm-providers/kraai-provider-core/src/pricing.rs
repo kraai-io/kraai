@@ -27,8 +27,17 @@ pub struct Pricing {
 }
 
 impl Pricing {
+    pub(crate) fn with_catalog(catalog: Arc<Catalog>) -> Self {
+        Self {
+            configs: Arc::default(),
+            catalog,
+            refresh_task: Arc::default(),
+        }
+    }
+
     pub fn new(
         config: &ProviderManagerConfig,
+        catalog: Arc<Catalog>,
         policy_for: impl Fn(&str) -> ProviderPricingPolicy,
     ) -> color_eyre::Result<Self> {
         let indexed_models = (config.providers.len() > 1).then(|| {
@@ -56,7 +65,7 @@ impl Pricing {
             .collect::<color_eyre::Result<_>>()?;
         Ok(Self {
             configs: Arc::new(configs),
-            catalog: Arc::new(Catalog::default()),
+            catalog,
             refresh_task: Arc::default(),
         })
     }
@@ -88,6 +97,16 @@ impl Pricing {
                 tokio::time::sleep(interval).await;
             }
         });
+    }
+
+    pub(crate) async fn ready(&self) {
+        if self.uses_catalog() {
+            self.catalog.ready().await;
+        }
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        !self.uses_catalog() || self.catalog.is_ready()
     }
 
     fn start_refresh_task(&self, worker: impl Future<Output = ()> + Send + 'static) {

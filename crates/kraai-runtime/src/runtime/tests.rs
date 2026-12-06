@@ -1,6 +1,7 @@
 mod assistant_text;
 mod basic;
 mod cancellation;
+mod catalog_wait;
 mod client_sync;
 mod compaction;
 mod concurrency;
@@ -17,7 +18,6 @@ mod usage_cancellation;
 
 mod images;
 mod mcp_sessions;
-mod model_catalog;
 mod model_lists;
 mod model_options;
 mod output_limit;

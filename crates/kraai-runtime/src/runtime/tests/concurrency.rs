@@ -508,6 +508,7 @@ async fn session_commands_after_shutdown_cannot_start_a_new_stream() {
                 options: Default::default(),
             },
             queue: true,
+            cancel: tokio_util::sync::CancellationToken::new(),
             response,
         },
     );

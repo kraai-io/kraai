@@ -197,17 +197,21 @@ impl Follower {
             let _ = done.send(Err(error));
             return;
         }
-        match self
+        let started = self
             .runtime
-            .start_content(
+            .start_content_cancellable(
                 self.render.session_id.clone(),
                 message,
                 model.model,
                 model.provider,
                 model.options,
+                token.clone(),
             )
-            .await
-        {
+            .await;
+        match started {
+            Err(_) if token.is_cancelled() => {
+                let _ = done.send(Ok(acp::StopReason::Cancelled));
+            }
             Ok(stream) => {
                 self.own = Some(Own {
                     stream,

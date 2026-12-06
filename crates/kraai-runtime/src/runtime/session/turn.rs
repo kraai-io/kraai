@@ -3,9 +3,11 @@ use kraai_agent::PendingStreamRequest;
 use kraai_persistence::{QueuedEntry, QueuedMessage};
 use kraai_provider_core::ProviderManager;
 use kraai_types::{MessageContent, ModelSelection};
+use tokio_util::sync::CancellationToken;
 
 use super::actor::{
-    Preparation, PreparationOrigin, Responder, SessionActor, SessionMessage, StreamKind, TurnState,
+    CatalogWait, Preparation, PreparationOrigin, Responder, SessionActor, SessionMessage,
+    StreamKind, TurnState,
 };
 use crate::api::Event;
 use crate::{RuntimeError, RuntimeResult, SubmitMessageOutcome};
@@ -28,10 +30,36 @@ impl SessionActor {
         message: MessageContent,
         selection: ModelSelection,
         queue: bool,
+        cancel: CancellationToken,
         response: Responder<SubmitMessageOutcome>,
     ) {
         if self.stopping {
             let _ = response.send(Err(RuntimeError::unavailable("Runtime is stopping")));
+            return;
+        }
+        if cancel.is_cancelled() {
+            let _ = response.send(Err(super::actor::cancelled_before_start()));
+            return;
+        }
+        let providers = self.runtime.agent_manager.cloned_provider_manager();
+        if !providers.model_catalog_is_ready() {
+            let mailbox = self.mailbox();
+            let cancelled = cancel.clone();
+            let task = tokio::spawn(async move {
+                tokio::select! {
+                    () = providers.model_catalog_ready() => {}
+                    () = cancelled.cancelled() => {}
+                }
+                let _ = mailbox.send(SessionMessage::CatalogReady);
+            });
+            self.catalog_wait = Some(CatalogWait {
+                message,
+                selection,
+                queue,
+                cancel,
+                response,
+                task,
+            });
             return;
         }
         if let Err(error) = self.validate_submission(&message, &selection).await {
@@ -99,6 +127,21 @@ impl SessionActor {
             false,
             false,
         );
+    }
+
+    pub(super) async fn catalog_ready(&mut self) {
+        let Some(CatalogWait {
+            message,
+            selection,
+            queue,
+            cancel,
+            response,
+            ..
+        }) = self.catalog_wait.take()
+        else {
+            return;
+        };
+        self.send(message, selection, queue, cancel, response).await;
     }
 
     async fn validate_selection(&self, selection: &ModelSelection) -> RuntimeResult<()> {

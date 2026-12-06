@@ -310,6 +310,7 @@ fn turn_controls_and_model_fetches_do_not_queue_behind_refreshes() {
     let (requests, receiver) = unbounded();
     let (queries, queued) = unbounded();
     let (model_lists, fetches) = unbounded();
+    let (cancels, cancellations) = unbounded();
     let (commands, controls) = unbounded();
     let session_id = || SessionId::new("session");
     for request in [
@@ -319,6 +320,14 @@ fn turn_controls_and_model_fetches_do_not_queue_behind_refreshes() {
         },
         RuntimeRequest::RefetchModelList {
             provider_id: String::from("provider"),
+        },
+        RuntimeRequest::SendMessage {
+            session_id: session_id(),
+            message: "hello".into(),
+            model_id: String::from("model"),
+            provider_id: String::from("provider"),
+            options: kraai_types::ModelOptionValues::default(),
+            cancel: tokio_util::sync::CancellationToken::new(),
         },
         RuntimeRequest::CancelStream {
             session_id: session_id(),
@@ -342,6 +351,7 @@ fn turn_controls_and_model_fetches_do_not_queue_behind_refreshes() {
         &Lanes {
             queries,
             model_lists,
+            cancels,
             commands,
         },
         |_| {},
@@ -360,9 +370,13 @@ fn turn_controls_and_model_fetches_do_not_queue_behind_refreshes() {
         [RuntimeRequest::RefetchModelList { .. }]
     ));
     assert!(matches!(
+        cancellations.try_iter().collect::<Vec<_>>().as_slice(),
+        [RuntimeRequest::CancelStream { .. }]
+    ));
+    assert!(matches!(
         controls.try_iter().collect::<Vec<_>>().as_slice(),
         [
-            RuntimeRequest::CancelStream { .. },
+            RuntimeRequest::SendMessage { .. },
             RuntimeRequest::ApproveScript { .. },
             RuntimeRequest::DenyScript { .. },
         ]

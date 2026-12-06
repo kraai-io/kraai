@@ -160,6 +160,7 @@ async fn deleting_during_script_preparation_cannot_leave_an_orphan_approval() {
         provider_id: kraai_types::ProviderId::new("mock"),
         options: Default::default(),
         queue: true,
+        cancel: tokio_util::sync::CancellationToken::new(),
         response,
     });
     sent.await.unwrap().unwrap();
