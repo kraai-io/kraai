@@ -205,9 +205,16 @@ def mean(values: list[float]) -> float:
     return sum(values) / len(values)
 
 
-def reduction(values: dict[str, float]) -> str:
+def reduction_panel(values: dict[str, float], caption: str, plain_caption: str, label) -> Panel:
     closest = min(value for tool, value in values.items() if tool != "kraai")
-    return f"{100 * (1 - values['kraai'] / closest):.0f}%"
+    bars = [Bar(tool, value, label(value)) for tool, value in values.items()]
+    if values["kraai"] >= closest:
+        return Panel(label(values["kraai"]), plain_caption, bars)
+    return Panel(f"{100 * (1 - values['kraai'] / closest):.0f}%", caption, bars)
+
+
+def dollars(value: float) -> str:
+    return f"${value:.2f}"
 
 
 def tokens_label(value: float) -> str:
@@ -229,12 +236,8 @@ def in_house_benchmark() -> Figure:
         name="in-house-benchmark",
         title=f"{', '.join(listed[:-1])} and {listed[-1]} on {len(data['tasks'])} in-house benchmark tasks",
         panels=[
-            Panel(reduction(tokens), "fewer tokens", [
-                Bar(tool, tokens[tool], tokens_label(tokens[tool])) for tool in tools
-            ]),
-            Panel(reduction(cost), "lower estimated cost", [
-                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in tools
-            ]),
+            reduction_panel(tokens, "fewer tokens", "tokens", tokens_label),
+            reduction_panel(cost, "lower estimated cost", "estimated cost", dollars),
         ],
         tool_names=names,
     )
@@ -252,12 +255,8 @@ def terminal_bench() -> Figure:
         name="terminal-bench-4",
         title=f"Kraai and Codex on {len(data['tasks'])} Terminal-Bench 4 tasks",
         panels=[
-            Panel(reduction(cost), "lower cost per trial", [
-                Bar(tool, cost[tool], f"${cost[tool]:.2f}") for tool in TOOLS
-            ]),
-            Panel(reduction(tokens), "fewer input tokens", [
-                Bar(tool, tokens[tool], tokens_label(tokens[tool])) for tool in TOOLS
-            ]),
+            reduction_panel(cost, "lower cost per trial", "cost per trial", dollars),
+            reduction_panel(tokens, "fewer input tokens", "input tokens", tokens_label),
         ],
         tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
     )
