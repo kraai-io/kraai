@@ -55,6 +55,9 @@ impl EvalUpstream {
             api_key: api_key.into(),
         };
         split_base_url(&upstream.base_url)?;
+        if upstream.api_key.trim().is_empty() {
+            bail!("the eval upstream API key is blank");
+        }
         Ok(upstream)
     }
 

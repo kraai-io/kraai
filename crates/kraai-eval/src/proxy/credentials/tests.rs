@@ -69,6 +69,9 @@ fn openai_credentials_send_requests_to_the_base_url() {
         assert!(api_key_credentials(ApiFormat::OpenAi, &environment(base_url)).is_err());
         assert!(EvalUpstream::new(base_url, "key").is_err());
     }
+    for api_key in ["", "  "] {
+        assert!(EvalUpstream::new("http://127.0.0.1/v1", api_key).is_err());
+    }
 }
 
 #[test]
