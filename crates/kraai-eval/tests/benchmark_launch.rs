@@ -13,6 +13,10 @@ fn temporary(name: &str) -> PathBuf {
     root
 }
 
+fn kraai_profile() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/harnesses/kraai-openai-responses.toml")
+}
+
 fn dry_run(eval: &Path, runner: &Path, extra: &[&str]) -> Result<serde_json::Value> {
     let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
         .args([
@@ -26,6 +30,8 @@ fn dry_run(eval: &Path, runner: &Path, extra: &[&str]) -> Result<serde_json::Val
             "--price-output",
             "50",
         ])
+        .arg("--harness")
+        .arg(kraai_profile())
         .arg("--eval-dir")
         .arg(eval)
         .arg("--runner")
@@ -139,52 +145,58 @@ fn runner_changes_get_their_own_results_folder() {
 }
 
 #[test]
-fn terminal_bench_needs_a_proxy_and_provider_flags_need_a_kraai_profile() {
+fn terminal_bench_needs_a_model_proxy() {
     let root = temporary("benchmark-profile");
     let profile_path = root.join("harness.toml");
-    let mut profile = kraai_eval::HarnessProfile::kraai();
-    profile.sanitize_kraai_provider = false;
+    let mut profile = kraai_eval::HarnessProfile::load(&kraai_profile()).unwrap();
+    profile.kraai_provider = None;
     profile.args.clear();
-    for (proxy, provider_args, expected_error) in [
-        (
-            kraai_eval::ProxyKind::None,
-            vec![],
-            "needs a harness with a model proxy",
-        ),
-        (
-            kraai_eval::ProxyKind::Openai,
-            vec!["--provider", "test"],
-            "require a harness profile with sanitize_kraai_provider",
-        ),
-        (
-            kraai_eval::ProxyKind::Openai,
-            vec!["--provider-config", "missing.toml"],
-            "require a harness profile with sanitize_kraai_provider",
-        ),
-    ] {
-        profile.proxy = proxy;
-        fs::write(&profile_path, toml::to_string(&profile).unwrap()).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
-            .args([
-                "run",
-                "terminal-bench",
-                "--dry-run",
-                "--model",
-                "test-model",
-            ])
-            .arg("--harness")
-            .arg(&profile_path)
-            .arg("--runner")
-            .arg(std::env::current_exe().unwrap())
-            .arg("--eval-dir")
-            .arg(root.join("eval"))
-            .args(&provider_args)
-            .env("KRAAI_EVAL_HARBOR", &root)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success());
-        assert!(stderr.contains(expected_error), "{stderr}");
-    }
+    profile.proxy = kraai_eval::ProxyKind::None;
+    fs::write(&profile_path, toml::to_string(&profile).unwrap()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
+        .args([
+            "run",
+            "terminal-bench",
+            "--dry-run",
+            "--model",
+            "test-model",
+        ])
+        .arg("--harness")
+        .arg(&profile_path)
+        .arg("--runner")
+        .arg(std::env::current_exe().unwrap())
+        .arg("--eval-dir")
+        .arg(root.join("eval"))
+        .env("KRAAI_EVAL_HARBOR", &root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("needs a harness with a model proxy"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn api_key_proxies_need_the_upstream_variables_before_running() {
+    let root = temporary("benchmark-upstream");
+    let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
+        .args(["run", "in-house", "--model", "test-model"])
+        .arg("--harness")
+        .arg(kraai_profile())
+        .arg("--runner")
+        .arg(std::env::current_exe().unwrap())
+        .arg("--eval-dir")
+        .arg(root.join("eval"))
+        .env_remove("KRAAI_EVAL_BASE_URL")
+        .env("KRAAI_EVAL_API_KEY", "key")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("set KRAAI_EVAL_BASE_URL;"), "{stderr}");
+    assert!(!root.join("eval").exists());
     fs::remove_dir_all(root).unwrap();
 }

@@ -30,12 +30,15 @@ fn proxy_service_exposes_only_ephemeral_credentials_and_flushes_on_stdin_close()
             "proxy",
             "--proxy",
             "openai",
-            "--credential-env",
-            "KRAAI_PROXY_TEST_SECRET",
+            "--kraai-provider",
+            "openai-responses",
+            "--model",
+            "test-model",
             "--state-dir",
         ])
         .arg(&state)
-        .env("KRAAI_PROXY_TEST_SECRET", "controller-secret-do-not-expose")
+        .env("KRAAI_EVAL_BASE_URL", "http://127.0.0.1:9/v1")
+        .env("KRAAI_EVAL_API_KEY", "controller-secret-do-not-expose")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -54,12 +57,27 @@ fn proxy_service_exposes_only_ephemeral_credentials_and_flushes_on_stdin_close()
     let bytes = fs::read(state.join("ready.json")).unwrap();
     let ready: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("controller-secret-do-not-expose"));
+    let token = ready
+        .get("api_key")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    assert!(token.len() >= 32);
     assert!(
         ready
             .pointer("/environment/OPENAI_API_KEY")
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|token| token.len() >= 32)
+            == Some(token)
     );
+    assert!(ready.get("provider_id").and_then(serde_json::Value::as_str) == Some("eval"));
+    let provider_config = fs::read_to_string(
+        ready
+            .get("provider_config")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default(),
+    )
+    .unwrap();
+    assert!(provider_config.contains("openai-responses"));
+    assert!(!provider_config.contains("controller-secret-do-not-expose"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -118,25 +136,38 @@ fn proxy_service_exposes_only_ephemeral_credentials_and_flushes_on_stdin_close()
 }
 
 #[test]
-fn base_url_needs_an_api_key_proxy() {
+fn api_key_proxies_need_the_upstream_variables() {
     let root = std::env::temp_dir().join(format!("kraai-proxy-service-{}", ulid::Ulid::generate()));
-    let output = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
-        .args([
-            "proxy",
-            "--proxy",
+    for (proxy, kraai_provider, expected) in [
+        (
+            "openai",
+            None,
+            "set KRAAI_EVAL_BASE_URL and KRAAI_EVAL_API_KEY;",
+        ),
+        (
             "codex_subscription",
-            "--base-url",
-            "http://127.0.0.1:8080/v1",
-            "--state-dir",
-        ])
-        .arg(&root)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("--base-url only applies to --proxy openai or anthropic")
-    );
+            Some("openai-responses"),
+            "--kraai-provider openai-responses needs --proxy openai",
+        ),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kraai-eval"));
+        command
+            .args(["proxy", "--model", "test-model", "--proxy", proxy])
+            .args(
+                kraai_provider
+                    .map(|kind| ["--kraai-provider", kind])
+                    .into_iter()
+                    .flatten(),
+            )
+            .arg("--state-dir")
+            .arg(&root)
+            .env_remove("KRAAI_EVAL_BASE_URL")
+            .env_remove("KRAAI_EVAL_API_KEY")
+            .stdin(Stdio::null());
+        let output = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(stderr.contains(expected), "{stderr}");
+    }
     assert!(!root.exists());
 }

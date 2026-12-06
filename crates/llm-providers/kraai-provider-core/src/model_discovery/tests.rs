@@ -137,7 +137,7 @@ fn explicit_descriptors_from_each_source_preserve_conditions_over_native_shortha
 }
 
 #[test]
-fn independent_modes_allow_explicit_off_and_compose_body_and_header_effects() {
+fn independent_modes_are_optional_allow_explicit_off_and_compose_body_and_header_effects() {
     let metadata: DiscoveredModelOptions = serde_json::from_value(json!({
         "experimental":{"modes":{
             "fast":{"provider":{"body":{"speed":"fast"},"headers":{"x-speed":"fast"}}},
@@ -146,6 +146,12 @@ fn independent_modes_allow_explicit_off_and_compose_body_and_header_effects() {
     }))
     .unwrap();
     let definitions = metadata.definitions(ModelOptionsProtocol::OpenAiChatCompletions);
+    assert!(kraai_types::validate_model_options(&definitions, &ModelOptionValues::new()).is_ok());
+    let mut unset = json!({"model":"custom"});
+    let headers =
+        crate::apply_model_options(&definitions, &ModelOptionValues::new(), &mut unset).unwrap();
+    assert_eq!(unset, json!({"model":"custom"}));
+    assert!(headers.is_empty());
     for enabled in [false, true] {
         let mut body = json!({"model":"custom"});
         let headers = crate::apply_model_options(

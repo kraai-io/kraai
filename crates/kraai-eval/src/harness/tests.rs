@@ -28,6 +28,14 @@ impl Drop for Fixture {
     }
 }
 
+fn profile(name: &str) -> HarnessProfile {
+    HarnessProfile::load(&crate::eval_assets_directory().join("harnesses").join(name)).unwrap()
+}
+
+fn kraai() -> HarnessProfile {
+    profile("kraai-openai-responses.toml")
+}
+
 #[test]
 fn resolves_relative_profile_program_and_preserves_argument_boundaries() {
     let fixture = Fixture::new();
@@ -40,7 +48,6 @@ name = "custom"
 program = "./agent with spaces"
 args = ["--model={model}", "{prompt}", "{model}", "{base_url}"]
 proxy = "openai"
-api_key_env = "KRAAI_EVAL_TEST_NONEXISTENT_API_KEY"
 "#,
     )
     .unwrap();
@@ -60,14 +67,14 @@ api_key_env = "KRAAI_EVAL_TEST_NONEXISTENT_API_KEY"
                 "{base_url}",
             ]
     );
-    assert!(profile.model_proxy(None).unwrap().is_some());
+    assert!(profile.proxy == ProxyKind::Openai);
 }
 
 #[test]
 fn version_is_the_program_sha256() {
     let fixture = Fixture::new();
     let program = fixture.executable("agent", "abc");
-    let profile = HarnessProfile::kraai();
+    let profile = kraai();
     let initial = profile
         .resolve("test-model", None, false, Some(&program))
         .unwrap();
@@ -82,7 +89,7 @@ fn version_is_the_program_sha256() {
 #[test]
 fn reasoning_args_come_first_and_only_with_reasoning() {
     let program = std::env::current_exe().unwrap();
-    let profile = HarnessProfile::kraai();
+    let profile = kraai();
     let plain = profile
         .resolve("test-model", None, false, Some(&program))
         .unwrap();
@@ -116,7 +123,7 @@ fn reasoning_args_come_first_and_only_with_reasoning() {
 #[test]
 fn web_access_picks_web_args_or_no_web_args() {
     let program = std::env::current_exe().unwrap();
-    let profile = HarnessProfile::kraai();
+    let profile = kraai();
     let agent_profile = |web| {
         let args = profile
             .resolve("test-model", None, web, Some(&program))
@@ -135,7 +142,7 @@ fn web_access_picks_web_args_or_no_web_args() {
 fn resolves_bare_program_on_path() {
     let profile = HarnessProfile {
         program: PathBuf::from("sh"),
-        ..HarnessProfile::kraai()
+        ..kraai()
     };
     let resolved = profile.resolve("test-model", None, false, None).unwrap();
     assert!(resolved.program.is_absolute());
@@ -146,7 +153,7 @@ fn resolves_bare_program_on_path() {
 fn rejects_invalid_profiles_and_models_before_program_resolution() {
     let profile = HarnessProfile {
         program: std::env::current_exe().unwrap(),
-        ..HarnessProfile::kraai()
+        ..kraai()
     };
     for invalid in [
         HarnessProfile {
@@ -182,13 +189,19 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             ..profile.clone()
         },
         HarnessProfile {
-            proxy: ProxyKind::Openai,
-            api_key_env: Some(String::from("invalid=key")),
-            sanitize_kraai_provider: false,
+            kraai_provider: Some(KraaiProviderKind::OpenaiCodex),
             ..profile.clone()
         },
         HarnessProfile {
-            base_url: Some(String::from("http://127.0.0.1:8080/v1")),
+            env: BTreeMap::from([(String::from("INVALID=NAME"), String::from("value"))]),
+            ..profile.clone()
+        },
+        HarnessProfile {
+            env: BTreeMap::from([(String::from("EFFORT"), String::from("{reasoning}"))]),
+            ..profile.clone()
+        },
+        HarnessProfile {
+            env: BTreeMap::from([(String::from("NAME"), String::from("a\0b"))]),
             ..profile.clone()
         },
         HarnessProfile {
@@ -249,8 +262,18 @@ fn rejects_unavailable_runtime_placeholders() {
             program: program.clone(),
             args: vec![format!("--option={placeholder}")],
             proxy: ProxyKind::None,
-            sanitize_kraai_provider: false,
-            ..HarnessProfile::kraai()
+            kraai_provider: None,
+            ..kraai()
+        };
+        assert!(profile.resolve("test-model", None, false, None).is_err());
+    }
+    for placeholder in ["{base_url}", "{api_key}"] {
+        let profile = HarnessProfile {
+            program: program.clone(),
+            env: BTreeMap::from([(String::from("TOKEN"), String::from(placeholder))]),
+            proxy: ProxyKind::None,
+            kraai_provider: None,
+            ..kraai()
         };
         assert!(profile.resolve("test-model", None, false, None).is_err());
     }
@@ -258,8 +281,8 @@ fn rejects_unavailable_runtime_placeholders() {
         program,
         files: BTreeMap::from([(String::from("config"), String::from("{base_url}"))]),
         proxy: ProxyKind::None,
-        sanitize_kraai_provider: false,
-        ..HarnessProfile::kraai()
+        kraai_provider: None,
+        ..kraai()
     };
     assert!(profile.resolve("test-model", None, false, None).is_err());
 }
@@ -269,7 +292,7 @@ fn rejects_non_executable_programs() {
     let fixture = Fixture::new();
     let program = fixture.0.join("agent");
     fs::write(&program, "not executable").unwrap();
-    let profile = HarnessProfile::kraai();
+    let profile = kraai();
     assert!(
         profile
             .resolve("test-model", None, false, Some(&fixture.0))
@@ -290,11 +313,21 @@ fn rejects_non_executable_programs() {
 
 #[test]
 fn claude_code_profile_sends_every_model_request_to_the_evaluated_model() {
-    let profile =
-        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/claude-code.toml"))
-            .unwrap();
+    let profile = profile("claude-code.toml");
     assert!(profile.proxy == ProxyKind::Anthropic);
-    assert!(profile.api_key_env() == "ANTHROPIC_API_KEY");
+    assert!(
+        profile.env
+            == BTreeMap::from([
+                (
+                    String::from("ANTHROPIC_AUTH_TOKEN"),
+                    String::from("{api_key}")
+                ),
+                (
+                    String::from("ANTHROPIC_BASE_URL"),
+                    String::from("{base_url}")
+                ),
+            ])
+    );
     let program = std::env::current_exe().unwrap();
     let resolved = profile
         .resolve("test/model:free", Some("low"), false, Some(&program))
@@ -336,14 +369,66 @@ fn claude_code_profile_sends_every_model_request_to_the_evaluated_model() {
 }
 
 #[test]
-fn example_profile_matches_builtin() {
-    let example =
-        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/kraai.toml")).unwrap();
+fn kraai_profiles_pick_the_provider_type_that_matches_their_proxy() {
+    let program = std::env::current_exe().unwrap();
+    for (name, kind, proxy) in [
+        (
+            "kraai-openai-responses.toml",
+            KraaiProviderKind::OpenaiResponses,
+            ProxyKind::Openai,
+        ),
+        (
+            "kraai-openai-codex.toml",
+            KraaiProviderKind::OpenaiCodex,
+            ProxyKind::CodexSubscription,
+        ),
+    ] {
+        let profile = profile(name);
+        assert!(profile.kraai_provider == Some(kind));
+        assert!(profile.proxy == proxy);
+        let resolved = profile
+            .resolve("test-model", None, false, Some(&program))
+            .unwrap();
+        assert!(resolved.kraai_provider == Some(KraaiProviderConfig::new(kind, "test-model")));
+        assert!(resolved.env.is_empty());
+    }
+}
+
+#[test]
+fn env_fills_the_model_and_leaves_the_proxy_placeholders_for_the_run() {
+    let profile = HarnessProfile {
+        program: std::env::current_exe().unwrap(),
+        env: BTreeMap::from([(
+            String::from("AGENT_CONFIG"),
+            String::from("{model} {base_url} {api_key}"),
+        )]),
+        ..kraai()
+    };
+    let resolved = profile.resolve("test-model", None, false, None).unwrap();
     assert!(
-        serde_json::to_value(&example).unwrap()
-            == serde_json::to_value(HarnessProfile::kraai()).unwrap()
+        resolved.env
+            == BTreeMap::from([(
+                String::from("AGENT_CONFIG"),
+                String::from("test-model {base_url} {api_key}"),
+            )])
     );
-    assert!(example.model_proxy(None).is_err());
+}
+
+#[test]
+fn api_key_profiles_give_the_harness_the_proxy_token() {
+    for name in ["codex-api-key.toml", "pi.toml", "opencode.toml"] {
+        assert!(
+            profile(name).env.get("OPENAI_API_KEY").map(String::as_str) == Some("{api_key}"),
+            "{name}"
+        );
+    }
+    assert!(
+        profile("codex.toml")
+            .env
+            .get("KRAAI_EVAL_CODEX_PROXY_TOKEN")
+            .map(String::as_str)
+            == Some("{api_key}")
+    );
 }
 
 #[test]
@@ -358,7 +443,7 @@ fn reasoning_files_are_written_only_with_reasoning() {
             String::from(".config/agent/effort.json"),
             String::from("{model} {reasoning}"),
         )]),
-        ..HarnessProfile::kraai()
+        ..kraai()
     };
     let plain = profile.resolve("test-model", None, false, None).unwrap();
     assert!(
@@ -390,8 +475,7 @@ fn rendered_json(resolved: &ResolvedHarness, path: &str) -> serde_json::Value {
 
 #[test]
 fn pi_profile_routes_the_openai_provider_through_the_proxy() {
-    let profile =
-        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/pi.toml")).unwrap();
+    let profile = profile("pi.toml");
     assert!(profile.proxy == ProxyKind::Openai);
     let resolved = profile
         .resolve(
@@ -419,9 +503,7 @@ fn pi_profile_routes_the_openai_provider_through_the_proxy() {
 
 #[test]
 fn opencode_profile_sends_every_request_to_the_evaluated_model_through_the_proxy() {
-    let profile =
-        HarnessProfile::load(&crate::eval_assets_directory().join("harnesses/opencode.toml"))
-            .unwrap();
+    let profile = profile("opencode.toml");
     assert!(profile.proxy == ProxyKind::Openai);
     let program = std::env::current_exe().unwrap();
     let resolved = profile

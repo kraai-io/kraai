@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 
-use kraai_eval::{KraaiProviderConfigRequest, ModelProxyRequest, RunRequest, RunStatus};
+use kraai_eval::{EvalUpstream, ModelProxyRequest, RunRequest, RunStatus};
 use support::{find_program, temporary_directory, user_scope_available};
 
 mod support;
@@ -91,18 +91,14 @@ timeout_seconds = {timeout}
         ),
     )
     .unwrap();
-    let providers = root.join("providers.toml");
-    fs::write(
-        &providers,
-        format!(
-            "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\napi_key = 'upstream-secret'\nbase_url = 'http://127.0.0.1:{upstream_port}/v1'\n"
-        ),
-    ).unwrap();
-    let model_proxy = ModelProxyRequest::kraai_provider(
-        KraaiProviderConfigRequest::new(providers, Some(String::from("local"))),
+    let model_proxy = ModelProxyRequest::openai(
+        EvalUpstream::new(
+            format!("http://127.0.0.1:{upstream_port}/v1"),
+            "upstream-secret",
+        )
+        .unwrap(),
         4,
-    )
-    .unwrap();
+    );
     let eval = root.join("eval");
     fs::create_dir_all(&eval).unwrap();
     let result = kraai_eval::run(&RunRequest {
@@ -110,6 +106,10 @@ timeout_seconds = {timeout}
         runner_program: bash,
         runner_args: vec![String::from("probe.sh")],
         runner_files: Default::default(),
+        runner_env: std::collections::BTreeMap::from([
+            (String::from("OPENAI_API_KEY"), String::from("{api_key}")),
+            (String::from("OPENAI_BASE_URL"), String::from("{base_url}")),
+        ]),
         runner_version: String::from("proxy-network"),
         harness_name: Some(String::from("proxy-network")),
         model_label: None,
@@ -119,7 +119,7 @@ timeout_seconds = {timeout}
         staging_dir: eval.join(".cache/staging/fixture"),
         model_proxy: Some(model_proxy),
         proxy_bridge: Some(PathBuf::from(env!("CARGO_BIN_EXE_kraai-eval"))),
-        kraai_provider_config: None,
+        kraai_provider: None,
         progress: None,
     })
     .unwrap();

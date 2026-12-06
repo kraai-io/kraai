@@ -53,7 +53,7 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
             "config.write_text('proxy_token_env = \\\"TOKEN\\\"\\n')\n"
             "profiles=state/'agents.toml'\n"
             "profiles.write_text('[[profiles]]\\nid = \\\"eval-coding\\\"\\n')\n"
-            "(state/'ready.json').write_text(json.dumps({'schema_version':1,'base_url':'http://proxy','environment':{'TOKEN':'ephemeral'},'provider_id':'provider','provider_config':str(config),'agent_profiles':str(profiles)}))\n"
+            "(state/'ready.json').write_text(json.dumps({'schema_version':2,'base_url':'http://proxy','api_key':'ephemeral','environment':{'TOKEN':'ephemeral'},'provider_id':'provider','provider_config':str(config),'agent_profiles':str(profiles)}))\n"
             "sys.stdin.read()\n"
             f"(state/'metrics.json').write_text(json.dumps({{'requests':1,'usage':{usage!r},'accounting':{accounting!r}}}))\n"
             f"(state/'request-accounting.json').write_text(json.dumps({accounting!r}))\n"
@@ -62,6 +62,10 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.spec_data["proxy_command"].append(str(controller))
         self.spec_data["runner_files"] = {
             ".config/agent/config.json": '{"url":"{base_url}","model":"{model}"}'
+        }
+        self.spec_data["runner_env"] = {
+            "AGENT_KEY": "{api_key}",
+            "AGENT_URL": "{base_url}/v1 {model}",
         }
         self.write_spec()
 
@@ -132,6 +136,8 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             runtime["env"],
             {
+                "AGENT_KEY": "ephemeral",
+                "AGENT_URL": "http://proxy/v1 {model}",
                 "TOKEN": "ephemeral",
                 "KRAAI_AGENT_PROFILES": "/installed-agent/agents.toml",
                 "KRAAI_EVAL_METRICS_PATH": "/logs/agent/kraai-metrics.json",
@@ -184,6 +190,7 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
             async def start(self):
                 return {
                     "base_url": "http://proxy",
+                    "api_key": "ephemeral",
                     "environment": {"TOKEN": "ephemeral"},
                 }
 

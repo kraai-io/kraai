@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use color_eyre::eyre::{Context, Result, ensure};
-use kraai_eval::{EvalRoot, ProxyKind};
+use kraai_eval::EvalRoot;
 
 use super::{Benchmark, Prepared, RunArgs, exit_code, print_json};
 
@@ -32,6 +32,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             "program": harness.program,
             "args": harness.args,
             "files": harness.files,
+            "env": harness.env,
             "version": harness.version,
             "model": harness.model,
             "reasoning": harness.reasoning,
@@ -58,33 +59,12 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
         String::from("--model"),
         harness.model.clone(),
     ];
-    let api_key_proxy = match profile.proxy {
-        ProxyKind::Openai => Some("openai"),
-        ProxyKind::Anthropic => Some("anthropic"),
-        ProxyKind::None | ProxyKind::CodexSubscription => None,
-    };
-    if let Some(proxy) = api_key_proxy {
+    proxy_command.extend([String::from("--proxy"), profile.proxy.name().to_owned()]);
+    if let Some(config) = &harness.kraai_provider {
         proxy_command.extend([
-            String::from("--proxy"),
-            String::from(proxy),
-            String::from("--credential-env"),
-            profile.api_key_env().to_owned(),
+            String::from("--kraai-provider"),
+            config.kind().type_id().to_owned(),
         ]);
-        if let Some(base_url) = &profile.base_url {
-            proxy_command.extend([String::from("--base-url"), base_url.clone()]);
-        }
-    }
-    if profile.sanitize_kraai_provider {
-        proxy_command.extend([
-            String::from("--provider-config"),
-            super::provider_config_path(&args)?
-                .canonicalize()?
-                .to_string_lossy()
-                .into_owned(),
-        ]);
-        if let Some(provider) = &args.provider {
-            proxy_command.extend([String::from("--provider"), provider.clone()]);
-        }
     }
     let spec = kraai_eval::prepare_benchmark_spec(
         &harness,

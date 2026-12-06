@@ -177,8 +177,7 @@ async fn send_upstream(
             .header("x-api-key", credential)
             .send()
             .await?),
-        UpstreamCredentials::ApiKey { credential, .. }
-        | UpstreamCredentials::KraaiProvider { credential, .. } => {
+        UpstreamCredentials::ApiKey { credential, .. } => {
             Ok(upstream_request(state, method, request)
                 .bearer_auth(credential)
                 .send()

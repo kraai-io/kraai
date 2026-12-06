@@ -6,7 +6,7 @@ use color_eyre::eyre::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::sha256_file;
-use crate::{KraaiProviderConfigRequest, ModelProxyRequest};
+use crate::{EvalUpstream, KraaiProviderConfig, KraaiProviderKind, ModelProxyRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,13 +29,11 @@ pub struct HarnessProfile {
     #[serde(default)]
     pub proxy: ProxyKind,
     #[serde(default)]
-    pub api_key_env: Option<String>,
-    #[serde(default)]
-    pub base_url: Option<String>,
+    pub env: BTreeMap<String, String>,
     #[serde(default = "default_max_requests")]
     pub max_requests: u64,
     #[serde(default)]
-    pub sanitize_kraai_provider: bool,
+    pub kraai_provider: Option<KraaiProviderKind>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,12 +46,25 @@ pub enum ProxyKind {
     Anthropic,
 }
 
+impl ProxyKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Openai => "openai",
+            Self::CodexSubscription => "codex_subscription",
+            Self::Anthropic => "anthropic",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedHarness {
     pub name: String,
     pub program: PathBuf,
     pub args: Vec<String>,
     pub files: BTreeMap<String, String>,
+    pub env: BTreeMap<String, String>,
+    pub kraai_provider: Option<KraaiProviderConfig>,
     pub version: String,
     pub model: String,
     pub reasoning: Option<String>,
@@ -83,42 +94,6 @@ impl HarnessProfile {
             profile.program = std::path::absolute(directory)?.join(&profile.program);
         }
         Ok(profile)
-    }
-
-    pub fn kraai() -> Self {
-        Self {
-            schema_version: 1,
-            name: String::from("kraai"),
-            program: PathBuf::from("kraai-headless"),
-            args: [
-                "--provider",
-                "{provider_id}",
-                "--model",
-                "{model}",
-                "--message",
-                "{prompt}",
-                "--provider-config",
-                "{provider_config}",
-            ]
-            .map(String::from)
-            .to_vec(),
-            reasoning_args: ["--option", "reasoning_effort={reasoning}"]
-                .map(String::from)
-                .to_vec(),
-            web_args: ["--agent-profile", "eval-coding"]
-                .map(String::from)
-                .to_vec(),
-            no_web_args: ["--agent-profile", "eval-coding-no-web"]
-                .map(String::from)
-                .to_vec(),
-            files: BTreeMap::new(),
-            reasoning_files: BTreeMap::new(),
-            proxy: ProxyKind::None,
-            api_key_env: None,
-            base_url: None,
-            max_requests: default_max_requests(),
-            sanitize_kraai_provider: true,
-        }
     }
 
     pub fn resolve(
@@ -175,32 +150,28 @@ impl HarnessProfile {
                 .chain(reasoning_files)
                 .map(|(path, contents)| (path, contents.replace("{model}", model)))
                 .collect(),
+            env: self
+                .env
+                .iter()
+                .map(|(name, value)| (name.clone(), value.replace("{model}", model)))
+                .collect(),
+            kraai_provider: self
+                .kraai_provider
+                .map(|kind| KraaiProviderConfig::new(kind, model)),
             model: model.to_owned(),
             reasoning: reasoning.map(str::to_owned),
         })
     }
 
-    pub fn model_proxy(
-        &self,
-        provider: Option<&KraaiProviderConfigRequest>,
-    ) -> Result<Option<ModelProxyRequest>> {
-        if self.sanitize_kraai_provider {
-            let Some(provider) = provider else {
-                bail!("a Kraai profile needs a provider config to choose its proxy");
-            };
-            return ModelProxyRequest::kraai_provider(provider.clone(), self.max_requests)
-                .map(Some);
-        }
+    pub fn model_proxy(&self) -> Result<Option<ModelProxyRequest>> {
         Ok(match self.proxy {
             ProxyKind::None => None,
             ProxyKind::Openai => Some(ModelProxyRequest::openai(
-                self.api_key_env().to_owned(),
-                self.base_url.clone(),
+                EvalUpstream::from_environment()?,
                 self.max_requests,
             )),
             ProxyKind::Anthropic => Some(ModelProxyRequest::anthropic(
-                self.api_key_env().to_owned(),
-                self.base_url.clone(),
+                EvalUpstream::from_environment()?,
                 self.max_requests,
             )),
             ProxyKind::CodexSubscription => {
@@ -209,15 +180,8 @@ impl HarnessProfile {
         })
     }
 
-    pub fn api_key_env(&self) -> &str {
-        self.api_key_env.as_deref().unwrap_or(match self.proxy {
-            ProxyKind::Anthropic => "ANTHROPIC_API_KEY",
-            ProxyKind::None | ProxyKind::Openai | ProxyKind::CodexSubscription => "OPENAI_API_KEY",
-        })
-    }
-
     pub fn has_model_proxy(&self) -> bool {
-        self.sanitize_kraai_provider || self.proxy != ProxyKind::None
+        self.proxy != ProxyKind::None
     }
 
     fn validate(&self) -> Result<()> {
@@ -285,22 +249,38 @@ impl HarnessProfile {
         if self.max_requests == 0 {
             bail!("harness max_requests must be greater than zero");
         }
-        let api_key_proxy = matches!(self.proxy, ProxyKind::Openai | ProxyKind::Anthropic);
-        if api_key_proxy && !valid_environment_name(self.api_key_env()) {
-            bail!("harness api_key_env must be a valid environment variable name");
+        if let Some(kind) = self.kraai_provider
+            && self.proxy != kind.proxy()
+        {
+            bail!(
+                "kraai_provider = \"{}\" needs proxy = \"{}\"",
+                kind.type_id(),
+                kind.proxy().name()
+            );
         }
-        if self.base_url.is_some() && !api_key_proxy {
-            bail!("base_url only applies to proxy = \"openai\" or \"anthropic\"");
-        }
-        if self.sanitize_kraai_provider && self.proxy != ProxyKind::None {
-            bail!("Kraai profiles take their proxy from the selected provider; remove proxy");
-        }
-        if !self.sanitize_kraai_provider
+        if self.kraai_provider.is_none()
             && self
                 .non_reasoning_args()
                 .any(|arg| arg.contains("{provider_id}") || arg.contains("{provider_config}"))
         {
-            bail!("provider placeholders require sanitize_kraai_provider = true");
+            bail!("provider placeholders require kraai_provider");
+        }
+        if let Some(name) = self.env.keys().find(|name| !valid_environment_name(name)) {
+            bail!("harness env name {name:?} is not a valid environment variable name");
+        }
+        if self.env.values().any(|value| value.contains('\0')) {
+            bail!("harness env values must not contain null bytes");
+        }
+        if self.env.values().any(|value| value.contains("{reasoning}")) {
+            bail!("harness env values cannot use {{reasoning}}");
+        }
+        if !self.has_model_proxy()
+            && self
+                .env
+                .values()
+                .any(|value| value.contains("{base_url}") || value.contains("{api_key}"))
+        {
+            bail!("the base_url and api_key placeholders require a model proxy");
         }
         if !self.has_model_proxy()
             && self

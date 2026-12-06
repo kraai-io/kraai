@@ -26,3 +26,6 @@ program = "codex"
 proxy = "openai"
 reasoning_args = ["--config", 'model_reasoning_effort="{reasoning}"']
 schema_version = 1
+
+[env]
+OPENAI_API_KEY = "{api_key}"

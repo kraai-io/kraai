@@ -10,9 +10,9 @@ use crate::event_log::{EventLog, unix_timestamp_ms};
 use crate::sandbox::{ResourceLimits, rust_environment};
 use crate::temporary_directory::TemporaryDirectory;
 use crate::{
-    ControllerFailure, EvaluationMetrics, ExperimentIdentity, KraaiProviderConfigRequest,
+    ControllerFailure, EvaluationMetrics, ExperimentIdentity, KraaiProviderConfig,
     ModelProxyRequest, ProcessRecord, ProgressReporter, ResultStore, RunResult, RunStatus,
-    SandboxRecord, TaskManifest, cache, execution, provider_config, sandbox,
+    SandboxRecord, TaskManifest, cache, execution, sandbox,
 };
 
 #[derive(Debug, Clone)]
@@ -21,6 +21,7 @@ pub struct RunRequest {
     pub runner_program: PathBuf,
     pub runner_args: Vec<String>,
     pub runner_files: BTreeMap<String, String>,
+    pub runner_env: BTreeMap<String, String>,
     pub runner_version: String,
     pub harness_name: Option<String>,
     pub model_label: Option<String>,
@@ -30,7 +31,7 @@ pub struct RunRequest {
     pub staging_dir: PathBuf,
     pub model_proxy: Option<ModelProxyRequest>,
     pub proxy_bridge: Option<PathBuf>,
-    pub kraai_provider_config: Option<KraaiProviderConfigRequest>,
+    pub kraai_provider: Option<KraaiProviderConfig>,
     pub progress: Option<ProgressReporter>,
 }
 
@@ -74,14 +75,9 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
     let task_dir = request.task_path.parent().unwrap_or_else(|| Path::new("."));
     task.validate(task_dir)?;
     task.resolve_source_revision(task_dir)?;
-    if task.runner.max_context.is_some()
-        && !request
-            .kraai_provider_config
-            .as_ref()
-            .is_some_and(KraaiProviderConfigRequest::has_model)
-    {
+    if task.runner.max_context.is_some() && request.kraai_provider.is_none() {
         bail!(
-            "task {} limits the model context, which needs a Kraai provider config and the evaluated model",
+            "task {} limits the model context, which only a harness with kraai_provider supports",
             task.id
         );
     }
@@ -101,23 +97,19 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
     let runner_artifact_sha256 = cache::hash_file(&request.runner_program)?;
     let task_sha256 = task.public_digest(task_dir)?;
     let grader_sha256 = task.grader_digest(task_dir)?;
-    if let Some(config) = &request.kraai_provider_config
-        && request
-            .model_proxy
-            .as_ref()
-            .and_then(ModelProxyRequest::kraai_provider_kind)
-            != Some(config.kind()?)
+    if let Some(config) = &request.kraai_provider
+        && request.model_proxy.as_ref().map(ModelProxyRequest::kind) != Some(config.kind().proxy())
     {
-        bail!("Kraai provider config sanitization requires a proxy for the same provider type");
+        bail!(
+            "kraai_provider {} needs a {} model proxy",
+            config.kind().type_id(),
+            config.kind().proxy().name()
+        );
     }
-    let provider_config = request
-        .kraai_provider_config
+    let provider_config_sha256 = request
+        .kraai_provider
         .as_ref()
-        .map(KraaiProviderConfigRequest::prepare)
-        .transpose()?;
-    let provider_config_sha256 = provider_config
-        .as_ref()
-        .map(provider_config::PreparedKraaiProviderConfig::digest)
+        .map(KraaiProviderConfig::digest)
         .transpose()?;
     let rust_environment = task
         .runner
@@ -139,6 +131,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         attempt: request.attempt,
         runner_args: request.runner_args.clone(),
         runner_files: request.runner_files.clone(),
+        runner_env: request.runner_env.clone(),
         sandbox_network: task.runner.network.clone(),
         model_proxy: request
             .model_proxy
@@ -181,7 +174,6 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         run_root: &run_root,
         experiment_id: &experiment_id,
         identity: &identity,
-        provider_config: provider_config.as_ref(),
         rust_environment: rust_environment.as_ref(),
         artifact_path: store.relative_dir(),
         artifact_dir,
@@ -352,6 +344,30 @@ pub(crate) fn expand_runner_files(
         .collect())
 }
 
+pub(crate) fn expand_runner_env(
+    request: &RunRequest,
+    proxy_url: Option<&str>,
+    token: Option<&str>,
+) -> Result<BTreeMap<String, String>> {
+    if (proxy_url.is_none() || token.is_none())
+        && request
+            .runner_env
+            .values()
+            .any(|value| value.contains("{base_url}") || value.contains("{api_key}"))
+    {
+        bail!("runner env uses {{base_url}} or {{api_key}} without enabling a model proxy");
+    }
+    let replacements = [
+        ("{base_url}", proxy_url.unwrap_or_default()),
+        ("{api_key}", token.unwrap_or_default()),
+    ];
+    Ok(request
+        .runner_env
+        .iter()
+        .map(|(name, value)| (name.clone(), expand_argument(value, &replacements)))
+        .collect())
+}
+
 fn expand_argument(argument: &str, replacements: &[(&str, &str)]) -> String {
     let mut expanded = String::new();
     let mut remaining = argument;
@@ -429,6 +445,7 @@ fn identity_json(
         "runner_program": request.runner_program,
         "runner_args": request.runner_args,
         "runner_files": request.runner_files,
+        "runner_env": request.runner_env,
         "task": task,
         "result": result,
     }))

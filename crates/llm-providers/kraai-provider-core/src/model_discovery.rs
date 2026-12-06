@@ -137,7 +137,7 @@ impl DiscoveredModelOptions {
                 id: format!("mode:{id}"),
                 label: id.clone(),
                 description: None,
-                required: true,
+                required: false,
                 active_when: None,
                 binding: None,
                 kind: ModelOptionKind::Boolean {

@@ -3,9 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use color_eyre::eyre::{Result, ensure};
-use kraai_eval::{
-    KraaiProviderConfigRequest, ProgressReporter, RunRequest, RunStatus, SuiteRequest,
-};
+use kraai_eval::{ProgressReporter, RunRequest, RunStatus, SuiteRequest};
 
 use super::display::{ProgressDisplay, attempt_costs, format_suite_summary, priced_summary_json};
 use super::{Prepared, RunArgs, exit_code, print_json, tasks};
@@ -18,11 +16,12 @@ pub(super) fn run(
 ) -> Result<ExitCode> {
     let Prepared {
         root,
-        profile,
+        model_proxy,
         harness,
         directory,
         price,
         prices,
+        ..
     } = prepared;
     let mut tasks = tasks::discover(tasks_dir)?
         .into_values()
@@ -48,6 +47,7 @@ pub(super) fn run(
             "program": harness.program,
             "args": harness.args,
             "files": harness.files,
+            "env": harness.env,
             "version": harness.version,
             "model": harness.model,
             "reasoning": harness.reasoning,
@@ -61,18 +61,7 @@ pub(super) fn run(
     if staging.exists() {
         fs::remove_dir_all(&staging)?;
     }
-    let provider_config = profile
-        .sanitize_kraai_provider
-        .then(|| {
-            super::provider_config_path(&args).map(|path| {
-                KraaiProviderConfigRequest::new(path, args.provider.clone())
-                    .with_model(harness.model.clone())
-            })
-        })
-        .transpose()?;
-    let model_proxy = profile
-        .model_proxy(provider_config.as_ref())?
-        .map(|proxy| proxy.with_model(&harness.model));
+    let model_proxy = model_proxy.map(|proxy| proxy.with_model(&harness.model));
     let proxy_bridge = std::env::current_exe()?;
     let progress = ProgressReporter::new();
     let display = ProgressDisplay::start(progress.clone());
@@ -88,6 +77,7 @@ pub(super) fn run(
                 runner_program: harness.program.clone(),
                 runner_args: harness.args.clone(),
                 runner_files: harness.files.clone(),
+                runner_env: harness.env.clone(),
                 runner_version: harness.version.clone(),
                 harness_name: Some(harness.name.clone()),
                 model_label: Some(model_label.clone()),
@@ -97,7 +87,7 @@ pub(super) fn run(
                 staging_dir: staging.clone(),
                 model_proxy: model_proxy.clone(),
                 proxy_bridge: Some(proxy_bridge.clone()),
-                kraai_provider_config: provider_config.clone(),
+                kraai_provider: harness.kraai_provider.clone(),
                 progress: Some(progress.clone()),
             });
         }

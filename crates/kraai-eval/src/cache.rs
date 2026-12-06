@@ -25,6 +25,8 @@ pub struct ExperimentIdentity {
     pub runner_args: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub runner_files: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub runner_env: BTreeMap<String, String>,
     pub sandbox_network: NetworkPolicy,
     pub model_proxy: Option<ModelProxyIdentity>,
     pub provider_config_sha256: Option<String>,

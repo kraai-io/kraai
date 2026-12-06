@@ -15,5 +15,8 @@ proxy = "openai"
 reasoning_args = ["--thinking", "{reasoning}"]
 schema_version = 1
 
+[env]
+OPENAI_API_KEY = "{api_key}"
+
 [files]
 ".pi/agent/models.json" = '{"providers":{"openai":{"baseUrl":"{base_url}"}}}'

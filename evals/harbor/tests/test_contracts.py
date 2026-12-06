@@ -351,7 +351,7 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
                 "import json,pathlib,sys\n"
                 "state=pathlib.Path(sys.argv[sys.argv.index('--state-dir')+1])\n"
                 "state.mkdir(mode=0o700)\n"
-                "(state/'ready.json').write_text(json.dumps({'schema_version':1,'base_url':'http://proxy','environment':{'TOKEN':'private-proxy-token'}}))\n"
+                "(state/'ready.json').write_text(json.dumps({'schema_version':2,'base_url':'http://proxy','api_key':'private-proxy-token','environment':{'TOKEN':'private-proxy-token'}}))\n"
                 "sys.stdin.read()\n"
                 "(state/'metrics.json').write_text(json.dumps({'requests':3}))\n"
                 "(state/'request-accounting.json').write_text(json.dumps({'model_requests':3}))\n"

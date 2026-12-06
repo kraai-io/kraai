@@ -35,10 +35,9 @@ pub use layout::{EvalRoot, HarnessDir, model_dir};
 pub use manifest::{CommandSpec, NetworkPolicy, TaskManifest};
 pub use metrics::{EvaluationMetrics, HarnessMetrics, ProxyMetrics, UsageMetrics};
 pub use prices::{ModelPrice, Prices};
-pub use provider_config::KraaiProviderConfigRequest;
-pub(crate) use provider_config::KraaiProviderKind;
-pub use proxy::ModelProxyRequest;
+pub use provider_config::{KraaiProviderConfig, KraaiProviderKind};
 pub use proxy::service::{ProxyServiceRequest, serve_model_proxy};
+pub use proxy::{EvalUpstream, ModelProxyRequest};
 pub use suite::{SuiteOutcome, SuiteRequest, SuiteResult, run_suite};
 pub use validation::{MutationValidation, TaskValidation, validate_task};
 

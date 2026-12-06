@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use color_eyre::eyre::{Context, Result, bail};
 use kraai_provider_openai_codex::{OpenAiCodexAuthController, OpenAiCodexAuthControllerOptions};
 
-use crate::{KraaiProviderConfigRequest, KraaiProviderKind};
-
 const CHATGPT_UPSTREAM: &str = "https://chatgpt.com";
+pub(crate) const BASE_URL_ENV: &str = "KRAAI_EVAL_BASE_URL";
+pub(crate) const API_KEY_ENV: &str = "KRAAI_EVAL_API_KEY";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ApiFormat {
@@ -13,63 +13,87 @@ pub(super) enum ApiFormat {
     Anthropic,
 }
 
-impl ApiFormat {
-    fn default_base_url(self) -> &'static str {
-        match self {
-            Self::OpenAi => "https://api.openai.com/v1",
-            Self::Anthropic => "https://api.anthropic.com",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(super) enum ProxyCredentialRequest {
     ApiKey {
         format: ApiFormat,
-        credential_env: String,
-        base_url: Option<String>,
+        upstream: EvalUpstream,
     },
     CodexSubscription,
-    KraaiProvider {
-        kind: KraaiProviderKind,
-        provider: KraaiProviderConfigRequest,
-    },
 }
 
 impl ProxyCredentialRequest {
     pub(super) fn resolve(&self) -> Result<UpstreamCredentials> {
         match self {
-            ProxyCredentialRequest::ApiKey {
-                format,
-                credential_env,
-                base_url,
-            } => {
-                let credential = std::env::var(credential_env).wrap_err_with(|| {
-                    format!(
-                        "model proxy credential environment variable {credential_env} is unavailable"
-                    )
-                })?;
-                if credential.trim().is_empty() {
-                    bail!("model proxy credential must not be empty");
-                }
-                let (upstream, base_path) = split_base_url(
-                    base_url.as_deref().unwrap_or(format.default_base_url()),
-                    "the harness",
-                )?;
-                Ok(UpstreamCredentials::ApiKey {
-                    format: *format,
-                    credential,
-                    credential_env: credential_env.clone(),
-                    upstream,
-                    base_path,
-                })
+            ProxyCredentialRequest::ApiKey { format, upstream } => {
+                api_key_credentials(*format, upstream)
             }
             ProxyCredentialRequest::CodexSubscription => codex_credentials(),
-            ProxyCredentialRequest::KraaiProvider { kind, provider } => {
-                kraai_provider_credentials(*kind, provider)
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct EvalUpstream {
+    base_url: String,
+    api_key: String,
+}
+
+impl std::fmt::Debug for EvalUpstream {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EvalUpstream")
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EvalUpstream {
+    pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Result<Self> {
+        let upstream = Self {
+            base_url: base_url.into(),
+            api_key: api_key.into(),
+        };
+        split_base_url(&upstream.base_url)?;
+        Ok(upstream)
+    }
+
+    pub fn from_environment() -> Result<Self> {
+        Self::from_variables(|name| std::env::var(name).ok())
+    }
+
+    pub(crate) fn from_variables(variable: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let value = |name: &str| variable(name).filter(|value| !value.trim().is_empty());
+        match (value(BASE_URL_ENV), value(API_KEY_ENV)) {
+            (Some(base_url), Some(api_key)) => Self::new(base_url, api_key),
+            (base_url, api_key) => {
+                let missing = [
+                    base_url.is_none().then_some(BASE_URL_ENV),
+                    api_key.is_none().then_some(API_KEY_ENV),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" and ");
+                bail!(
+                    "set {missing}; {BASE_URL_ENV} and {API_KEY_ENV} are the upstream URL and API key the eval proxy forwards to"
+                )
             }
         }
     }
+}
+
+pub(super) fn api_key_credentials(
+    format: ApiFormat,
+    upstream: &EvalUpstream,
+) -> Result<UpstreamCredentials> {
+    let (origin, base_path) = split_base_url(&upstream.base_url)?;
+    Ok(UpstreamCredentials::ApiKey {
+        format,
+        credential: upstream.api_key.clone(),
+        upstream: origin,
+        base_path,
+    })
 }
 
 #[derive(Clone)]
@@ -77,20 +101,12 @@ pub(super) enum UpstreamCredentials {
     ApiKey {
         format: ApiFormat,
         credential: String,
-        credential_env: String,
         upstream: String,
         base_path: String,
     },
     Codex {
         controller: OpenAiCodexAuthController,
         account_id: String,
-    },
-    KraaiProvider {
-        kind: KraaiProviderKind,
-        credential: String,
-        provider_id: String,
-        upstream: String,
-        base_path: String,
     },
 }
 
@@ -106,28 +122,27 @@ impl UpstreamCredentials {
                 ..
             } => "anthropic",
             Self::Codex { .. } => "openai-codex",
-            Self::KraaiProvider { kind, .. } => kind.type_id(),
         }
     }
 
     pub(super) fn format(&self) -> ApiFormat {
         match self {
             Self::ApiKey { format, .. } => *format,
-            Self::Codex { .. } | Self::KraaiProvider { .. } => ApiFormat::OpenAi,
+            Self::Codex { .. } => ApiFormat::OpenAi,
         }
     }
 
     pub(super) fn upstream(&self) -> &str {
         match self {
             Self::Codex { .. } => CHATGPT_UPSTREAM,
-            Self::ApiKey { upstream, .. } | Self::KraaiProvider { upstream, .. } => upstream,
+            Self::ApiKey { upstream, .. } => upstream,
         }
     }
 
     pub(super) fn base_path(&self) -> &str {
         match self {
             Self::Codex { .. } => "/backend-api",
-            Self::ApiKey { base_path, .. } | Self::KraaiProvider { base_path, .. } => base_path,
+            Self::ApiKey { base_path, .. } => base_path,
         }
     }
 
@@ -152,60 +167,28 @@ impl UpstreamCredentials {
                 format!("{base_path}/v1/models"),
             ]),
             Self::Codex { .. } => codex_allowed_paths(),
-            Self::KraaiProvider {
-                kind, base_path, ..
-            } => BTreeSet::from([
-                match kind {
-                    KraaiProviderKind::Responses => format!("{base_path}/responses"),
-                    KraaiProviderKind::Codex | KraaiProviderKind::ChatCompletions => {
-                        format!("{base_path}/chat/completions")
-                    }
-                },
-                format!("{base_path}/models"),
-            ]),
         }
     }
 
     pub(super) fn credential_source(&self) -> String {
         match self {
-            Self::ApiKey { credential_env, .. } => format!("env:{credential_env}"),
+            Self::ApiKey { .. } => format!("env:{API_KEY_ENV}"),
             Self::Codex { account_id, .. } => format!("codex-account:{account_id}"),
-            Self::KraaiProvider { provider_id, .. } => format!("kraai-provider:{provider_id}"),
         }
     }
 
     pub(super) fn fingerprint(&self) -> String {
         let material = match self {
-            Self::ApiKey { credential, .. } | Self::KraaiProvider { credential, .. } => {
-                credential.as_bytes()
-            }
+            Self::ApiKey { credential, .. } => credential.as_bytes(),
             Self::Codex { account_id, .. } => account_id.as_bytes(),
         };
         crate::cache::hash_chunks(&[material])
     }
 }
 
-fn kraai_provider_credentials(
-    kind: KraaiProviderKind,
-    provider: &KraaiProviderConfigRequest,
-) -> Result<UpstreamCredentials> {
-    let upstream = provider.api_key_upstream()?;
-    let (origin, base_path) = split_base_url(
-        &upstream.base_url,
-        &format!("provider {}", upstream.provider_id),
-    )?;
-    Ok(UpstreamCredentials::KraaiProvider {
-        kind,
-        credential: upstream.api_key,
-        provider_id: upstream.provider_id,
-        upstream: origin,
-        base_path,
-    })
-}
-
-fn split_base_url(base_url: &str, owner: &str) -> Result<(String, String)> {
+fn split_base_url(base_url: &str) -> Result<(String, String)> {
     let mut url =
-        reqwest::Url::parse(base_url).wrap_err_with(|| format!("parse base_url of {owner}"))?;
+        reqwest::Url::parse(base_url).wrap_err_with(|| format!("parse {BASE_URL_ENV}"))?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -214,7 +197,7 @@ fn split_base_url(base_url: &str, owner: &str) -> Result<(String, String)> {
         || url.fragment().is_some()
     {
         bail!(
-            "base_url of {owner} must be an http or https URL without a username, password, query or fragment"
+            "{BASE_URL_ENV} must be an http or https URL without a username, password, query or fragment"
         );
     }
     let base_path = url.path().trim_end_matches('/').to_owned();

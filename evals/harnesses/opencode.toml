@@ -15,6 +15,9 @@ proxy = "openai"
 schema_version = 1
 web_args = ["--agent", "eval"]
 
+[env]
+OPENAI_API_KEY = "{api_key}"
+
 [files]
 ".config/opencode/opencode.json" = '''
 {
