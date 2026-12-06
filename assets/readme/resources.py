@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,7 +234,6 @@ def main() -> None:
     OUTPUT.write_text(
         json.dumps(
             {
-                "date": date.today().isoformat(),
                 "terminal": f"{COLUMNS}x{ROWS}",
                 "startup_seconds": STARTUP_SECONDS,
                 "idle_seconds": IDLE_SECONDS,
