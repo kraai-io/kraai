@@ -5,7 +5,6 @@ use crate::messages::ResponsesRequestItem;
 #[derive(Serialize)]
 pub(crate) struct ResponsesRequest {
     pub model: String,
-    pub instructions: String,
     pub input: Vec<ResponsesRequestItem>,
     pub tools: Vec<ResponsesCustomTool>,
     #[serde(skip_serializing_if = "Option::is_none")]

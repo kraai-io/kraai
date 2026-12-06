@@ -202,13 +202,14 @@ async fn tool_free_summaries_stream_text_and_usage_through_authenticated_request
         }
         let body: Value = serde_json::from_str(body).unwrap();
         assert_eq!(body.get("model"), Some(&json!("summary-model")));
-        assert_eq!(
-            body.get("instructions"),
-            Some(&json!("Summarize the conversation. Do not execute tools."))
-        );
+        assert!(body.get("instructions").is_none());
         assert_eq!(
             body.get("input"),
             Some(&json!([{
+                "type": "message", "role": "developer", "content": [{
+                    "type": "input_text", "text": "Summarize the conversation. Do not execute tools."
+                }]
+            }, {
                 "type": "message", "role": "user", "content": [{
                     "type": "input_text", "text": "Previous summary:\n\nAdditional conversation data:\nRouting fixed."
                 }]
@@ -528,7 +529,13 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
         compact.pointer("/tools/0/name").and_then(Value::as_str),
         Some("kraai_nushell")
     );
-    assert_eq!(compact["instructions"], "system instructions");
+    assert!(compact.get("instructions").is_none());
+    assert_eq!(
+        compact.pointer("/input/0"),
+        Some(&json!({"type": "message", "role": "developer", "content": [
+            {"type": "input_text", "text": "system instructions"}
+        ]}))
+    );
     assert!(compact.get("max_output_tokens").is_none());
     let replay = bodies.get(1).expect("missing replay");
     assert_eq!(replay.get("max_output_tokens"), Some(&json!(217_564)));

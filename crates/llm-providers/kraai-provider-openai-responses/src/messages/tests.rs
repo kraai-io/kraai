@@ -23,8 +23,7 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
     }];
     let input = serde_json::to_value(
         normalize_conversation(history.clone(), &provider, &ResolvedImages::default())
-            .expect("normalized")
-            .input,
+            .expect("normalized"),
     )
     .expect("input");
     assert_eq!(input.get(0), Some(&payload));
@@ -38,46 +37,40 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
         &ResolvedImages::default(),
     )
     .expect("normalized");
-    assert_eq!(other.input.len(), 1);
+    assert_eq!(other.len(), 1);
     assert_eq!(history.first().expect("history").display_text(), "Answer");
 }
 
 #[test]
-fn leading_system_messages_preserve_empty_segments_and_stop_at_history() {
-    for (prefixes, expected) in [
-        (vec![], ""),
-        (vec![""], ""),
-        (vec!["", ""], "\n\n"),
-        (vec!["", "second", ""], "\n\nsecond\n\n"),
-        (vec![" first\n", "第二段"], " first\n\n\n第二段"),
-    ] {
-        let prefix_messages = prefixes.into_iter().map(|text| ConversationItem::System {
-            text: text.to_string(),
-        });
-        let normalized = normalize_conversation(
-            prefix_messages
-                .chain([
-                    ConversationItem::User {
-                        content: String::from("boundary").into(),
-                    },
-                    ConversationItem::System {
-                        text: String::from("later instructions"),
-                    },
-                ])
-                .collect(),
-            &ProviderId::new("codex"),
-            &ResolvedImages::default(),
-        )
-        .expect("normalized");
-        assert_eq!(normalized.instructions, expected);
-        assert_eq!(
-            serde_json::to_value(normalized.input).expect("serialized input"),
-            json!([
-                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "boundary"}]},
-                {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "later instructions"}]},
-            ])
-        );
-    }
+fn system_messages_become_developer_messages_in_place() {
+    let normalized = normalize_conversation(
+        vec![
+            ConversationItem::System {
+                text: String::from(" first\n"),
+            },
+            ConversationItem::System {
+                text: String::new(),
+            },
+            ConversationItem::User {
+                content: String::from("boundary").into(),
+            },
+            ConversationItem::System {
+                text: String::from("later instructions"),
+            },
+        ],
+        &ProviderId::new("codex"),
+        &ResolvedImages::default(),
+    )
+    .expect("normalized");
+    assert_eq!(
+        serde_json::to_value(normalized).expect("serialized input"),
+        json!([
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": " first\n"}]},
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": ""}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "boundary"}]},
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "later instructions"}]},
+        ])
+    );
 }
 
 #[test]
@@ -122,10 +115,14 @@ fn normalizes_typed_cross_provider_history() {
     )
     .expect("normalized");
 
-    assert_eq!(normalized.instructions, " System\n");
     assert_eq!(
-        serde_json::to_value(normalized.input).expect("serialized input"),
+        serde_json::to_value(normalized).expect("serialized input"),
         json!([
+            {
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": " System\n"}]
+            },
             {
                 "type": "message",
                 "role": "user",
@@ -201,9 +198,7 @@ async fn ordered_images_and_script_results_use_distinct_wire_messages() {
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
     let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
     let wire = serde_json::to_value(
-        normalize_conversation(messages, &ProviderId::new("codex"), &images)
-            .unwrap()
-            .input,
+        normalize_conversation(messages, &ProviderId::new("codex"), &images).unwrap(),
     )
     .unwrap();
     let parts = json!([
