@@ -8,10 +8,11 @@ args = [
   "--provider-config",
   "{provider_config}",
 ]
+kraai_provider = "openai-responses"
 name = "kraai"
 no_web_args = ["--agent-profile", "eval-coding-no-web"]
 program = "kraai-headless"
+proxy = "openai"
 reasoning_args = ["--option", "reasoning_effort={reasoning}"]
-sanitize_kraai_provider = true
 schema_version = 1
 web_args = ["--agent-profile", "eval-coding"]

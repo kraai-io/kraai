@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
-use color_eyre::eyre::{Result, bail};
-use kraai_eval::{KraaiProviderConfigRequest, ModelProxyRequest, ProxyServiceRequest};
+use color_eyre::eyre::{Result, bail, ensure};
+use kraai_eval::{
+    EvalUpstream, KraaiProviderConfig, KraaiProviderKind, ModelProxyRequest, ProxyKind,
+    ProxyServiceRequest,
+};
 
 #[derive(Debug, Args)]
 pub(super) struct ProxyArgs {
@@ -17,60 +20,60 @@ pub(super) struct ProxyArgs {
     #[arg(
         long,
         value_parser = ["codex_subscription", "openai", "anthropic"],
-        conflicts_with = "provider_config",
-        help = "Proxy for a non-Kraai harness; defaults to codex_subscription. A provider config picks the proxy from the provider's type instead"
+        help = "openai and anthropic forward to KRAAI_EVAL_BASE_URL with KRAAI_EVAL_API_KEY"
     )]
-    proxy: Option<String>,
+    proxy: String,
     #[arg(
         long,
-        help = "Defaults to OPENAI_API_KEY, or ANTHROPIC_API_KEY for --proxy anthropic"
+        value_parser = ["openai-responses", "openai-codex"],
+        help = "Write a Kraai provider config of this type for the harness"
     )]
-    credential_env: Option<String>,
-    #[arg(long)]
-    base_url: Option<String>,
+    kraai_provider: Option<String>,
     #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..))]
     max_requests: u64,
     #[arg(long)]
-    provider_config: Option<PathBuf>,
-    #[arg(long, requires = "provider_config")]
-    provider: Option<String>,
-    #[arg(long)]
-    model: Option<String>,
+    model: String,
 }
 
 pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
-    let provider_config = args
-        .provider_config
-        .map(|source| KraaiProviderConfigRequest::new(source, args.provider));
-    let model_proxy = match (&provider_config, args.proxy.as_deref(), args.base_url) {
-        (None, Some("openai"), base_url) => ModelProxyRequest::openai(
-            args.credential_env
-                .unwrap_or_else(|| String::from("OPENAI_API_KEY")),
-            base_url,
-            args.max_requests,
+    let (proxy, model_proxy) = match args.proxy.as_str() {
+        "openai" => (
+            ProxyKind::Openai,
+            ModelProxyRequest::openai(EvalUpstream::from_environment()?, args.max_requests),
         ),
-        (None, Some("anthropic"), base_url) => ModelProxyRequest::anthropic(
-            args.credential_env
-                .unwrap_or_else(|| String::from("ANTHROPIC_API_KEY")),
-            base_url,
-            args.max_requests,
+        "anthropic" => (
+            ProxyKind::Anthropic,
+            ModelProxyRequest::anthropic(EvalUpstream::from_environment()?, args.max_requests),
         ),
-        (_, _, Some(_)) => bail!("--base-url only applies to --proxy openai or anthropic"),
-        (Some(provider), _, None) => {
-            ModelProxyRequest::kraai_provider(provider.clone(), args.max_requests)?
-        }
-        (None, _, None) => ModelProxyRequest::codex_subscription(args.max_requests),
+        "codex_subscription" => (
+            ProxyKind::CodexSubscription,
+            ModelProxyRequest::codex_subscription(args.max_requests),
+        ),
+        other => bail!("unknown proxy {other}"),
     };
-    let model_proxy = match &args.model {
-        Some(model) => model_proxy.with_model(model),
-        None => model_proxy,
-    };
+    let kraai_provider = args
+        .kraai_provider
+        .as_deref()
+        .map(|kind| match kind {
+            "openai-responses" => Ok(KraaiProviderKind::OpenaiResponses),
+            "openai-codex" => Ok(KraaiProviderKind::OpenaiCodex),
+            other => bail!("unknown Kraai provider type {other}"),
+        })
+        .transpose()?;
+    if let Some(kind) = kraai_provider {
+        ensure!(
+            kind.proxy() == proxy,
+            "--kraai-provider {} needs --proxy {}",
+            kind.type_id(),
+            kind.proxy().name()
+        );
+    }
     kraai_eval::serve_model_proxy(ProxyServiceRequest {
-        model_proxy,
+        model_proxy: model_proxy.with_model(&args.model),
         state_dir: args.state_dir,
         listen_address: args.listen,
         advertise_host: args.advertise_host,
-        provider_config,
+        kraai_provider: kraai_provider.map(|kind| KraaiProviderConfig::new(kind, args.model)),
     })?;
     Ok(ExitCode::SUCCESS)
 }

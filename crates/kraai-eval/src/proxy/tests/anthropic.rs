@@ -30,34 +30,6 @@ fn extracts_anthropic_streaming_and_message_usage() {
     );
 }
 
-#[test]
-fn anthropic_credentials_send_requests_to_the_messages_api() {
-    for (base_url, upstream, base_path) in [
-        (None, "https://api.anthropic.com", ""),
-        (
-            Some("http://127.0.0.1:8080/anthropic/"),
-            "http://127.0.0.1:8080",
-            "/anthropic",
-        ),
-    ] {
-        let credentials = ProxyCredentialRequest::ApiKey {
-            format: ApiFormat::Anthropic,
-            credential_env: String::from("PATH"),
-            base_url: base_url.map(str::to_owned),
-        }
-        .resolve()
-        .unwrap();
-        assert!(credentials.kind() == "anthropic");
-        assert!(credentials.upstream() == upstream);
-        assert!(credentials.base_path() == base_path);
-        assert!(
-            credentials
-                .allowed_paths()
-                .contains(&format!("{base_path}/v1/messages"))
-        );
-    }
-}
-
 #[tokio::test]
 async fn anthropic_proxy_swaps_the_token_for_an_api_key_and_counts_usage() {
     let root = std::env::temp_dir().join(format!(
@@ -124,7 +96,6 @@ async fn exercise_anthropic_round_trip(log_path: PathBuf) -> Result<()> {
     let credentials = UpstreamCredentials::ApiKey {
         format: ApiFormat::Anthropic,
         credential: String::from("upstream-secret"),
-        credential_env: String::from("TEST_API_KEY"),
         upstream: format!("http://{upstream_address}"),
         base_path: String::new(),
     };
@@ -141,15 +112,6 @@ async fn exercise_anthropic_round_trip(log_path: PathBuf) -> Result<()> {
         shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
         limits: ConnectionLimits::default(),
     })?;
-    let environment = proxy.environment();
-    ensure!(
-        environment
-            == BTreeMap::from([
-                (String::from("ANTHROPIC_AUTH_TOKEN"), proxy.token.clone()),
-                (String::from("ANTHROPIC_BASE_URL"), proxy.base_url()),
-            ]),
-        "Claude Code environment is wrong"
-    );
     let response = Client::builder()
         .timeout(kraai_test_support::HANG_TIMEOUT)
         .build()?

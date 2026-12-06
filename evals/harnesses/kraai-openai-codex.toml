@@ -1,0 +1,18 @@
+args = [
+  "--provider",
+  "{provider_id}",
+  "--model",
+  "{model}",
+  "--message",
+  "{prompt}",
+  "--provider-config",
+  "{provider_config}",
+]
+kraai_provider = "openai-codex"
+name = "kraai"
+no_web_args = ["--agent-profile", "eval-coding-no-web"]
+program = "kraai-headless"
+proxy = "codex_subscription"
+reasoning_args = ["--option", "reasoning_effort={reasoning}"]
+schema_version = 1
+web_args = ["--agent-profile", "eval-coding"]

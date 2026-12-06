@@ -3,7 +3,15 @@ use super::*;
 #[test]
 fn prices_need_input_and_output() {
     let run = |extra: &[&str]| {
-        let mut args = vec!["kraai-eval", "run", "in-house", "--model", "test"];
+        let mut args = vec![
+            "kraai-eval",
+            "run",
+            "in-house",
+            "--harness",
+            "harness.toml",
+            "--model",
+            "test",
+        ];
         args.extend_from_slice(extra);
         Cli::try_parse_from(args)
     };

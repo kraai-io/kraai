@@ -5,10 +5,9 @@ use std::time::{Duration, Instant};
 use color_eyre::eyre::{Result, bail};
 
 use crate::event_log::{EventLog, unix_timestamp_ms};
-use crate::provider_config::PreparedKraaiProviderConfig;
 use crate::runner::{
-    apply_patch, expand_runner_command, expand_runner_files, outcome_json, process_record,
-    resource_limits, set_progress, write_process_logs,
+    apply_patch, expand_runner_command, expand_runner_env, expand_runner_files, outcome_json,
+    process_record, resource_limits, set_progress, write_process_logs,
 };
 use crate::sandbox::{self, SandboxRequest, run_sandboxed};
 use crate::workspace::{
@@ -27,7 +26,6 @@ pub(crate) struct Execution<'a> {
     pub run_root: &'a Path,
     pub experiment_id: &'a str,
     pub identity: &'a ExperimentIdentity,
-    pub provider_config: Option<&'a PreparedKraaiProviderConfig>,
     pub rust_environment: Option<&'a sandbox::RustEnvironment>,
     pub artifact_path: &'a Path,
     pub artifact_dir: &'a Path,
@@ -44,7 +42,6 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         run_root,
         experiment_id,
         identity,
-        provider_config,
         rust_environment,
         artifact_path,
         artifact_dir,
@@ -117,6 +114,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         })
         .transpose()?;
     let proxy_url = proxy.as_ref().map(proxy::ModelProxy::base_url);
+    let provider_config = request.kraai_provider.as_ref();
     let provider_config_relative = if let Some(config) = provider_config {
         let proxy_url = proxy_url.as_deref().ok_or_else(|| {
             color_eyre::eyre::eyre!("provider config requires an active model proxy")
@@ -136,7 +134,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
     let provider_config_path = provider_config_relative
         .as_ref()
         .map(|path| agent_workspace.join(path));
-    let provider_id = provider_config.map(PreparedKraaiProviderConfig::selected_provider_id);
+    let provider_id = provider_config.map(crate::KraaiProviderConfig::provider_id);
     let runner_command = expand_runner_command(
         request,
         task,
@@ -164,10 +162,11 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         serde_json::json!({"command": runner_command}),
     )?;
     set_progress(request, "running harness");
-    let mut runner_environment = proxy.as_ref().map_or_else(
-        std::collections::BTreeMap::new,
-        proxy::ModelProxy::environment,
-    );
+    let token = proxy.as_ref().map(proxy::ModelProxy::token);
+    let mut runner_environment = expand_runner_env(request, proxy_url.as_deref(), token)?;
+    if let (Some(config), Some(token)) = (provider_config, token) {
+        runner_environment.extend(config.environment(token));
+    }
     if let (Some(proxy), Some(_)) = (&proxy, &proxy_bridge) {
         runner_environment.insert(String::from("HTTPS_PROXY"), proxy.tunnel_url());
     }

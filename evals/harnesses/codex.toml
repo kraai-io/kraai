@@ -26,3 +26,6 @@ program = "codex"
 proxy = "codex_subscription"
 reasoning_args = ["--config", 'model_reasoning_effort="{reasoning}"']
 schema_version = 1
+
+[env]
+KRAAI_EVAL_CODEX_PROXY_TOKEN = "{api_key}"

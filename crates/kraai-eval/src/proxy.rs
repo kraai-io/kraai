@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -29,6 +29,7 @@ mod telemetry;
 mod tunnel;
 mod usage;
 
+pub use credentials::EvalUpstream;
 use credentials::{ApiFormat, ProxyCredentialRequest, UpstreamCredentials};
 use forwarding::{forward_request, rejection, write_error};
 use recording::RequestRecord;
@@ -122,51 +123,36 @@ pub struct ModelProxyIdentity {
 }
 
 impl ModelProxyRequest {
-    pub fn openai(credential_env: String, base_url: Option<String>, max_requests: u64) -> Self {
-        Self {
-            credentials: ProxyCredentialRequest::ApiKey {
+    pub fn openai(upstream: EvalUpstream, max_requests: u64) -> Self {
+        Self::new(
+            ProxyCredentialRequest::ApiKey {
                 format: ApiFormat::OpenAi,
-                credential_env,
-                base_url,
+                upstream,
             },
             max_requests,
-            model: None,
-        }
+        )
     }
 
-    pub fn anthropic(credential_env: String, base_url: Option<String>, max_requests: u64) -> Self {
-        Self {
-            credentials: ProxyCredentialRequest::ApiKey {
+    pub fn anthropic(upstream: EvalUpstream, max_requests: u64) -> Self {
+        Self::new(
+            ProxyCredentialRequest::ApiKey {
                 format: ApiFormat::Anthropic,
-                credential_env,
-                base_url,
+                upstream,
             },
             max_requests,
-            model: None,
-        }
+        )
     }
 
     pub fn codex_subscription(max_requests: u64) -> Self {
+        Self::new(ProxyCredentialRequest::CodexSubscription, max_requests)
+    }
+
+    fn new(credentials: ProxyCredentialRequest, max_requests: u64) -> Self {
         Self {
-            credentials: ProxyCredentialRequest::CodexSubscription,
+            credentials,
             max_requests,
             model: None,
         }
-    }
-
-    pub fn kraai_provider(
-        provider: crate::KraaiProviderConfigRequest,
-        max_requests: u64,
-    ) -> Result<Self> {
-        Ok(match provider.kind()? {
-            crate::KraaiProviderKind::Codex => Self::codex_subscription(max_requests),
-            kind @ (crate::KraaiProviderKind::ChatCompletions
-            | crate::KraaiProviderKind::Responses) => Self {
-                credentials: ProxyCredentialRequest::KraaiProvider { kind, provider },
-                max_requests,
-                model: None,
-            },
-        })
     }
 
     pub fn with_model(self, model: &str) -> Self {
@@ -176,11 +162,17 @@ impl ModelProxyRequest {
         }
     }
 
-    pub(crate) fn kraai_provider_kind(&self) -> Option<crate::KraaiProviderKind> {
-        match self.credentials {
-            ProxyCredentialRequest::CodexSubscription => Some(crate::KraaiProviderKind::Codex),
-            ProxyCredentialRequest::KraaiProvider { kind, .. } => Some(kind),
-            ProxyCredentialRequest::ApiKey { .. } => None,
+    pub fn kind(&self) -> crate::ProxyKind {
+        match &self.credentials {
+            ProxyCredentialRequest::ApiKey {
+                format: ApiFormat::OpenAi,
+                ..
+            } => crate::ProxyKind::Openai,
+            ProxyCredentialRequest::ApiKey {
+                format: ApiFormat::Anthropic,
+                ..
+            } => crate::ProxyKind::Anthropic,
+            ProxyCredentialRequest::CodexSubscription => crate::ProxyKind::CodexSubscription,
         }
     }
 
@@ -287,29 +279,8 @@ impl ModelProxy {
         format!("http://{}", self.address)
     }
 
-    pub(crate) fn environment(&self) -> BTreeMap<String, String> {
-        let base_url = self.url();
-        if self.record.kind == "openai-codex" {
-            BTreeMap::from([
-                (
-                    String::from("KRAAI_EVAL_CODEX_PROXY_TOKEN"),
-                    self.token.clone(),
-                ),
-                (String::from("KRAAI_EVAL_CODEX_BASE_URL"), base_url),
-            ])
-        } else if self.record.kind == "anthropic" {
-            BTreeMap::from([
-                (String::from("ANTHROPIC_AUTH_TOKEN"), self.token.clone()),
-                (String::from("ANTHROPIC_BASE_URL"), base_url),
-            ])
-        } else {
-            BTreeMap::from([
-                (String::from("OPENAI_API_KEY"), self.token.clone()),
-                (String::from("OPENAI_BASE_URL"), base_url.clone()),
-                (String::from("OPENAI_API_BASE"), base_url.clone()),
-                (String::from("KRAAI_EVAL_OPENAI_BASE_URL"), base_url),
-            ])
-        }
+    pub(crate) fn token(&self) -> &str {
+        &self.token
     }
 
     pub(crate) fn record(&self) -> ProxyRecord {

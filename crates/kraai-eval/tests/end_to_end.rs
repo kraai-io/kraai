@@ -49,8 +49,12 @@ command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
         web_args: Vec::new(),
         no_web_args: Vec::new(),
         proxy: kraai_eval::ProxyKind::None,
-        sanitize_kraai_provider: false,
-        ..kraai_eval::HarnessProfile::kraai()
+        schema_version: 1,
+        files: std::collections::BTreeMap::new(),
+        reasoning_files: std::collections::BTreeMap::new(),
+        env: std::collections::BTreeMap::new(),
+        max_requests: 64,
+        kraai_provider: None,
     };
     fs::write(&profile, toml::to_string(&harness).unwrap()).unwrap();
     let eval = root.join("eval");
@@ -275,6 +279,7 @@ timeout_seconds = {timeout}
             String::from(".config/fixture/settings"),
             String::from("configured\n"),
         )]),
+        runner_env: Default::default(),
         runner_version: String::from("test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -284,7 +289,7 @@ timeout_seconds = {timeout}
         staging_dir: staging.clone(),
         model_proxy: None,
         proxy_bridge: None,
-        kraai_provider_config: None,
+        kraai_provider: None,
         progress: None,
     };
     let result = kraai_eval::run(&request).unwrap();
@@ -353,6 +358,7 @@ timeout_seconds = {timeout}
         runner_program: shell.clone(),
         runner_args: vec![String::from("-c"), String::from("exit 7")],
         runner_files: Default::default(),
+        runner_env: Default::default(),
         runner_version: String::from("test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -362,7 +368,7 @@ timeout_seconds = {timeout}
         staging_dir: staging.clone(),
         model_proxy: None,
         proxy_bridge: None,
-        kraai_provider_config: None,
+        kraai_provider: None,
         progress: None,
     })
     .unwrap();
@@ -383,6 +389,7 @@ timeout_seconds = {timeout}
         runner_program: shell.clone(),
         runner_args: vec![String::from("{base_url}")],
         runner_files: Default::default(),
+        runner_env: Default::default(),
         runner_version: String::from("controller-failure-test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -392,7 +399,7 @@ timeout_seconds = {timeout}
         staging_dir: staging.clone(),
         model_proxy: None,
         proxy_bridge: None,
-        kraai_provider_config: None,
+        kraai_provider: None,
         progress: None,
     })
     .unwrap();
@@ -411,6 +418,7 @@ timeout_seconds = {timeout}
         runner_program: shell,
         runner_args: vec![String::from("{base_url}")],
         runner_files: Default::default(),
+        runner_env: Default::default(),
         runner_version: String::from("controller-failure-test-shell"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: Some(String::from("deterministic-fixture")),
@@ -420,7 +428,7 @@ timeout_seconds = {timeout}
         staging_dir: staging.clone(),
         model_proxy: None,
         proxy_bridge: None,
-        kraai_provider_config: None,
+        kraai_provider: None,
         progress: None,
     })
     .unwrap();
@@ -463,6 +471,7 @@ timeout_seconds = {timeout}
         runner_program: PathBuf::from("/bin/sh"),
         runner_args: Vec::new(),
         runner_files: Default::default(),
+        runner_env: Default::default(),
         runner_version: String::from("launch-failure"),
         harness_name: Some(String::from("fixture-shell")),
         model_label: None,
@@ -472,7 +481,7 @@ timeout_seconds = {timeout}
         staging_dir: staging,
         model_proxy: None,
         proxy_bridge: None,
-        kraai_provider_config: None,
+        kraai_provider: None,
         progress: None,
     });
     assert!(launch_error.is_err(), "invalid task unexpectedly launched");

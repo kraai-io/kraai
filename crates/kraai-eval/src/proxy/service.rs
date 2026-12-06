@@ -7,20 +7,21 @@ use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
 
 use super::ModelProxyRequest;
-use crate::KraaiProviderConfigRequest;
+use crate::KraaiProviderConfig;
 
 pub struct ProxyServiceRequest {
     pub model_proxy: ModelProxyRequest,
     pub state_dir: PathBuf,
     pub listen_address: SocketAddr,
     pub advertise_host: String,
-    pub provider_config: Option<KraaiProviderConfigRequest>,
+    pub kraai_provider: Option<KraaiProviderConfig>,
 }
 
 #[derive(Serialize)]
 struct Ready {
     schema_version: u32,
     base_url: String,
+    api_key: String,
     environment: BTreeMap<String, String>,
     provider_id: Option<String>,
     provider_config: Option<PathBuf>,
@@ -55,27 +56,26 @@ pub fn serve_model_proxy(request: ProxyServiceRequest) -> Result<()> {
         proxy.base_path
     ))?
     .to_string();
-    let mut environment = proxy.environment();
-    for value in environment.values_mut() {
-        if *value == proxy.base_url() {
-            *value = base_url.clone();
-        }
-    }
+    let environment = request
+        .kraai_provider
+        .as_ref()
+        .map(|config| config.environment(proxy.token()))
+        .unwrap_or_default();
     let (provider_id, provider_config) = request
-        .provider_config
+        .kraai_provider
         .as_ref()
         .map(|config| {
-            let config = config.prepare()?;
             Ok::<_, color_eyre::Report>((
-                Some(config.selected_provider_id().to_owned()),
+                Some(config.provider_id().to_owned()),
                 Some(config.materialize(&state_dir, &base_url, None)?),
             ))
         })
         .transpose()?
         .unwrap_or_default();
     let ready = Ready {
-        schema_version: 1,
+        schema_version: 2,
         base_url,
+        api_key: proxy.token().to_owned(),
         environment,
         provider_id,
         agent_profiles: provider_config

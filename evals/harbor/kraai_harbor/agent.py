@@ -103,7 +103,10 @@ class ProfileAgent(BaseInstalledAgent):
                 ),
             ]
             logs = self.environment_logs_dir
-            environment_vars = dict(ready["environment"])
+            environment_vars = {
+                **self.spec.environment(ready["base_url"], ready["api_key"]),
+                **ready["environment"],
+            }
             if remote_profiles is not None:
                 environment_vars["KRAAI_AGENT_PROFILES"] = remote_profiles
             environment_vars["KRAAI_EVAL_METRICS_PATH"] = str(

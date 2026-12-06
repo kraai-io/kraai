@@ -18,3 +18,7 @@ program = "claude"
 proxy = "anthropic"
 reasoning_args = ["--effort", "{reasoning}"]
 schema_version = 1
+
+[env]
+ANTHROPIC_AUTH_TOKEN = "{api_key}"
+ANTHROPIC_BASE_URL = "{base_url}"

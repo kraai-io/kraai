@@ -13,13 +13,15 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use color_eyre::eyre::{Result, ensure};
-use kraai_eval::{EvalRoot, HarnessDir, HarnessProfile, ModelPrice, Prices, ResolvedHarness};
+use kraai_eval::{
+    EvalRoot, HarnessDir, HarnessProfile, ModelPrice, ModelProxyRequest, Prices, ResolvedHarness,
+};
 use serde::Serialize;
 
 #[derive(Debug, Parser)]
 #[command(
     about = "Run agent benchmarks and keep every attempt under ~/.kraai/eval",
-    after_help = "Examples:\n  kraai-eval run in-house --model MODEL --reasoning high --tasks 3 --attempts 5 --price-input 10 --price-output 50\n  kraai-eval run terminal-bench --model MODEL --tasks 20 --harness evals/harnesses/codex.toml\n  kraai-eval check in-house repository-repair\n  kraai-eval view\n\nRerunning the same command resumes it. Raising --tasks or --attempts only runs the new attempts. A model needs a saved price before it runs; --price-* flags save it in prices.json for every later run."
+    after_help = "Examples:\n  kraai-eval run in-house --harness evals/harnesses/kraai-openai-responses.toml --model MODEL --reasoning high --tasks 3 --attempts 5 --price-input 10 --price-output 50\n  kraai-eval run terminal-bench --harness evals/harnesses/codex.toml --model MODEL --tasks 20\n  kraai-eval check in-house repository-repair\n  kraai-eval view\n\nRerunning the same command resumes it. Raising --tasks or --attempts only runs the new attempts. A model needs a saved price before it runs; --price-* flags save it in prices.json for every later run. Harnesses with proxy = \"openai\" or \"anthropic\" forward to KRAAI_EVAL_BASE_URL with the key in KRAAI_EVAL_API_KEY; both must be set."
 )]
 struct Cli {
     #[arg(
@@ -98,20 +100,10 @@ struct RunArgs {
     reasoning: Option<String>,
     #[arg(
         long,
-        help = "Kraai provider ID from providers.toml; its type picks the proxy. Inferred when there is only one openai-codex, openai-chat-completions or openai-responses provider"
+        help = "Harness TOML profile, such as evals/harnesses/kraai-openai-responses.toml",
+        long_help = "Harness TOML profile with schema_version = 1, name, program, and args. Arguments support {model}, {prompt}, {workspace}, and {base_url}, the model proxy's URL. files maps paths relative to the agent's home directory to file contents that support {model} and {base_url}. env maps environment variable names to values that support {model}, {base_url}, and {api_key}, the model proxy's per-run token. reasoning_args use {reasoning} and go before args when --reasoning is set; reasoning_files use {reasoning} and are only written then. Terminal-bench allows web access and passes web_args before args. In-house does not and passes no_web_args instead. Set proxy to none, openai, anthropic, or codex_subscription. openai and anthropic forward requests to KRAAI_EVAL_BASE_URL with the key from KRAAI_EVAL_API_KEY, and both must be set. codex_subscription uses the Codex login saved by Kraai. Kraai profiles set kraai_provider to openai-responses with proxy = \"openai\", or openai-codex with proxy = \"codex_subscription\"; the eval writes Kraai's provider config, sets the token variable it reads, and fills {provider_id} and {provider_config}. Relative executable paths resolve from the profile directory; bare names resolve on PATH. See evals/harnesses for examples."
     )]
-    provider: Option<String>,
-    #[arg(
-        long,
-        help = "Kraai providers.toml path; defaults to the normal agent state directory"
-    )]
-    provider_config: Option<PathBuf>,
-    #[arg(
-        long,
-        help = "Harness TOML profile; defaults to Kraai",
-        long_help = "Harness TOML profile with schema_version = 1, name, program, and args. Arguments support {model}, {prompt}, {workspace}, and {base_url}, the model proxy's URL. files maps paths relative to the agent's home directory to file contents that support {model} and {base_url}. reasoning_args use {reasoning} and go before args when --reasoning is set; reasoning_files use {reasoning} and are only written then. Terminal-bench allows web access and passes web_args before args. In-house does not and passes no_web_args instead. Set proxy to none, openai, anthropic, or codex_subscription. openai and anthropic send requests to base_url, https://api.openai.com/v1 or https://api.anthropic.com by default, with the key from api_key_env, OPENAI_API_KEY or ANTHROPIC_API_KEY by default. Kraai profiles set sanitize_kraai_provider = true instead, use {provider_id} and {provider_config}, and get the proxy that matches the selected provider's type. Relative executable paths resolve from the profile directory; bare names resolve on PATH. See evals/harnesses for examples."
-    )]
-    harness: Option<PathBuf>,
+    harness: PathBuf,
     #[arg(
         long,
         help = "Override the profile's executable, useful for a local build"
@@ -146,6 +138,7 @@ struct CheckArgs {
 struct Prepared {
     root: EvalRoot,
     profile: HarnessProfile,
+    model_proxy: Option<ModelProxyRequest>,
     harness: ResolvedHarness,
     directory: HarnessDir,
     price: ModelPrice,
@@ -181,17 +174,7 @@ pub(super) fn run() -> Result<ExitCode> {
 }
 
 fn prepare(args: &RunArgs, eval_dir: &std::path::Path) -> Result<Prepared> {
-    let profile = args
-        .harness
-        .as_deref()
-        .map(HarnessProfile::load)
-        .transpose()?
-        .unwrap_or_else(HarnessProfile::kraai);
-    ensure!(
-        profile.sanitize_kraai_provider
-            || (args.provider.is_none() && args.provider_config.is_none()),
-        "--provider and --provider-config require a harness profile with sanitize_kraai_provider = true"
-    );
+    let profile = HarnessProfile::load(&args.harness)?;
     ensure!(
         args.benchmark == Benchmark::TerminalBench || args.proxy_host.is_none(),
         "--proxy-host only applies to terminal-bench"
@@ -209,6 +192,11 @@ fn prepare(args: &RunArgs, eval_dir: &std::path::Path) -> Result<Prepared> {
         args.benchmark.web(),
         args.runner.as_deref(),
     )?;
+    let model_proxy = if args.dry_run {
+        None
+    } else {
+        profile.model_proxy()?
+    };
     let root = EvalRoot::open(eval_dir)?;
     let directory = root.harness_dir(
         args.benchmark.directory(),
@@ -221,6 +209,7 @@ fn prepare(args: &RunArgs, eval_dir: &std::path::Path) -> Result<Prepared> {
         prices: Prices::load(root.path())?,
         root,
         profile,
+        model_proxy,
         harness,
         directory,
         price,
@@ -249,13 +238,6 @@ fn model_price(root: &EvalRoot, model: &str, args: &RunArgs) -> Result<ModelPric
         }
     }
     Ok(price)
-}
-
-fn provider_config_path(args: &RunArgs) -> Result<PathBuf> {
-    args.provider_config.clone().map_or_else(
-        || kraai_persistence::agent_state_root().map(|root| root.join("providers.toml")),
-        Ok,
-    )
 }
 
 fn lock(root: &EvalRoot, directory: &HarnessDir) -> Result<kraai_io::lock::FileLock> {

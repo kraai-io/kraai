@@ -61,7 +61,7 @@ attempts each, all running `gpt-6.2-sol` at medium reasoning effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
-  <img alt="Kraai against Codex 0.172.0 and Claude Code 2.1.336 on six in-house benchmark tasks, five attempts each: 74% fewer tokens than Codex (824k vs 3.17M and 4.32M) and 24% lower estimated cost than Codex ($1.64 vs $2.16 and $2.45)." src="assets/readme/in-house-benchmark-light.svg" width="900">
+  <img alt="Kraai against Codex 0.172.0 and Claude Code 2.1.336 on six in-house benchmark tasks, five attempts each: 76% fewer tokens than Codex (762k vs 3.17M and 4.32M) and 24% lower estimated cost than Codex ($1.63 vs $2.16 and $2.45)." src="assets/readme/in-house-benchmark-light.svg" width="900">
 </picture>
 
 All three passed all 30 attempts. The [write-up](docs/in-house-benchmark.md)
@@ -115,9 +115,14 @@ never sees. Terminal-Bench 4 runs through [Harbor](https://harborframework.com).
 Every model request goes through a local proxy that records its tokens.
 `kraai-eval` needs Linux, plus Docker for Terminal-Bench.
 
+Each agent has a profile in `evals/harnesses`. Profiles that use an API key
+send requests to `KRAAI_EVAL_BASE_URL` with the key in `KRAAI_EVAL_API_KEY`,
+and a run stops before it starts if either is unset. `kraai-openai-codex.toml`
+and `codex.toml` use the ChatGPT login saved by Kraai instead.
+
 ```sh
-just eval run in-house --model gpt-6-astra --reasoning low --tasks 3 --attempts 5 --price-input 10 --price-output 50 --price-cache-read 1
-just eval run terminal-bench --model gpt-6-astra --reasoning low --tasks 20
+just eval run in-house --harness evals/harnesses/kraai-openai-responses.toml --model gpt-6-astra --reasoning low --tasks 3 --attempts 5 --price-input 10 --price-output 50 --price-cache-read 1
+just eval run terminal-bench --harness evals/harnesses/kraai-openai-responses.toml --model gpt-6-astra --reasoning low --tasks 20
 just eval check in-house
 just eval-view
 ```

@@ -1,31 +1,53 @@
-use std::fs;
+use std::collections::BTreeMap;
 
 use super::*;
 
+fn environment(base_url: &str) -> EvalUpstream {
+    EvalUpstream {
+        base_url: base_url.to_owned(),
+        api_key: String::from("key"),
+    }
+}
+
 #[test]
-fn chat_completions_credentials_split_the_provider_base_url() {
-    let root = std::env::temp_dir().join(format!(
-        "kraai-eval-chat-credentials-{}",
-        ulid::Ulid::generate()
-    ));
-    fs::create_dir(&root).unwrap();
-    let source = root.join("providers.toml");
+fn upstream_needs_both_variables_and_a_valid_url() {
+    let lookup = |variables: &[(&str, &str)]| {
+        let variables = variables
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect::<BTreeMap<_, _>>();
+        EvalUpstream::from_variables(|name| variables.get(name).cloned())
+    };
+    let upstream = lookup(&[
+        (BASE_URL_ENV, "http://127.0.0.1:8080/v1"),
+        (API_KEY_ENV, "key"),
+    ])
+    .unwrap();
+    assert!(upstream.base_url == "http://127.0.0.1:8080/v1");
+    assert!(upstream.api_key == "key");
+    for (variables, missing) in [
+        (&[(API_KEY_ENV, "key")][..], "set KRAAI_EVAL_BASE_URL;"),
+        (
+            &[(BASE_URL_ENV, "http://127.0.0.1/v1"), (API_KEY_ENV, " ")][..],
+            "set KRAAI_EVAL_API_KEY;",
+        ),
+        (&[][..], "set KRAAI_EVAL_BASE_URL and KRAAI_EVAL_API_KEY;"),
+    ] {
+        let error = lookup(variables).err().unwrap().to_string();
+        assert!(error.starts_with(missing), "{error}");
+    }
+    assert!(format!("{upstream:?}").contains("127.0.0.1:8080"));
+    assert!(!format!("{upstream:?}").contains("key\""));
+}
+
+#[test]
+fn openai_credentials_send_requests_to_the_base_url() {
     for (base_url, upstream, base_path) in [
         ("http://127.0.0.1:8080/v1/", "http://127.0.0.1:8080", "/v1"),
         ("https://example.invalid", "https://example.invalid", ""),
     ] {
-        fs::write(
-            &source,
-            format!(
-                "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\napi_key = 'key'\nbase_url = '{base_url}'\n"
-            ),
-        ).unwrap();
-        let credentials = ProxyCredentialRequest::KraaiProvider {
-            kind: KraaiProviderKind::ChatCompletions,
-            provider: KraaiProviderConfigRequest::new(source.clone(), None),
-        }
-        .resolve()
-        .unwrap();
+        let credentials = api_key_credentials(ApiFormat::OpenAi, &environment(base_url)).unwrap();
+        assert!(credentials.kind() == "openai");
         assert!(credentials.upstream() == upstream);
         assert!(credentials.base_path() == base_path);
         assert!(
@@ -33,102 +55,29 @@ fn chat_completions_credentials_split_the_provider_base_url() {
                 == BTreeSet::from([
                     format!("{base_path}/chat/completions"),
                     format!("{base_path}/models"),
+                    format!("{base_path}/responses"),
                 ])
         );
-        assert!(credentials.credential_source() == "kraai-provider:local");
+        assert!(credentials.credential_source() == "env:KRAAI_EVAL_API_KEY");
     }
     for base_url in [
         "http://127.0.0.1/v1?x=1",
         "http://user:secret@127.0.0.1/v1",
         "http://user@127.0.0.1/v1",
+        "ftp://127.0.0.1/v1",
     ] {
-        fs::write(
-            &source,
-            format!(
-                "[[provider]]\nid = 'local'\ntype = 'openai-chat-completions'\napi_key = 'key'\nbase_url = '{base_url}'\n"
-            ),
-        ).unwrap();
-        assert!(
-            ProxyCredentialRequest::KraaiProvider {
-                kind: KraaiProviderKind::ChatCompletions,
-                provider: KraaiProviderConfigRequest::new(source.clone(), None),
-            }
-            .resolve()
-            .is_err()
-        );
+        assert!(api_key_credentials(ApiFormat::OpenAi, &environment(base_url)).is_err());
+        assert!(EvalUpstream::new(base_url, "key").is_err());
     }
-    fs::remove_dir_all(root).unwrap();
+    for api_key in ["", "  "] {
+        assert!(EvalUpstream::new("http://127.0.0.1/v1", api_key).is_err());
+    }
 }
 
 #[test]
-fn responses_credentials_default_to_the_openai_api_and_only_allow_responses() {
-    let root = std::env::temp_dir().join(format!(
-        "kraai-eval-responses-credentials-{}",
-        ulid::Ulid::generate()
-    ));
-    fs::create_dir(&root).unwrap();
-    let source = root.join("providers.toml");
-    for (base_url, upstream, base_path) in [
-        ("", "https://api.openai.com", "/v1"),
-        (
-            "base_url = 'http://127.0.0.1:8080/proxy/v1'\n",
-            "http://127.0.0.1:8080",
-            "/proxy/v1",
-        ),
-    ] {
-        fs::write(
-            &source,
-            format!("[[provider]]\nid = 'openai'\ntype = 'openai-responses'\napi_key = 'key'\n{base_url}"),
-        )
-        .unwrap();
-        let credentials = ProxyCredentialRequest::KraaiProvider {
-            kind: KraaiProviderKind::Responses,
-            provider: KraaiProviderConfigRequest::new(source.clone(), None),
-        }
-        .resolve()
-        .unwrap();
-        assert!(credentials.kind() == "openai-responses");
-        assert!(credentials.upstream() == upstream);
-        assert!(
-            credentials.allowed_paths()
-                == BTreeSet::from([
-                    format!("{base_path}/models"),
-                    format!("{base_path}/responses"),
-                ])
-        );
-        assert!(credentials.credential_source() == "kraai-provider:openai");
-    }
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn openai_credentials_send_requests_to_the_base_url() {
-    for (base_url, upstream, base_path) in [
-        (None, "https://api.openai.com", "/v1"),
-        (
-            Some("http://127.0.0.1:8080/v1/"),
-            "http://127.0.0.1:8080",
-            "/v1",
-        ),
-    ] {
-        let credentials = ProxyCredentialRequest::ApiKey {
-            format: ApiFormat::OpenAi,
-            credential_env: String::from("PATH"),
-            base_url: base_url.map(str::to_owned),
-        }
-        .resolve()
-        .unwrap();
-        assert!(credentials.upstream() == upstream);
-        assert!(credentials.base_path() == base_path);
-        assert!(credentials.allowed_paths().contains("/v1/responses"));
-    }
-    assert!(
-        ProxyCredentialRequest::ApiKey {
-            format: ApiFormat::OpenAi,
-            credential_env: String::from("PATH"),
-            base_url: Some(String::from("http://user:secret@127.0.0.1/v1")),
-        }
-        .resolve()
-        .is_err()
-    );
+fn anthropic_credentials_keep_the_base_url_as_given() {
+    let credentials =
+        api_key_credentials(ApiFormat::Anthropic, &environment("http://127.0.0.1:8080")).unwrap();
+    assert!(credentials.kind() == "anthropic");
+    assert!(credentials.allowed_paths().contains("/v1/messages"));
 }

@@ -12,6 +12,7 @@ class RunnerSpec:
     runner_path: str
     runner_args: tuple[str, ...]
     runner_files: dict[str, str]
+    runner_env: dict[str, str]
     model: str
     proxy_command: tuple[str, ...]
     bundle_sha256: str
@@ -43,6 +44,17 @@ class RunnerSpec:
         ):
             raise ValueError(
                 "Runner files must map relative home paths to text without null bytes"
+            )
+        env = data.get("runner_env")
+        if not isinstance(env, dict) or any(
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+            or not isinstance(value, str)
+            or "\0" in value
+            for name, value in env.items()
+        ):
+            raise ValueError(
+                "Runner env must map environment variable names to text without null bytes"
             )
         if not any("{prompt}" in arg for arg in data["runner_args"]):
             raise ValueError("Runner arguments must include {prompt}")
@@ -93,6 +105,14 @@ class RunnerSpec:
             pattern.sub(lambda match: replacements[match[1]], arg)
             for arg in self.runner_args
         ]
+
+    def environment(self, base_url: str, api_key: str) -> dict[str, str]:
+        replacements = {"base_url": base_url, "api_key": api_key}
+        pattern = re.compile(r"\{(base_url|api_key)\}")
+        return {
+            name: pattern.sub(lambda match: replacements[match[1]], value)
+            for name, value in self.runner_env.items()
+        }
 
     def files(self, base_url: str) -> dict[str, str]:
         return {

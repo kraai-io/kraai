@@ -39,12 +39,14 @@ class TrialProxy:
                         except json.JSONDecodeError:
                             await asyncio.sleep(0.05)
                             continue
-                        if ready.get("schema_version") != 1:
+                        if ready.get("schema_version") != 2:
                             raise ValueError(
                                 "Unsupported evaluation proxy readiness version"
                             )
-                        if not isinstance(ready.get("base_url"), str) or not isinstance(
-                            ready.get("environment"), dict
+                        if (
+                            not isinstance(ready.get("base_url"), str)
+                            or not isinstance(ready.get("api_key"), str)
+                            or not isinstance(ready.get("environment"), dict)
                         ):
                             raise ValueError(
                                 "Invalid evaluation proxy readiness record"
