@@ -1,6 +1,7 @@
 """The numbers come from docs/in-house-benchmark.json, docs/terminal-bench-4.json,
-and docs/resources.json, which `python3 assets/readme/resources.py` writes. After
-a new run, update any README prose that quotes them, then run
+and docs/resources.json. `just resources` remeasures resources.json and runs this
+script, which also writes the resources chart's alt text in README.md. After a new
+benchmark run, update any README prose that quotes it, then run
 `python3 assets/readme/charts.py` from the repository root.
 
 The Codex, Claude, Pi and OpenCode logos in logos/ come from LobeHub's icon set
@@ -131,6 +132,15 @@ def defs(theme: dict, tools) -> str:
     )
 
 
+def describe(figure: Figure) -> str:
+    return " ".join(
+        f"{panel.headline} {panel.caption}: "
+        + ", ".join(f"{figure.tool_names[bar.tool]} at {bar.label}" for bar in panel.bars)
+        + "."
+        for panel in figure.panels
+    )
+
+
 def render(figure: Figure, theme: dict) -> str:
     count = len(figure.panels)
     panel_width = (WIDTH - 2 * PAD - GAP * (count - 1)) / count
@@ -172,18 +182,12 @@ def render(figure: Figure, theme: dict) -> str:
                 text(x + length + 10, y + 27, bar.label, 14, name_color, 600 if kraai else 400, -0.2)
             )
 
-    description = " ".join(
-        f"{panel.headline} {panel.caption}: "
-        + ", ".join(f"{figure.tool_names[bar.tool]} {bar.label}" for bar in panel.bars)
-        + "."
-        for panel in figure.panels
-    )
     body = "\n  ".join(parts)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
         f'viewBox="0 0 {WIDTH} {height}" font-family="{FONT}" role="img" aria-labelledby="title desc">\n'
         f'  <title id="title">{escape(figure.title)}</title>\n'
-        f'  <desc id="desc">{escape(description)}</desc>\n'
+        f'  <desc id="desc">{escape(describe(figure))}</desc>\n'
         f"  {defs(theme, figure.tool_names)}\n"
         f'  <g style="font-variant-numeric: tabular-nums">\n  {body}\n  </g>\n</svg>\n'
     )
@@ -300,12 +304,26 @@ def resources() -> Figure:
     )
 
 
+def write_readme_alt(figure: Figure) -> None:
+    readme = ROOT / "README.md"
+    alt = escape(f"{figure.title}. {describe(figure)}")
+    source = f"assets/readme/{figure.name}-light.svg"
+    pattern = re.compile(rf'<img alt="[^"]*" src="{re.escape(source)}"')
+    updated, count = pattern.subn(lambda _: f'<img alt="{alt}" src="{source}"', readme.read_text(encoding="utf-8"))
+    if count != 1:
+        raise SystemExit(f"README.md has {count} images of {source}, expected 1")
+    readme.write_text(updated, encoding="utf-8")
+    print(readme.relative_to(ROOT))
+
+
 def main() -> None:
-    for figure in (resources(), in_house_benchmark(), terminal_bench()):
+    figures = resources(), in_house_benchmark(), terminal_bench()
+    for figure in figures:
         for mode, theme in THEMES.items():
             path = OUTPUT / f"{figure.name}-{mode}.svg"
             path.write_text(render(figure, theme), encoding="utf-8")
             print(path.relative_to(ROOT))
+    write_readme_alt(figures[0])
 
 
 if __name__ == "__main__":

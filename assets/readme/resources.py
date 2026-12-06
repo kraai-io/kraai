@@ -1,7 +1,8 @@
 """Measures the memory and CPU use of each agent's idle terminal UI and writes the
 runs to docs/resources.json, which `python3 assets/readme/charts.py` turns into the
-README chart. Linux only. Needs nix and git. Kraai is built from the checkout, and
-the other agents and tools come from the `nixpkgs` flake registry entry.
+README chart. Linux only. Run it with `just resources`, which uses the flake's `eval`
+dev shell. Kraai is built from the checkout, and the other agents and tools are the
+ones that shell pins.
 
 Each agent runs in bubblewrap with a fresh home directory, dummy API keys, and
 just enough config to reach its prompt. One unmeasured launch per agent comes
@@ -12,10 +13,10 @@ are printed after each run, to confirm it reached its prompt.
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import tempfile
 import time
-from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,12 +39,25 @@ def run(*args: str, **kwargs) -> str:
     return subprocess.run(args, check=True, capture_output=True, text=True, **kwargs).stdout.strip()
 
 
-def nix(*args: str) -> str:
-    return run("nix", *args, "--impure", env={**os.environ, "NIXPKGS_ALLOW_UNFREE": "1"})
+def pinned(program: str) -> Path:
+    found = shutil.which(program)
+    if found is None or not found.startswith("/nix/store/"):
+        raise SystemExit(f"{program} is {found or 'missing'}, not from the eval dev shell. Run `just resources`.")
+    return Path(found)
 
 
-def build(installable: str) -> Path:
-    return Path(nix("build", f"{installable}^out", "--no-link", "--print-out-paths"))
+def store_version(program: Path, package: str) -> str:
+    name = program.parents[1].name.split("-", 1)[1]
+    if not name.startswith(f"{package}-"):
+        raise SystemExit(f"{program} is not from the {package} package")
+    return name.removeprefix(f"{package}-")
+
+
+def kraai_version() -> str:
+    metadata = json.loads(run("nix", "flake", "metadata", str(ROOT), "--json"))
+    if "revision" in metadata:
+        return metadata["revision"][:8]
+    return metadata["dirtyRevision"][:8] + "-dirty"
 
 
 GIT_DIR = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=ROOT))
@@ -128,7 +142,7 @@ def seed(agent: str, home: Path, command: list[str], env: dict[str, str]) -> Non
     if agent == "kraai":
         (home / ".kraai").mkdir()
         (home / ".kraai" / "providers.toml").write_text(
-            '[[provider]]\nid = "openai"\ntype = "openai"\n\n[[model]]\nid = "gpt-5"\nprovider_id = "openai"\n'
+            '[[provider]]\nid = "openai"\ntype = "openai-responses"\n\n[[model]]\nid = "gpt-5"\nprovider_id = "openai"\n'
         )
     elif agent == "codex":
         (home / ".codex").mkdir()
@@ -187,13 +201,14 @@ def measure(binary: Path, command: list[str], env: dict[str, str], bwrap: str) -
 
 
 def main() -> None:
-    nixpkgs = json.loads(nix("flake", "metadata", "nixpkgs", "--json"))["url"]
-    binary = build(f"{nixpkgs}#tmux") / "bin" / "tmux"
-    bwrap = build(f"{nixpkgs}#bubblewrap") / "bin" / "bwrap"
-    tools = {package: build(f"{nixpkgs}#{package}") / "bin" for package in ("bash", "coreutils", "git")}
-    programs = {"kraai": build(f"{ROOT}#kraai") / "bin" / "kraai"}
-    programs |= {agent: build(f"{nixpkgs}#{package}") / "bin" / agent for agent, package in PACKAGES.items()}
-    versions = {agent: nix("eval", "--raw", f"{nixpkgs}#{package}.version") for agent, package in PACKAGES.items()}
+    binary = pinned("tmux")
+    bwrap = pinned("bwrap")
+    tools = {"bash": pinned("bash").parent, "coreutils": pinned("ls").parent, "git": pinned("git").parent}
+    programs = {agent: pinned(agent) for agent in PACKAGES}
+    versions = {"kraai": kraai_version()}
+    versions |= {agent: store_version(programs[agent], package) for agent, package in PACKAGES.items()}
+    kraai = run("nix", "build", f"{ROOT}#kraai^out", "--no-link", "--print-out-paths")
+    programs["kraai"] = Path(kraai) / "bin" / "kraai"
     runs: dict[str, list[dict]] = {agent: [] for agent in AGENTS}
     with tempfile.TemporaryDirectory() as homes:
         try:
@@ -219,7 +234,6 @@ def main() -> None:
     OUTPUT.write_text(
         json.dumps(
             {
-                "date": date.today().isoformat(),
                 "terminal": f"{COLUMNS}x{ROWS}",
                 "startup_seconds": STARTUP_SECONDS,
                 "idle_seconds": IDLE_SECONDS,
