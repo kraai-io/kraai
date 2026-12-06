@@ -14,7 +14,10 @@ fn temporary(name: &str) -> PathBuf {
 }
 
 fn kraai_profile() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/harnesses/kraai-openai-responses.toml")
+    std::env::var_os("KRAAI_EVAL_ASSETS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals"))
+        .join("harnesses/kraai-openai-responses.toml")
 }
 
 fn dry_run(eval: &Path, runner: &Path, extra: &[&str]) -> Result<serde_json::Value> {
