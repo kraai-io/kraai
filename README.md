@@ -56,16 +56,18 @@ server. Each multiple compares Kraai with the closest other agent.
 
 ## In-house benchmark
 
-Kraai, Codex and Claude Code on six tasks from the in-house benchmark, five
-attempts each, all running `gpt-6.2-sol` at medium reasoning effort:
+Kraai, Codex, Claude Code, Pi and OpenCode on six tasks from the in-house
+benchmark, five attempts each, all running `gpt-6.2-sol` at medium reasoning
+effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
-  <img alt="Kraai against Codex 0.172.0 and Claude Code 2.1.336 on six in-house benchmark tasks, five attempts each: 76% fewer tokens than Codex (762k vs 3.17M and 4.32M) and 24% lower estimated cost than Codex ($1.63 vs $2.16 and $2.45)." src="assets/readme/in-house-benchmark-light.svg" width="900">
+  <img alt="Kraai against Codex 0.172.0, Claude Code 2.1.336, Pi 1.7.0 and OpenCode 2.4.1 on six in-house benchmark tasks, five attempts each: 25% fewer tokens than Pi (762k, against 1.01M for Pi, 2.33M for OpenCode, 3.17M for Codex and 4.32M for Claude Code) and $1.63 estimated cost, against $1.23 for Pi, $1.76 for OpenCode, $2.16 for Codex and $2.45 for Claude Code." src="assets/readme/in-house-benchmark-light.svg" width="900">
 </picture>
 
-All three passed all 30 attempts. The [write-up](docs/in-house-benchmark.md)
-has the details.
+All five passed all 30 attempts. Kraai used the fewest tokens, but Pi cost
+less, because Kraai gets far fewer cache hits. The
+[write-up](docs/in-house-benchmark.md) has the details.
 
 ---
 

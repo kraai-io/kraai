@@ -512,7 +512,7 @@ fn opencode_profile_sends_every_request_to_the_evaluated_model_through_the_proxy
     assert!(
         resolved
             .args
-            .starts_with(&[String::from("--agent"), String::from("eval-no-web")])
+            .starts_with(&["run", "--agent", "eval-no-web"].map(String::from))
     );
     let config = rendered_json(&resolved, ".config/opencode/opencode.json");
     assert!(
@@ -539,7 +539,7 @@ fn opencode_profile_sends_every_request_to_the_evaluated_model_through_the_proxy
         .unwrap();
     assert!(
         web.args
-            .starts_with(&[String::from("--agent"), String::from("eval")])
+            .starts_with(&["run", "--agent", "eval"].map(String::from))
     );
     assert!(!web.files.contains_key(".config/opencode/opencode.jsonc"));
 }

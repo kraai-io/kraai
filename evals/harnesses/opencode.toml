@@ -1,5 +1,4 @@
 args = [
-  "run",
   "--standalone",
   "--format",
   "json",
@@ -9,11 +8,11 @@ args = [
   "{prompt}",
 ]
 name = "opencode"
-no_web_args = ["--agent", "eval-no-web"]
+no_web_args = ["run", "--agent", "eval-no-web"]
 program = "opencode"
 proxy = "openai"
 schema_version = 1
-web_args = ["--agent", "eval"]
+web_args = ["run", "--agent", "eval"]
 
 [env]
 OPENAI_API_KEY = "{api_key}"
