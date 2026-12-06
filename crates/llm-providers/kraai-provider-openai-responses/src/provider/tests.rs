@@ -147,10 +147,14 @@ async fn requests_go_to_the_responses_endpoint_with_a_raw_script_tool() {
         body,
         json!({
             "model": "gpt-test",
-            "instructions": "Be brief.",
-            "input": [{"type": "message", "role": "user", "content": [
-                {"type": "input_text", "text": "Count the files."}
-            ]}],
+            "input": [
+                {"type": "message", "role": "developer", "content": [
+                    {"type": "input_text", "text": "Be brief."}
+                ]},
+                {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "Count the files."}
+                ]}
+            ],
             "tools": [{
                 "type": "custom",
                 "name": ScriptToolDefinition::NAME,

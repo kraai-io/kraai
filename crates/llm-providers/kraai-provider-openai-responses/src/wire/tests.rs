@@ -13,7 +13,6 @@ fn script_tool() -> ResponsesCustomTool {
 fn responses_request_registers_exactly_one_raw_custom_tool() {
     let request = ResponsesRequest {
         model: "gpt-5.6-sol".to_string(),
-        instructions: "instructions".to_string(),
         input: Vec::<ResponsesRequestItem>::new(),
         tools: vec![script_tool()],
         tool_choice: Some("auto"),
@@ -29,7 +28,7 @@ fn responses_request_registers_exactly_one_raw_custom_tool() {
     assert_eq!(
         serialized,
         json!({
-            "model": "gpt-5.6-sol", "instructions": "instructions", "input": [],
+            "model": "gpt-5.6-sol", "input": [],
             "tools": [{"type": "custom", "name": "kraai_nushell", "description": "Execute Nushell"}],
             "tool_choice": "auto", "parallel_tool_calls": false, "stream": true, "store": false,
         })

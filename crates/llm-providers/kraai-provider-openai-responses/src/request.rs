@@ -107,12 +107,9 @@ impl Responses {
         let max_output_tokens = (!compact)
             .then(|| model.output_limit(&provider_request.messages))
             .flatten();
-        let normalized =
-            normalize_conversation(provider_request.messages, &self.provider_id, &images)?;
         let mut request = ResponsesRequest {
             model: model.id.to_string(),
-            instructions: normalized.instructions,
-            input: normalized.input,
+            input: normalize_conversation(provider_request.messages, &self.provider_id, &images)?,
             tools,
             tool_choice: Some(if has_tool { "auto" } else { "none" }),
             parallel_tool_calls: has_tool.then_some(false),

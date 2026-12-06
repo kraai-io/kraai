@@ -54,29 +54,11 @@ pub struct ResponsesCustomToolCallOutput {
     output: String,
 }
 
-pub struct NormalizedResponsesInput {
-    pub instructions: String,
-    pub input: Vec<ResponsesRequestItem>,
-}
-
 pub fn normalize_conversation(
     messages: Vec<ConversationItem>,
     provider_id: &ProviderId,
     images: &ResolvedImages,
-) -> Result<NormalizedResponsesInput> {
-    let mut messages = messages.into_iter().peekable();
-    let mut instructions: Option<String> = None;
-    while matches!(messages.peek(), Some(ConversationItem::System { .. })) {
-        if let Some(ConversationItem::System { text }) = messages.next() {
-            match &mut instructions {
-                Some(instructions) => {
-                    instructions.push_str("\n\n");
-                    instructions.push_str(&text);
-                }
-                None => instructions = Some(text),
-            }
-        }
-    }
+) -> Result<Vec<ResponsesRequestItem>> {
     let mut input = Vec::new();
 
     for message in kraai_provider_core::prepare_history(messages, provider_id) {
@@ -149,10 +131,7 @@ pub fn normalize_conversation(
         }
     }
 
-    Ok(NormalizedResponsesInput {
-        instructions: instructions.unwrap_or_default(),
-        input,
-    })
+    Ok(input)
 }
 
 fn text_message(
