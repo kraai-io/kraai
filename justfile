@@ -89,3 +89,7 @@ eval *args:
     nix run .#kraai-eval -- {{ args }}
 
 eval-view: (eval "view" "--no-open" "--port" "3928")
+
+resources:
+    nix develop .#eval --command python3 assets/readme/resources.py
+    nix develop .#eval --command python3 assets/readme/charts.py

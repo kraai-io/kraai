@@ -38,7 +38,7 @@ Current priorities, in order:
 
 Each agent's terminal UI, started fresh in the same repo and left idle:
 
-<!-- Remeasure with `python3 assets/readme/resources.py`, then regenerate the charts with `python3 assets/readme/charts.py`. -->
+<!-- Remeasure with `just resources`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
   <img alt="Idle terminal UIs: Kraai uses 5.2 times less memory (25.6 MB, against 215.7 MB for Codex 0.172.0, 250.1 MB for Claude Code 2.1.332, 133.3 MB for Pi 1.6.1 and 379.5 MB for OpenCode 2.4.1) and 8.4 times less CPU in the first 30 seconds (0.10 s, 1.17 s, 2.84 s, 0.84 s, 6.61 s). Idle CPU is 0.05% for Kraai, 0.13% for Codex, 0.37% for Claude Code, under 0.02% for Pi and 1.07% for OpenCode." src="assets/readme/resources-light.svg" width="900">
