@@ -1,99 +1,100 @@
 {
-  "date": "2026-12-01",
+  "date": "2026-12-06",
   "terminal": "200x50",
   "startup_seconds": 30,
   "idle_seconds": 60,
   "cpu_tick_seconds": 0.01,
   "versions": {
+    "kraai": "5515d0a7",
     "codex": "0.172.0",
     "claude": "2.1.332",
-    "pi": "1.6.1",
+    "pi": "1.7.0",
     "opencode": "2.4.1"
   },
   "runs": {
     "kraai": [
       {
-        "memory_mb": 25.5,
-        "startup_cpu_s": 0.1,
-        "idle_cpu_percent": 0.05
+        "memory_mb": 24.3,
+        "startup_cpu_s": 0.09,
+        "idle_cpu_percent": 0.0333
       },
       {
-        "memory_mb": 25.6,
-        "startup_cpu_s": 0.1,
-        "idle_cpu_percent": 0.05
+        "memory_mb": 24.5,
+        "startup_cpu_s": 0.08,
+        "idle_cpu_percent": 0.0667
       },
       {
-        "memory_mb": 25.6,
-        "startup_cpu_s": 0.12,
+        "memory_mb": 24.5,
+        "startup_cpu_s": 0.09,
         "idle_cpu_percent": 0.05
       }
     ],
     "codex": [
       {
-        "memory_mb": 220.4,
-        "startup_cpu_s": 2.03,
-        "idle_cpu_percent": 0.1333
+        "memory_mb": 386.2,
+        "startup_cpu_s": 1.48,
+        "idle_cpu_percent": 0.1167
       },
       {
-        "memory_mb": 215.7,
-        "startup_cpu_s": 1.17,
+        "memory_mb": 212.9,
+        "startup_cpu_s": 1.14,
         "idle_cpu_percent": 0.1
       },
       {
-        "memory_mb": 214.6,
-        "startup_cpu_s": 1.16,
-        "idle_cpu_percent": 0.1333
+        "memory_mb": 207.1,
+        "startup_cpu_s": 1.2,
+        "idle_cpu_percent": 0.1167
       }
     ],
     "claude": [
       {
-        "memory_mb": 247.3,
-        "startup_cpu_s": 2.93,
+        "memory_mb": 248.6,
+        "startup_cpu_s": 2.66,
         "idle_cpu_percent": 0.4
       },
       {
-        "memory_mb": 250.1,
-        "startup_cpu_s": 2.84,
-        "idle_cpu_percent": 0.3667
+        "memory_mb": 248.5,
+        "startup_cpu_s": 2.7,
+        "idle_cpu_percent": 0.3833
       },
       {
-        "memory_mb": 250.4,
-        "startup_cpu_s": 2.81,
+        "memory_mb": 248.9,
+        "startup_cpu_s": 2.6,
         "idle_cpu_percent": 0.35
       }
     ],
     "pi": [
       {
-        "memory_mb": 128.2,
-        "startup_cpu_s": 0.83,
+        "memory_mb": 127.7,
+        "startup_cpu_s": 0.77,
+        "idle_cpu_percent": 0.0
+      },
+      {
+        "memory_mb": 132.7,
+        "startup_cpu_s": 0.76,
+        "idle_cpu_percent": 0.0
+      },
+      {
+        "memory_mb": 133.1,
+        "startup_cpu_s": 0.78,
         "idle_cpu_percent": 0.0167
-      },
-      {
-        "memory_mb": 133.3,
-        "startup_cpu_s": 0.9,
-        "idle_cpu_percent": 0.0
-      },
-      {
-        "memory_mb": 134.5,
-        "startup_cpu_s": 0.84,
-        "idle_cpu_percent": 0.0
       }
     ],
     "opencode": [
       {
-        "memory_mb": 379.5,
-        "startup_cpu_s": 6.69,
-        "idle_cpu_percent": 1.0667
-      },
-      {
-        "memory_mb": 384.0,
-        "startup_cpu_s": 6.61,
+        "memory_mb": 380.9,
+        "startup_cpu_s": 6.5,
         "idle_cpu_percent": 1.1333
       },
       {
-        "memory_mb": 378.3,
-        "startup_cpu_s": 6.29,
-        "idle_cpu_percent": 1.05
+        "memory_mb": 383.6,
+        "startup_cpu_s": 6.4,
+        "idle_cpu_percent": 1.1333
+      },
+      {
+        "memory_mb": 380.8,
+        "startup_cpu_s": 6.38,
+        "idle_cpu_percent": 1.1333
       }
     ]
   }
