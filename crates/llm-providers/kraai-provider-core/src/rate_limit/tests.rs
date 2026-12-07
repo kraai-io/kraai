@@ -114,6 +114,29 @@ fn retry_headers_set_the_reset() {
 }
 
 #[test]
+fn overloads_take_their_delay_from_headers_or_the_error_body() {
+    let body = r#"{"error":{"code":"server_is_overloaded","headers":{"retry-after":"337","retry-after-ms":"337000"}}}"#;
+    for (pairs, body, expected) in [
+        (vec![("retry-after", "9")], body, Some(Duration::from_secs(9))),
+        (vec![], body, Some(Duration::from_secs(337))),
+        (
+            vec![],
+            r#"{"error":{"headers":{"retry-after":"12"}}}"#,
+            Some(Duration::from_secs(12)),
+        ),
+        (vec![], r#"{"error":{"headers":{"retry-after":12}}}"#, None),
+        (vec![], r#"{"error":{"code":"server_is_overloaded"}}"#, None),
+        (vec![], "Service Unavailable", None),
+    ] {
+        assert_eq!(
+            overload_retry_after(&headers(&pairs), body),
+            expected,
+            "{pairs:?} {body}"
+        );
+    }
+}
+
+#[test]
 fn delays_are_described_in_readable_units() {
     for (seconds, expected) in [
         (0, "0s"),

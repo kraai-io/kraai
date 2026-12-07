@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde_json::Value;
 
 pub(crate) const EXHAUSTED_ERRORS: [&str; 4] = [
@@ -49,6 +49,23 @@ pub(crate) fn classify(headers: &HeaderMap, body: &str) -> RateLimit {
     retry_after(headers)
         .or_else(|| rate_limit_reset(headers))
         .map_or(RateLimit::Unknown, RateLimit::ResetsIn)
+}
+
+pub(crate) fn overload_retry_after(headers: &HeaderMap, body: &str) -> Option<Duration> {
+    retry_after(headers).or_else(|| {
+        let body = serde_json::from_str::<Value>(body).ok()?;
+        let embedded = body.get("error")?.get("headers")?.as_object()?;
+        let headers = embedded
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((
+                    HeaderName::from_bytes(name.as_bytes()).ok()?,
+                    HeaderValue::from_str(value.as_str()?).ok()?,
+                ))
+            })
+            .collect::<HeaderMap>();
+        retry_after(&headers)
+    })
 }
 
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
