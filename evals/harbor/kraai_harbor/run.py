@@ -10,9 +10,9 @@ from pathlib import Path
 from kraai_harbor.spec import RunnerSpec
 from kraai_harbor.plan import prepare_initial_config, reconcile_job
 from kraai_harbor.datasets import (
-    default_registry,
     eligible_tasks,
     harbor_task_name,
+    local_task_name,
     order_tasks,
     select_tasks,
 )
@@ -33,20 +33,21 @@ def validate_requested_tasks(requested: list[str], available: set[str]) -> None:
         )
 
 
-async def preflight_tasks(
-    dataset: str, requested: list[str], registry_path: Path | None = None
-) -> list[str]:
-    from harbor.registry.client.factory import RegistryClientFactory
+async def preflight_tasks(dataset: str, requested: list[str]) -> list[str]:
+    from harbor.models.job.config import DatasetConfig
 
+    name, version = dataset.rsplit("@", 1)
     try:
         async with asyncio.timeout(60):
-            metadata = await RegistryClientFactory.create(
-                registry_path=registry_path
-            ).get_dataset_metadata(dataset)
+            resolved = await DatasetConfig(
+                name=name,
+                ref=version if "/" in name else None,
+                version=version if "/" not in name else None,
+            ).get_task_configs()
     except TimeoutError as error:
         raise ValueError("Timed out resolving the selected public dataset") from error
     available = eligible_tasks(
-        dataset, {task.get_name() for task in metadata.task_ids}, requested
+        dataset, {local_task_name(dataset, task.get_task_id().get_name()) for task in resolved}, requested
     )
     validate_requested_tasks(requested, available)
     return order_tasks(dataset, sorted(requested or available))
@@ -57,6 +58,8 @@ def build_command(
 ) -> list[str]:
     if args.attempts < 1:
         raise ValueError("Attempts must be positive")
+    if args.concurrency < 1:
+        raise ValueError("Concurrency must be positive")
     count = getattr(args, "task_count", None)
     if count is not None and count < 1:
         raise ValueError("Task count must be positive")
@@ -91,7 +94,7 @@ def build_command(
         "--n-attempts",
         str(args.attempts),
         "--n-concurrent",
-        "1",
+        str(args.concurrency),
         "--max-retries",
         "0",
         "--env",
@@ -118,10 +121,6 @@ def build_command(
         command.extend(("--extra-docker-compose", str(path.resolve(strict=True))))
     for host in args.allow_agent_host:
         command.extend(("--allow-agent-host", host))
-    if task_config is None and getattr(args, "registry_path", None):
-        command.extend(
-            ("--registry-path", str(args.registry_path.resolve(strict=True)))
-        )
     return command
 
 
@@ -135,23 +134,19 @@ def main() -> None:
     parser.add_argument("--task-name", action="append", default=[])
     parser.add_argument("--full-dataset", action="store_true")
     parser.add_argument("--attempts", type=int, default=1)
+    parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--model")
     parser.add_argument("--task-count", type=int)
-    parser.add_argument("--registry-path", type=Path)
     parser.add_argument("--docker-compose", action="append", type=Path, default=[])
     parser.add_argument("--allow-agent-host", action="append", default=[])
     parser.add_argument("--print-command", "--dry-run", action="store_true")
     args = parser.parse_args()
-    if args.registry_path is None:
-        args.registry_path = default_registry(args.dataset)
     try:
         command = build_command(args)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     if args.print_command:
-        tasks = asyncio.run(
-            preflight_tasks(args.dataset, args.task_name, args.registry_path)
-        )
+        tasks = asyncio.run(preflight_tasks(args.dataset, args.task_name))
         args.task_name = (
             select_tasks(args.dataset, tasks, args.task_count)
             if args.task_count
@@ -165,9 +160,7 @@ def main() -> None:
         return
     try:
         with run_lock(args.lock_file.resolve()) as lock:
-            tasks = asyncio.run(
-                preflight_tasks(args.dataset, args.task_name, args.registry_path)
-            )
+            tasks = asyncio.run(preflight_tasks(args.dataset, args.task_name))
             if args.task_count is not None:
                 tasks = select_tasks(args.dataset, tasks, args.task_count)
             summary = prepare_run(args, tasks)
@@ -176,8 +169,6 @@ def main() -> None:
             selected.task_count = None
             selected.full_dataset = False
             selected.task_name = tasks
-            if selected.registry_path is not None:
-                selected.registry_path = args.job_dir / "kraai-registry.json"
             command = build_command(selected)
             if not summary["remaining"]:
                 return
@@ -208,7 +199,7 @@ def main() -> None:
             finally:
                 for event, handler in previous.items():
                     signal.signal(event, handler)
-                summary = progress(args.job_dir, tasks, args.attempts)
+                summary = progress(args.job_dir, args.dataset, tasks, args.attempts)
                 write_json(args.job_dir.parent / "summary.json", summary)
             raise SystemExit(code)
     except (ValueError, OSError) as error:

@@ -6,7 +6,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from kraai_harbor.sources import repositories, source_urls
+from kraai_harbor.datasets import local_task_name, source_repositories
+from kraai_harbor.sources import source_urls
 
 
 def write_json(path: Path, value: object) -> None:
@@ -35,13 +36,6 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def registry_digest(path: Path) -> str:
-    registry = json.loads(path.read_text())
-    for dataset in registry:
-        dataset.pop("disabled_tasks", None)
-    return hashlib.sha256(json.dumps(registry, sort_keys=True).encode()).hexdigest()
-
-
 def run_identity(args) -> dict:
     return {
         "schema_version": 2,
@@ -54,9 +48,6 @@ def run_identity(args) -> dict:
             for path in args.docker_compose
         ],
         "allow_agent_host": sorted(args.allow_agent_host),
-        "registry_sha256": registry_digest(args.registry_path)
-        if getattr(args, "registry_path", None)
-        else None,
     }
 
 
@@ -102,17 +93,15 @@ def completed_trials(job: Path) -> list[dict]:
     return results
 
 
-def progress(job: Path, tasks: list[str], attempts: int) -> dict:
+def progress(job: Path, dataset: str, tasks: list[str], attempts: int) -> dict:
     counts = {
         task: {"completed": 0, "passed": 0, "failed": 0, "errors": 0, "leaked": 0}
         for task in tasks
     }
-    known = repositories(job / "kraai-registry.json")
+    known = source_repositories(dataset)
     leaks = []
     for result in completed_trials(job):
-        task = result["task_name"]
-        if task not in counts:
-            task = task.removeprefix("terminal-bench/")
+        task = local_task_name(dataset, result["task_name"])
         if task not in counts:
             continue
         count = counts[task]
@@ -183,11 +172,6 @@ def prepare_run(args, tasks: list[str]) -> dict:
     manifest["attempts"] = args.attempts
     if args.spec:
         write_json(job / "kraai-eval-spec.json", identity["spec"])
-    if getattr(args, "registry_path", None):
-        frozen_registry = job / "kraai-registry.json"
-        temporary = frozen_registry.with_suffix(".tmp")
-        temporary.write_bytes(args.registry_path.read_bytes())
-        temporary.replace(frozen_registry)
-    summary = progress(job, tasks, args.attempts)
+    summary = progress(job, args.dataset, tasks, args.attempts)
     write_json(manifest_path, manifest)
     return summary
