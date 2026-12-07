@@ -1,10 +1,15 @@
 import argparse
 import json
+from pathlib import Path
 
 from fixtures import Fixture
+from kraai_harbor import datasets
+from unittest.mock import patch
+
 from kraai_harbor.datasets import (
+    DISABLED_TASKS,
+    SOURCE_REPOSITORIES,
     TERMINAL_BENCH,
-    default_registry,
     eligible_tasks,
     order_tasks,
     select_tasks,
@@ -26,7 +31,6 @@ class StateTests(Fixture):
             full_dataset=False,
             docker_compose=[],
             allow_agent_host=[],
-            registry_path=None,
         )
         self.tasks = ["one", "two"]
 
@@ -65,9 +69,6 @@ class StateTests(Fixture):
 
     def test_trials_that_saw_benchmark_sources_are_flagged(self):
         prepare_run(self.args, self.tasks)
-        (self.args.job_dir / "kraai-registry.json").write_text(
-            json.dumps([{"tasks": [{"git_url": "https://github.com/example/bench.git"}]}])
-        )
         transcripts = {
             "by-name": "see https://github.com/mirror/tasks/one/solution/solve.py\\nnext",
             "by-repo": '{"text":"https://github.com/example/bench/blob/main/README.md'
@@ -79,7 +80,8 @@ class StateTests(Fixture):
             agent = self.trial(name, "one") / "agent"
             agent.mkdir()
             (agent / "runner.stdout.jsonl").write_text(text)
-        summary = progress(self.args.job_dir, self.tasks, 3)
+        with patch.dict(SOURCE_REPOSITORIES, {self.args.dataset: {"github.com/example/bench"}}):
+            summary = progress(self.args.job_dir, self.args.dataset, self.tasks, 3)
         self.assertEqual(summary["tasks"]["one"]["leaked"], 2)
         self.assertEqual(
             summary["leaks"],
@@ -139,7 +141,7 @@ class StateTests(Fixture):
         path = self.trial("one", "one") / "result.json"
         path.write_text("{")
         with self.assertRaisesRegex(ValueError, "refusing to rerun"):
-            progress(self.args.job_dir, self.tasks, 2)
+            progress(self.args.job_dir, self.args.dataset, self.tasks, 2)
 
     def test_wrong_shaped_results_are_rejected_without_moving_or_changing_them(self):
         from kraai_harbor.plan import attempt_targets
@@ -160,7 +162,7 @@ class StateTests(Fixture):
                 path.write_text(json.dumps(result))
                 before = path.read_bytes()
                 for action in (
-                    lambda: progress(self.args.job_dir, self.tasks, 2),
+                    lambda: progress(self.args.job_dir, self.args.dataset, self.tasks, 2),
                     lambda: attempt_targets(self.args.job_dir, self.tasks, 2, self.args.dataset),
                     lambda: archive_interrupted(self.args.job_dir),
                 ):
@@ -182,7 +184,7 @@ class StateTests(Fixture):
         archived = list(self.root.glob("interrupted/*/trial.log"))
         self.assertEqual(len(archived), 1)
         self.assertEqual(archived[0].read_text(), "adapter initialization failed")
-        self.assertEqual(progress(self.args.job_dir, self.tasks, 2)["completed"], 0)
+        self.assertEqual(progress(self.args.job_dir, self.args.dataset, self.tasks, 2)["completed"], 0)
 
     def test_lock_prevents_concurrent_run_and_releases_after_error(self):
         path = self.root / "locks/job.lock"
@@ -205,24 +207,19 @@ class StateTests(Fixture):
                 select_tasks("test@1", tasks, count)
 
     def test_gpu_tasks_are_disabled_before_sampling(self):
-        path = default_registry(TERMINAL_BENCH)
-        registry = json.loads(path.read_text())[0]
-        available = {task["name"] for task in registry["tasks"]}
+        disabled = set(DISABLED_TASKS[TERMINAL_BENCH])
+        available = disabled | {"cad-model", "shadow-relay"}
         eligible = eligible_tasks(TERMINAL_BENCH, available, [])
-        self.assertEqual(len(available), 66)
-        self.assertEqual(len(eligible), 61)
-        self.assertFalse(
-            set(select_tasks(TERMINAL_BENCH, list(eligible), 61))
-            & set(registry["disabled_tasks"])
-        )
+        self.assertEqual(eligible, {"cad-model", "shadow-relay"})
+        self.assertLessEqual({"fp8-rmsnorm-gemm", "jax-speedrun-gpu", "math-eval-grader"}, disabled)
         with self.assertRaisesRegex(ValueError, "temporarily disabled"):
             eligible_tasks(TERMINAL_BENCH, available, ["jax-speedrun-gpu"])
 
     def test_codex_priority_covers_release_and_extends_by_prefix(self):
-        registry = default_registry(TERMINAL_BENCH)
-        tasks = [task["name"] for task in json.loads(registry.read_text())[0]["tasks"]]
-        stats = json.loads(registry.with_name("terminal-bench-4.0.0-priority.json").read_text())["tasks"]
-        self.assertEqual(set(stats), set(tasks))
+        path = Path(datasets.__file__).parent / "datasets/terminal-bench-4.0.0-priority.json"
+        stats = json.loads(path.read_text())["tasks"]
+        tasks = list(stats)
+        self.assertEqual(len(tasks), 66)
         self.assertEqual(sum(row["attempts"] for row in stats.values()), 330)
         self.assertEqual(sum(row["passes"] for row in stats.values()), 167)
         for row in stats.values():
