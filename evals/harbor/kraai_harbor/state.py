@@ -79,17 +79,42 @@ def load_saved_result(path: Path) -> dict:
         ) from error
 
 
+def provider_failed(trial: Path) -> bool:
+    try:
+        lines = (trial / "kraai-controller" / "proxy.events.jsonl").read_text().splitlines()
+    except OSError:
+        return False
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return False
+        if not isinstance(event, dict):
+            return False
+        status = event.get("status")
+        return event.get("error") is not None or (
+            isinstance(status, int) and (status == 429 or status >= 500)
+        )
+    return False
+
+
+def needs_rerun(trial: Path, result: dict) -> bool:
+    exception = result.get("exception_info") or {}
+    return (
+        not result.get("finished_at")
+        or exception.get("exception_type") == "CancelledError"
+        or (bool(exception) and provider_failed(trial))
+    )
+
+
 def completed_trials(job: Path) -> list[dict]:
     results = []
     for path in sorted(job.glob("*/result.json")):
         result = load_saved_result(path)
-        exception = result.get("exception_info") or {}
-        if (
-            not result.get("finished_at")
-            or exception.get("exception_type") == "CancelledError"
-        ):
-            continue
-        results.append(result)
+        if not needs_rerun(path.parent, result):
+            results.append(result)
     return results
 
 
@@ -141,12 +166,7 @@ def archive_interrupted(job: Path) -> None:
             continue
         path = trial / "result.json"
         result = load_saved_result(path) if path.exists() else None
-        exception = (result or {}).get("exception_info") or {}
-        if (
-            result
-            and result.get("finished_at")
-            and exception.get("exception_type") != "CancelledError"
-        ):
+        if result and not needs_rerun(trial, result):
             continue
         archive = job.parent / "interrupted"
         archive.mkdir(exist_ok=True)
