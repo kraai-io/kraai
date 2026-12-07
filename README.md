@@ -117,7 +117,10 @@ Run `just check` before pushing.
 benchmark's tasks in `evals/tasks/in-house` are Git repos with hidden tests the
 agent never sees. Terminal-Bench 4 runs through [Harbor](https://harborframework.com).
 Every model request goes through a local proxy that records its tokens.
-`kraai-eval` needs Linux, plus Docker for Terminal-Bench.
+`kraai-eval` needs Linux, plus rootless Podman or rootless Docker for
+Terminal-Bench, whose verifiers need container root to own the files they write.
+Some task images own files with high user IDs, so give your user at least
+2,000,000 subordinate IDs in `/etc/subuid` and `/etc/subgid`.
 
 Each agent has a profile in `evals/harnesses`. Profiles that use an API key
 send requests to `KRAAI_EVAL_BASE_URL` with the key in `KRAAI_EVAL_API_KEY`,
