@@ -1,4 +1,21 @@
-use super::find_program_in;
+use super::{find_program_in, rust_program};
+
+#[test]
+fn rust_toolchain_override_takes_programs_from_its_bin_directory() {
+    let root = std::env::temp_dir().join(format!("kraai-toolchain-{}", ulid::Ulid::generate()));
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    let cargo = root
+        .join("bin")
+        .join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&cargo, b"").unwrap();
+    assert_eq!(rust_program("cargo", Some(&root)).unwrap(), cargo);
+    let missing = rust_program("rustc", Some(&root)).unwrap_err().to_string();
+    assert!(
+        missing.contains("KRAAI_EVAL_RUST_TOOLCHAIN"),
+        "unexpected error: {missing}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
 
 #[test]
 fn respects_path_and_executable_extension_order() {

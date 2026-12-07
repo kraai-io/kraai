@@ -83,14 +83,26 @@ fn bundled_graders_allow_module_refactors_and_ignore_cargo_test_discovery() {
 }
 
 fn grade_trusted(task: &TaskManifest, workspace: &Path) -> Result<Vec<CommandOutcome>> {
+    let mut directories = crate::sandbox::rust_toolchain()
+        .map(|toolchain| toolchain.join("bin"))
+        .into_iter()
+        .collect::<Vec<_>>();
+    directories.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(directories)?
+        .into_string()
+        .map_err(|path| color_eyre::eyre::eyre!("PATH is not valid UTF-8: {path:?}"))?;
+    let environment = std::collections::BTreeMap::from([(String::from("PATH"), path)]);
     task.grader
         .commands
         .iter()
         .map(|command| {
-            crate::command::run_trusted(
+            crate::command::run_trusted_with_environment(
                 &command.command,
                 workspace,
                 Duration::from_secs(command.timeout_seconds),
+                &environment,
             )
         })
         .collect()

@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
-#[cfg(target_os = "linux")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use color_eyre::eyre::{Result, bail};
@@ -71,9 +69,8 @@ impl RustEnvironment {
 }
 
 pub(crate) fn rust_environment() -> Result<RustEnvironment> {
-    let cargo = find_program("cargo").ok_or_else(|| {
-        color_eyre::eyre::eyre!("task requires a Rust toolchain, but cargo was not found on PATH")
-    })?;
+    let toolchain = rust_toolchain();
+    let cargo = rust_program("cargo", toolchain.as_deref())?;
     let required_program = |name: &str| {
         find_program(name).ok_or_else(|| {
             color_eyre::eyre::eyre!(
@@ -83,7 +80,7 @@ pub(crate) fn rust_environment() -> Result<RustEnvironment> {
     };
     let mut programs = vec![
         cargo.clone(),
-        required_program("rustc")?,
+        rust_program("rustc", toolchain.as_deref())?,
         required_program("cc")?,
         required_program("git")?,
         required_program("rg")?,
@@ -96,6 +93,34 @@ pub(crate) fn rust_environment() -> Result<RustEnvironment> {
         programs.push(pkg_config);
     }
     Ok(RustEnvironment { cargo, programs })
+}
+
+pub(crate) fn rust_toolchain() -> Option<PathBuf> {
+    std::env::var_os("KRAAI_EVAL_RUST_TOOLCHAIN")
+        .map(PathBuf::from)
+        .map(|toolchain| std::path::absolute(&toolchain).unwrap_or(toolchain))
+}
+
+pub(crate) fn rust_program(name: &str, toolchain: Option<&Path>) -> Result<PathBuf> {
+    match toolchain {
+        Some(toolchain) => {
+            let program = toolchain
+                .join("bin")
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if !program.is_file() {
+                bail!(
+                    "{name} was not found in KRAAI_EVAL_RUST_TOOLCHAIN ({})",
+                    toolchain.display()
+                );
+            }
+            Ok(program)
+        }
+        None => find_program(name).ok_or_else(|| {
+            color_eyre::eyre::eyre!(
+                "task requires a Rust toolchain, but {name} was not found on PATH"
+            )
+        }),
+    }
 }
 
 pub(crate) fn run_sandboxed(request: SandboxRequest) -> Result<CommandOutcome> {
@@ -202,10 +227,12 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     .into_iter()
     .map(String::from)
     .collect::<Vec<_>>();
-    let mut executable_roots = vec![runner.clone()];
-    for program in &request.extra_programs {
-        executable_roots.push(program.canonicalize()?);
-    }
+    let mut executable_roots = request
+        .extra_programs
+        .iter()
+        .map(|program| program.canonicalize())
+        .collect::<std::io::Result<Vec<_>>>()?;
+    executable_roots.push(runner.clone());
     let mut path_entries = executable_roots
         .iter()
         .filter_map(|program| program.parent())

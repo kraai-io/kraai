@@ -328,3 +328,50 @@ fn enabled_network_runs_the_runner_on_the_host_network() {
         "the proxy bridge was accepted for a networked runner"
     );
 }
+
+#[test]
+fn sandbox_path_puts_requested_programs_before_the_runner_directory() {
+    let root = std::env::temp_dir().join(format!(
+        "kraai-eval-sandbox-path-{}",
+        ulid::Ulid::generate()
+    ));
+    let runner = root.join("runner/sh");
+    let toolchain_cargo = root.join("toolchain/cargo");
+    for program in [&runner, &root.join("runner/cargo"), &toolchain_cargo] {
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(program, b"").unwrap();
+    }
+    fs::create_dir_all(root.join("workspace")).unwrap();
+    let runner_directory = root.join("runner").canonicalize().unwrap();
+    let toolchain_directory = root.join("toolchain").canonicalize().unwrap();
+    let args = build_args(&SandboxRequest {
+        command: vec![runner.to_string_lossy().into_owned()],
+        workspace: root.join("workspace"),
+        timeout: kraai_test_support::HANG_TIMEOUT,
+        network: NetworkPolicy::Disabled,
+        proxy_bridge: None,
+        environment: BTreeMap::new(),
+        home_files: Vec::new(),
+        extra_programs: vec![toolchain_cargo],
+        cargo_home: None,
+        metrics_output: None,
+        script_executions_dir: None,
+        resource_limits: None,
+    });
+    fs::remove_dir_all(&root).unwrap();
+    let args = args.unwrap();
+    let path = args
+        .windows(3)
+        .find(|window| window[0] == "--setenv" && window[1] == "PATH")
+        .map(|window| window[2].clone())
+        .expect("sandbox PATH was not set");
+    let position = |directory: &Path| {
+        path.split(':')
+            .position(|entry| Path::new(entry) == directory)
+            .unwrap_or_else(|| panic!("{} is not on the sandbox PATH {path}", directory.display()))
+    };
+    assert!(
+        position(&toolchain_directory) < position(&runner_directory),
+        "the runner directory shadows requested programs: {path}"
+    );
+}
