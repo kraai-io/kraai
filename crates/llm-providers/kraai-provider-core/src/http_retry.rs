@@ -16,8 +16,9 @@ pub struct HttpRetryPolicy {
     /// Attempts must enforce their own timeout; one started within this budget may complete
     /// after it expires. Time spent waiting out rate limits does not count.
     pub max_elapsed: Duration,
-    /// Rate limits with a provider-given reset time, and the waits after them, don't count toward
-    /// `max_attempts` or `max_elapsed`; this caps their total time instead.
+    /// Rate limits with a provider-given reset time, overloaded (503) responses, and the waits
+    /// after them don't count toward `max_attempts` or `max_elapsed`; this caps their total time
+    /// instead.
     pub max_rate_limit_wait: Duration,
 }
 
@@ -118,17 +119,25 @@ where
         match send().await {
             Ok(response) => {
                 let status = response.status();
-                let (response, rate_limit) = if status == StatusCode::TOO_MANY_REQUESTS {
-                    let (response, rate_limit) = buffer_rate_limit(response).await?;
-                    (response, Some(rate_limit))
-                } else {
-                    (response, None)
-                };
-                let retry_after = match rate_limit {
-                    Some(RateLimit::Exhausted) => return Ok(response),
-                    Some(RateLimit::ResetsIn(delay)) => Some(delay),
-                    Some(RateLimit::Unknown) => None,
-                    None => crate::rate_limit::retry_after(response.headers()),
+                let (response, is_rate_limit, retry_after) = match status {
+                    StatusCode::TOO_MANY_REQUESTS => {
+                        let (response, body) = buffer_error(response).await?;
+                        match crate::rate_limit::classify(response.headers(), &body) {
+                            RateLimit::Exhausted => return Ok(response),
+                            RateLimit::ResetsIn(delay) => (response, true, Some(delay)),
+                            RateLimit::Unknown => (response, false, None),
+                        }
+                    }
+                    StatusCode::SERVICE_UNAVAILABLE => {
+                        let (response, body) = buffer_error(response).await?;
+                        let delay =
+                            crate::rate_limit::overload_retry_after(response.headers(), &body);
+                        (response, true, delay)
+                    }
+                    _ => {
+                        let delay = crate::rate_limit::retry_after(response.headers());
+                        (response, false, delay)
+                    }
                 };
                 if let (Some(cooldown), Some(retry_after)) =
                     (request_context.cooldown(), retry_after)
@@ -139,7 +148,6 @@ where
                 {
                     cooldown.defer(retry_after);
                 }
-                let is_rate_limit = matches!(rate_limit, Some(RateLimit::ResetsIn(_)));
                 if is_rate_limit {
                     rate_limited += attempt_started.elapsed();
                 } else {
@@ -241,20 +249,19 @@ fn notify_retry(
     }
 }
 
-async fn buffer_rate_limit(response: Response) -> color_eyre::Result<(Response, RateLimit)> {
+async fn buffer_error(response: Response) -> color_eyre::Result<(Response, String)> {
     let status = response.status();
     let version = response.version();
     let headers = response.headers().clone();
     let url = response.url().clone();
     let body = crate::read_error_body(response).await;
-    let rate_limit = crate::rate_limit::classify(&headers, &body);
     let mut rebuilt = http::Response::builder()
         .status(status)
         .version(version)
         .url(url)
-        .body(body)?;
+        .body(body.clone())?;
     *rebuilt.headers_mut() = headers;
-    Ok((Response::from(rebuilt), rate_limit))
+    Ok((Response::from(rebuilt), body))
 }
 
 fn is_retryable_status(status: StatusCode) -> bool {
