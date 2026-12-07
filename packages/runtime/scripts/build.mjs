@@ -14,10 +14,12 @@ const release = process.argv.includes('--release');
 const profile = release ? ['--release'] : [];
 const cargo = (args, options = {}) => execFileSync('cargo', args, { cwd: root, stdio: 'inherit', maxBuffer: 32 * 1024 * 1024, ...options });
 
-const artifacts = runtimeArtifacts(cargo([
-  'build', '--locked', '--message-format=json-render-diagnostics',
-  '-p', 'kraai-runtime-node', '-p', 'kraai-nushell-runtime', ...profile,
-], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }));
+const artifacts = process.env.KRAAI_RUNTIME_ARTIFACTS
+  ? JSON.parse(process.env.KRAAI_RUNTIME_ARTIFACTS)
+  : runtimeArtifacts(cargo([
+    'build', '--locked', '--message-format=json-render-diagnostics',
+    '-p', 'kraai-runtime-node', '-p', 'kraai-nushell-runtime', ...profile,
+  ], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }));
 const hostExecutable = basename(artifacts.host);
 let runtimeRoots = [];
 if (process.platform === 'linux') {
