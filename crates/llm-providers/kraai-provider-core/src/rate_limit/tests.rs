@@ -1,5 +1,4 @@
 use super::*;
-use reqwest::header::{HeaderName, HeaderValue};
 
 fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
     pairs
