@@ -4,15 +4,12 @@ help:
 update-rust-deps:
     cargo upgrade
     cargo update
-    just generate-cargo-nix
+    nix fmt
 
 update-rust-deps-full:
     cargo upgrade --incompatible
     cargo update
-    just generate-cargo-nix
-
-generate-cargo-nix:
-    crate2nix generate
+    nix fmt
 
 test:
     cargo nextest run --all-features
@@ -83,7 +80,7 @@ check-eval-viewer: build-eval-viewer
     npm run typecheck
     npm test
 
-check: generate-cargo-nix format lint test test-harbor check-node check-eval-viewer
+check: format lint test test-harbor check-node check-eval-viewer
 
 eval *args:
     nix run .#kraai-eval -- {{ args }}
