@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use color_eyre::eyre::{Context, Result, bail};
 use futures::{Stream, StreamExt};
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::headers::{forward_request_headers, response_head};
@@ -69,6 +69,9 @@ where
         }
     };
     let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        state.request_count.fetch_sub(1, Ordering::Relaxed);
+    }
     outcome.status = Some(status.as_u16());
     outcome.response_cache_state = CacheState::from_response(response.headers());
     outcome.upstream_request_id = response

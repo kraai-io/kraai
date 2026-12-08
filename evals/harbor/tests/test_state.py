@@ -54,15 +54,18 @@ class StateTests(Fixture):
 
     def test_errors_from_failed_model_requests_or_environments_are_rerun(self):
         prepare_run(self.args, self.tasks)
-        for name, statuses in {
-            "overloaded": [200, 503],
-            "rate-limited": [200, 429],
-            "agent-bug": [503, 200],
+        completed = {"status": 200, "path": "/v1/responses", "usage": {"total_tokens": 1}, "error": None}
+        for name, events in {
+            "overloaded": [completed, {"status": 503, "error": None}],
+            "rate-limited": [completed, {"status": 429, "response_bytes": 81, "error": None}],
+            "failed-mid-stream": [completed, {**completed, "usage": None}],
+            "agent-bug": [{"status": 503, "error": None}, completed],
+            "request-cap": [completed, {"status": 429, "response_bytes": 0, "error": None}],
         }.items():
             controller = self.trial(name, "one", reward=0, error="NonZeroAgentExitCodeError") / "kraai-controller"
             controller.mkdir()
             (controller / "proxy.events.jsonl").write_text(
-                "".join(json.dumps({"status": status, "error": None}) + "\n" for status in statuses)
+                "".join(json.dumps(event) + "\n" for event in events)
             )
         self.trial("environment-failed", "two", reward=0, error="RuntimeError", agent_started=False)
         unreachable = self.trial("unreachable", "two", reward=0, error="AgentTimeoutError") / "kraai-controller"
@@ -72,16 +75,16 @@ class StateTests(Fixture):
         passed.mkdir()
         (passed / "proxy.events.jsonl").write_text(json.dumps({"status": 503, "error": None}) + "\n")
         summary = progress(self.args.job_dir, self.args.dataset, self.tasks, 2)
-        self.assertEqual(summary["tasks"]["one"]["errors"], 1)
-        self.assertEqual(summary["tasks"]["one"]["remaining"], 1)
+        self.assertEqual(summary["tasks"]["one"]["errors"], 2)
+        self.assertEqual(summary["tasks"]["one"]["remaining"], 0)
         self.assertEqual(summary["tasks"]["two"]["passed"], 1)
         self.assertEqual(summary["tasks"]["two"]["errors"], 0)
         archive_interrupted(self.args.job_dir)
         self.assertEqual(
             sorted(path.name for path in self.args.job_dir.iterdir() if path.is_dir()),
-            ["agent-bug", "passed-after-retries"],
+            ["agent-bug", "passed-after-retries", "request-cap"],
         )
-        self.assertEqual(len(list(self.root.glob("interrupted/*"))), 4)
+        self.assertEqual(len(list(self.root.glob("interrupted/*"))), 5)
 
     def test_resume_counts_passes_failures_and_errors_but_not_cancellation(self):
         prepare_run(self.args, self.tasks)

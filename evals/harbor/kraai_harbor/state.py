@@ -94,9 +94,15 @@ def provider_failed(trial: Path) -> bool:
         if not isinstance(event, dict):
             return False
         status = event.get("status")
-        return event.get("error") is not None or (
-            isinstance(status, int) and (status == 429 or status >= 500)
-        )
+        if event.get("error") is not None:
+            return True
+        if status == 429:
+            # The proxy answers its own request cap with an empty 429.
+            return event.get("response_bytes") != 0
+        if status == 200:
+            # A streamed response that failed partway ends without usage.
+            return event.get("path") == "/v1/responses" and event.get("usage") is None
+        return isinstance(status, int) and status >= 500
     return False
 
 
