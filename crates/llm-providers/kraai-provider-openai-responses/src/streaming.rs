@@ -4,6 +4,7 @@ use color_eyre::eyre::{Result, ensure, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
     ProviderError, ProviderStreamEvent, SseEvent, StopReason, StreamStatus, adapt_provider_stream,
+    embedded_retry_after,
 };
 use kraai_types::{AssistantPhase, ScriptCall, ToolCallId};
 
@@ -28,20 +29,31 @@ pub(crate) fn adapt_responses_stream(
             };
             let event: ResponsesStreamEvent = serde_json::from_str(&payload)?;
             if event.kind == "error" {
-                let error: ResponsesError = serde_json::from_str(&payload)?;
-                let code = error.code.clone();
-                return Err(ProviderError::from_stream_error(
-                    code.as_deref(),
-                    format!(
-                        "OpenAI response stream failed: {}",
-                        format_response_error(error)
-                    ),
-                )
-                .into());
+                return Err(stream_error(&payload)?.into());
             }
             completion.ingest(event, pending)
         },
     )
+}
+
+/// OpenAI's API puts the error fields on the event itself; ChatGPT's backend nests them under
+/// `error`, with the retry delay in `error.headers`.
+fn stream_error(payload: &str) -> Result<ProviderError> {
+    let event: serde_json::Value = serde_json::from_str(payload)?;
+    let error = event.get("error").filter(|error| error.is_object()).unwrap_or(&event);
+    let field = |key| error.get(key).and_then(serde_json::Value::as_str);
+    let code = field("code");
+    let detail = match (code, field("message")) {
+        (Some(code), Some(message)) => format!("{code}: {message}"),
+        (None, Some(message)) => message.to_string(),
+        (Some(code), None) => code.to_string(),
+        (None, None) => payload.to_string(),
+    };
+    Ok(ProviderError::from_stream_error(
+        code,
+        embedded_retry_after(error),
+        format!("OpenAI response stream failed: {detail}"),
+    ))
 }
 
 #[derive(Default)]
@@ -199,6 +211,7 @@ impl Completion {
                     .unwrap_or_else(|| String::from("no failure details were provided"));
                 return Err(ProviderError::from_stream_error(
                     code.as_deref(),
+                    None,
                     format!("OpenAI response stream failed: {detail}"),
                 )
                 .into());

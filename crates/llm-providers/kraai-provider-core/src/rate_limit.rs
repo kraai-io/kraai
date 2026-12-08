@@ -54,18 +54,24 @@ pub(crate) fn classify(headers: &HeaderMap, body: &str) -> RateLimit {
 pub(crate) fn overload_retry_after(headers: &HeaderMap, body: &str) -> Option<Duration> {
     retry_after(headers).or_else(|| {
         let body = serde_json::from_str::<Value>(body).ok()?;
-        let embedded = body.get("error")?.get("headers")?.as_object()?;
-        let headers = embedded
-            .iter()
-            .filter_map(|(name, value)| {
-                Some((
-                    HeaderName::from_bytes(name.as_bytes()).ok()?,
-                    HeaderValue::from_str(value.as_str()?).ok()?,
-                ))
-            })
-            .collect::<HeaderMap>();
-        retry_after(&headers)
+        embedded_retry_after(body.get("error")?)
     })
+}
+
+/// Reads the retry delay that OpenAI copies into an error object's `headers` field.
+pub fn embedded_retry_after(error: &Value) -> Option<Duration> {
+    let headers = error
+        .get("headers")?
+        .as_object()?
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((
+                HeaderName::from_bytes(name.as_bytes()).ok()?,
+                HeaderValue::from_str(value.as_str()?).ok()?,
+            ))
+        })
+        .collect::<HeaderMap>();
+    retry_after(&headers)
 }
 
 pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
