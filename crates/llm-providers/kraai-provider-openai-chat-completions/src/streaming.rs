@@ -100,6 +100,7 @@ impl Completion {
             };
             return Err(kraai_provider_core::ProviderError::from_stream_error(
                 code.as_deref(),
+                None,
                 format!("Chat completions stream failed: {}", error.message),
             )
             .into());
