@@ -116,7 +116,11 @@ fn retry_headers_set_the_reset() {
 fn overloads_take_their_delay_from_headers_or_the_error_body() {
     let body = r#"{"error":{"code":"server_is_overloaded","headers":{"retry-after":"337","retry-after-ms":"337000"}}}"#;
     for (pairs, body, expected) in [
-        (vec![("retry-after", "9")], body, Some(Duration::from_secs(9))),
+        (
+            vec![("retry-after", "9")],
+            body,
+            Some(Duration::from_secs(9)),
+        ),
         (vec![], body, Some(Duration::from_secs(337))),
         (
             vec![],

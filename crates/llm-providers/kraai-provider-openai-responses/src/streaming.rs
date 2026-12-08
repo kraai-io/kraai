@@ -40,7 +40,10 @@ pub(crate) fn adapt_responses_stream(
 /// `error`, with the retry delay in `error.headers`.
 fn stream_error(payload: &str) -> Result<ProviderError> {
     let event: serde_json::Value = serde_json::from_str(payload)?;
-    let error = event.get("error").filter(|error| error.is_object()).unwrap_or(&event);
+    let error = event
+        .get("error")
+        .filter(|error| error.is_object())
+        .unwrap_or(&event);
     let field = |key| error.get(key).and_then(serde_json::Value::as_str);
     let code = field("code");
     let detail = match (code, field("message")) {

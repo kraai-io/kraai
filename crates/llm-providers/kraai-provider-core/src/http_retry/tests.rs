@@ -704,7 +704,13 @@ async fn overloads_stop_at_the_rate_limit_budget_with_their_body() {
     .unwrap();
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(response.text().await.unwrap().contains("server_is_overloaded"));
+    assert!(
+        response
+            .text()
+            .await
+            .unwrap()
+            .contains("server_is_overloaded")
+    );
     assert!(collector.snapshot().is_empty());
 }
 
