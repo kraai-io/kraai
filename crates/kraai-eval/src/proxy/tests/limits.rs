@@ -114,8 +114,10 @@ async fn overloaded_and_rate_limited_requests_do_not_use_up_the_request_cap() {
             read_request(&mut stream).await?;
             stream
                 .write_all(
-                    format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
-                        .as_bytes(),
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
                 )
                 .await?;
             stream.shutdown().await?;
