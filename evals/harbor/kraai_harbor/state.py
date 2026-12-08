@@ -105,7 +105,7 @@ def needs_rerun(trial: Path, result: dict) -> bool:
     return (
         not result.get("finished_at")
         or exception.get("exception_type") == "CancelledError"
-        or (bool(exception) and provider_failed(trial))
+        or (bool(exception) and (not result.get("agent_setup") or provider_failed(trial)))
     )
 
 
