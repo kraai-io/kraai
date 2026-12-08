@@ -34,7 +34,7 @@ class StateTests(Fixture):
         )
         self.tasks = ["one", "two"]
 
-    def trial(self, name, task, reward=1, error=None, finished=True):
+    def trial(self, name, task, reward=1, error=None, finished=True, agent_started=True):
         path = self.args.job_dir / name
         path.mkdir(parents=True)
         (path / "config.json").write_text("{}")
@@ -46,12 +46,13 @@ class StateTests(Fixture):
                     "finished_at": "2026-09-20T00:00:00Z" if finished else None,
                     "verifier_result": {"rewards": {"reward": reward}},
                     "exception_info": {"exception_type": error} if error else None,
+                    "agent_setup": {"started_at": "2026-09-20T00:00:00Z"} if agent_started else None,
                 }
             )
         )
         return path
 
-    def test_errors_from_failed_model_requests_are_rerun(self):
+    def test_errors_from_failed_model_requests_or_environments_are_rerun(self):
         prepare_run(self.args, self.tasks)
         for name, statuses in {
             "overloaded": [200, 503],
@@ -63,6 +64,7 @@ class StateTests(Fixture):
             (controller / "proxy.events.jsonl").write_text(
                 "".join(json.dumps({"status": status, "error": None}) + "\n" for status in statuses)
             )
+        self.trial("environment-failed", "two", reward=0, error="RuntimeError", agent_started=False)
         unreachable = self.trial("unreachable", "two", reward=0, error="AgentTimeoutError") / "kraai-controller"
         unreachable.mkdir()
         (unreachable / "proxy.events.jsonl").write_text(json.dumps({"status": None, "error": "connect"}) + "\n")
@@ -79,7 +81,7 @@ class StateTests(Fixture):
             sorted(path.name for path in self.args.job_dir.iterdir() if path.is_dir()),
             ["agent-bug", "passed-after-retries"],
         )
-        self.assertEqual(len(list(self.root.glob("interrupted/*"))), 3)
+        self.assertEqual(len(list(self.root.glob("interrupted/*"))), 4)
 
     def test_resume_counts_passes_failures_and_errors_but_not_cancellation(self):
         prepare_run(self.args, self.tasks)
