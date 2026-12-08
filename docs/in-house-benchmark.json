@@ -2,7 +2,8 @@
   "model": "gpt-6.2-sol",
   "reasoning_effort": "medium",
   "versions": {
-    "kraai": "ab066fbc",
+    "kraai": "296d43e7",
+    "kraai-no-open-file-tool": "296d43e7",
     "codex": "0.172.0",
     "claude": "2.1.336",
     "pi": "1.7.0",
@@ -18,53 +19,125 @@
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 23679,
-          "uncached_input_tokens": 18713,
-          "cached_input_tokens": 3200,
-          "output_tokens": 1766,
-          "reasoning_tokens": 61,
-          "requests": 6,
-          "cost_usd": 0.055406
-        },
-        {
-          "passed": true,
-          "total_tokens": 20294,
-          "uncached_input_tokens": 15053,
-          "cached_input_tokens": 3456,
-          "output_tokens": 1785,
-          "reasoning_tokens": 157,
-          "requests": 6,
-          "cost_usd": 0.048302
-        },
-        {
-          "passed": true,
-          "total_tokens": 24315,
-          "uncached_input_tokens": 19021,
-          "cached_input_tokens": 3456,
-          "output_tokens": 1838,
-          "reasoning_tokens": 122,
-          "requests": 6,
-          "cost_usd": 0.056768
-        },
-        {
-          "passed": true,
-          "total_tokens": 24830,
-          "uncached_input_tokens": 16014,
-          "cached_input_tokens": 6912,
-          "output_tokens": 1904,
-          "reasoning_tokens": 169,
-          "requests": 6,
-          "cost_usd": 0.051759
-        },
-        {
-          "passed": true,
-          "total_tokens": 18184,
-          "uncached_input_tokens": 12959,
-          "cached_input_tokens": 3456,
-          "output_tokens": 1769,
-          "reasoning_tokens": 41,
+          "total_tokens": 16786,
+          "uncached_input_tokens": 10569,
+          "cached_input_tokens": 4352,
+          "output_tokens": 1865,
+          "reasoning_tokens": 92,
           "requests": 5,
-          "cost_usd": 0.043954
+          "peak_context_tokens": 5018,
+          "duration_s": 45.2,
+          "cost_usd": 0.040223
+        },
+        {
+          "passed": true,
+          "total_tokens": 25598,
+          "uncached_input_tokens": 13482,
+          "cached_input_tokens": 10240,
+          "output_tokens": 1876,
+          "reasoning_tokens": 114,
+          "requests": 7,
+          "peak_context_tokens": 5783,
+          "duration_s": 50.5,
+          "cost_usd": 0.046748
+        },
+        {
+          "passed": true,
+          "total_tokens": 24956,
+          "uncached_input_tokens": 9646,
+          "cached_input_tokens": 13312,
+          "output_tokens": 1998,
+          "reasoning_tokens": 186,
+          "requests": 6,
+          "peak_context_tokens": 6701,
+          "duration_s": 48.7,
+          "cost_usd": 0.040603
+        },
+        {
+          "passed": true,
+          "total_tokens": 24494,
+          "uncached_input_tokens": 10296,
+          "cached_input_tokens": 12160,
+          "output_tokens": 2038,
+          "reasoning_tokens": 78,
+          "requests": 7,
+          "peak_context_tokens": 5627,
+          "duration_s": 50.5,
+          "cost_usd": 0.042188
+        },
+        {
+          "passed": true,
+          "total_tokens": 20524,
+          "uncached_input_tokens": 15053,
+          "cached_input_tokens": 3584,
+          "output_tokens": 1887,
+          "reasoning_tokens": 103,
+          "requests": 6,
+          "peak_context_tokens": 5742,
+          "duration_s": 46.2,
+          "cost_usd": 0.049334
+        }
+      ],
+      "kraai-no-open-file-tool": [
+        {
+          "passed": true,
+          "total_tokens": 16135,
+          "uncached_input_tokens": 6684,
+          "cached_input_tokens": 7552,
+          "output_tokens": 1899,
+          "reasoning_tokens": 141,
+          "requests": 5,
+          "peak_context_tokens": 4867,
+          "duration_s": 46.0,
+          "cost_usd": 0.033113
+        },
+        {
+          "passed": true,
+          "total_tokens": 17877,
+          "uncached_input_tokens": 6786,
+          "cached_input_tokens": 9216,
+          "output_tokens": 1875,
+          "reasoning_tokens": 151,
+          "requests": 6,
+          "peak_context_tokens": 4803,
+          "duration_s": 46.0,
+          "cost_usd": 0.033244
+        },
+        {
+          "passed": true,
+          "total_tokens": 18079,
+          "uncached_input_tokens": 9007,
+          "cached_input_tokens": 7168,
+          "output_tokens": 1904,
+          "reasoning_tokens": 133,
+          "requests": 6,
+          "peak_context_tokens": 4884,
+          "duration_s": 45.5,
+          "cost_usd": 0.037771
+        },
+        {
+          "passed": true,
+          "total_tokens": 17675,
+          "uncached_input_tokens": 4473,
+          "cached_input_tokens": 11392,
+          "output_tokens": 1810,
+          "reasoning_tokens": 123,
+          "requests": 6,
+          "peak_context_tokens": 4744,
+          "duration_s": 44.5,
+          "cost_usd": 0.028185
+        },
+        {
+          "passed": true,
+          "total_tokens": 14707,
+          "uncached_input_tokens": 5065,
+          "cached_input_tokens": 7936,
+          "output_tokens": 1706,
+          "reasoning_tokens": 80,
+          "requests": 5,
+          "peak_context_tokens": 4323,
+          "duration_s": 43.2,
+          "cost_usd": 0.027984
         }
       ],
       "codex": [
@@ -76,6 +149,8 @@
           "output_tokens": 2149,
           "reasoning_tokens": 236,
           "requests": 6,
+          "peak_context_tokens": 15795,
+          "duration_s": 53.7,
           "cost_usd": 0.061366
         },
         {
@@ -86,6 +161,8 @@
           "output_tokens": 2474,
           "reasoning_tokens": 250,
           "requests": 7,
+          "peak_context_tokens": 16055,
+          "duration_s": 61.3,
           "cost_usd": 0.091879
         },
         {
@@ -96,6 +173,8 @@
           "output_tokens": 2165,
           "reasoning_tokens": 231,
           "requests": 8,
+          "peak_context_tokens": 17222,
+          "duration_s": 55.6,
           "cost_usd": 0.093819
         },
         {
@@ -106,6 +185,8 @@
           "output_tokens": 2753,
           "reasoning_tokens": 469,
           "requests": 7,
+          "peak_context_tokens": 16957,
+          "duration_s": 65.2,
           "cost_usd": 0.048184
         },
         {
@@ -116,6 +197,8 @@
           "output_tokens": 4201,
           "reasoning_tokens": 424,
           "requests": 9,
+          "peak_context_tokens": 18863,
+          "duration_s": 97.8,
           "cost_usd": 0.098226
         }
       ],
@@ -126,8 +209,10 @@
           "uncached_input_tokens": 27841,
           "cached_input_tokens": 110848,
           "output_tokens": 2594,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 11,
+          "peak_context_tokens": 14347,
+          "duration_s": 102.7,
           "cost_usd": 0.092707
         },
         {
@@ -136,8 +221,10 @@
           "uncached_input_tokens": 15702,
           "cached_input_tokens": 108544,
           "output_tokens": 2386,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 10,
+          "peak_context_tokens": 14096,
+          "duration_s": 103.8,
           "cost_usd": 0.066118
         },
         {
@@ -146,8 +233,10 @@
           "uncached_input_tokens": 28968,
           "cached_input_tokens": 97536,
           "output_tokens": 2882,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 10,
+          "peak_context_tokens": 14620,
+          "duration_s": 105.1,
           "cost_usd": 0.09651
         },
         {
@@ -156,8 +245,10 @@
           "uncached_input_tokens": 14594,
           "cached_input_tokens": 97280,
           "output_tokens": 2443,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 9,
+          "peak_context_tokens": 14060,
+          "duration_s": 102.1,
           "cost_usd": 0.063346
         },
         {
@@ -166,113 +257,135 @@
           "uncached_input_tokens": 16326,
           "cached_input_tokens": 108544,
           "output_tokens": 2375,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 10,
+          "peak_context_tokens": 14104,
+          "duration_s": 94.6,
           "cost_usd": 0.067256
         }
       ],
       "pi": [
         {
           "passed": true,
-          "total_tokens": 20048,
-          "uncached_input_tokens": 3666,
-          "cached_input_tokens": 14464,
-          "output_tokens": 1918,
-          "reasoning_tokens": 73,
-          "requests": 6,
-          "cost_usd": 0.027958
-        },
-        {
-          "passed": true,
-          "total_tokens": 21897,
-          "uncached_input_tokens": 4886,
-          "cached_input_tokens": 14592,
-          "output_tokens": 2419,
-          "reasoning_tokens": 119,
-          "requests": 6,
-          "cost_usd": 0.035421
-        },
-        {
-          "passed": true,
-          "total_tokens": 33813,
-          "uncached_input_tokens": 6243,
-          "cached_input_tokens": 25216,
-          "output_tokens": 2354,
-          "reasoning_tokens": 141,
+          "total_tokens": 31111,
+          "uncached_input_tokens": 11589,
+          "cached_input_tokens": 17408,
+          "output_tokens": 2114,
+          "reasoning_tokens": 116,
           "requests": 9,
-          "cost_usd": 0.038548
+          "peak_context_tokens": 4969,
+          "duration_s": 56.6,
+          "cost_usd": 0.046059
         },
         {
           "passed": true,
-          "total_tokens": 20472,
-          "uncached_input_tokens": 5435,
-          "cached_input_tokens": 13056,
-          "output_tokens": 1981,
-          "reasoning_tokens": 56,
+          "total_tokens": 20930,
+          "uncached_input_tokens": 9281,
+          "cached_input_tokens": 9728,
+          "output_tokens": 1921,
+          "reasoning_tokens": 41,
+          "requests": 7,
+          "peak_context_tokens": 4418,
+          "duration_s": 48.7,
+          "cost_usd": 0.038745
+        },
+        {
+          "passed": true,
+          "total_tokens": 20360,
+          "uncached_input_tokens": 7608,
+          "cached_input_tokens": 10752,
+          "output_tokens": 2000,
+          "reasoning_tokens": 89,
           "requests": 6,
-          "cost_usd": 0.031986
+          "peak_context_tokens": 4696,
+          "duration_s": 48.9,
+          "cost_usd": 0.036291
         },
         {
           "passed": true,
-          "total_tokens": 24995,
-          "uncached_input_tokens": 4778,
-          "cached_input_tokens": 18304,
-          "output_tokens": 1913,
-          "reasoning_tokens": 37,
-          "requests": 8,
-          "cost_usd": 0.030516
+          "total_tokens": 20724,
+          "uncached_input_tokens": 7888,
+          "cached_input_tokens": 10752,
+          "output_tokens": 2084,
+          "reasoning_tokens": 82,
+          "requests": 6,
+          "peak_context_tokens": 4814,
+          "duration_s": 49.6,
+          "cost_usd": 0.037691
+        },
+        {
+          "passed": true,
+          "total_tokens": 20460,
+          "uncached_input_tokens": 5380,
+          "cached_input_tokens": 13056,
+          "output_tokens": 2024,
+          "reasoning_tokens": 83,
+          "requests": 6,
+          "peak_context_tokens": 4723,
+          "duration_s": 49.8,
+          "cost_usd": 0.032306
         }
       ],
       "opencode": [
         {
           "passed": true,
-          "total_tokens": 85942,
-          "uncached_input_tokens": 21341,
-          "cached_input_tokens": 62208,
-          "output_tokens": 2393,
-          "reasoning_tokens": 146,
-          "requests": 10,
-          "cost_usd": 0.072833
+          "total_tokens": 76362,
+          "uncached_input_tokens": 17809,
+          "cached_input_tokens": 56320,
+          "output_tokens": 2233,
+          "reasoning_tokens": 171,
+          "requests": 9,
+          "peak_context_tokens": 10166,
+          "duration_s": 56.8,
+          "cost_usd": 0.06358
         },
         {
           "passed": true,
-          "total_tokens": 86109,
-          "uncached_input_tokens": 10738,
-          "cached_input_tokens": 73216,
-          "output_tokens": 2155,
-          "reasoning_tokens": 126,
-          "requests": 10,
-          "cost_usd": 0.050348
+          "total_tokens": 76877,
+          "uncached_input_tokens": 18775,
+          "cached_input_tokens": 56064,
+          "output_tokens": 2038,
+          "reasoning_tokens": 91,
+          "requests": 9,
+          "peak_context_tokens": 10054,
+          "duration_s": 54.0,
+          "cost_usd": 0.063536
         },
         {
           "passed": true,
-          "total_tokens": 58770,
-          "uncached_input_tokens": 9739,
-          "cached_input_tokens": 46848,
-          "output_tokens": 2183,
-          "reasoning_tokens": 110,
-          "requests": 7,
-          "cost_usd": 0.045993
+          "total_tokens": 69512,
+          "uncached_input_tokens": 20082,
+          "cached_input_tokens": 47104,
+          "output_tokens": 2326,
+          "reasoning_tokens": 130,
+          "requests": 8,
+          "peak_context_tokens": 10237,
+          "duration_s": 57.9,
+          "cost_usd": 0.068134
         },
         {
           "passed": true,
-          "total_tokens": 77673,
-          "uncached_input_tokens": 9449,
+          "total_tokens": 77915,
+          "uncached_input_tokens": 9707,
           "cached_input_tokens": 66048,
-          "output_tokens": 2176,
-          "reasoning_tokens": 172,
+          "output_tokens": 2160,
+          "reasoning_tokens": 118,
           "requests": 9,
-          "cost_usd": 0.047263
+          "peak_context_tokens": 10225,
+          "duration_s": 54.8,
+          "cost_usd": 0.047619
         },
         {
           "passed": true,
-          "total_tokens": 78023,
-          "uncached_input_tokens": 21567,
-          "cached_input_tokens": 54272,
-          "output_tokens": 2184,
-          "reasoning_tokens": 69,
-          "requests": 9,
-          "cost_usd": 0.070401
+          "total_tokens": 85997,
+          "uncached_input_tokens": 29831,
+          "cached_input_tokens": 54016,
+          "output_tokens": 2150,
+          "reasoning_tokens": 85,
+          "requests": 10,
+          "peak_context_tokens": 10191,
+          "duration_s": 56.9,
+          "cost_usd": 0.086564
         }
       ]
     },
@@ -280,53 +393,125 @@
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 19536,
-          "uncached_input_tokens": 12900,
-          "cached_input_tokens": 4480,
-          "output_tokens": 2156,
-          "reasoning_tokens": 177,
-          "requests": 5,
-          "cost_usd": 0.047808
+          "total_tokens": 28441,
+          "uncached_input_tokens": 9783,
+          "cached_input_tokens": 16640,
+          "output_tokens": 2018,
+          "reasoning_tokens": 120,
+          "requests": 7,
+          "peak_context_tokens": 5891,
+          "duration_s": 48.9,
+          "cost_usd": 0.04141
         },
         {
           "passed": true,
-          "total_tokens": 21018,
-          "uncached_input_tokens": 12810,
-          "cached_input_tokens": 6144,
-          "output_tokens": 2064,
-          "reasoning_tokens": 126,
+          "total_tokens": 19604,
+          "uncached_input_tokens": 8686,
+          "cached_input_tokens": 8832,
+          "output_tokens": 2086,
+          "reasoning_tokens": 90,
+          "requests": 5,
+          "peak_context_tokens": 5857,
+          "duration_s": 49.0,
+          "cost_usd": 0.039115
+        },
+        {
+          "passed": true,
+          "total_tokens": 23510,
+          "uncached_input_tokens": 13830,
+          "cached_input_tokens": 7552,
+          "output_tokens": 2128,
+          "reasoning_tokens": 157,
           "requests": 6,
-          "cost_usd": 0.046874
+          "peak_context_tokens": 6168,
+          "duration_s": 51.3,
+          "cost_usd": 0.049695
         },
         {
           "passed": true,
-          "total_tokens": 19812,
-          "uncached_input_tokens": 13238,
-          "cached_input_tokens": 4480,
-          "output_tokens": 2094,
-          "reasoning_tokens": 92,
+          "total_tokens": 18412,
+          "uncached_input_tokens": 10102,
+          "cached_input_tokens": 6400,
+          "output_tokens": 1910,
+          "reasoning_tokens": 73,
           "requests": 5,
-          "cost_usd": 0.047864
+          "peak_context_tokens": 5893,
+          "duration_s": 46.1,
+          "cost_usd": 0.039944
         },
         {
           "passed": true,
-          "total_tokens": 16313,
-          "uncached_input_tokens": 11673,
-          "cached_input_tokens": 2432,
-          "output_tokens": 2208,
-          "reasoning_tokens": 104,
+          "total_tokens": 16149,
+          "uncached_input_tokens": 7781,
+          "cached_input_tokens": 6400,
+          "output_tokens": 1968,
+          "reasoning_tokens": 106,
           "requests": 5,
-          "cost_usd": 0.045669
+          "peak_context_tokens": 4765,
+          "duration_s": 48.1,
+          "cost_usd": 0.035882
+        }
+      ],
+      "kraai-no-open-file-tool": [
+        {
+          "passed": true,
+          "total_tokens": 20676,
+          "uncached_input_tokens": 6417,
+          "cached_input_tokens": 12032,
+          "output_tokens": 2227,
+          "reasoning_tokens": 100,
+          "requests": 6,
+          "peak_context_tokens": 4884,
+          "duration_s": 57.2,
+          "cost_usd": 0.036307
         },
         {
           "passed": true,
-          "total_tokens": 20818,
-          "uncached_input_tokens": 12364,
-          "cached_input_tokens": 6144,
-          "output_tokens": 2310,
-          "reasoning_tokens": 173,
+          "total_tokens": 15063,
+          "uncached_input_tokens": 5916,
+          "cached_input_tokens": 7296,
+          "output_tokens": 1851,
+          "reasoning_tokens": 57,
           "requests": 5,
-          "cost_usd": 0.048442
+          "peak_context_tokens": 4459,
+          "duration_s": 48.7,
+          "cost_usd": 0.031072
+        },
+        {
+          "passed": true,
+          "total_tokens": 16315,
+          "uncached_input_tokens": 6752,
+          "cached_input_tokens": 7552,
+          "output_tokens": 2011,
+          "reasoning_tokens": 103,
+          "requests": 5,
+          "peak_context_tokens": 4970,
+          "duration_s": 49.5,
+          "cost_usd": 0.034369
+        },
+        {
+          "passed": true,
+          "total_tokens": 15094,
+          "uncached_input_tokens": 5417,
+          "cached_input_tokens": 7808,
+          "output_tokens": 1869,
+          "reasoning_tokens": 76,
+          "requests": 5,
+          "peak_context_tokens": 4506,
+          "duration_s": 49.4,
+          "cost_usd": 0.030305
+        },
+        {
+          "passed": true,
+          "total_tokens": 21157,
+          "uncached_input_tokens": 7814,
+          "cached_input_tokens": 11008,
+          "output_tokens": 2335,
+          "reasoning_tokens": 69,
+          "requests": 6,
+          "peak_context_tokens": 5045,
+          "duration_s": 57.4,
+          "cost_usd": 0.040079
         }
       ],
       "codex": [
@@ -338,6 +523,8 @@
           "output_tokens": 2735,
           "reasoning_tokens": 350,
           "requests": 6,
+          "peak_context_tokens": 16517,
+          "duration_s": 64.8,
           "cost_usd": 0.092957
         },
         {
@@ -348,6 +535,8 @@
           "output_tokens": 2900,
           "reasoning_tokens": 379,
           "requests": 6,
+          "peak_context_tokens": 16522,
+          "duration_s": 68.2,
           "cost_usd": 0.059539
         },
         {
@@ -358,6 +547,8 @@
           "output_tokens": 2778,
           "reasoning_tokens": 143,
           "requests": 7,
+          "peak_context_tokens": 16916,
+          "duration_s": 66.7,
           "cost_usd": 0.061467
         },
         {
@@ -368,6 +559,8 @@
           "output_tokens": 2588,
           "reasoning_tokens": 181,
           "requests": 6,
+          "peak_context_tokens": 16142,
+          "duration_s": 61.2,
           "cost_usd": 0.095352
         },
         {
@@ -378,6 +571,8 @@
           "output_tokens": 2843,
           "reasoning_tokens": 197,
           "requests": 6,
+          "peak_context_tokens": 16337,
+          "duration_s": 66.6,
           "cost_usd": 0.045289
         }
       ],
@@ -388,8 +583,10 @@
           "uncached_input_tokens": 29761,
           "cached_input_tokens": 75520,
           "output_tokens": 3058,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 14882,
+          "duration_s": 103.5,
           "cost_usd": 0.097654
         },
         {
@@ -398,8 +595,10 @@
           "uncached_input_tokens": 16375,
           "cached_input_tokens": 89856,
           "output_tokens": 3134,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 14904,
+          "duration_s": 103.4,
           "cost_usd": 0.073076
         },
         {
@@ -408,8 +607,10 @@
           "uncached_input_tokens": 22251,
           "cached_input_tokens": 78336,
           "output_tokens": 2622,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 14322,
+          "duration_s": 100.9,
           "cost_usd": 0.078556
         },
         {
@@ -418,8 +619,10 @@
           "uncached_input_tokens": 26574,
           "cached_input_tokens": 98816,
           "output_tokens": 2563,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 10,
+          "peak_context_tokens": 14334,
+          "duration_s": 99.2,
           "cost_usd": 0.08866
         },
         {
@@ -428,113 +631,135 @@
           "uncached_input_tokens": 44207,
           "cached_input_tokens": 112640,
           "output_tokens": 2951,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 12,
+          "peak_context_tokens": 14826,
+          "duration_s": 112.5,
           "cost_usd": 0.129188
         }
       ],
       "pi": [
         {
           "passed": true,
-          "total_tokens": 21234,
-          "uncached_input_tokens": 7978,
+          "total_tokens": 20704,
+          "uncached_input_tokens": 3612,
+          "cached_input_tokens": 14720,
+          "output_tokens": 2372,
+          "reasoning_tokens": 60,
+          "requests": 6,
+          "peak_context_tokens": 4849,
+          "duration_s": 59.1,
+          "cost_usd": 0.032416
+        },
+        {
+          "passed": true,
+          "total_tokens": 21333,
+          "uncached_input_tokens": 4350,
+          "cached_input_tokens": 14720,
+          "output_tokens": 2263,
+          "reasoning_tokens": 96,
+          "requests": 6,
+          "peak_context_tokens": 4940,
+          "duration_s": 54.8,
+          "cost_usd": 0.032802
+        },
+        {
+          "passed": true,
+          "total_tokens": 24220,
+          "uncached_input_tokens": 10850,
           "cached_input_tokens": 11008,
-          "output_tokens": 2248,
-          "reasoning_tokens": 70,
-          "requests": 6,
-          "cost_usd": 0.039537
-        },
-        {
-          "passed": true,
-          "total_tokens": 21089,
-          "uncached_input_tokens": 8994,
-          "cached_input_tokens": 9856,
-          "output_tokens": 2239,
-          "reasoning_tokens": 79,
-          "requests": 6,
-          "cost_usd": 0.041364
-        },
-        {
-          "passed": true,
-          "total_tokens": 26590,
-          "uncached_input_tokens": 6745,
-          "cached_input_tokens": 17152,
-          "output_tokens": 2693,
-          "reasoning_tokens": 120,
+          "output_tokens": 2362,
+          "reasoning_tokens": 175,
           "requests": 7,
-          "cost_usd": 0.042135
+          "peak_context_tokens": 4997,
+          "duration_s": 61.9,
+          "cost_usd": 0.046421
         },
         {
           "passed": true,
-          "total_tokens": 26374,
-          "uncached_input_tokens": 5956,
-          "cached_input_tokens": 18048,
-          "output_tokens": 2370,
-          "reasoning_tokens": 78,
-          "requests": 7,
-          "cost_usd": 0.037417
-        },
-        {
-          "passed": true,
-          "total_tokens": 20361,
-          "uncached_input_tokens": 7445,
-          "cached_input_tokens": 10624,
-          "output_tokens": 2292,
-          "reasoning_tokens": 62,
+          "total_tokens": 21704,
+          "uncached_input_tokens": 8051,
+          "cached_input_tokens": 11264,
+          "output_tokens": 2389,
+          "reasoning_tokens": 85,
           "requests": 6,
-          "cost_usd": 0.038872
+          "peak_context_tokens": 5053,
+          "duration_s": 58.4,
+          "cost_usd": 0.041118
+        },
+        {
+          "passed": true,
+          "total_tokens": 21452,
+          "uncached_input_tokens": 5549,
+          "cached_input_tokens": 13568,
+          "output_tokens": 2335,
+          "reasoning_tokens": 66,
+          "requests": 6,
+          "peak_context_tokens": 4980,
+          "duration_s": 54.0,
+          "cost_usd": 0.035805
         }
       ],
       "opencode": [
         {
           "passed": true,
-          "total_tokens": 71208,
-          "uncached_input_tokens": 9676,
-          "cached_input_tokens": 59136,
-          "output_tokens": 2396,
-          "reasoning_tokens": 122,
-          "requests": 8,
-          "cost_usd": 0.049226
-        },
-        {
-          "passed": true,
-          "total_tokens": 72278,
-          "uncached_input_tokens": 9634,
-          "cached_input_tokens": 60160,
-          "output_tokens": 2484,
-          "reasoning_tokens": 123,
-          "requests": 8,
-          "cost_usd": 0.050124
-        },
-        {
-          "passed": true,
-          "total_tokens": 72825,
-          "uncached_input_tokens": 3998,
-          "cached_input_tokens": 66304,
-          "output_tokens": 2523,
-          "reasoning_tokens": 206,
-          "requests": 8,
-          "cost_usd": 0.039856
-        },
-        {
-          "passed": true,
-          "total_tokens": 71897,
-          "uncached_input_tokens": 9565,
-          "cached_input_tokens": 59904,
-          "output_tokens": 2428,
-          "reasoning_tokens": 128,
-          "requests": 8,
-          "cost_usd": 0.0494
-        },
-        {
-          "passed": true,
-          "total_tokens": 79780,
-          "uncached_input_tokens": 20887,
-          "cached_input_tokens": 56576,
-          "output_tokens": 2317,
-          "reasoning_tokens": 99,
+          "total_tokens": 79980,
+          "uncached_input_tokens": 12464,
+          "cached_input_tokens": 65024,
+          "output_tokens": 2492,
+          "reasoning_tokens": 112,
           "requests": 9,
-          "cost_usd": 0.070602
+          "peak_context_tokens": 10710,
+          "duration_s": 65.3,
+          "cost_usd": 0.05635
+        },
+        {
+          "passed": true,
+          "total_tokens": 60517,
+          "uncached_input_tokens": 9100,
+          "cached_input_tokens": 49152,
+          "output_tokens": 2265,
+          "reasoning_tokens": 39,
+          "requests": 7,
+          "peak_context_tokens": 10083,
+          "duration_s": 55.8,
+          "cost_usd": 0.045765
+        },
+        {
+          "passed": true,
+          "total_tokens": 50912,
+          "uncached_input_tokens": 8868,
+          "cached_input_tokens": 39680,
+          "output_tokens": 2364,
+          "reasoning_tokens": 131,
+          "requests": 6,
+          "peak_context_tokens": 10157,
+          "duration_s": 57.3,
+          "cost_usd": 0.045344
+        },
+        {
+          "passed": true,
+          "total_tokens": 62660,
+          "uncached_input_tokens": 10208,
+          "cached_input_tokens": 49920,
+          "output_tokens": 2532,
+          "reasoning_tokens": 195,
+          "requests": 7,
+          "peak_context_tokens": 10352,
+          "duration_s": 60.3,
+          "cost_usd": 0.050728
+        },
+        {
+          "passed": true,
+          "total_tokens": 74368,
+          "uncached_input_tokens": 12224,
+          "cached_input_tokens": 59392,
+          "output_tokens": 2752,
+          "reasoning_tokens": 161,
+          "requests": 8,
+          "peak_context_tokens": 11426,
+          "duration_s": 65.8,
+          "cost_usd": 0.057907
         }
       ]
     },
@@ -542,53 +767,125 @@
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 31936,
-          "uncached_input_tokens": 19778,
-          "cached_input_tokens": 10624,
-          "output_tokens": 1534,
-          "reasoning_tokens": 39,
-          "requests": 7,
-          "cost_usd": 0.055958
+          "total_tokens": 35068,
+          "uncached_input_tokens": 17922,
+          "cached_input_tokens": 15488,
+          "output_tokens": 1658,
+          "reasoning_tokens": 46,
+          "requests": 8,
+          "peak_context_tokens": 6714,
+          "duration_s": 43.3,
+          "cost_usd": 0.053973
         },
         {
           "passed": true,
-          "total_tokens": 25729,
-          "uncached_input_tokens": 20706,
-          "cached_input_tokens": 3456,
-          "output_tokens": 1567,
-          "reasoning_tokens": 77,
+          "total_tokens": 26323,
+          "uncached_input_tokens": 18862,
+          "cached_input_tokens": 5888,
+          "output_tokens": 1573,
+          "reasoning_tokens": 90,
           "requests": 6,
-          "cost_usd": 0.057428
+          "peak_context_tokens": 6231,
+          "duration_s": 40.0,
+          "cost_usd": 0.054043
         },
         {
           "passed": true,
-          "total_tokens": 19922,
-          "uncached_input_tokens": 14849,
-          "cached_input_tokens": 3456,
-          "output_tokens": 1617,
-          "reasoning_tokens": 89,
+          "total_tokens": 19670,
+          "uncached_input_tokens": 12605,
+          "cached_input_tokens": 5504,
+          "output_tokens": 1561,
+          "reasoning_tokens": 111,
           "requests": 5,
-          "cost_usd": 0.046214
+          "peak_context_tokens": 6011,
+          "duration_s": 40.9,
+          "cost_usd": 0.04137
         },
         {
           "passed": true,
-          "total_tokens": 19680,
-          "uncached_input_tokens": 14658,
-          "cached_input_tokens": 3456,
-          "output_tokens": 1566,
-          "reasoning_tokens": 104,
-          "requests": 5,
-          "cost_usd": 0.045322
+          "total_tokens": 27044,
+          "uncached_input_tokens": 23861,
+          "cached_input_tokens": 1408,
+          "output_tokens": 1775,
+          "reasoning_tokens": 149,
+          "requests": 6,
+          "peak_context_tokens": 7113,
+          "duration_s": 44.7,
+          "cost_usd": 0.065613
         },
         {
           "passed": true,
-          "total_tokens": 20593,
-          "uncached_input_tokens": 15181,
-          "cached_input_tokens": 3712,
-          "output_tokens": 1700,
-          "reasoning_tokens": 68,
+          "total_tokens": 19588,
+          "uncached_input_tokens": 15013,
+          "cached_input_tokens": 3072,
+          "output_tokens": 1503,
+          "reasoning_tokens": 82,
           "requests": 5,
-          "cost_usd": 0.047733
+          "peak_context_tokens": 5952,
+          "duration_s": 37.1,
+          "cost_usd": 0.045363
+        }
+      ],
+      "kraai-no-open-file-tool": [
+        {
+          "passed": true,
+          "total_tokens": 25672,
+          "uncached_input_tokens": 7447,
+          "cached_input_tokens": 16384,
+          "output_tokens": 1841,
+          "reasoning_tokens": 61,
+          "requests": 6,
+          "peak_context_tokens": 6652,
+          "duration_s": 49.3,
+          "cost_usd": 0.034942
+        },
+        {
+          "passed": true,
+          "total_tokens": 22952,
+          "uncached_input_tokens": 8799,
+          "cached_input_tokens": 12544,
+          "output_tokens": 1609,
+          "reasoning_tokens": 91,
+          "requests": 6,
+          "peak_context_tokens": 5792,
+          "duration_s": 46.2,
+          "cost_usd": 0.034942
+        },
+        {
+          "passed": true,
+          "total_tokens": 29057,
+          "uncached_input_tokens": 8475,
+          "cached_input_tokens": 19072,
+          "output_tokens": 1510,
+          "reasoning_tokens": 71,
+          "requests": 7,
+          "peak_context_tokens": 6378,
+          "duration_s": 43.0,
+          "cost_usd": 0.033957
+        },
+        {
+          "passed": true,
+          "total_tokens": 28658,
+          "uncached_input_tokens": 6136,
+          "cached_input_tokens": 20736,
+          "output_tokens": 1786,
+          "reasoning_tokens": 53,
+          "requests": 7,
+          "peak_context_tokens": 6331,
+          "duration_s": 47.8,
+          "cost_usd": 0.032206
+        },
+        {
+          "passed": true,
+          "total_tokens": 23165,
+          "uncached_input_tokens": 5572,
+          "cached_input_tokens": 16000,
+          "output_tokens": 1593,
+          "reasoning_tokens": 30,
+          "requests": 6,
+          "peak_context_tokens": 6077,
+          "duration_s": 42.8,
+          "cost_usd": 0.028674
         }
       ],
       "codex": [
@@ -600,6 +897,8 @@
           "output_tokens": 1888,
           "reasoning_tokens": 76,
           "requests": 5,
+          "peak_context_tokens": 17087,
+          "duration_s": 48.0,
           "cost_usd": 0.05905
         },
         {
@@ -610,6 +909,8 @@
           "output_tokens": 1820,
           "reasoning_tokens": 44,
           "requests": 7,
+          "peak_context_tokens": 18828,
+          "duration_s": 49.5,
           "cost_usd": 0.064176
         },
         {
@@ -620,6 +921,8 @@
           "output_tokens": 1768,
           "reasoning_tokens": 83,
           "requests": 7,
+          "peak_context_tokens": 18178,
+          "duration_s": 47.6,
           "cost_usd": 0.093314
         },
         {
@@ -630,6 +933,8 @@
           "output_tokens": 1754,
           "reasoning_tokens": 45,
           "requests": 6,
+          "peak_context_tokens": 17232,
+          "duration_s": 45.3,
           "cost_usd": 0.058437
         },
         {
@@ -640,6 +945,8 @@
           "output_tokens": 1643,
           "reasoning_tokens": 119,
           "requests": 5,
+          "peak_context_tokens": 17104,
+          "duration_s": 41.5,
           "cost_usd": 0.054177
         }
       ],
@@ -650,8 +957,10 @@
           "uncached_input_tokens": 29602,
           "cached_input_tokens": 75264,
           "output_tokens": 1727,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 14747,
+          "duration_s": 77.1,
           "cost_usd": 0.084
         },
         {
@@ -660,8 +969,10 @@
           "uncached_input_tokens": 24248,
           "cached_input_tokens": 106240,
           "output_tokens": 2242,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 10,
+          "peak_context_tokens": 15055,
+          "duration_s": 91.1,
           "cost_usd": 0.08154
         },
         {
@@ -670,8 +981,10 @@
           "uncached_input_tokens": 16330,
           "cached_input_tokens": 100864,
           "output_tokens": 1663,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 9,
+          "peak_context_tokens": 14685,
+          "duration_s": 76.6,
           "cost_usd": 0.059376
         },
         {
@@ -680,8 +993,10 @@
           "uncached_input_tokens": 30084,
           "cached_input_tokens": 74240,
           "output_tokens": 2319,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 15202,
+          "duration_s": 91.1,
           "cost_usd": 0.090782
         },
         {
@@ -690,113 +1005,135 @@
           "uncached_input_tokens": 15398,
           "cached_input_tokens": 105472,
           "output_tokens": 2088,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 9,
+          "peak_context_tokens": 15135,
+          "duration_s": 85.4,
           "cost_usd": 0.062223
         }
       ],
       "pi": [
         {
           "passed": true,
-          "total_tokens": 24537,
-          "uncached_input_tokens": 8381,
-          "cached_input_tokens": 14336,
-          "output_tokens": 1820,
-          "reasoning_tokens": 87,
-          "requests": 6,
-          "cost_usd": 0.036396
-        },
-        {
-          "passed": true,
-          "total_tokens": 32677,
-          "uncached_input_tokens": 6604,
-          "cached_input_tokens": 24320,
-          "output_tokens": 1753,
-          "reasoning_tokens": 49,
+          "total_tokens": 31358,
+          "uncached_input_tokens": 9383,
+          "cached_input_tokens": 20096,
+          "output_tokens": 1879,
+          "reasoning_tokens": 44,
           "requests": 7,
-          "cost_usd": 0.03317
+          "peak_context_tokens": 6462,
+          "duration_s": 47.1,
+          "cost_usd": 0.039566
         },
         {
           "passed": true,
-          "total_tokens": 25221,
-          "uncached_input_tokens": 5864,
-          "cached_input_tokens": 17408,
-          "output_tokens": 1949,
-          "reasoning_tokens": 52,
+          "total_tokens": 24268,
+          "uncached_input_tokens": 7460,
+          "cached_input_tokens": 15104,
+          "output_tokens": 1704,
+          "reasoning_tokens": 17,
           "requests": 6,
-          "cost_usd": 0.032959
+          "peak_context_tokens": 5699,
+          "duration_s": 42.2,
+          "cost_usd": 0.03347
         },
         {
           "passed": true,
-          "total_tokens": 28483,
-          "uncached_input_tokens": 9355,
-          "cached_input_tokens": 17408,
-          "output_tokens": 1720,
-          "reasoning_tokens": 66,
-          "requests": 7,
-          "cost_usd": 0.037651
-        },
-        {
-          "passed": true,
-          "total_tokens": 28172,
-          "uncached_input_tokens": 10428,
-          "cached_input_tokens": 16000,
+          "total_tokens": 24175,
+          "uncached_input_tokens": 12319,
+          "cached_input_tokens": 10112,
           "output_tokens": 1744,
-          "reasoning_tokens": 53,
-          "requests": 7,
-          "cost_usd": 0.039896
+          "reasoning_tokens": 31,
+          "requests": 6,
+          "peak_context_tokens": 5690,
+          "duration_s": 43.3,
+          "cost_usd": 0.043089
+        },
+        {
+          "passed": true,
+          "total_tokens": 39006,
+          "uncached_input_tokens": 9959,
+          "cached_input_tokens": 27008,
+          "output_tokens": 2039,
+          "reasoning_tokens": 81,
+          "requests": 9,
+          "peak_context_tokens": 6043,
+          "duration_s": 55.2,
+          "cost_usd": 0.043009
+        },
+        {
+          "passed": true,
+          "total_tokens": 24045,
+          "uncached_input_tokens": 7377,
+          "cached_input_tokens": 14976,
+          "output_tokens": 1692,
+          "reasoning_tokens": 23,
+          "requests": 6,
+          "peak_context_tokens": 5646,
+          "duration_s": 42.3,
+          "cost_usd": 0.033172
         }
       ],
       "opencode": [
         {
           "passed": true,
-          "total_tokens": 77008,
-          "uncached_input_tokens": 18317,
-          "cached_input_tokens": 56832,
-          "output_tokens": 1859,
-          "reasoning_tokens": 39,
-          "requests": 8,
-          "cost_usd": 0.060907
-        },
-        {
-          "passed": true,
-          "total_tokens": 46438,
-          "uncached_input_tokens": 10187,
-          "cached_input_tokens": 34560,
-          "output_tokens": 1691,
-          "reasoning_tokens": 36,
-          "requests": 5,
-          "cost_usd": 0.04074
-        },
-        {
-          "passed": true,
-          "total_tokens": 69071,
-          "uncached_input_tokens": 10911,
-          "cached_input_tokens": 56320,
-          "output_tokens": 1840,
-          "reasoning_tokens": 16,
+          "total_tokens": 70526,
+          "uncached_input_tokens": 24327,
+          "cached_input_tokens": 44288,
+          "output_tokens": 1911,
+          "reasoning_tokens": 77,
           "requests": 7,
-          "cost_usd": 0.045854
+          "peak_context_tokens": 12119,
+          "duration_s": 48.6,
+          "cost_usd": 0.072193
         },
         {
           "passed": true,
-          "total_tokens": 71047,
-          "uncached_input_tokens": 12955,
-          "cached_input_tokens": 56064,
-          "output_tokens": 2028,
-          "reasoning_tokens": 61,
-          "requests": 7,
-          "cost_usd": 0.051796
-        },
-        {
-          "passed": true,
-          "total_tokens": 57536,
-          "uncached_input_tokens": 12447,
-          "cached_input_tokens": 43008,
-          "output_tokens": 2081,
-          "reasoning_tokens": 102,
+          "total_tokens": 58004,
+          "uncached_input_tokens": 9236,
+          "cached_input_tokens": 46848,
+          "output_tokens": 1920,
+          "reasoning_tokens": 55,
           "requests": 6,
-          "cost_usd": 0.050005
+          "peak_context_tokens": 11394,
+          "duration_s": 48.6,
+          "cost_usd": 0.042357
+        },
+        {
+          "passed": true,
+          "total_tokens": 69138,
+          "uncached_input_tokens": 11052,
+          "cached_input_tokens": 56320,
+          "output_tokens": 1766,
+          "reasoning_tokens": 42,
+          "requests": 7,
+          "peak_context_tokens": 11466,
+          "duration_s": 45.9,
+          "cost_usd": 0.045396
+        },
+        {
+          "passed": true,
+          "total_tokens": 46129,
+          "uncached_input_tokens": 15341,
+          "cached_input_tokens": 29184,
+          "output_tokens": 1604,
+          "reasoning_tokens": 11,
+          "requests": 5,
+          "peak_context_tokens": 11034,
+          "duration_s": 39.8,
+          "cost_usd": 0.04964
+        },
+        {
+          "passed": true,
+          "total_tokens": 68486,
+          "uncached_input_tokens": 10814,
+          "cached_input_tokens": 55808,
+          "output_tokens": 1864,
+          "reasoning_tokens": 81,
+          "requests": 7,
+          "peak_context_tokens": 11340,
+          "duration_s": 46.6,
+          "cost_usd": 0.045849
         }
       ]
     },
@@ -804,53 +1141,125 @@
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 29274,
-          "uncached_input_tokens": 23323,
-          "cached_input_tokens": 4224,
-          "output_tokens": 1727,
-          "reasoning_tokens": 94,
-          "requests": 6,
-          "cost_usd": 0.064338
-        },
-        {
-          "passed": true,
-          "total_tokens": 34884,
-          "uncached_input_tokens": 19878,
-          "cached_input_tokens": 13184,
-          "output_tokens": 1822,
-          "reasoning_tokens": 104,
-          "requests": 6,
-          "cost_usd": 0.059294
-        },
-        {
-          "passed": true,
-          "total_tokens": 21737,
-          "uncached_input_tokens": 15535,
-          "cached_input_tokens": 4224,
-          "output_tokens": 1978,
-          "reasoning_tokens": 68,
+          "total_tokens": 27439,
+          "uncached_input_tokens": 10113,
+          "cached_input_tokens": 15104,
+          "output_tokens": 2222,
+          "reasoning_tokens": 150,
           "requests": 5,
-          "cost_usd": 0.051272
+          "peak_context_tokens": 8326,
+          "duration_s": 51.7,
+          "cost_usd": 0.043956
         },
         {
           "passed": true,
-          "total_tokens": 26000,
-          "uncached_input_tokens": 22241,
-          "cached_input_tokens": 1920,
-          "output_tokens": 1839,
-          "reasoning_tokens": 34,
+          "total_tokens": 26819,
+          "uncached_input_tokens": 15679,
+          "cached_input_tokens": 9344,
+          "output_tokens": 1796,
+          "reasoning_tokens": 61,
+          "requests": 6,
+          "peak_context_tokens": 6395,
+          "duration_s": 47.2,
+          "cost_usd": 0.050252
+        },
+        {
+          "passed": true,
+          "total_tokens": 21426,
+          "uncached_input_tokens": 10167,
+          "cached_input_tokens": 9344,
+          "output_tokens": 1915,
+          "reasoning_tokens": 101,
           "requests": 5,
-          "cost_usd": 0.063064
+          "peak_context_tokens": 6562,
+          "duration_s": 46.8,
+          "cost_usd": 0.040418
         },
         {
           "passed": true,
-          "total_tokens": 27593,
-          "uncached_input_tokens": 20474,
-          "cached_input_tokens": 5248,
-          "output_tokens": 1871,
+          "total_tokens": 30653,
+          "uncached_input_tokens": 16243,
+          "cached_input_tokens": 12416,
+          "output_tokens": 1994,
+          "reasoning_tokens": 80,
+          "requests": 6,
+          "peak_context_tokens": 8455,
+          "duration_s": 48.8,
+          "cost_usd": 0.053668
+        },
+        {
+          "passed": true,
+          "total_tokens": 27508,
+          "uncached_input_tokens": 16282,
+          "cached_input_tokens": 9344,
+          "output_tokens": 1882,
           "reasoning_tokens": 55,
           "requests": 6,
-          "cost_usd": 0.060183
+          "peak_context_tokens": 6544,
+          "duration_s": 48.3,
+          "cost_usd": 0.052318
+        }
+      ],
+      "kraai-no-open-file-tool": [
+        {
+          "passed": true,
+          "total_tokens": 24528,
+          "uncached_input_tokens": 10545,
+          "cached_input_tokens": 12032,
+          "output_tokens": 1951,
+          "reasoning_tokens": 43,
+          "requests": 6,
+          "peak_context_tokens": 6414,
+          "duration_s": 50.0,
+          "cost_usd": 0.041803
+        },
+        {
+          "passed": true,
+          "total_tokens": 33133,
+          "uncached_input_tokens": 15426,
+          "cached_input_tokens": 15616,
+          "output_tokens": 2091,
+          "reasoning_tokens": 53,
+          "requests": 7,
+          "peak_context_tokens": 7736,
+          "duration_s": 54.6,
+          "cost_usd": 0.053324
+        },
+        {
+          "passed": true,
+          "total_tokens": 30738,
+          "uncached_input_tokens": 6189,
+          "cached_input_tokens": 22656,
+          "output_tokens": 1893,
+          "reasoning_tokens": 54,
+          "requests": 6,
+          "peak_context_tokens": 7437,
+          "duration_s": 50.2,
+          "cost_usd": 0.033574
+        },
+        {
+          "passed": true,
+          "total_tokens": 33239,
+          "uncached_input_tokens": 9410,
+          "cached_input_tokens": 21632,
+          "output_tokens": 2197,
+          "reasoning_tokens": 52,
+          "requests": 7,
+          "peak_context_tokens": 7686,
+          "duration_s": 57.2,
+          "cost_usd": 0.042953
+        },
+        {
+          "passed": true,
+          "total_tokens": 32033,
+          "uncached_input_tokens": 12665,
+          "cached_input_tokens": 17408,
+          "output_tokens": 1960,
+          "reasoning_tokens": 63,
+          "requests": 6,
+          "peak_context_tokens": 8388,
+          "duration_s": 59.0,
+          "cost_usd": 0.046671
         }
       ],
       "codex": [
@@ -862,6 +1271,8 @@
           "output_tokens": 1974,
           "reasoning_tokens": 44,
           "requests": 6,
+          "peak_context_tokens": 17353,
+          "duration_s": 54.4,
           "cost_usd": 0.071538
         },
         {
@@ -872,6 +1283,8 @@
           "output_tokens": 2238,
           "reasoning_tokens": 72,
           "requests": 6,
+          "peak_context_tokens": 18650,
+          "duration_s": 56.9,
           "cost_usd": 0.065962
         },
         {
@@ -882,6 +1295,8 @@
           "output_tokens": 2523,
           "reasoning_tokens": 160,
           "requests": 7,
+          "peak_context_tokens": 18257,
+          "duration_s": 61.8,
           "cost_usd": 0.10566
         },
         {
@@ -892,6 +1307,8 @@
           "output_tokens": 2377,
           "reasoning_tokens": 104,
           "requests": 6,
+          "peak_context_tokens": 17522,
+          "duration_s": 56.9,
           "cost_usd": 0.066191
         },
         {
@@ -902,6 +1319,8 @@
           "output_tokens": 2352,
           "reasoning_tokens": 117,
           "requests": 7,
+          "peak_context_tokens": 17857,
+          "duration_s": 59.2,
           "cost_usd": 0.049052
         }
       ],
@@ -912,8 +1331,10 @@
           "uncached_input_tokens": 16972,
           "cached_input_tokens": 103680,
           "output_tokens": 2481,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 9,
+          "peak_context_tokens": 15510,
+          "duration_s": 96.3,
           "cost_usd": 0.069122
         },
         {
@@ -922,8 +1343,10 @@
           "uncached_input_tokens": 30636,
           "cached_input_tokens": 89600,
           "output_tokens": 2470,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 9,
+          "peak_context_tokens": 15511,
+          "duration_s": 98.7,
           "cost_usd": 0.094932
         },
         {
@@ -932,8 +1355,10 @@
           "uncached_input_tokens": 16643,
           "cached_input_tokens": 130560,
           "output_tokens": 2513,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 11,
+          "peak_context_tokens": 15645,
+          "duration_s": 94.6,
           "cost_usd": 0.071472
         },
         {
@@ -942,8 +1367,10 @@
           "uncached_input_tokens": 11353,
           "cached_input_tokens": 133632,
           "output_tokens": 2654,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 11,
+          "peak_context_tokens": 15796,
+          "duration_s": 99.6,
           "cost_usd": 0.062609
         },
         {
@@ -952,113 +1379,135 @@
           "uncached_input_tokens": 25238,
           "cached_input_tokens": 196864,
           "output_tokens": 3124,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 16,
+          "peak_context_tokens": 16298,
+          "duration_s": 117.2,
           "cost_usd": 0.101402
         }
       ],
       "pi": [
         {
           "passed": true,
-          "total_tokens": 25638,
-          "uncached_input_tokens": 6247,
-          "cached_input_tokens": 17280,
-          "output_tokens": 2111,
-          "reasoning_tokens": 14,
+          "total_tokens": 25538,
+          "uncached_input_tokens": 10187,
+          "cached_input_tokens": 13312,
+          "output_tokens": 2039,
+          "reasoning_tokens": 37,
           "requests": 6,
-          "cost_usd": 0.035332
+          "peak_context_tokens": 6011,
+          "duration_s": 49.9,
+          "cost_usd": 0.042095
         },
         {
           "passed": true,
-          "total_tokens": 25828,
-          "uncached_input_tokens": 9317,
-          "cached_input_tokens": 14336,
-          "output_tokens": 2175,
-          "reasoning_tokens": 40,
+          "total_tokens": 25595,
+          "uncached_input_tokens": 11806,
+          "cached_input_tokens": 11776,
+          "output_tokens": 2013,
+          "reasoning_tokens": 121,
           "requests": 6,
-          "cost_usd": 0.041818
+          "peak_context_tokens": 6040,
+          "duration_s": 47.1,
+          "cost_usd": 0.04492
         },
         {
           "passed": true,
-          "total_tokens": 45370,
-          "uncached_input_tokens": 6583,
-          "cached_input_tokens": 36608,
-          "output_tokens": 2179,
-          "reasoning_tokens": 0,
-          "requests": 10,
-          "cost_usd": 0.038617
-        },
-        {
-          "passed": true,
-          "total_tokens": 30047,
-          "uncached_input_tokens": 5873,
-          "cached_input_tokens": 21888,
-          "output_tokens": 2286,
-          "reasoning_tokens": 102,
-          "requests": 7,
-          "cost_usd": 0.036795
-        },
-        {
-          "passed": true,
-          "total_tokens": 30620,
-          "uncached_input_tokens": 10767,
-          "cached_input_tokens": 17536,
+          "total_tokens": 32671,
+          "uncached_input_tokens": 9234,
+          "cached_input_tokens": 21120,
           "output_tokens": 2317,
-          "reasoning_tokens": 86,
+          "reasoning_tokens": 30,
           "requests": 7,
-          "cost_usd": 0.046458
+          "peak_context_tokens": 6538,
+          "duration_s": 56.4,
+          "cost_usd": 0.04375
+        },
+        {
+          "passed": true,
+          "total_tokens": 25609,
+          "uncached_input_tokens": 10478,
+          "cached_input_tokens": 13056,
+          "output_tokens": 2075,
+          "reasoning_tokens": 0,
+          "requests": 6,
+          "peak_context_tokens": 6051,
+          "duration_s": 50.6,
+          "cost_usd": 0.043012
+        },
+        {
+          "passed": true,
+          "total_tokens": 25677,
+          "uncached_input_tokens": 8099,
+          "cached_input_tokens": 15488,
+          "output_tokens": 2090,
+          "reasoning_tokens": 52,
+          "requests": 6,
+          "peak_context_tokens": 6081,
+          "duration_s": 50.1,
+          "cost_usd": 0.038647
         }
       ],
       "opencode": [
         {
           "passed": true,
-          "total_tokens": 83383,
-          "uncached_input_tokens": 22820,
-          "cached_input_tokens": 58112,
-          "output_tokens": 2451,
-          "reasoning_tokens": 96,
-          "requests": 8,
-          "cost_usd": 0.075961
-        },
-        {
-          "passed": true,
-          "total_tokens": 82209,
-          "uncached_input_tokens": 11794,
-          "cached_input_tokens": 68096,
-          "output_tokens": 2319,
-          "reasoning_tokens": 66,
-          "requests": 8,
-          "cost_usd": 0.053588
-        },
-        {
-          "passed": true,
-          "total_tokens": 57784,
-          "uncached_input_tokens": 12177,
-          "cached_input_tokens": 43520,
-          "output_tokens": 2087,
-          "reasoning_tokens": 128,
-          "requests": 6,
-          "cost_usd": 0.049576
-        },
-        {
-          "passed": true,
-          "total_tokens": 80488,
-          "uncached_input_tokens": 11215,
-          "cached_input_tokens": 67328,
-          "output_tokens": 1945,
-          "reasoning_tokens": 64,
-          "requests": 8,
-          "cost_usd": 0.048613
-        },
-        {
-          "passed": true,
-          "total_tokens": 82777,
-          "uncached_input_tokens": 24053,
+          "total_tokens": 82727,
+          "uncached_input_tokens": 24036,
           "cached_input_tokens": 56320,
-          "output_tokens": 2404,
-          "reasoning_tokens": 24,
+          "output_tokens": 2371,
+          "reasoning_tokens": 31,
           "requests": 8,
-          "cost_usd": 0.077778
+          "peak_context_tokens": 12438,
+          "duration_s": 58.5,
+          "cost_usd": 0.077414
+        },
+        {
+          "passed": true,
+          "total_tokens": 82993,
+          "uncached_input_tokens": 13473,
+          "cached_input_tokens": 67072,
+          "output_tokens": 2448,
+          "reasoning_tokens": 94,
+          "requests": 8,
+          "peak_context_tokens": 12222,
+          "duration_s": 59.8,
+          "cost_usd": 0.058133
+        },
+        {
+          "passed": true,
+          "total_tokens": 83161,
+          "uncached_input_tokens": 13640,
+          "cached_input_tokens": 67072,
+          "output_tokens": 2449,
+          "reasoning_tokens": 94,
+          "requests": 8,
+          "peak_context_tokens": 12382,
+          "duration_s": 60.2,
+          "cost_usd": 0.058477
+        },
+        {
+          "passed": true,
+          "total_tokens": 84085,
+          "uncached_input_tokens": 13792,
+          "cached_input_tokens": 67840,
+          "output_tokens": 2453,
+          "reasoning_tokens": 69,
+          "requests": 8,
+          "peak_context_tokens": 12938,
+          "duration_s": 61.5,
+          "cost_usd": 0.058898
+        },
+        {
+          "passed": true,
+          "total_tokens": 83197,
+          "uncached_input_tokens": 23950,
+          "cached_input_tokens": 56832,
+          "output_tokens": 2415,
+          "reasoning_tokens": 76,
+          "requests": 8,
+          "peak_context_tokens": 12338,
+          "duration_s": 59.3,
+          "cost_usd": 0.077733
         }
       ]
     },
@@ -1066,53 +1515,125 @@
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 59159,
-          "uncached_input_tokens": 32089,
-          "cached_input_tokens": 24192,
-          "output_tokens": 2878,
-          "reasoning_tokens": 20,
-          "requests": 8,
-          "cost_usd": 0.095377
-        },
-        {
-          "passed": true,
-          "total_tokens": 36110,
-          "uncached_input_tokens": 22779,
-          "cached_input_tokens": 11008,
-          "output_tokens": 2323,
-          "reasoning_tokens": 32,
+          "total_tokens": 43064,
+          "uncached_input_tokens": 16802,
+          "cached_input_tokens": 23808,
+          "output_tokens": 2454,
+          "reasoning_tokens": 15,
           "requests": 6,
-          "cost_usd": 0.069889
+          "peak_context_tokens": 11212,
+          "duration_s": 58.4,
+          "cost_usd": 0.060525
         },
         {
           "passed": true,
-          "total_tokens": 29855,
-          "uncached_input_tokens": 14176,
-          "cached_input_tokens": 13184,
-          "output_tokens": 2495,
-          "reasoning_tokens": 26,
+          "total_tokens": 32015,
+          "uncached_input_tokens": 19951,
+          "cached_input_tokens": 9728,
+          "output_tokens": 2336,
+          "reasoning_tokens": 10,
           "requests": 5,
-          "cost_usd": 0.05462
+          "peak_context_tokens": 9654,
+          "duration_s": 54.8,
+          "cost_usd": 0.064235
         },
         {
           "passed": true,
-          "total_tokens": 32366,
-          "uncached_input_tokens": 16284,
-          "cached_input_tokens": 13696,
-          "output_tokens": 2386,
+          "total_tokens": 31421,
+          "uncached_input_tokens": 14908,
+          "cached_input_tokens": 13952,
+          "output_tokens": 2561,
+          "reasoning_tokens": 8,
+          "requests": 5,
+          "peak_context_tokens": 9699,
+          "duration_s": 59.1,
+          "cost_usd": 0.056821
+        },
+        {
+          "passed": true,
+          "total_tokens": 41887,
+          "uncached_input_tokens": 24464,
+          "cached_input_tokens": 14976,
+          "output_tokens": 2447,
+          "reasoning_tokens": 14,
+          "requests": 6,
+          "peak_context_tokens": 9821,
+          "duration_s": 61.6,
+          "cost_usd": 0.074896
+        },
+        {
+          "passed": true,
+          "total_tokens": 37112,
+          "uncached_input_tokens": 15680,
+          "cached_input_tokens": 19200,
+          "output_tokens": 2232,
+          "reasoning_tokens": 25,
+          "requests": 7,
+          "peak_context_tokens": 8917,
+          "duration_s": 57.1,
+          "cost_usd": 0.0556
+        }
+      ],
+      "kraai-no-open-file-tool": [
+        {
+          "passed": true,
+          "total_tokens": 28133,
+          "uncached_input_tokens": 8575,
+          "cached_input_tokens": 17664,
+          "output_tokens": 1894,
+          "reasoning_tokens": 38,
+          "requests": 5,
+          "peak_context_tokens": 8420,
+          "duration_s": 47.5,
+          "cost_usd": 0.037856
+        },
+        {
+          "passed": true,
+          "total_tokens": 29161,
+          "uncached_input_tokens": 7985,
+          "cached_input_tokens": 18688,
+          "output_tokens": 2488,
+          "reasoning_tokens": 47,
+          "requests": 5,
+          "peak_context_tokens": 8838,
+          "duration_s": 61.0,
+          "cost_usd": 0.042719
+        },
+        {
+          "passed": true,
+          "total_tokens": 34075,
+          "uncached_input_tokens": 14079,
+          "cached_input_tokens": 17792,
+          "output_tokens": 2204,
           "reasoning_tokens": 8,
           "requests": 6,
-          "cost_usd": 0.057798
+          "peak_context_tokens": 8457,
+          "duration_s": 55.0,
+          "cost_usd": 0.051977
         },
         {
           "passed": true,
-          "total_tokens": 37273,
-          "uncached_input_tokens": 23046,
-          "cached_input_tokens": 11520,
-          "output_tokens": 2707,
-          "reasoning_tokens": 12,
+          "total_tokens": 37862,
+          "uncached_input_tokens": 9239,
+          "cached_input_tokens": 26368,
+          "output_tokens": 2255,
+          "reasoning_tokens": 33,
           "requests": 6,
-          "cost_usd": 0.074314
+          "peak_context_tokens": 9116,
+          "duration_s": 56.4,
+          "cost_usd": 0.043665
+        },
+        {
+          "passed": true,
+          "total_tokens": 32186,
+          "uncached_input_tokens": 7869,
+          "cached_input_tokens": 22144,
+          "output_tokens": 2173,
+          "reasoning_tokens": 37,
+          "requests": 6,
+          "peak_context_tokens": 9370,
+          "duration_s": 54.7,
+          "cost_usd": 0.039682
         }
       ],
       "codex": [
@@ -1124,6 +1645,8 @@
           "output_tokens": 2697,
           "reasoning_tokens": 96,
           "requests": 8,
+          "peak_context_tokens": 20821,
+          "duration_s": 68.8,
           "cost_usd": 0.074859
         },
         {
@@ -1134,6 +1657,8 @@
           "output_tokens": 2763,
           "reasoning_tokens": 169,
           "requests": 8,
+          "peak_context_tokens": 19671,
+          "duration_s": 69.6,
           "cost_usd": 0.057601
         },
         {
@@ -1144,6 +1669,8 @@
           "output_tokens": 2596,
           "reasoning_tokens": 61,
           "requests": 8,
+          "peak_context_tokens": 19903,
+          "duration_s": 66.5,
           "cost_usd": 0.065736
         },
         {
@@ -1154,6 +1681,8 @@
           "output_tokens": 2923,
           "reasoning_tokens": 68,
           "requests": 7,
+          "peak_context_tokens": 20097,
+          "duration_s": 70.7,
           "cost_usd": 0.077561
         },
         {
@@ -1164,6 +1693,8 @@
           "output_tokens": 3175,
           "reasoning_tokens": 219,
           "requests": 8,
+          "peak_context_tokens": 21158,
+          "duration_s": 77.8,
           "cost_usd": 0.066238
         }
       ],
@@ -1174,8 +1705,10 @@
           "uncached_input_tokens": 34854,
           "cached_input_tokens": 143360,
           "output_tokens": 2915,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 12,
+          "peak_context_tokens": 17383,
+          "duration_s": 116.5,
           "cost_usd": 0.113194
         },
         {
@@ -1184,8 +1717,10 @@
           "uncached_input_tokens": 27279,
           "cached_input_tokens": 218624,
           "output_tokens": 4965,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 13,
+          "peak_context_tokens": 25673,
+          "duration_s": 157.1,
           "cost_usd": 0.12607
         },
         {
@@ -1194,8 +1729,10 @@
           "uncached_input_tokens": 21563,
           "cached_input_tokens": 324864,
           "output_tokens": 3945,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 22,
+          "peak_context_tokens": 18626,
+          "duration_s": 145.1,
           "cost_usd": 0.115062
         },
         {
@@ -1204,8 +1741,10 @@
           "uncached_input_tokens": 33254,
           "cached_input_tokens": 95232,
           "output_tokens": 2521,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 9,
+          "peak_context_tokens": 16777,
+          "duration_s": 95.6,
           "cost_usd": 0.101241
         },
         {
@@ -1214,113 +1753,135 @@
           "uncached_input_tokens": 20257,
           "cached_input_tokens": 211968,
           "output_tokens": 3446,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 15,
+          "peak_context_tokens": 18005,
+          "duration_s": 124.4,
           "cost_usd": 0.096171
         }
       ],
       "pi": [
         {
           "passed": true,
-          "total_tokens": 42628,
-          "uncached_input_tokens": 11895,
-          "cached_input_tokens": 28544,
-          "output_tokens": 2189,
-          "reasoning_tokens": 8,
-          "requests": 8,
-          "cost_usd": 0.048534
-        },
-        {
-          "passed": true,
-          "total_tokens": 31451,
-          "uncached_input_tokens": 8426,
-          "cached_input_tokens": 20608,
-          "output_tokens": 2417,
-          "reasoning_tokens": 8,
+          "total_tokens": 30908,
+          "uncached_input_tokens": 6305,
+          "cached_input_tokens": 22400,
+          "output_tokens": 2203,
+          "reasoning_tokens": 9,
           "requests": 6,
-          "cost_usd": 0.043083
+          "peak_context_tokens": 7171,
+          "duration_s": 71.3,
+          "cost_usd": 0.03688
         },
         {
           "passed": true,
-          "total_tokens": 41722,
-          "uncached_input_tokens": 14966,
-          "cached_input_tokens": 24448,
-          "output_tokens": 2308,
-          "reasoning_tokens": 22,
-          "requests": 8,
-          "cost_usd": 0.055457
-        },
-        {
-          "passed": true,
-          "total_tokens": 38701,
-          "uncached_input_tokens": 8600,
-          "cached_input_tokens": 27648,
-          "output_tokens": 2453,
+          "total_tokens": 36449,
+          "uncached_input_tokens": 9348,
+          "cached_input_tokens": 24704,
+          "output_tokens": 2397,
           "reasoning_tokens": 8,
           "requests": 7,
-          "cost_usd": 0.044495
+          "peak_context_tokens": 7344,
+          "duration_s": 57.6,
+          "cost_usd": 0.045136
         },
         {
           "passed": true,
-          "total_tokens": 31839,
-          "uncached_input_tokens": 7909,
-          "cached_input_tokens": 21376,
-          "output_tokens": 2554,
-          "reasoning_tokens": 10,
+          "total_tokens": 31052,
+          "uncached_input_tokens": 7623,
+          "cached_input_tokens": 21120,
+          "output_tokens": 2309,
+          "reasoning_tokens": 9,
           "requests": 6,
-          "cost_usd": 0.043496
+          "peak_context_tokens": 7243,
+          "duration_s": 54.9,
+          "cost_usd": 0.040448
+        },
+        {
+          "passed": true,
+          "total_tokens": 32024,
+          "uncached_input_tokens": 13025,
+          "cached_input_tokens": 16384,
+          "output_tokens": 2615,
+          "reasoning_tokens": 0,
+          "requests": 6,
+          "peak_context_tokens": 7540,
+          "duration_s": 60.7,
+          "cost_usd": 0.053838
+        },
+        {
+          "passed": true,
+          "total_tokens": 37551,
+          "uncached_input_tokens": 6871,
+          "cached_input_tokens": 28672,
+          "output_tokens": 2008,
+          "reasoning_tokens": 8,
+          "requests": 7,
+          "peak_context_tokens": 7390,
+          "duration_s": 49.8,
+          "cost_usd": 0.036689
         }
       ],
       "opencode": [
         {
           "passed": true,
-          "total_tokens": 99810,
-          "uncached_input_tokens": 26297,
-          "cached_input_tokens": 70912,
-          "output_tokens": 2601,
+          "total_tokens": 94624,
+          "uncached_input_tokens": 29866,
+          "cached_input_tokens": 61696,
+          "output_tokens": 3062,
           "reasoning_tokens": 9,
-          "requests": 9,
-          "cost_usd": 0.085695
-        },
-        {
-          "passed": true,
-          "total_tokens": 94359,
-          "uncached_input_tokens": 15142,
-          "cached_input_tokens": 76032,
-          "output_tokens": 3185,
-          "reasoning_tokens": 26,
           "requests": 8,
-          "cost_usd": 0.069737
+          "peak_context_tokens": 14611,
+          "duration_s": 72.4,
+          "cost_usd": 0.096522
         },
         {
           "passed": true,
-          "total_tokens": 78037,
-          "uncached_input_tokens": 13866,
-          "cached_input_tokens": 61440,
-          "output_tokens": 2731,
-          "reasoning_tokens": 38,
+          "total_tokens": 77145,
+          "uncached_input_tokens": 6470,
+          "cached_input_tokens": 68096,
+          "output_tokens": 2579,
+          "reasoning_tokens": 12,
           "requests": 7,
-          "cost_usd": 0.061186
+          "peak_context_tokens": 13217,
+          "duration_s": 61.7,
+          "cost_usd": 0.04554
         },
         {
           "passed": true,
-          "total_tokens": 91318,
-          "uncached_input_tokens": 13048,
-          "cached_input_tokens": 75520,
-          "output_tokens": 2750,
-          "reasoning_tokens": 52,
-          "requests": 8,
-          "cost_usd": 0.061148
-        },
-        {
-          "passed": true,
-          "total_tokens": 100497,
-          "uncached_input_tokens": 14615,
-          "cached_input_tokens": 82944,
-          "output_tokens": 2938,
-          "reasoning_tokens": 9,
+          "total_tokens": 98785,
+          "uncached_input_tokens": 28272,
+          "cached_input_tokens": 67840,
+          "output_tokens": 2673,
+          "reasoning_tokens": 12,
           "requests": 9,
-          "cost_usd": 0.066904
+          "peak_context_tokens": 13527,
+          "duration_s": 65.8,
+          "cost_usd": 0.090058
+        },
+        {
+          "passed": true,
+          "total_tokens": 91427,
+          "uncached_input_tokens": 20456,
+          "cached_input_tokens": 68352,
+          "output_tokens": 2619,
+          "reasoning_tokens": 27,
+          "requests": 8,
+          "peak_context_tokens": 13450,
+          "duration_s": 63.5,
+          "cost_usd": 0.073937
+        },
+        {
+          "passed": true,
+          "total_tokens": 95731,
+          "uncached_input_tokens": 14453,
+          "cached_input_tokens": 78080,
+          "output_tokens": 3198,
+          "reasoning_tokens": 11,
+          "requests": 8,
+          "peak_context_tokens": 14943,
+          "duration_s": 77.1,
+          "cost_usd": 0.068694
         }
       ]
     },
@@ -1328,53 +1889,125 @@
       "kraai": [
         {
           "passed": true,
-          "total_tokens": 15066,
-          "uncached_input_tokens": 13951,
-          "cached_input_tokens": 0,
-          "output_tokens": 1115,
+          "total_tokens": 21696,
+          "uncached_input_tokens": 17803,
+          "cached_input_tokens": 2816,
+          "output_tokens": 1077,
+          "reasoning_tokens": 9,
+          "requests": 4,
+          "peak_context_tokens": 9479,
+          "duration_s": 29.0,
+          "cost_usd": 0.046658
+        },
+        {
+          "passed": true,
+          "total_tokens": 21642,
+          "uncached_input_tokens": 17764,
+          "cached_input_tokens": 2816,
+          "output_tokens": 1062,
+          "reasoning_tokens": 0,
+          "requests": 4,
+          "peak_context_tokens": 9438,
+          "duration_s": 28.6,
+          "cost_usd": 0.04643
+        },
+        {
+          "passed": true,
+          "total_tokens": 15286,
+          "uncached_input_tokens": 10010,
+          "cached_input_tokens": 4096,
+          "output_tokens": 1180,
           "reasoning_tokens": 0,
           "requests": 5,
-          "cost_usd": 0.039052
+          "peak_context_tokens": 4774,
+          "duration_s": 36.6,
+          "cost_usd": 0.03223
         },
         {
           "passed": true,
-          "total_tokens": 20419,
-          "uncached_input_tokens": 15430,
-          "cached_input_tokens": 3712,
-          "output_tokens": 1277,
-          "reasoning_tokens": 0,
-          "requests": 6,
-          "cost_usd": 0.044001
-        },
-        {
-          "passed": true,
-          "total_tokens": 21710,
-          "uncached_input_tokens": 20638,
-          "cached_input_tokens": 0,
-          "output_tokens": 1072,
+          "total_tokens": 21659,
+          "uncached_input_tokens": 18048,
+          "cached_input_tokens": 2560,
+          "output_tokens": 1051,
           "reasoning_tokens": 0,
           "requests": 4,
-          "cost_usd": 0.051996
+          "peak_context_tokens": 9459,
+          "duration_s": 28.4,
+          "cost_usd": 0.046862
         },
         {
           "passed": true,
-          "total_tokens": 21786,
-          "uncached_input_tokens": 19514,
+          "total_tokens": 21789,
+          "uncached_input_tokens": 19521,
           "cached_input_tokens": 1152,
-          "output_tokens": 1120,
+          "output_tokens": 1116,
           "reasoning_tokens": 0,
           "requests": 4,
-          "cost_usd": 0.050343
+          "peak_context_tokens": 9538,
+          "duration_s": 30.5,
+          "cost_usd": 0.050317
+        }
+      ],
+      "kraai-no-open-file-tool": [
+        {
+          "passed": true,
+          "total_tokens": 18410,
+          "uncached_input_tokens": 8352,
+          "cached_input_tokens": 9088,
+          "output_tokens": 970,
+          "reasoning_tokens": 0,
+          "requests": 4,
+          "peak_context_tokens": 7931,
+          "duration_s": 28.2,
+          "cost_usd": 0.027313
         },
         {
           "passed": true,
-          "total_tokens": 21750,
-          "uncached_input_tokens": 20659,
-          "cached_input_tokens": 0,
-          "output_tokens": 1091,
+          "total_tokens": 18377,
+          "uncached_input_tokens": 9745,
+          "cached_input_tokens": 7680,
+          "output_tokens": 952,
           "reasoning_tokens": 0,
           "requests": 4,
-          "cost_usd": 0.052228
+          "peak_context_tokens": 7905,
+          "duration_s": 27.1,
+          "cost_usd": 0.029778
+        },
+        {
+          "passed": true,
+          "total_tokens": 13725,
+          "uncached_input_tokens": 8672,
+          "cached_input_tokens": 3840,
+          "output_tokens": 1213,
+          "reasoning_tokens": 9,
+          "requests": 5,
+          "peak_context_tokens": 4298,
+          "duration_s": 33.4,
+          "cost_usd": 0.029858
+        },
+        {
+          "passed": true,
+          "total_tokens": 18811,
+          "uncached_input_tokens": 7665,
+          "cached_input_tokens": 10112,
+          "output_tokens": 1034,
+          "reasoning_tokens": 0,
+          "requests": 4,
+          "peak_context_tokens": 8063,
+          "duration_s": 28.9,
+          "cost_usd": 0.026681
+        },
+        {
+          "passed": true,
+          "total_tokens": 25807,
+          "uncached_input_tokens": 9483,
+          "cached_input_tokens": 15232,
+          "output_tokens": 1092,
+          "reasoning_tokens": 0,
+          "requests": 5,
+          "peak_context_tokens": 8106,
+          "duration_s": 30.2,
+          "cost_usd": 0.031409
         }
       ],
       "codex": [
@@ -1386,6 +2019,8 @@
           "output_tokens": 1492,
           "reasoning_tokens": 38,
           "requests": 5,
+          "peak_context_tokens": 27305,
+          "duration_s": 40.3,
           "cost_usd": 0.076048
         },
         {
@@ -1396,6 +2031,8 @@
           "output_tokens": 1339,
           "reasoning_tokens": 51,
           "requests": 5,
+          "peak_context_tokens": 28062,
+          "duration_s": 36.7,
           "cost_usd": 0.102499
         },
         {
@@ -1406,6 +2043,8 @@
           "output_tokens": 1375,
           "reasoning_tokens": 16,
           "requests": 5,
+          "peak_context_tokens": 27306,
+          "duration_s": 38.9,
           "cost_usd": 0.075186
         },
         {
@@ -1416,6 +2055,8 @@
           "output_tokens": 1351,
           "reasoning_tokens": 31,
           "requests": 5,
+          "peak_context_tokens": 26830,
+          "duration_s": 37.0,
           "cost_usd": 0.054418
         },
         {
@@ -1426,6 +2067,8 @@
           "output_tokens": 1271,
           "reasoning_tokens": 22,
           "requests": 5,
+          "peak_context_tokens": 26654,
+          "duration_s": 35.7,
           "cost_usd": 0.073093
         }
       ],
@@ -1436,8 +2079,10 @@
           "uncached_input_tokens": 14201,
           "cached_input_tokens": 85248,
           "output_tokens": 1326,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 13564,
+          "duration_s": 69.9,
           "cost_usd": 0.050187
         },
         {
@@ -1446,8 +2091,10 @@
           "uncached_input_tokens": 14185,
           "cached_input_tokens": 85248,
           "output_tokens": 1301,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 13546,
+          "duration_s": 75.1,
           "cost_usd": 0.049905
         },
         {
@@ -1456,8 +2103,10 @@
           "uncached_input_tokens": 14233,
           "cached_input_tokens": 85248,
           "output_tokens": 1321,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 13586,
+          "duration_s": 70.0,
           "cost_usd": 0.050201
         },
         {
@@ -1466,8 +2115,10 @@
           "uncached_input_tokens": 17098,
           "cached_input_tokens": 147456,
           "output_tokens": 1593,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 13,
+          "peak_context_tokens": 13946,
+          "duration_s": 80.2,
           "cost_usd": 0.064872
         },
         {
@@ -1476,113 +2127,135 @@
           "uncached_input_tokens": 13840,
           "cached_input_tokens": 86016,
           "output_tokens": 1386,
-          "reasoning_tokens": null,
+          "reasoning_tokens": 0,
           "requests": 8,
+          "peak_context_tokens": 13626,
+          "duration_s": 73.0,
           "cost_usd": 0.050142
         }
       ],
       "pi": [
         {
           "passed": true,
-          "total_tokens": 21949,
-          "uncached_input_tokens": 8978,
-          "cached_input_tokens": 11776,
-          "output_tokens": 1195,
+          "total_tokens": 20934,
+          "uncached_input_tokens": 7244,
+          "cached_input_tokens": 12416,
+          "output_tokens": 1274,
           "reasoning_tokens": 0,
           "requests": 7,
-          "cost_usd": 0.031084
+          "peak_context_tokens": 4274,
+          "duration_s": 35.9,
+          "cost_usd": 0.02847
         },
         {
           "passed": true,
-          "total_tokens": 83120,
-          "uncached_input_tokens": 22616,
-          "cached_input_tokens": 59264,
-          "output_tokens": 1240,
+          "total_tokens": 25408,
+          "uncached_input_tokens": 4832,
+          "cached_input_tokens": 19200,
+          "output_tokens": 1376,
           "reasoning_tokens": 0,
-          "requests": 6,
-          "cost_usd": 0.063558
+          "requests": 8,
+          "peak_context_tokens": 4406,
+          "duration_s": 37.8,
+          "cost_usd": 0.025344
         },
         {
           "passed": true,
-          "total_tokens": 81921,
-          "uncached_input_tokens": 22258,
-          "cached_input_tokens": 58496,
-          "output_tokens": 1167,
-          "reasoning_tokens": 0,
-          "requests": 6,
-          "cost_usd": 0.062036
-        },
-        {
-          "passed": true,
-          "total_tokens": 22005,
-          "uncached_input_tokens": 8255,
-          "cached_input_tokens": 12544,
-          "output_tokens": 1206,
+          "total_tokens": 21864,
+          "uncached_input_tokens": 8241,
+          "cached_input_tokens": 12416,
+          "output_tokens": 1207,
           "reasoning_tokens": 0,
           "requests": 7,
-          "cost_usd": 0.029824
+          "peak_context_tokens": 4402,
+          "duration_s": 33.7,
+          "cost_usd": 0.029794
         },
         {
           "passed": true,
-          "total_tokens": 81540,
-          "uncached_input_tokens": 22183,
-          "cached_input_tokens": 58240,
-          "output_tokens": 1117,
+          "total_tokens": 20466,
+          "uncached_input_tokens": 3346,
+          "cached_input_tokens": 16000,
+          "output_tokens": 1120,
           "reasoning_tokens": 0,
-          "requests": 6,
-          "cost_usd": 0.06136
+          "requests": 7,
+          "peak_context_tokens": 4088,
+          "duration_s": 32.2,
+          "cost_usd": 0.019492
+        },
+        {
+          "passed": true,
+          "total_tokens": 20999,
+          "uncached_input_tokens": 8140,
+          "cached_input_tokens": 11520,
+          "output_tokens": 1339,
+          "reasoning_tokens": 0,
+          "requests": 7,
+          "peak_context_tokens": 4274,
+          "duration_s": 36.0,
+          "cost_usd": 0.030822
         }
       ],
       "opencode": [
         {
           "passed": true,
-          "total_tokens": 89506,
-          "uncached_input_tokens": 19934,
-          "cached_input_tokens": 68352,
-          "output_tokens": 1220,
-          "reasoning_tokens": 10,
-          "requests": 5,
-          "cost_usd": 0.058903
+          "total_tokens": 58603,
+          "uncached_input_tokens": 4597,
+          "cached_input_tokens": 52736,
+          "output_tokens": 1270,
+          "reasoning_tokens": 15,
+          "requests": 7,
+          "peak_context_tokens": 9640,
+          "duration_s": 35.9,
+          "cost_usd": 0.027168
         },
         {
           "passed": true,
-          "total_tokens": 89421,
-          "uncached_input_tokens": 26273,
-          "cached_input_tokens": 61952,
-          "output_tokens": 1196,
+          "total_tokens": 140347,
+          "uncached_input_tokens": 25926,
+          "cached_input_tokens": 113152,
+          "output_tokens": 1269,
           "reasoning_tokens": 0,
-          "requests": 5,
-          "cost_usd": 0.070701
+          "requests": 7,
+          "peak_context_tokens": 25837,
+          "duration_s": 58.0,
+          "cost_usd": 0.075857
         },
         {
           "passed": true,
-          "total_tokens": 49142,
-          "uncached_input_tokens": 19272,
-          "cached_input_tokens": 28672,
-          "output_tokens": 1198,
-          "reasoning_tokens": 0,
+          "total_tokens": 114766,
+          "uncached_input_tokens": 20049,
+          "cached_input_tokens": 93440,
+          "output_tokens": 1277,
+          "reasoning_tokens": 21,
           "requests": 6,
-          "cost_usd": 0.053391
+          "peak_context_tokens": 25679,
+          "duration_s": 35.4,
+          "cost_usd": 0.062212
         },
         {
           "passed": true,
-          "total_tokens": 89915,
-          "uncached_input_tokens": 25590,
-          "cached_input_tokens": 62976,
-          "output_tokens": 1349,
-          "reasoning_tokens": 45,
-          "requests": 5,
-          "cost_usd": 0.070968
-        },
-        {
-          "passed": true,
-          "total_tokens": 89509,
-          "uncached_input_tokens": 19937,
-          "cached_input_tokens": 68352,
-          "output_tokens": 1220,
+          "total_tokens": 58623,
+          "uncached_input_tokens": 19737,
+          "cached_input_tokens": 37632,
+          "output_tokens": 1254,
           "reasoning_tokens": 12,
-          "requests": 5,
-          "cost_usd": 0.058909
+          "requests": 7,
+          "peak_context_tokens": 9653,
+          "duration_s": 36.0,
+          "cost_usd": 0.055777
+        },
+        {
+          "passed": true,
+          "total_tokens": 49327,
+          "uncached_input_tokens": 9461,
+          "cached_input_tokens": 38656,
+          "output_tokens": 1210,
+          "reasoning_tokens": 12,
+          "requests": 6,
+          "peak_context_tokens": 9508,
+          "duration_s": 69.4,
+          "cost_usd": 0.034888
         }
       ]
     }

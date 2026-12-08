@@ -58,16 +58,18 @@ server. Each multiple compares Kraai with the closest other agent.
 
 Kraai, Codex, Claude Code, Pi and OpenCode on six tasks from the in-house
 benchmark, five attempts each, all running `gpt-6.2-sol` at medium reasoning
-effort:
+effort. Kraai ran with and without its open-file tool:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
-  <img alt="Kraai against Codex 0.172.0, Claude Code 2.1.336, Pi 1.7.0 and OpenCode 2.4.1 on six in-house benchmark tasks, five attempts each: 25% fewer tokens than Pi (762k, against 1.01M for Pi, 2.33M for OpenCode, 3.17M for Codex and 4.32M for Claude Code) and $1.63 estimated cost, against $1.23 for Pi, $1.76 for OpenCode, $2.16 for Codex and $2.45 for Claude Code." src="assets/readme/in-house-benchmark-light.svg" width="900">
+  <img alt="Kraai, Pi, OpenCode, Codex and Claude Code on 6 in-house benchmark tasks. 8% fewer tokens: Kraai, no open-file tool at 712k, Kraai at 768k, Pi 1.7.0 at 779k, OpenCode 2.4.1 at 2.32M, Codex 0.172.0 at 3.17M, Claude Code 2.1.336 at 4.32M. 5% lower estimated cost: Kraai, no open-file tool at $1.08, Kraai at $1.46, Pi 1.7.0 at $1.13, OpenCode 2.4.1 at $1.80, Codex 0.172.0 at $2.16, Claude Code 2.1.336 at $2.45. 13% fewer requests per attempt: Kraai, no open-file tool at 5.6, Kraai at 5.6, Pi 1.7.0 at 6.6, OpenCode 2.4.1 at 7.6, Codex 0.172.0 at 6.5, Claude Code 2.1.336 at 10.4. 6% less time per attempt: Kraai, no open-file tool at 47s, Kraai at 46s, Pi 1.7.0 at 50s, OpenCode 2.4.1 at 56s, Codex 0.172.0 at 57s, Claude Code 2.1.336 at 99s. 63% cache hit rate: Kraai, no open-file tool at 63%, Kraai at 38%, Pi 1.7.0 at 66%, OpenCode 2.4.1 at 78%, Codex 0.172.0 at 80%, Claude Code 2.1.336 at 84%. 6.6k peak context: Kraai, no open-file tool at 6.6k, Kraai at 7.3k, Pi 1.7.0 at 5.6k, OpenCode 2.4.1 at 12.4k, Codex 0.172.0 at 19.4k, Claude Code 2.1.336 at 15.4k." src="assets/readme/in-house-benchmark-light.svg" width="900">
 </picture>
 
-All five passed all 30 attempts. Kraai used the fewest tokens, but Pi cost
-less, because Kraai gets far fewer cache hits. The
-[write-up](docs/in-house-benchmark.md) has the details.
+Every run passed all 30 attempts. When an open file changes, Kraai moves it to
+the end of the conversation, and everything after its old position misses the
+cache. On tasks this short that costs more than the tool saves, so Kraai
+without it was the cheapest. The [write-up](docs/in-house-benchmark.md) has the
+details.
 
 ---
 
