@@ -11,6 +11,9 @@ DISABLED_TASKS = {
         "fp8-rmsnorm-gemm": "Requires an H100 GPU; disabled for local evaluation",
         "jax-speedrun-gpu": "Requires an H100 GPU; disabled for local evaluation",
         "math-eval-grader": "Requires an H100 GPU; disabled for local evaluation",
+        "protein-autointerp-disulfide": "Temporarily disabled: the reference solution's RCSB download (12GC.pdb) returns 404",
+        "live-database-cutover": "Temporarily disabled: the reference solution fails stage A with transport errors under rootless Podman",
+        "wal-recovery-ordering": "Temporarily disabled: the reference solution's worker gets connection refused under rootless Podman",
     }
 }
 
