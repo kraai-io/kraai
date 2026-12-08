@@ -119,8 +119,15 @@ impl Responses {
             prompt_cache_key: request_context.prompt_cache_key().map(ToString::to_string),
         };
         let mut body = serde_json::to_value(&request)?;
-        let headers =
+        let mut headers =
             kraai_provider_core::apply_model_options(&model.options, &options, &mut body)?;
+        if let Some(prompt_cache_key) = request_context.prompt_cache_key() {
+            for name in ["session-id", "x-client-request-id"] {
+                headers
+                    .entry(name.into())
+                    .or_insert_with(|| prompt_cache_key.into());
+            }
+        }
         let has_reasoning = body.get("reasoning").is_some();
         if let Some(reasoning) = body
             .get_mut("reasoning")

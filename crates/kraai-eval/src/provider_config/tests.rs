@@ -68,7 +68,7 @@ fn digest_depends_on_the_provider_type_but_not_the_proxy_url() {
 }
 
 #[test]
-fn no_web_agent_profile_is_eval_coding_without_web_search() {
+fn eval_agent_profile_variants_are_eval_coding_without_their_commands() {
     let file: toml::Table = toml::from_str(EVAL_AGENT_PROFILES).unwrap();
     let profiles = file
         .get("profiles")
@@ -84,17 +84,29 @@ fn no_web_agent_profile_is_eval_coding_without_web_search() {
         profile.remove("id");
         profile
     };
-    let mut no_web = profile("eval-coding-no-web");
-    let commands = no_web
-        .remove("commands")
-        .and_then(|commands| {
-            commands
-                .try_into::<std::collections::HashSet<String>>()
-                .ok()
-        })
-        .unwrap();
-    let mut expected = kraai_commands::command_id_set();
-    expected.remove("kraai-web-search");
-    assert!(commands == expected);
-    assert!(no_web == profile("eval-coding"));
+    let open_files = ["kraai-open-files", "kraai-close-files"];
+    for (id, removed) in [
+        ("eval-coding-no-web", &["kraai-web-search"][..]),
+        ("eval-coding-no-open-file-tool", &open_files[..]),
+        (
+            "eval-coding-no-open-file-tool-no-web",
+            &["kraai-web-search", open_files[0], open_files[1]][..],
+        ),
+    ] {
+        let mut variant = profile(id);
+        let commands = variant
+            .remove("commands")
+            .and_then(|commands| {
+                commands
+                    .try_into::<std::collections::HashSet<String>>()
+                    .ok()
+            })
+            .unwrap();
+        let mut expected = kraai_commands::command_id_set();
+        for command in removed {
+            assert!(expected.remove(*command), "{command}");
+        }
+        assert!(commands == expected, "{id}");
+        assert!(variant == profile("eval-coding"), "{id}");
+    }
 }

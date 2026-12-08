@@ -276,7 +276,7 @@ impl ResponsesTransport for OpenAiCodexProvider {
             for (name, value) in headers {
                 builder = builder.header(name, value);
             }
-            apply_responses_session_headers(builder, request_context.prompt_cache_key())
+            builder
         })
         .await
     }
@@ -362,19 +362,6 @@ impl OpenAiCodexProvider {
 
 fn responses_accept_header() -> HeaderValue {
     HeaderValue::from_static("text/event-stream")
-}
-
-fn apply_responses_session_headers(
-    builder: RequestBuilder,
-    prompt_cache_key: Option<&str>,
-) -> RequestBuilder {
-    if let Some(prompt_cache_key) = prompt_cache_key {
-        builder
-            .header("session_id", prompt_cache_key)
-            .header("x-client-request-id", prompt_cache_key)
-    } else {
-        builder
-    }
 }
 
 async fn log_retryable_auth_failure(operation: &str, response: Response) {

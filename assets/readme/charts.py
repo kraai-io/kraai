@@ -1,8 +1,8 @@
 """The numbers come from docs/in-house-benchmark.json, docs/terminal-bench-4.json,
 and docs/resources.json. `just resources` remeasures resources.json and runs this
-script, which also writes the resources chart's alt text in README.md. After a new
-benchmark run, update any README prose that quotes it, then run
-`python3 assets/readme/charts.py` from the repository root.
+script, which also writes the resources and in-house benchmark charts' alt text
+in README.md. After a new benchmark run, update any README prose that quotes it,
+then run `python3 assets/readme/charts.py` from the repository root.
 
 The Codex, Claude, Pi and OpenCode logos in logos/ come from LobeHub's icon set
 (MIT).
@@ -20,6 +20,7 @@ OUTPUT = Path(__file__).parent
 DOCS = ROOT / "docs"
 LOGOS = {
     "kraai": ROOT / "assets" / "brand" / "svg" / "kraai-symbol-currentColor.svg",
+    "kraai-no-open-file-tool": ROOT / "assets" / "brand" / "svg" / "kraai-symbol-currentColor.svg",
     "codex": OUTPUT / "logos" / "codex.svg",
     "claude": OUTPUT / "logos" / "claude.svg",
     "pi": OUTPUT / "logos" / "pi.svg",
@@ -84,6 +85,7 @@ class Figure:
     title: str
     panels: list[Panel]
     tool_names: dict[str, str]
+    columns: int = 0
 
 
 def text(x, y, body, size, fill, weight=400, spacing=0.0):
@@ -142,11 +144,13 @@ def describe(figure: Figure) -> str:
 
 
 def render(figure: Figure, theme: dict) -> str:
-    count = len(figure.panels)
-    panel_width = (WIDTH - 2 * PAD - GAP * (count - 1)) / count
+    columns = figure.columns or len(figure.panels)
+    rows = -(-len(figure.panels) // columns)
+    panel_width = (WIDTH - 2 * PAD - GAP * (columns - 1)) / columns
     bar_room = panel_width - VALUE_ROOM
     bar_count = max(len(panel.bars) for panel in figure.panels)
-    height = BARS_TOP + bar_count * BAR_STEP + 14
+    row_height = BARS_TOP + bar_count * BAR_STEP + 14
+    height = rows * row_height
 
     parts = [
         f'<rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1}" rx="20" '
@@ -154,13 +158,14 @@ def render(figure: Figure, theme: dict) -> str:
         f'<rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1}" rx="20" fill="url(#halo)"/>',
     ]
     for index, panel in enumerate(figure.panels):
-        x = PAD + index * (panel_width + GAP)
-        parts.append(text(x, 104, panel.headline, 68, "url(#number)", 700, -2.5))
-        parts.append(text(x, 134, panel.caption, 15, theme["text"], 500, -0.2))
+        x = PAD + index % columns * (panel_width + GAP)
+        top = index // columns * row_height
+        parts.append(text(x, top + 104, panel.headline, 68, "url(#number)", 700, -2.5))
+        parts.append(text(x, top + 134, panel.caption, 15, theme["text"], 500, -0.2))
         maximum = max(bar.value for bar in panel.bars)
         for b, bar in enumerate(panel.bars):
-            y = BARS_TOP + b * BAR_STEP
-            kraai = bar.tool == "kraai"
+            y = top + BARS_TOP + b * BAR_STEP
+            kraai = is_kraai(bar.tool)
             name_color = theme["text"] if kraai else theme["muted"]
             parts.append(
                 f'<use href="#logo-{bar.tool}" x="{x:.1f}" y="{y - LOGO + 5:.1f}" '
@@ -195,6 +200,11 @@ def render(figure: Figure, theme: dict) -> str:
 
 TOOLS = ["kraai", "codex"]
 TOOL_NAMES = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
+KRAAI_VARIANTS = {"kraai-no-open-file-tool": "Kraai, no open-file tool"}
+
+
+def is_kraai(tool: str) -> bool:
+    return tool == "kraai" or tool in KRAAI_VARIANTS
 
 
 def runs(data: dict, tools: list[str]) -> dict[str, list[dict]]:
@@ -205,12 +215,14 @@ def mean(values: list[float]) -> float:
     return sum(values) / len(values)
 
 
-def reduction_panel(values: dict[str, float], caption: str, plain_caption: str, label) -> Panel:
-    closest = min(value for tool, value in values.items() if tool != "kraai")
+def reduction_panel(
+    values: dict[str, float], caption: str, plain_caption: str, label, lead: str = "kraai"
+) -> Panel:
+    closest = min(value for tool, value in values.items() if not is_kraai(tool))
     bars = [Bar(tool, value, label(value)) for tool, value in values.items()]
-    if values["kraai"] >= closest:
-        return Panel(label(values["kraai"]), plain_caption, bars)
-    return Panel(f"{100 * (1 - values['kraai'] / closest):.0f}%", caption, bars)
+    if values[lead] >= closest:
+        return Panel(label(values[lead]), plain_caption, bars)
+    return Panel(f"{100 * (1 - values[lead] / closest):.0f}%", caption, bars)
 
 
 def dollars(value: float) -> str:
@@ -221,25 +233,105 @@ def tokens_label(value: float) -> str:
     return f"{value / 1e6:.2f}M" if value >= 1e6 else f"{value / 1e3:.0f}k"
 
 
+def rate_panel(values: dict[str, float], caption: str, lead: str) -> Panel:
+    closest = max(value for tool, value in values.items() if not is_kraai(tool))
+    bars = [Bar(tool, value, f"{100 * value:.0f}%") for tool, value in values.items()]
+    if values[lead] <= closest:
+        return Panel(f"{100 * values[lead]:.0f}%", caption, bars)
+    return Panel(f"+{100 * (values[lead] - closest):.0f}", f"points higher {caption}", bars)
+
+
+def rank_tools(metrics: list[tuple[dict[str, float], bool]]) -> list[str]:
+    def rank(values: dict[str, float], higher: bool, tool: str) -> float:
+        better = sum(value > values[tool] if higher else value < values[tool] for value in values.values())
+        tied = sum(value == values[tool] for value in values.values())
+        return better + (tied + 1) / 2
+
+    def distance(values: dict[str, float], higher: bool, tool: str) -> float:
+        return max(values.values()) / values[tool] if higher else values[tool] / min(values.values())
+
+    def score(tool: str) -> tuple[float, float]:
+        return (
+            mean([rank(values, higher, tool) for values, higher in metrics]),
+            mean([distance(values, higher, tool) for values, higher in metrics]),
+        )
+
+    return sorted(metrics[0][0], key=score)
+
+
 def in_house_benchmark() -> Figure:
     data = json.loads((DOCS / "in-house-benchmark.json").read_text(encoding="utf-8"))
-    tools = list(data["versions"])
-    attempts = runs(data, tools)
-    tokens = {tool: sum(run["total_tokens"] for run in attempts[tool]) for tool in tools}
-    cost = {tool: sum(run["cost_usd"] for run in attempts[tool]) for tool in tools}
-    listed = [TOOL_NAMES[tool] for tool in tools]
+    attempts = runs(data, list(data["versions"]))
+
+    def total(metric: str) -> dict[str, float]:
+        return {tool: sum(run[metric] for run in tool_runs) for tool, tool_runs in attempts.items()}
+
+    def per_attempt(metric: str) -> dict[str, float]:
+        return {tool: mean([run[metric] for run in tool_runs]) for tool, tool_runs in attempts.items()}
+
+    tokens = total("total_tokens")
+    cost = total("cost_usd")
+    requests = per_attempt("requests")
+    duration = per_attempt("duration_s")
+    cached = total("cached_input_tokens")
+    uncached = total("uncached_input_tokens")
+    cache_rate = {tool: cached[tool] / (cached[tool] + uncached[tool]) for tool in attempts}
+    peak_context = per_attempt("peak_context_tokens")
+    tools = rank_tools(
+        [
+            (tokens, False),
+            (cost, False),
+            (requests, False),
+            (duration, False),
+            (cache_rate, True),
+            (peak_context, False),
+        ]
+    )
+    lead = next(tool for tool in tools if is_kraai(tool))
+
+    def ranked(values: dict[str, float]) -> dict[str, float]:
+        return {tool: values[tool] for tool in tools}
+
+    listed = list(dict.fromkeys("Kraai" if is_kraai(tool) else TOOL_NAMES[tool] for tool in tools))
     names = {
-        tool: TOOL_NAMES[tool] if tool == "kraai" else f"{TOOL_NAMES[tool]} {data['versions'][tool]}"
+        tool: KRAAI_VARIANTS[tool]
+        if tool in KRAAI_VARIANTS
+        else TOOL_NAMES[tool]
+        if tool == "kraai"
+        else f"{TOOL_NAMES[tool]} {data['versions'][tool]}"
         for tool in tools
     }
     return Figure(
         name="in-house-benchmark",
         title=f"{', '.join(listed[:-1])} and {listed[-1]} on {len(data['tasks'])} in-house benchmark tasks",
         panels=[
-            reduction_panel(tokens, "fewer tokens", "tokens", tokens_label),
-            reduction_panel(cost, "lower estimated cost", "estimated cost", dollars),
+            reduction_panel(ranked(tokens), "fewer tokens", "tokens", tokens_label, lead),
+            reduction_panel(ranked(cost), "lower estimated cost", "estimated cost", dollars, lead),
+            reduction_panel(
+                ranked(requests),
+                "fewer requests per attempt",
+                "requests per attempt",
+                lambda value: f"{value:.1f}",
+                lead,
+            ),
+            reduction_panel(
+                ranked(duration),
+                "less time per attempt",
+                "time per attempt",
+                lambda value: f"{value:.0f}s",
+                lead,
+            ),
+            rate_panel(ranked(cache_rate), "cache hit rate", lead),
+            reduction_panel(
+                ranked(peak_context),
+                "smaller peak context",
+                "peak context",
+                lambda value: f"{value / 1e3:.1f}k",
+                lead,
+            ),
         ],
         tool_names=names,
+        columns=3,
     )
 
 
@@ -323,6 +415,7 @@ def main() -> None:
             path.write_text(render(figure, theme), encoding="utf-8")
             print(path.relative_to(ROOT))
     write_readme_alt(figures[0])
+    write_readme_alt(figures[1])
 
 
 if __name__ == "__main__":

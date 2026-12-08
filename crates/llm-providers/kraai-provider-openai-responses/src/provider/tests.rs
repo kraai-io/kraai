@@ -141,7 +141,17 @@ async fn requests_go_to_the_responses_endpoint_with_a_raw_script_tool() {
                 .contains("authorization: bearer fixture-key\r\n")
         );
     }
-    let (_, body) = generate.split_once("\r\n\r\n").unwrap();
+    let (headers, body) = generate.split_once("\r\n\r\n").unwrap();
+    let headers = headers.to_ascii_lowercase();
+    for name in ["session-id", "x-client-request-id"] {
+        assert_eq!(
+            headers
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{name}: "))),
+            Some("session"),
+            "{name}"
+        );
+    }
     let body: Value = serde_json::from_str(body).unwrap();
     assert_eq!(
         body,
