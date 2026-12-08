@@ -191,7 +191,7 @@ async fn tool_free_summaries_stream_text_and_usage_through_authenticated_request
         assert!(headers.contains("authorization: bearer test-token\r\n"));
         assert!(headers.contains("accept: text/event-stream"));
         assert!(!headers.contains("chatgpt-account-id"));
-        for name in ["session_id", "x-client-request-id"] {
+        for name in ["session-id", "x-client-request-id"] {
             assert_eq!(
                 headers
                     .lines()
