@@ -36,7 +36,7 @@ This covers system prompts, tool descriptions, tool output, and error messages t
 
 ## Checks and CI
 
-- `just check` and `nix flake check` are expensive, and CI covers both, so you usually don't need to run them. Run `nix fmt` after changing dependencies, which updates baseline.lock, and `just format` before finishing. Run narrow checks for what you touched: `just lint`, `cargo nextest run -p <crate> --all-features`, or the matching recipe in the `justfile`.
+- `just check` and `nix flake check` are expensive, and CI covers both, so you usually don't need to run them. Run `nix fmt` before finishing. Run narrow checks for what you touched: `just lint`, `cargo nextest run -p <crate> --all-features`, or the matching recipe in the `justfile`.
 - Fix flaky tests, don't rerun them.
 - CI tests Linux, macOS, and Windows.
 - Profiles live in `Cargo.toml`. Rustflags and nightly-only settings live in `.cargo/config.toml`.
