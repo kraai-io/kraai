@@ -12,15 +12,16 @@ pub(super) struct Task {
     pub manifest: TaskManifest,
 }
 
-pub(super) fn default_directory() -> PathBuf {
+pub(super) fn default_directory(set: &str) -> PathBuf {
     let local = PathBuf::from("evals/tasks");
-    if local.is_dir() {
+    let root = if local.is_dir() {
         local
     } else {
         std::env::var_os("KRAAI_EVAL_TASKS")
             .map(PathBuf::from)
             .unwrap_or(local)
-    }
+    };
+    root.join(set)
 }
 
 pub(super) fn discover(directory: &Path) -> Result<BTreeMap<String, Task>> {

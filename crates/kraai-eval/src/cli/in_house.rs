@@ -29,8 +29,9 @@ pub(super) fn run(
     if let Some(count) = args.tasks {
         ensure!(
             usize::try_from(count).is_ok_and(|count| count <= tasks.len()),
-            "--tasks must be at most {}, the number of in-house tasks",
-            tasks.len()
+            "--tasks must be at most {}, the number of tasks in {}",
+            tasks.len(),
+            tasks_dir.display()
         );
         tasks.truncate(usize::try_from(count)?);
     }

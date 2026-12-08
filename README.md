@@ -56,8 +56,8 @@ server. Each multiple compares Kraai with the closest other agent.
 
 ## In-house benchmark
 
-Kraai, Codex, Claude Code, Pi and OpenCode on six tasks from the in-house
-benchmark, five attempts each, all running `gpt-6.2-sol` at medium reasoning
+Kraai, Codex, Claude Code, Pi and OpenCode on the six in-house benchmark
+tasks, five attempts each, all running `gpt-6.2-sol` at medium reasoning
 effort. Kraai ran with and without its open-file tool:
 
 <picture>
@@ -114,8 +114,8 @@ Run `just check` before pushing.
 ### Evals
 
 `kraai-eval` runs an agent on a benchmark and grades the result. The in-house
-benchmark's tasks in `evals/tasks` are Git repos with hidden tests the agent
-never sees. Terminal-Bench 4 runs through [Harbor](https://harborframework.com).
+benchmark's tasks in `evals/tasks/in-house` are Git repos with hidden tests the
+agent never sees. Terminal-Bench 4 runs through [Harbor](https://harborframework.com).
 Every model request goes through a local proxy that records its tokens.
 `kraai-eval` needs Linux, plus Docker for Terminal-Bench.
 
