@@ -33,7 +33,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        help = "In-house task directory; defaults to evals/tasks or bundled tasks"
+        help = "Task directory for in-house or testing; defaults to evals/tasks/<benchmark> or the bundled tasks"
     )]
     tasks_dir: Option<PathBuf>,
     #[arg(long, global = true, help = "Print machine-readable JSON to stdout")]
@@ -69,6 +69,7 @@ enum Command {
 #[serde(rename_all = "kebab-case")]
 enum Benchmark {
     InHouse,
+    Testing,
     TerminalBench,
 }
 
@@ -76,13 +77,14 @@ impl Benchmark {
     fn directory(self) -> &'static str {
         match self {
             Self::InHouse => "in-house",
+            Self::Testing => "testing",
             Self::TerminalBench => "terminal-bench-4.0.0",
         }
     }
 
     fn web(self) -> bool {
         match self {
-            Self::InHouse => false,
+            Self::InHouse | Self::Testing => false,
             Self::TerminalBench => true,
         }
     }
@@ -101,7 +103,7 @@ struct RunArgs {
     #[arg(
         long,
         help = "Harness TOML profile, such as evals/harnesses/kraai-openai-responses.toml",
-        long_help = "Harness TOML profile with schema_version = 1, name, program, and args. Arguments support {model}, {prompt}, {workspace}, and {base_url}, the model proxy's URL. files maps paths relative to the agent's home directory to file contents that support {model} and {base_url}. env maps environment variable names to values that support {model}, {base_url}, and {api_key}, the model proxy's per-run token. reasoning_args use {reasoning} and go before args when --reasoning is set; reasoning_files use {reasoning} and are only written then. Terminal-bench allows web access and passes web_args before args. In-house does not and passes no_web_args instead. Set proxy to none, openai, anthropic, or codex_subscription. openai and anthropic forward requests to KRAAI_EVAL_BASE_URL with the key from KRAAI_EVAL_API_KEY, and both must be set. codex_subscription uses the Codex login saved by Kraai. Kraai profiles set kraai_provider to openai-responses with proxy = \"openai\", or openai-codex with proxy = \"codex_subscription\"; the eval writes Kraai's provider config, sets the token variable it reads, and fills {provider_id} and {provider_config}. Relative executable paths resolve from the profile directory; bare names resolve on PATH. See evals/harnesses for examples."
+        long_help = "Harness TOML profile with schema_version = 1, name, program, and args. Arguments support {model}, {prompt}, {workspace}, and {base_url}, the model proxy's URL. files maps paths relative to the agent's home directory to file contents that support {model} and {base_url}. env maps environment variable names to values that support {model}, {base_url}, and {api_key}, the model proxy's per-run token. reasoning_args use {reasoning} and go before args when --reasoning is set; reasoning_files use {reasoning} and are only written then. Terminal-bench allows web access and passes web_args before args. In-house and testing do not and pass no_web_args instead. Set proxy to none, openai, anthropic, or codex_subscription. openai and anthropic forward requests to KRAAI_EVAL_BASE_URL with the key from KRAAI_EVAL_API_KEY, and both must be set. codex_subscription uses the Codex login saved by Kraai. Kraai profiles set kraai_provider to openai-responses with proxy = \"openai\", or openai-codex with proxy = \"codex_subscription\"; the eval writes Kraai's provider config, sets the token variable it reads, and fills {provider_id} and {provider_config}. Relative executable paths resolve from the profile directory; bare names resolve on PATH. See evals/harnesses for examples."
     )]
     harness: PathBuf,
     #[arg(
@@ -112,7 +114,7 @@ struct RunArgs {
     #[arg(
         long,
         value_parser = clap::value_parser!(u64).range(1..),
-        help = "Number of tasks, taken in a fixed order; in-house defaults to every task, terminal-bench requires it"
+        help = "Number of tasks, taken in a fixed order; in-house and testing default to every task, terminal-bench requires it"
     )]
     tasks: Option<u64>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
@@ -148,21 +150,25 @@ struct Prepared {
 pub(super) fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
     let eval_dir = || cli.eval_dir.clone().map_or_else(EvalRoot::default_path, Ok);
-    let tasks_dir = || {
+    let tasks_dir = |benchmark: Benchmark| {
         cli.tasks_dir
             .clone()
-            .unwrap_or_else(tasks::default_directory)
+            .unwrap_or_else(|| tasks::default_directory(benchmark.directory()))
     };
     match cli.command {
         Command::Run(args) => {
             let prepared = prepare(&args, &eval_dir()?)?;
             match args.benchmark {
-                Benchmark::InHouse => in_house::run(*args, prepared, &tasks_dir(), cli.json),
+                benchmark @ (Benchmark::InHouse | Benchmark::Testing) => {
+                    in_house::run(*args, prepared, &tasks_dir(benchmark), cli.json)
+                }
                 Benchmark::TerminalBench => terminal_bench::run(*args, prepared, cli.json),
             }
         }
         Command::Check(args) => match args.benchmark {
-            Benchmark::InHouse => in_house::check(&tasks_dir(), &args.tasks, cli.json),
+            benchmark @ (Benchmark::InHouse | Benchmark::Testing) => {
+                in_house::check(&tasks_dir(benchmark), &args.tasks, cli.json)
+            }
             Benchmark::TerminalBench => {
                 terminal_bench::check(&EvalRoot::open(&eval_dir()?)?, &args.tasks)
             }

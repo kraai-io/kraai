@@ -6,9 +6,8 @@ once with its default commands, and once without `kraai-open-files` and
 `kraai-close-files`. All of them used `gpt-6.2-sol` at medium reasoning effort,
 five attempts per task, on `dependency-waves`, `event-stream`,
 `journal-recovery`, `repository-repair`, `transactional-recovery` and
-`window-reassembly`. `warehouse-ledger` is left out because it caps the model's
-context window, which only Kraai supports. Cost is an estimate at gpt-6.2-sol's
-list prices ($2/M input, $0.10/M cached input, $10/M output).
+`window-reassembly`. Cost is an estimate at gpt-6.2-sol's list prices ($2/M
+input, $0.10/M cached input, $10/M output).
 
 ## Results
 

@@ -5,19 +5,24 @@ use super::*;
 #[test]
 fn bundled_graders_reject_baselines_and_mutations_and_accept_references() {
     let root = crate::eval_assets_directory().join("tasks");
-    for entry in fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path().join("task.toml");
-        if !path.is_file() {
-            continue;
+    for set in ["in-house", "testing"] {
+        let mut validated = 0;
+        for entry in fs::read_dir(root.join(set)).unwrap() {
+            let path = entry.unwrap().path().join("task.toml");
+            if !path.is_file() {
+                continue;
+            }
+            validated += 1;
+            let id = path.display();
+            let prepared = PreparedValidation::new(&path).unwrap();
+            let result = prepared.run(grade_trusted).unwrap();
+            assert!(
+                result.passed(),
+                "grader validation failed for {id}: {:?}",
+                result.diagnostics
+            );
         }
-        let id = path.display();
-        let prepared = PreparedValidation::new(&path).unwrap();
-        let result = prepared.run(grade_trusted).unwrap();
-        assert!(
-            result.passed(),
-            "grader validation failed for {id}: {:?}",
-            result.diagnostics
-        );
+        assert!(validated > 0, "no tasks in {set}");
     }
 }
 
@@ -25,7 +30,7 @@ fn bundled_graders_reject_baselines_and_mutations_and_accept_references() {
 fn bundled_graders_allow_module_refactors_and_ignore_cargo_test_discovery() {
     for id in ["event-stream", "dependency-waves"] {
         let path = crate::eval_assets_directory()
-            .join("tasks")
+            .join("tasks/in-house")
             .join(id)
             .join("task.toml");
         let prepared = PreparedValidation::new(&path).unwrap();
