@@ -508,3 +508,28 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
         .unwrap();
     assert!(remaining == 0);
 }
+
+#[tokio::test]
+async fn closing_waits_for_abandoned_work_and_releases_the_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    let database = persistence.sessions().sqlite_database();
+    let writer = database.clone();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let pending = tokio::spawn(async move {
+        writer
+            .run(move |_, _| {
+                let _ = started_tx.send(());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                Ok(())
+            })
+            .await
+    });
+    started_rx.await.unwrap();
+    pending.abort();
+    database.close().await.unwrap();
+    assert!(database.run(|_, _| Ok(())).await.is_err());
+    assert!(database.read(|_, _| Ok(())).await.is_err());
+    drop(persistence);
+    directory.close().unwrap();
+}
