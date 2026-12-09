@@ -188,17 +188,14 @@ impl Database {
     }
 
     pub async fn close(&self) -> Result<()> {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return Ok(());
-        }
+        self.closed.store(true, Ordering::Release);
         let readers = u32::try_from(READER_CONNECTIONS)?;
-        let permits = self
-            .reader_permits
-            .acquire_many(readers)
-            .await
-            .context("Database reader pool closed")?;
-        self.reader_permits.close();
-        drop(permits);
+        drop(
+            self.reader_permits
+                .acquire_many(readers)
+                .await
+                .context("Database reader pool closed")?,
+        );
         let database = self.clone();
         tokio::task::spawn_blocking(move || {
             database

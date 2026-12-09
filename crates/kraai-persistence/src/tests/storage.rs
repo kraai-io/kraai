@@ -533,3 +533,38 @@ async fn closing_waits_for_abandoned_work_and_releases_the_database() {
     drop(persistence);
     directory.close().unwrap();
 }
+
+#[tokio::test]
+async fn a_later_close_finishes_cleanup_that_a_cancelled_close_left() {
+    let directory = tempfile::tempdir().unwrap();
+    let wal = directory.path().join("kraai.sqlite3-wal");
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    let database = persistence.sessions().sqlite_database();
+    let reader = database.clone();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let read = tokio::spawn(async move {
+        reader
+            .read(move |_, _| {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+                Ok(())
+            })
+            .await
+    });
+    started_rx.await.unwrap();
+    assert!(wal.exists());
+    let closing = database.clone();
+    let cancelled = tokio::spawn(async move { closing.close().await });
+    tokio::task::yield_now().await;
+    cancelled.abort();
+    assert!(cancelled.await.unwrap_err().is_cancelled());
+    let closing = database.clone();
+    let close = tokio::spawn(async move { closing.close().await });
+    release_tx.send(()).unwrap();
+    read.await.unwrap().unwrap();
+    close.await.unwrap().unwrap();
+    assert!(!wal.exists());
+    drop(persistence);
+    directory.close().unwrap();
+}
