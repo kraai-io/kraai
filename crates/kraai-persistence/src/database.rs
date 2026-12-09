@@ -50,6 +50,7 @@ pub struct Database {
     path: PathBuf,
     writer: Arc<Mutex<Option<Connection>>>,
     initialized: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
     readers: Arc<Mutex<Vec<Connection>>>,
     reader_permits: Arc<Semaphore>,
     leases: Arc<LeaseTokens>,
@@ -61,6 +62,7 @@ impl Database {
             path: directory.join("kraai.sqlite3"),
             writer: Arc::default(),
             initialized: Arc::default(),
+            closed: Arc::default(),
             readers: Arc::default(),
             reader_permits: Arc::new(Semaphore::new(READER_CONNECTIONS)),
             leases: Arc::default(),
@@ -114,6 +116,7 @@ impl Database {
             .writer
             .lock()
             .map_err(|_poisoned| eyre!("Database mutex poisoned"))?;
+        ensure!(!self.closed.load(Ordering::Acquire), "Database is closed");
         if writer.is_none() {
             *writer = Some(self.open_writer()?);
             self.initialized.store(true, Ordering::Release);
@@ -150,6 +153,10 @@ impl Database {
             .context("Database reader pool closed")?;
         let database = self.clone();
         tokio::task::spawn_blocking(move || {
+            ensure!(
+                !database.closed.load(Ordering::Acquire),
+                "Database is closed"
+            );
             if !database.initialized.load(Ordering::Acquire) {
                 database.with_writer(|_, _| Ok(()))?;
             }
@@ -175,6 +182,33 @@ impl Database {
             }
             drop(permit);
             result
+        })
+        .await
+        .context("Database task failed")?
+    }
+
+    pub async fn close(&self) -> Result<()> {
+        self.closed.store(true, Ordering::Release);
+        let readers = u32::try_from(READER_CONNECTIONS)?;
+        drop(
+            self.reader_permits
+                .acquire_many(readers)
+                .await
+                .context("Database reader pool closed")?,
+        );
+        let database = self.clone();
+        tokio::task::spawn_blocking(move || {
+            database
+                .readers
+                .lock()
+                .map_err(|_poisoned| eyre!("Database reader pool poisoned"))?
+                .clear();
+            database
+                .writer
+                .lock()
+                .map_err(|_poisoned| eyre!("Database mutex poisoned"))?
+                .take();
+            Ok(())
         })
         .await
         .context("Database task failed")?

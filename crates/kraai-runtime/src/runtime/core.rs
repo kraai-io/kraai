@@ -117,6 +117,9 @@ impl RuntimeCore {
             task.abort();
             let _ = task.await;
         }
+        if let Err(error) = self.session_store.sqlite_database().close().await {
+            tracing::warn!(error = %format!("{error:#}"), "Failed to close the database");
+        }
         tracing::info!("Event loop terminated");
     }
 
