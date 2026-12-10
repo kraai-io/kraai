@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use color_eyre::eyre::{Context, Result, bail};
 use futures::{Stream, StreamExt};
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use super::headers::{forward_request_headers, response_head};
@@ -52,15 +52,20 @@ where
 {
     let method = Method::from_bytes(request.method.as_bytes())?;
     if state.request_count.fetch_add(1, Ordering::Relaxed) >= state.max_requests {
+        state.request_count.fetch_sub(1, Ordering::Relaxed);
         *outcome = ForwardOutcome::rejected(429);
         write_error(stream, 429, "Proxy Request Limit Exceeded").await?;
         return Ok(());
     }
+    outcome.counted = true;
     outcome.stage = "upstream_headers";
     let response = match send_upstream(state, method, request).await {
         Ok(response) => response,
         Err(error) => {
-            *outcome = ForwardOutcome::rejected(502);
+            *outcome = ForwardOutcome {
+                counted: true,
+                ..ForwardOutcome::rejected(502)
+            };
             write_error(stream, 502, "Bad Gateway")
                 .await
                 .wrap_err_with(|| format!("upstream request failed: {error:#}"))?;
@@ -69,9 +74,6 @@ where
         }
     };
     let status = response.status();
-    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-        state.request_count.fetch_sub(1, Ordering::Relaxed);
-    }
     outcome.status = Some(status.as_u16());
     outcome.response_cache_state = CacheState::from_response(response.headers());
     outcome.upstream_request_id = response

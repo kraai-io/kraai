@@ -223,6 +223,8 @@ async fn listener_failure_drains_tasks_and_records_failed_requests() {
     fs::remove_dir_all(root).unwrap();
 }
 
+const ANSWERED_STREAM: &str = "data: first\n\ndata: {\"usage\":{\"total_tokens\":3,\"input_tokens\":2,\"output_tokens\":1}}\n\n";
+
 #[tokio::test]
 async fn proxy_injects_real_credential_streams_and_rejects_unallowed_requests() {
     let mut upstream = http::Listener::bind("/v1/").await.unwrap();
@@ -249,7 +251,11 @@ async fn proxy_injects_real_credential_streams_and_rejects_unallowed_requests() 
         );
         stream
             .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 27\r\nConnection: close\r\n\r\ndata: first\n\ndata: second\n\n",
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ANSWERED_STREAM}",
+                    ANSWERED_STREAM.len()
+                )
+                .as_bytes(),
             )
             .await?;
         stream.shutdown().await?;
@@ -303,7 +309,7 @@ async fn proxy_injects_real_credential_streams_and_rejects_unallowed_requests() 
         .unwrap();
     assert!(response.status() == 200, "allowed request failed");
     assert!(
-        response.text().await.unwrap() == "data: first\n\ndata: second\n\n",
+        response.text().await.unwrap() == ANSWERED_STREAM,
         "streamed response changed"
     );
     let limited = client
