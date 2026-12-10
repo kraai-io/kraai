@@ -7,6 +7,7 @@ use kraai_eval::EvalRoot;
 use super::{Benchmark, Prepared, RunArgs, exit_code, print_json};
 
 const DATASET: &str = "terminal-bench/terminal-bench@4.1.0";
+const MAX_REQUESTS: u64 = 1000;
 
 pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitCode> {
     let Prepared {
@@ -57,7 +58,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
         String::from("--advertise-host"),
         proxy_host.clone(),
         String::from("--max-requests"),
-        profile.max_requests.to_string(),
+        MAX_REQUESTS.to_string(),
         String::from("--model"),
         harness.model.clone(),
     ];
