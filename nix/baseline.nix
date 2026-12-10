@@ -47,16 +47,16 @@
     pkgs,
     ...
   }: {
+    treefmt.settings.formatter.baseline-lock.excludes = ["evals/**"];
+
     baseline.rust = {
-      crateOverrides.pest_consume_macros = _: {
-        # Its macro emits items in HashMap order, so every build of a parser crate gets a
-        # different crate hash and cached dependents stop linking against a rebuilt copy.
-        postPatch = ''
-          substituteInPlace src/make_parser.rs --replace-fail \
-            'use std::collections::HashMap;' \
-            'use std::collections::BTreeMap as HashMap;'
-        '';
-      };
+      # Its macro emits items in HashMap order, so every build of a parser crate gets a
+      # different crate hash and cached dependents stop linking against a rebuilt copy.
+      crates.pest_consume_macros.patch = ''
+        substituteInPlace src/make_parser.rs --replace-fail \
+          'use std::collections::HashMap;' \
+          'use std::collections::BTreeMap as HashMap;'
+      '';
 
       tests = {
         kraai-eval = {
