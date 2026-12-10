@@ -4,6 +4,7 @@ import json
 import os
 import uuid
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from kraai_harbor.datasets import local_task_name, source_repositories
@@ -79,39 +80,91 @@ def load_saved_result(path: Path) -> dict:
         ) from error
 
 
-def provider_failed(trial: Path) -> bool:
+def proxy_events(trial: Path) -> list[dict]:
     try:
         lines = (trial / "kraai-controller" / "proxy.events.jsonl").read_text().splitlines()
     except OSError:
-        return False
-    for line in reversed(lines):
-        if not line.strip():
-            continue
+        return []
+    events = []
+    for line in lines:
         try:
             event = json.loads(line)
         except ValueError:
-            return False
-        if not isinstance(event, dict):
-            return False
-        status = event.get("status")
-        if event.get("error") is not None:
-            return True
-        if status == 429:
-            # The proxy answers its own request cap with an empty 429.
-            return event.get("response_bytes") != 0
-        if status == 200:
-            # A streamed response that failed partway ends without usage.
-            return event.get("path") == "/v1/responses" and event.get("usage") is None
-        return isinstance(status, int) and status >= 500
-    return False
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def failed_request(event: dict) -> bool:
+    status = event.get("status")
+    if event.get("error") is not None:
+        return True
+    if status == 429:
+        # The proxy answers its own request cap with an empty 429.
+        return event.get("response_bytes") != 0
+    if status == 200:
+        # A streamed response that failed partway ends without usage.
+        return event.get("path") == "/v1/responses" and event.get("usage") is None
+    return isinstance(status, int) and status >= 500
+
+
+def milliseconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def timestamp_ms(value: object) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value).timestamp() * 1000
+    except ValueError:
+        return None
+
+
+def provider_delay_ms(events: list[dict], end_ms: float) -> float:
+    """Time spent on failed provider requests and waiting before the next request."""
+    delay = 0.0
+    for event, following in zip(events, [*events[1:], None]):
+        finished = milliseconds(event.get("timestamp_ms"))
+        if not failed_request(event) or finished is None:
+            continue
+        delay += milliseconds(event.get("duration_ms")) or 0
+        resumed = end_ms
+        if following is not None:
+            next_finished = milliseconds(following.get("timestamp_ms"))
+            if next_finished is None:
+                continue
+            resumed = next_finished - (milliseconds(following.get("duration_ms")) or 0)
+        delay += max(0.0, resumed - finished)
+    return delay
+
+
+def lost_time_to_provider(events: list[dict], result: dict) -> bool:
+    execution = result.get("agent_execution") or {}
+    started = timestamp_ms(execution.get("started_at"))
+    finished = timestamp_ms(execution.get("finished_at"))
+    if started is None or finished is None or finished <= started:
+        return False
+    return provider_delay_ms(events, finished) >= 0.1 * (finished - started)
 
 
 def needs_rerun(trial: Path, result: dict) -> bool:
     exception = result.get("exception_info") or {}
+    events = proxy_events(trial)
     return (
         not result.get("finished_at")
         or exception.get("exception_type") == "CancelledError"
-        or (bool(exception) and (not result.get("agent_setup") or provider_failed(trial)))
+        or (
+            bool(exception)
+            and (not result.get("agent_setup") or bool(events) and failed_request(events[-1]))
+        )
+        or (
+            exception.get("exception_type") == "AgentTimeoutError"
+            and lost_time_to_provider(events, result)
+        )
     )
 
 

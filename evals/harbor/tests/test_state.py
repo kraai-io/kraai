@@ -1,5 +1,6 @@
 import argparse
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fixtures import Fixture
@@ -85,6 +86,38 @@ class StateTests(Fixture):
             ["agent-bug", "passed-after-retries", "request-cap"],
         )
         self.assertEqual(len(list(self.root.glob("interrupted/*"))), 5)
+
+    def test_timeouts_are_rerun_when_provider_waits_took_a_tenth_of_the_run(self):
+        prepare_run(self.args, self.tasks)
+        start = datetime(2026, 9, 20, tzinfo=timezone.utc)
+        base = start.timestamp() * 1000
+
+        def request(end_s, duration_s, **fields):
+            fields = {"status": 200, "path": "/v1/responses", "usage": {"total_tokens": 1}, **fields}
+            return {"timestamp_ms": base + end_s * 1000, "duration_ms": duration_s * 1000, "error": None, **fields}
+
+        for name, events in {
+            "waited-out-overload": [request(60, 10), request(70, 1, status=503), request(410, 10)],
+            "waited-mid-stream": [request(60, 10), request(200, 140, usage=None), request(400, 10)],
+            "brief-overload": [request(60, 10), request(70, 1, status=503), request(100, 10)],
+            "slow-agent": [request(60, 10), request(900, 30)],
+        }.items():
+            trial = self.trial(name, "one", reward=0, error="AgentTimeoutError")
+            result = json.loads((trial / "result.json").read_text())
+            result["agent_execution"] = {
+                "started_at": start.isoformat(),
+                "finished_at": (start + timedelta(seconds=1000)).isoformat(),
+            }
+            (trial / "result.json").write_text(json.dumps(result))
+            (trial / "kraai-controller").mkdir()
+            (trial / "kraai-controller" / "proxy.events.jsonl").write_text(
+                "".join(json.dumps(event) + "\n" for event in events)
+            )
+        archive_interrupted(self.args.job_dir)
+        self.assertEqual(
+            sorted(path.name for path in self.args.job_dir.iterdir() if path.is_dir()),
+            ["brief-overload", "slow-agent"],
+        )
 
     def test_resume_counts_passes_failures_and_errors_but_not_cancellation(self):
         prepare_run(self.args, self.tasks)
