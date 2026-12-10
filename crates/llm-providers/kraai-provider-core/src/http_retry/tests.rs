@@ -606,6 +606,115 @@ async fn rate_limits_without_a_reset_count_toward_the_attempt_limit() {
 }
 
 #[tokio::test]
+async fn overloads_retry_past_the_attempt_and_elapsed_limits() {
+    let overloaded = || ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: Vec::new(),
+        body: "overloaded",
+    };
+    let url = spawn_server(vec![
+        overloaded(),
+        overloaded(),
+        overloaded(),
+        ScriptedResponse::Status {
+            status_line: "200 OK",
+            headers: Vec::new(),
+            body: "ok",
+        },
+    ])
+    .await;
+    let policy = HttpRetryPolicy {
+        max_attempts: 1,
+        max_elapsed: Duration::ZERO,
+        ..test_policy()
+    };
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &policy,
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(collector.snapshot().len(), 3);
+}
+
+#[tokio::test]
+async fn overloads_wait_for_the_delay_in_the_error_body() {
+    let url = spawn_server(vec![
+        ScriptedResponse::Status {
+            status_line: "503 Service Unavailable",
+            headers: Vec::new(),
+            body: r#"{"error":{"code":"server_is_overloaded","headers":{"retry-after-ms":"30"}}}"#,
+        },
+        ScriptedResponse::Status {
+            status_line: "200 OK",
+            headers: Vec::new(),
+            body: "ok",
+        },
+    ])
+    .await;
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &test_policy(),
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let events = collector.snapshot();
+    let [event] = events.as_slice() else {
+        panic!("expected one retry event");
+    };
+    assert_eq!(event.delay, Duration::from_millis(30));
+}
+
+#[tokio::test]
+async fn overloads_stop_at_the_rate_limit_budget_with_their_body() {
+    let url = spawn_server(vec![ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: Vec::new(),
+        body: r#"{"error":{"code":"server_is_overloaded","headers":{"retry-after":"1"}}}"#,
+    }])
+    .await;
+    let policy = HttpRetryPolicy {
+        max_rate_limit_wait: Duration::from_millis(500),
+        ..test_policy()
+    };
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &policy,
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        response
+            .text()
+            .await
+            .unwrap()
+            .contains("server_is_overloaded")
+    );
+    assert!(collector.snapshot().is_empty());
+}
+
+#[tokio::test]
 async fn exhausted_quota_fails_without_retrying() {
     let body = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
     let url = spawn_server(vec![ScriptedResponse::Status {

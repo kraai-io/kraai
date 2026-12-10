@@ -157,6 +157,24 @@ async fn responses_stream_preserves_error_event_details_after_partial_text() {
 }
 
 #[tokio::test]
+async fn nested_overload_errors_carry_their_retry_delay() {
+    let source = stream::iter(vec![Ok(SseEvent::Data(String::from(
+        r#"{"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"328","retry-after-ms":"328000"},"message":"Our servers are currently overloaded.","param":null},"sequence_number":3}"#,
+    )))])
+    .boxed();
+    let events = adapt_responses_stream(source).collect::<Vec<_>>().await;
+    let error = events.first().unwrap().as_ref().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "OpenAI response stream failed: server_is_overloaded: Our servers are currently overloaded. (resets in 5m 28s)"
+    );
+    assert_eq!(
+        kraai_provider_core::retry_delay(error),
+        Some(std::time::Duration::from_secs(328))
+    );
+}
+
+#[tokio::test]
 async fn responses_error_event_terminates_without_waiting_for_transport() {
     let source = stream::iter(vec![Ok(SseEvent::Data(String::from(
         r#"{"type":"error","message":"request failed"}"#,

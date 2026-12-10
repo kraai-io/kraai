@@ -136,7 +136,11 @@ impl ProviderError {
         }
     }
 
-    pub fn from_stream_error(code: Option<&str>, message: String) -> Self {
+    pub fn from_stream_error(
+        code: Option<&str>,
+        retry_after: Option<Duration>,
+        message: String,
+    ) -> Self {
         match code {
             Some("context_length_exceeded" | "context_window_exceeded") => {
                 Self::ContextWindowExceeded(message)
@@ -146,8 +150,16 @@ impl ProviderError {
             }
             Some("rate_limit_exceeded") => Self::RateLimited {
                 message,
-                retry_after: None,
+                retry_after,
             },
+            Some("overloaded" | "overloaded_error" | "server_is_overloaded")
+                if retry_after.is_some() =>
+            {
+                Self::RateLimited {
+                    message,
+                    retry_after,
+                }
+            }
             Some("server_error" | "overloaded" | "overloaded_error" | "server_is_overloaded") => {
                 Self::Unavailable {
                     status: None,
@@ -187,6 +199,16 @@ pub fn is_transient_error(report: &color_eyre::Report) -> bool {
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(is_transient_transport)
     })
+}
+
+/// The delay a provider asked for before retrying a request that failed with this error.
+pub fn retry_delay(report: &color_eyre::Report) -> Option<Duration> {
+    report
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<ProviderError>() {
+            Some(ProviderError::RateLimited { retry_after, .. }) => *retry_after,
+            _ => None,
+        })
 }
 
 fn is_transient_transport(error: &reqwest::Error) -> bool {

@@ -1,13 +1,13 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use kraai_agent::{ContextCompaction, PendingStreamRequest};
 use kraai_execution_types::{SandboxCapabilities, ScriptRewrites};
 use kraai_provider_core::{
-    ProviderManager, ProviderRequest, ProviderRequestContext, ProviderStreamEvent,
-    ScriptToolDefinition,
+    DEFAULT_HTTP_RETRY_POLICY, ProviderManager, ProviderRequest, ProviderRequestContext,
+    ProviderRetryEvent, ProviderStreamEvent, ScriptToolDefinition,
 };
 use kraai_script_protocol::{InvalidScriptBlock, ProtocolError, ScriptBlock, parse_script_input};
 use kraai_types::{ConversationItem, MessageId, ModelId, ProviderId, ScriptCall, SessionId};
@@ -226,6 +226,7 @@ impl StreamReader {
         } = request;
         let mut response = ResponseState::default();
         let mut reissues = 0_u32;
+        let mut waited = Duration::ZERO;
         let mut warned_about_output_limit = false;
         let mut empty_retries = 0_u32;
         loop {
@@ -369,6 +370,7 @@ impl StreamReader {
                     error,
                     transient,
                     overflow,
+                    retry_after,
                 } => {
                     let error = format!(
                         "Provider request {message_id} stream failed after {} ms: {error}",
@@ -382,10 +384,27 @@ impl StreamReader {
                     }
                     let compaction = compaction.take_if(|_| overflow);
                     if compaction.is_none() {
-                        if !transient || reissues >= MAX_STREAM_REISSUES {
-                            return StreamDriveResult::FailedDuringStream { error };
+                        match retry_after.filter(|delay| {
+                            waited.saturating_add(*delay)
+                                <= DEFAULT_HTTP_RETRY_POLICY.max_rate_limit_wait
+                        }) {
+                            Some(delay) => {
+                                waited += delay;
+                                if let Some(observer) = context.retry_observer() {
+                                    observer.on_retry_scheduled(&ProviderRetryEvent {
+                                        operation: "responses",
+                                        retry_number: reissues + 1,
+                                        delay,
+                                        reason: String::from("Provider overloaded mid-response"),
+                                    });
+                                }
+                                tokio::time::sleep(delay).await;
+                            }
+                            None if !transient || reissues >= MAX_STREAM_REISSUES => {
+                                return StreamDriveResult::FailedDuringStream { error };
+                            }
+                            None => reissues += 1,
                         }
-                        reissues += 1;
                     }
                     if let Err(failure) = self
                         .restart(
@@ -517,6 +536,7 @@ impl StreamReader {
                     return ResponseEnd::Interrupted {
                         transient: kraai_provider_core::is_transient_error(&error),
                         overflow: kraai_provider_core::is_context_overflow_error(&error),
+                        retry_after: kraai_provider_core::retry_delay(&error),
                         error: format!("{error:#}"),
                     };
                 }
@@ -644,6 +664,7 @@ enum ResponseEnd {
         error: String,
         transient: bool,
         overflow: bool,
+        retry_after: Option<Duration>,
     },
 }
 

@@ -54,6 +54,7 @@ pub(crate) struct ResponsesCompletedResponse {
 #[derive(Deserialize)]
 pub(crate) struct ResponsesError {
     pub code: Option<String>,
+    #[serde(default)]
     pub message: String,
 }
 
