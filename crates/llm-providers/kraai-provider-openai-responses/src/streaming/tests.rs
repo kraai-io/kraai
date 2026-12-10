@@ -208,6 +208,7 @@ async fn failed_responses_are_classified_by_error_code() {
     for (code, transient, overflow) in [
         ("server_error", true, false),
         ("rate_limit_exceeded", true, false),
+        ("request_timeout", true, false),
         ("context_length_exceeded", false, true),
         ("invalid_prompt", false, false),
     ] {
