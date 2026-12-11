@@ -148,12 +148,16 @@ impl ProviderError {
                 message,
                 retry_after: None,
             },
-            Some("server_error" | "overloaded" | "overloaded_error" | "server_is_overloaded") => {
-                Self::Unavailable {
-                    status: None,
-                    message,
-                }
-            }
+            Some(
+                "server_error"
+                | "overloaded"
+                | "overloaded_error"
+                | "server_is_overloaded"
+                | "request_timeout",
+            ) => Self::Unavailable {
+                status: None,
+                message,
+            },
             _ => Self::Request { status: 0, message },
         }
     }
