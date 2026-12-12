@@ -31,7 +31,7 @@ impl WorkspacePreferencesStore {
     pub fn new(storage_root: &Path) -> Self {
         Self {
             storage_root: storage_root.to_path_buf(),
-            root: storage_root.join("workspaces"),
+            root: storage_root.join("data/workspaces"),
         }
     }
 

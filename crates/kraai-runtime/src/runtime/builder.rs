@@ -259,6 +259,10 @@ impl RuntimeBuilder {
         kraai_io::fs::create_dir_all_async(&storage_root)
             .await
             .wrap_err("Failed to initialize storage root")?;
+        let legacy_root = storage_root.clone();
+        tokio::task::spawn_blocking(move || kraai_persistence::move_legacy_state(&legacy_root))
+            .await
+            .wrap_err("Failed to move old state under data")??;
         if host_options.initialize_tracing {
             Self::init_tracing(&storage_root)?;
         }
@@ -318,7 +322,7 @@ impl RuntimeBuilder {
         let mcp = kraai_mcp::McpManager::with_auth_storage(
             mcp_config,
             storage_root.clone(),
-            storage_root.join("mcp-auth"),
+            data_dir.join("mcp-auth"),
             process_guard,
         )
         .map_err(|error| eyre!(error))?;
@@ -350,7 +354,7 @@ impl RuntimeBuilder {
                 script_runtime_roots: host_options.script_runtime_roots,
                 use_current_executable_as_nushell_host: host_options
                     .use_current_executable_as_nushell_host,
-                script_output_root: storage_root.join("script-output"),
+                script_output_root: data_dir.join("script-output"),
                 script_denied_paths,
             }),
             startup_tx,
