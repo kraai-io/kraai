@@ -15,7 +15,7 @@ pub fn move_legacy_state(storage_root: &Path) -> Result<()> {
             continue;
         }
         let moved = kraai_io::fs::create_dir_all_in(storage_root, &data)
-            .and_then(|()| std::fs::rename(&old, &new))
+            .and_then(|()| rename_unless_moved(&old, &new))
             .and_then(|()| kraai_io::fs::sync_directory(&data))
             .and_then(|()| kraai_io::fs::sync_directory(storage_root))
             .wrap_err_with(|| format!("Failed to move {} to {}", old.display(), new.display()));
@@ -24,6 +24,13 @@ pub fn move_legacy_state(storage_root: &Path) -> Result<()> {
         }
     }
     failed.map_or(Ok(()), Err)
+}
+
+fn rename_unless_moved(old: &Path, new: &Path) -> std::io::Result<()> {
+    match std::fs::rename(old, new) {
+        Err(_) if !old.exists() && new.exists() => Ok(()),
+        result => result,
+    }
 }
 
 #[cfg(test)]
