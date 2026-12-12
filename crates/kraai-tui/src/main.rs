@@ -81,6 +81,9 @@ fn main() -> Result<()> {
     color_eyre::install()?;
 
     let cli = Cli::parse();
+    if let Ok(storage_root) = kraai_persistence::agent_state_root() {
+        kraai_persistence::move_legacy_state(&storage_root);
+    }
 
     let runtime_builder = RuntimeBuilder::new(kraai_providers::DefaultProviders)
         .use_current_executable_as_nushell_host();

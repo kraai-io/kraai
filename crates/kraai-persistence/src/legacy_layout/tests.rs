@@ -1,0 +1,27 @@
+use super::move_legacy_state;
+
+#[test]
+fn old_state_moves_under_data_without_replacing_newer_state() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    std::fs::create_dir_all(root.join("provider-state/openai-codex")).unwrap();
+    std::fs::write(root.join("provider-state/openai-codex/auth.json"), "old").unwrap();
+    std::fs::create_dir_all(root.join("workspaces")).unwrap();
+    std::fs::create_dir_all(root.join("data/workspaces")).unwrap();
+    std::fs::write(root.join("data/workspaces/kept.json"), "new").unwrap();
+
+    move_legacy_state(root);
+    move_legacy_state(root);
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("data/provider-state/openai-codex/auth.json")).unwrap(),
+        "old"
+    );
+    assert!(!root.join("provider-state").exists());
+    assert!(root.join("workspaces").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("data/workspaces/kept.json")).unwrap(),
+        "new"
+    );
+    assert!(!root.join("data/mcp-auth").exists());
+}

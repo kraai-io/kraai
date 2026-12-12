@@ -210,7 +210,8 @@ fn split_base_url(base_url: &str) -> Result<(String, String)> {
 
 fn codex_credentials() -> Result<UpstreamCredentials> {
     let storage_root = kraai_persistence::agent_state_root()?;
-    let auth_path = storage_root.join("provider-state/openai-codex/auth.json");
+    kraai_persistence::move_legacy_state(&storage_root);
+    let auth_path = storage_root.join("data/provider-state/openai-codex/auth.json");
     let controller = OpenAiCodexAuthController::new_with_options(
         OpenAiCodexAuthControllerOptions::new(storage_root, auth_path),
     )?;

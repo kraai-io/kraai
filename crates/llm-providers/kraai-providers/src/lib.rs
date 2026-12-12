@@ -16,7 +16,7 @@ impl ProviderSet for DefaultProviders {
     async fn load(&self, storage_root: &Path) -> Result<ProviderSetup> {
         let options = OpenAiCodexAuthControllerOptions::new(
             storage_root.to_path_buf(),
-            storage_root.join("provider-state/openai-codex/auth.json"),
+            storage_root.join("data/provider-state/openai-codex/auth.json"),
         );
         let codex_auth = Arc::new(
             tokio::task::spawn_blocking(move || {
