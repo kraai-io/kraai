@@ -220,6 +220,7 @@ impl Spill {
 async fn stitch(path: &Path) -> std::io::Result<u64> {
     let marker = tail_prefix(path);
     let mut file = tokio::fs::OpenOptions::new().write(true).open(path).await?;
+    let segments = segments::list(&marker).await?;
     let (mut file_len, mut stream_end) = match tokio::fs::read_to_string(&marker).await {
         Ok(progress) => {
             let (file_len, stream_end) = progress
@@ -231,14 +232,16 @@ async fn stitch(path: &Path) -> std::io::Result<u64> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let len = file.metadata().await?.len();
-            checkpoint(path, len, len).await?;
+            if !segments.is_empty() {
+                checkpoint(path, len, len).await?;
+            }
             (len, len)
         }
         Err(error) => return Err(error),
     };
     file.seek(SeekFrom::Start(file_len)).await?;
     let mut file = BufWriter::new(file);
-    for (offset, segment) in segments::list(&marker).await? {
+    for (offset, segment) in segments {
         let mut reader = File::open(&segment).await?;
         let segment_len = reader.metadata().await?.len();
         if offset + segment_len > stream_end {

@@ -256,6 +256,17 @@ fn a_capture_with_its_own_notice_keeps_the_real_size() {
 }
 
 #[test]
+fn the_newline_before_a_capture_notice_is_not_counted_as_shown() {
+    let captured = format!(
+        "{}\n[kraai: 1617 bytes omitted from the middle of this output]\n{}",
+        "€".repeat(2730),
+        "€".repeat(2731)
+    );
+    let rendered = render_stdout(captured.as_bytes(), 18_000, None);
+    assert!(rendered.contains("\n[1620 bytes omitted]\n"));
+}
+
+#[test]
 fn a_recovered_stream_without_a_capture_still_names_its_file() {
     let file = std::path::Path::new("/out/run.stdout");
     let rendered = render_stdout(b"", 1 << 20, Some(file));

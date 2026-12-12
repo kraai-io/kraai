@@ -16,6 +16,9 @@ const WRITE_DENIALS: [&str; 4] = [
 const NEARBY_LINES: usize = 2;
 const MAX_LINE_BYTES: usize = 64 * 1024;
 const LINE_CARRY_BYTES: usize = 4 * 1024;
+/// Stands in for the bytes cut from the front of a long line, so a name right after the cut
+/// isn't read as the start of a path.
+const LINE_CUT: &str = "\u{FFFD}";
 #[cfg(unix)]
 const MAX_SOCKET_CANDIDATES: usize = 64;
 #[cfg(unix)]
@@ -74,7 +77,10 @@ impl HintScan {
         partial.drain(..start);
         if partial.len() > MAX_LINE_BYTES {
             self.line(stream, &partial);
-            partial.drain(..partial.len() - LINE_CARRY_BYTES);
+            let carry = partial.split_off(partial.len() - LINE_CARRY_BYTES);
+            partial.clear();
+            partial.extend_from_slice(LINE_CUT.as_bytes());
+            partial.extend_from_slice(&carry);
         }
         self.lines(stream).partial = partial;
     }

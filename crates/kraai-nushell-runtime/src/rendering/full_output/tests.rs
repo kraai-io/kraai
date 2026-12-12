@@ -80,6 +80,16 @@ async fn output_within_the_limit_is_saved_whole() {
 }
 
 #[tokio::test]
+async fn output_that_fits_in_the_head_needs_no_checkpoint() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("out.stdout");
+    std::fs::create_dir(super::progress_path(&path)).unwrap();
+    let bytes = letters(CHANNEL_DISPLAY_LIMIT + 1);
+    save(&path, LIMITS, &bytes, 4096).await;
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[tokio::test]
 async fn output_past_the_limit_keeps_its_first_and_last_halves() {
     let directory = tempfile::tempdir().unwrap();
     let (bytes, expected) = first_and_last_halves();

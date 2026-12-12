@@ -191,6 +191,21 @@ fn a_denial_split_by_the_line_size_cap_still_gets_a_hint() {
 }
 
 #[test]
+fn a_name_cut_from_its_path_by_the_line_size_cap_gets_no_hint() {
+    let carried = "AGENTS.md: permission denied ";
+    let stderr = format!(
+        "{}other/{carried}{}",
+        "x".repeat(65_537 - 4096 - "other/".len()),
+        "z".repeat(4096 - carried.len())
+    );
+    let mut scan = HintScan::new(context());
+    for chunk in stderr.as_bytes().chunks(16 * 1024) {
+        scan.push(OutputStream::Stderr, chunk);
+    }
+    assert_eq!(scan.hint(&output(1, "")), None);
+}
+
+#[test]
 fn a_name_after_wide_whitespace_is_read_without_panicking() {
     let filler = "y".repeat(40_000);
     let stderr = format!("{filler}\n\u{2003}AGENTS.md: Permission denied\n{filler}\n");

@@ -231,7 +231,7 @@ fn push_excerpt(rendered: &mut String, text: &str, total: u64) {
         .max(head_end);
     let head = text.get(..head_end).unwrap_or_default();
     if let Some(line_end) = head.rfind('\n').filter(|&end| end >= half / 2) {
-        head_end = line_end + 1;
+        head_end = line_end;
     }
     let tail = text.get(tail_start..).unwrap_or_default();
     if let Some(line_start) = tail.find('\n').filter(|&start| start < half / 2) {
