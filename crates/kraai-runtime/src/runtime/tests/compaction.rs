@@ -459,10 +459,18 @@ async fn context_overflow_compacts_once_and_retries_the_request() {
         );
         assert_eq!(requests, ["original", "summary", "compacted"]);
     }
-    let (result, requests) = drive_overflowing(false, true).await;
-    let super::super::stream_driver::StreamDriveResult::FailedToStart { error } = result else {
-        panic!("expected the second overflow to fail, got {result:?}");
-    };
-    assert!(error.contains("too long"));
-    assert_eq!(requests, ["original", "summary", "compacted"]);
+    for in_stream in [false, true] {
+        let (result, requests) = drive_overflowing(in_stream, true).await;
+        let (super::super::stream_driver::StreamDriveResult::FailedToStart { error }
+        | super::super::stream_driver::StreamDriveResult::FailedDuringStream { error }) = result
+        else {
+            panic!("expected the second overflow to fail, got {result:?}");
+        };
+        assert!(
+            error.starts_with("The conversation still exceeds the context window after compaction"),
+            "{error}"
+        );
+        assert!(error.contains("too long"));
+        assert_eq!(requests, ["original", "summary", "compacted"]);
+    }
 }

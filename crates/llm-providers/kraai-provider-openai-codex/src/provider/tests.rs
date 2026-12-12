@@ -138,6 +138,7 @@ async fn tool_free_summaries_stream_text_and_usage_through_authenticated_request
             .generate_reply_stream(
                 &ModelId::new("summary-model"),
                 ProviderRequest {
+                    measured: None,
                     options: reasoning("low"),
                     messages: vec![
                         ConversationItem::System {
@@ -218,7 +219,7 @@ async fn tool_free_summaries_stream_text_and_usage_through_authenticated_request
         assert_eq!(body.get("tools"), Some(&json!([])));
         assert_eq!(body.get("tool_choice"), Some(&json!("none")));
         assert!(body.get("parallel_tool_calls").is_none());
-        assert_eq!(body.get("max_output_tokens"), Some(&json!(9963)));
+        assert_eq!(body.get("max_output_tokens"), Some(&json!(9954)));
         assert_eq!(body.get("stream"), Some(&json!(true)));
         assert_eq!(body.get("store"), Some(&json!(false)));
         assert_eq!(
@@ -256,6 +257,7 @@ async fn discovery_drives_requests_and_reports_refresh_failures() {
     assert_eq!(model.name, "Brand New");
     assert_eq!(model.max_context, Some(234567));
     let request = ProviderRequest {
+        measured: None,
         options: reasoning("high"),
         messages: vec![],
         script_tool: Some(ScriptToolDefinition {
@@ -343,6 +345,7 @@ async fn rejected_reasoning_retries_once_without_losing_visible_history() {
         let provider = provider(base_url);
         provider.refresh_model_list().await.unwrap();
         let request = ProviderRequest {
+            measured: None,
             options: reasoning("low"),
             script_tool: None,
             messages: vec![
@@ -448,6 +451,7 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
     let reasoning_payload =
         json!({"type":"reasoning","id":"rs-1","encrypted_content":"prior-reasoning","summary":[]});
     let request = ProviderRequest {
+        measured: None,
         messages: vec![
             ConversationItem::System {
                 text: "system instructions".into(),
@@ -538,7 +542,7 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
     );
     assert!(compact.get("max_output_tokens").is_none());
     let replay = bodies.get(1).expect("missing replay");
-    assert_eq!(replay.get("max_output_tokens"), Some(&json!(271_964)));
+    assert_eq!(replay.get("max_output_tokens"), Some(&json!(271_956)));
     assert!(
         replay["input"]
             .as_array()
@@ -567,6 +571,7 @@ async fn native_compaction_records_rejected_reasoning_without_retrying_the_faile
     let provider = provider(base_url);
     provider.refresh_model_list().await.unwrap();
     let request = ProviderRequest {
+        measured: None,
         messages: vec![ConversationItem::Assistant {
             items: vec![kraai_types::AssistantItem::Reasoning {
                 provider_id: provider.id.clone(),
@@ -653,6 +658,7 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
                 &provider,
                 &model_id,
                 ProviderRequest {
+                    measured: None,
                     messages: Vec::new(),
                     script_tool: None,
                     options,
@@ -680,6 +686,7 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
                 &provider,
                 &model_id,
                 ProviderRequest {
+                    measured: None,
                     messages: vec![ConversationItem::User {
                         content: "Hello".into(),
                     }],
@@ -745,6 +752,7 @@ async fn configured_custom_models_send_their_settings_without_native_discovery_e
         .generate_reply_stream(
             &id,
             ProviderRequest {
+                measured: None,
                 messages: Vec::new(),
                 script_tool: None,
                 options: kraai_types::ModelOptionValues::from([(

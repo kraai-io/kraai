@@ -86,6 +86,7 @@ impl Responses {
             &model.options,
             &provider_request.options,
         )?;
+        let input_tokens = provider_request.input_tokens();
         let options = provider_request.options;
         let images = ResolvedImages::for_model(
             &provider_request.messages,
@@ -105,7 +106,7 @@ impl Responses {
             })
             .collect();
         let max_output_tokens = (!compact)
-            .then(|| model.output_limit(&provider_request.messages))
+            .then(|| model.output_limit(input_tokens))
             .flatten();
         let mut request = ResponsesRequest {
             model: model.id.to_string(),

@@ -2,7 +2,7 @@ use crate::AuxiliaryUsageRecorder;
 use color_eyre::eyre::eyre;
 use futures::StreamExt;
 use kraai_provider_core::{ProviderError, ProviderRequestContext, ProviderStreamEvent};
-use kraai_types::{AssistantItem, AssistantPhase, ScriptCall};
+use kraai_types::{AssistantItem, AssistantPhase};
 
 use super::*;
 
@@ -119,19 +119,6 @@ impl ContextCompaction {
             match result {
                 Ok(summary) => return Ok(summary),
                 Err(error)
-                    if !native
-                        && matches!(
-                            error.downcast_ref::<ProviderError>(),
-                            Some(ProviderError::ContextWindowExceeded(_))
-                        )
-                        && remove_oldest_exchange(&mut request.messages) =>
-                {
-                    tracing::warn!(
-                        "Compaction input exceeded the context window; removed oldest exchange before retrying"
-                    );
-                    retries = 0;
-                }
-                Err(error)
                     if request.script_tool.is_some()
                         && error.downcast_ref::<UnexpectedToolCall>().is_some() =>
                 {
@@ -165,27 +152,3 @@ impl std::fmt::Display for UnexpectedToolCall {
 }
 
 impl std::error::Error for UnexpectedToolCall {}
-
-fn remove_oldest_exchange(messages: &mut Vec<ConversationItem>) -> bool {
-    let Some(index) = messages
-        .iter()
-        .position(|item| !matches!(item, ConversationItem::System { .. }))
-    else {
-        return false;
-    };
-    if index + 1 >= messages.len() {
-        return false;
-    }
-    let removed = messages.remove(index);
-    if let ConversationItem::Assistant { items } = removed {
-        let calls: Vec<_> = items
-            .into_iter()
-            .filter_map(|item| match item {
-                AssistantItem::ScriptCall(ScriptCall { call_id, .. }) => Some(call_id),
-                AssistantItem::Reasoning { .. } | AssistantItem::Text { .. } => None,
-            })
-            .collect();
-        messages.retain(|item| !matches!(item, ConversationItem::ScriptResult { call_id, .. } if calls.contains(call_id)));
-    }
-    true
-}

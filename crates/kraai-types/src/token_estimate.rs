@@ -2,7 +2,7 @@
 
 use crate::{AssistantItem, ContentPart, ConversationItem, MessageContent, ScriptCall};
 
-pub const BYTES_PER_TOKEN: usize = 4;
+pub const BYTES_PER_TOKEN: usize = 3;
 const IMAGE_TOKENS: usize = 1_600;
 const ITEM_OVERHEAD_TOKENS: usize = 4;
 

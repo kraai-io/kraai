@@ -34,7 +34,14 @@ impl Provider for Summarizer {
         ProviderId::new("test")
     }
     async fn list_models(&self) -> Vec<Model> {
-        Vec::new()
+        vec![Model {
+            id: ModelId::new("model"),
+            name: "model".into(),
+            max_context: Some(10_000),
+            max_output: None,
+            supports_images: false,
+            options: Vec::new(),
+        }]
     }
     async fn register_model(&mut self, _: ModelConfig) -> Result<()> {
         Ok(())
@@ -72,7 +79,18 @@ impl Summarizer {
         &self,
         request: ProviderRequest,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
-        let too_large = request.messages.iter().any(|item| matches!(item, ConversationItem::ScriptResult { output, .. } if output.display_text().len() > 1000));
+        let script_bytes: usize = request
+            .messages
+            .iter()
+            .map(|item| {
+                if let ConversationItem::ScriptResult { output, .. } = item {
+                    output.display_text().len()
+                } else {
+                    0
+                }
+            })
+            .sum();
+        let too_large = script_bytes > 1000;
         let tool_call = self.calls_tool && request.script_tool.is_some();
         let attempt = {
             let mut requests = self.requests.lock().map_err(|e| eyre!("{e}"))?;
@@ -182,69 +200,17 @@ fn fixture(
     mut events: Vec<ProviderStreamEvent>,
     fail: bool,
 ) -> (Prepared, ProviderManager, Requests, std::path::PathBuf) {
-    let root = std::env::temp_dir().join(format!("compaction-agent-{}", ulid::Ulid::generate()));
-    std::fs::create_dir_all(&root).expect("create compaction data directory");
-    let history = vec![
-        message(
-            "user",
-            ConversationItem::User {
-                content: "Preserve the filesystem".into(),
-            },
-        ),
-        message(
-            "call",
-            ConversationItem::Assistant {
-                items: vec![
-                    AssistantItem::Reasoning {
-                        provider_id: ProviderId::new("test"),
-                        payload: serde_json::json!({"type":"reasoning","encrypted_content":"encrypted-reasoning"}),
-                    },
-                    AssistantItem::ScriptCall(ScriptCall {
-                        call_id: ToolCallId::new("call"),
-                        name: "kraai_nushell".into(),
-                        input: "inspect".into(),
-                        arguments_error: None,
-                        rewrite: None,
-                    }),
-                ],
-            },
-        ),
-        message(
-            "result",
-            ConversationItem::ScriptResult {
-                outcome: kraai_execution_types::ScriptExecutionOutcome {
-                    status: kraai_execution_types::ScriptExecutionStatus::Completed,
-                    exit_code: Some(0),
-                },
-                call_id: ToolCallId::new("call"),
-                output: "firmware output ".repeat(20_000).into(),
-            },
-        ),
-    ];
-    let covered_through = history.last().map(|message| message.id.clone());
-    let original = assemble(
-        "instructions",
-        &files("pinned files"),
-        None,
-        history,
-        Some(kraai_provider_core::ScriptToolDefinition::nushell()),
-        &Default::default(),
+    let root = data_dir();
+    let context = prepare(
+        &root,
+        vec![
+            user("Preserve the filesystem"),
+            call("call"),
+            result("result", "call", &"firmware output ".repeat(20_000)),
+        ],
+        3,
+        vec![None; 3],
     );
-    let context = Prepared {
-        compaction: ContextCompaction {
-            store: SqliteCompactionStore::new(&root),
-            usage_store: Arc::new(kraai_persistence::SqliteRequestUsageStore::new(&root)),
-            session_id: SessionId::new("session"),
-            prefix: "instructions".into(),
-            context: files("pinned files"),
-            covered_through,
-            previous_boundary: None,
-            on_usage: None,
-            usage_barrier: None,
-            image_resolver: None,
-        },
-        original,
-    };
     events.push(ProviderStreamEvent::Usage(TokenUsage {
         input_tokens: 100,
         output_tokens: 10,
@@ -265,6 +231,91 @@ fn fixture(
         }),
     );
     (context, manager, requests, root)
+}
+
+fn data_dir() -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("compaction-agent-{}", ulid::Ulid::generate()));
+    std::fs::create_dir_all(&root).expect("create compaction data directory");
+    root
+}
+
+fn prepare(
+    root: &std::path::Path,
+    history: Vec<Message>,
+    tail_start: usize,
+    measured_through: Vec<Option<usize>>,
+) -> Prepared {
+    let history: Arc<[Message]> = history.into();
+    let (original, message_indices) = assemble(
+        "instructions",
+        &files("pinned files"),
+        None,
+        &history,
+        Some(kraai_provider_core::ScriptToolDefinition::nushell()),
+        &Default::default(),
+    );
+    Prepared {
+        compaction: ContextCompaction {
+            store: SqliteCompactionStore::new(root),
+            usage_store: Arc::new(kraai_persistence::SqliteRequestUsageStore::new(root)),
+            session_id: SessionId::new("session"),
+            prefix: "instructions".into(),
+            context: files("pinned files"),
+            history,
+            message_indices,
+            measured_through,
+            tail_start,
+            previous_boundary: None,
+            on_usage: None,
+            usage_barrier: None,
+            image_resolver: None,
+        },
+        original,
+    }
+}
+
+fn user(text: &str) -> Message {
+    message(
+        "user",
+        ConversationItem::User {
+            content: text.into(),
+        },
+    )
+}
+
+fn call(id: &str) -> Message {
+    message(
+        id,
+        ConversationItem::Assistant {
+            items: vec![
+                AssistantItem::Reasoning {
+                    provider_id: ProviderId::new("test"),
+                    payload: serde_json::json!({"type":"reasoning","encrypted_content":"encrypted-reasoning"}),
+                },
+                AssistantItem::ScriptCall(ScriptCall {
+                    call_id: ToolCallId::new(id),
+                    name: "kraai_nushell".into(),
+                    input: "inspect".into(),
+                    arguments_error: None,
+                    rewrite: None,
+                }),
+            ],
+        },
+    )
+}
+
+fn result(id: &str, call: &str, output: &str) -> Message {
+    message(
+        id,
+        ConversationItem::ScriptResult {
+            outcome: kraai_execution_types::ScriptExecutionOutcome {
+                status: kraai_execution_types::ScriptExecutionStatus::Completed,
+                exit_code: Some(0),
+            },
+            call_id: ToolCallId::new(call),
+            output: output.into(),
+        },
+    )
 }
 
 fn message(id: &str, content: ConversationItem) -> Message {
@@ -321,11 +372,11 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
     assert!(saved.compatible_with(&ProviderId::new("test"), &ModelId::new("model")));
     assert!(!saved.compatible_with(&ProviderId::new("other"), &ModelId::new("model")));
     assert!(!saved.compatible_with(&ProviderId::new("test"), &ModelId::new("other")));
-    let replay = assemble(
+    let (replay, _) = assemble(
         "new instructions",
         &files("updated files"),
         Some(&saved),
-        Vec::new(),
+        &[],
         context.original.script_tool.clone(),
         &Default::default(),
     );
@@ -454,28 +505,27 @@ fn user_retention_prioritizes_recent_requests_and_preserves_unicode_boundaries()
     ];
     assert_eq!(
         retained_users(&messages, 2),
-        vec![ConversationItem::User {
-            content: "😀中h".into()
-        }]
+        vec![
+            ConversationItem::User {
+                content: "ol".into()
+            },
+            ConversationItem::User {
+                content: "😀".into()
+            }
+        ]
     );
 }
 
-#[tokio::test]
-async fn fallback_context_overflow_trims_complete_exchanges_and_keeps_original_user() {
-    for overflow in [Overflow::Rejected, Overflow::Truncated] {
-        trims_complete_exchanges_after(overflow).await;
-    }
-}
-
-async fn trims_complete_exchanges_after(overflow: Overflow) {
-    let (context, mut providers, requests, root) = fixture(false, vec![], false);
+fn summarizing(large_input: Option<Overflow>) -> (ProviderManager, Requests) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut providers = ProviderManager::new();
     providers.register_provider(
         ProviderId::new("test"),
         Box::new(Summarizer {
             requests: requests.clone(),
             native: false,
             fail: false,
-            large_input: Some(overflow),
+            large_input,
             interruptions: 0,
             calls_tool: false,
             events: vec![ProviderStreamEvent::TextDelta {
@@ -485,23 +535,163 @@ async fn trims_complete_exchanges_after(overflow: Overflow) {
             }],
         }),
     );
+    (providers, requests)
+}
+
+fn text(request: &ProviderRequest) -> String {
+    request
+        .messages
+        .iter()
+        .map(ConversationItem::display_text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn compaction_keeps_the_last_response_and_its_results_after_the_summary() {
+    let root = data_dir();
+    let context = prepare(
+        &root,
+        vec![
+            user("Preserve the filesystem"),
+            call("first"),
+            result("first-result", "first", "first output"),
+            call("last"),
+            result("result", "last", "last output"),
+        ],
+        3,
+        vec![None; 5],
+    );
+    let (providers, requests) = summarizing(None);
     let outcome = context
         .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
         .await
         .unwrap();
     {
         let requests = requests.lock().unwrap();
-        assert!(requests.len() == 3);
-        let last = requests.last().expect("missing request");
-        assert!(!last.messages.iter().any(|item| matches!(
-            item,
-            ConversationItem::ScriptResult { .. } | ConversationItem::Assistant { .. }
-        )));
+        let [sent] = requests.as_slice() else {
+            panic!("expected one summary request, got {}", requests.len());
+        };
+        let kept = context.message_indices[3];
+        assert_eq!(
+            sent.messages.get(..kept),
+            context.original.messages.get(..kept)
+        );
+        assert_eq!(sent.messages.len(), kept + 1);
         drop(requests);
     }
-    assert!(outcome.request.messages.iter().any(
-        |item| matches!(item, ConversationItem::User { content: text } if text.display_text() == "Preserve the filesystem")
-    ));
+    let tail: Vec<_> = context.history[3..]
+        .iter()
+        .map(|message| message.content.clone())
+        .chain([ConversationItem::FileContext {
+            text: "pinned files".into(),
+        }])
+        .collect();
+    assert!(outcome.request.messages.ends_with(&tail));
+    assert!(text(&outcome.request).contains("continue investigation"));
+    assert!(!text(&outcome.request).contains("first output"));
+    let saved = context
+        .store
+        .get(&MessageId::new("first-result"))
+        .await
+        .unwrap()
+        .expect("missing checkpoint");
+    assert_eq!(
+        saved.superseded_usage,
+        vec![MessageId::new("last"), MessageId::new("result")]
+    );
+    tokio::fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_overflowing_compaction_summarizes_the_older_part_first() {
+    let output = |text: &str| text.repeat(600);
+    for overflow in [Overflow::Rejected, Overflow::Truncated] {
+        let root = data_dir();
+        let context = prepare(
+            &root,
+            vec![
+                user("Preserve the filesystem"),
+                call("a"),
+                result("a-result", "a", &output("a")),
+                call("b"),
+                result("b-result", "b", &output("b")),
+                call("c"),
+                result("result", "c", &output("c")),
+            ],
+            5,
+            vec![Some(100), None, Some(300), None, Some(20_000), None, None],
+        );
+        let (providers, requests) = summarizing(Some(overflow));
+        let outcome = context
+            .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+            .await
+            .unwrap();
+        let sent: Vec<_> = requests.lock().unwrap().iter().map(text).collect();
+        assert_eq!(sent.len(), 3);
+        assert!(sent[0].contains(&output("a")) && sent[0].contains(&output("b")));
+        assert!(sent[1].contains(&output("a")) && !sent[1].contains(&output("b")));
+        assert!(sent[2].contains("continue investigation"));
+        assert!(sent[2].contains(&output("b")) && !sent[2].contains(&output("a")));
+        let kept = text(&outcome.request);
+        assert!(kept.contains(&output("c")));
+        assert!(!kept.contains(&output("a")) && !kept.contains(&output("b")));
+        let first = context
+            .store
+            .get(&MessageId::new("a-result"))
+            .await
+            .unwrap()
+            .expect("missing first checkpoint");
+        assert_eq!(first.previous_boundary, None);
+        assert_eq!(
+            first.superseded_usage,
+            ["b", "b-result", "c", "result"].map(MessageId::new)
+        );
+        let second = context
+            .store
+            .get(&MessageId::new("b-result"))
+            .await
+            .unwrap()
+            .expect("missing second checkpoint");
+        assert_eq!(second.previous_boundary, Some(MessageId::new("a-result")));
+        assert_eq!(second.superseded_usage, ["c", "result"].map(MessageId::new));
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_overflowing_compaction_with_no_measured_split_fails_without_dropping_history() {
+    let root = data_dir();
+    let context = prepare(
+        &root,
+        vec![
+            user("Preserve the filesystem"),
+            call("a"),
+            result("a-result", "a", &"a".repeat(600)),
+            call("b"),
+            result("b-result", "b", &"b".repeat(600)),
+        ],
+        5,
+        vec![None; 5],
+    );
+    let (providers, requests) = summarizing(Some(Overflow::Rejected));
+    let error = context
+        .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+        .await
+        .err()
+        .expect("an unsplittable overflow should fail");
+    assert!(kraai_provider_core::is_context_overflow_error(&error));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    for id in ["a-result", "b-result"] {
+        assert!(
+            context
+                .store
+                .get(&MessageId::new(id))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     tokio::fs::remove_dir_all(root).await.unwrap();
 }
 
@@ -741,6 +931,7 @@ fn image_request_budget_keeps_recent_images_and_reopenable_references() {
         },
     };
     let mut request = ProviderRequest {
+        measured: None,
         options: Default::default(),
         messages: (0..40)
             .map(|index| ConversationItem::User {

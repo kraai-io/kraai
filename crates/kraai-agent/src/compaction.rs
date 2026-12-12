@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use color_eyre::eyre::{Result, eyre};
 use kraai_persistence::{CompactionCheckpoint, RequestUsageStore, SqliteCompactionStore};
-use kraai_provider_core::{ProviderManager, ProviderRequest};
+use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest};
 use kraai_types::{
     ConversationItem, Message, MessageId, ModelId, ProviderId, RequestUsage, SessionId,
 };
@@ -21,7 +21,12 @@ pub struct ContextCompaction {
     pub(crate) session_id: SessionId,
     pub(crate) prefix: String,
     pub(crate) context: RefreshedContextState,
-    pub(crate) covered_through: Option<MessageId>,
+    pub(crate) history: Arc<[Message]>,
+    pub(crate) message_indices: Vec<usize>,
+    /// The provider-reported size of a request that ends with each history message, taken from
+    /// the usage of the response that followed it.
+    pub(crate) measured_through: Vec<Option<usize>>,
+    pub(crate) tail_start: usize,
     pub(crate) previous_boundary: Option<MessageId>,
     pub(crate) on_usage: Option<Arc<dyn Fn(RequestUsage) + Send + Sync>>,
     pub(crate) image_resolver: Option<Arc<dyn kraai_provider_core::ImageResolver>>,
@@ -46,10 +51,10 @@ pub(crate) fn assemble(
     prefix: &str,
     context: &RefreshedContextState,
     previous: Option<&CompactionCheckpoint>,
-    history: Vec<Message>,
+    history: &[Message],
     tool: Option<kraai_provider_core::ScriptToolDefinition>,
     options: &kraai_types::ModelOptionValues,
-) -> ProviderRequest {
+) -> (ProviderRequest, Vec<usize>) {
     let mut messages = vec![ConversationItem::System {
         text: prefix.to_string(),
     }];
@@ -82,8 +87,10 @@ pub(crate) fn assemble(
         }
     }
     drop(retained);
+    let mut indices = Vec::with_capacity(history.len());
     for message in history {
-        messages.push(message.content);
+        indices.push(messages.len());
+        messages.push(message.content.clone());
         if let Some(files) = anchored.remove(&message.id) {
             messages.extend(files);
         }
@@ -92,9 +99,10 @@ pub(crate) fn assemble(
         messages,
         script_tool: tool,
         options: options.clone(),
+        measured: None,
     };
     limit_request_images(&mut request);
-    request
+    (request, indices)
 }
 
 impl ContextCompaction {
@@ -116,6 +124,20 @@ impl ContextCompaction {
         self
     }
 
+    pub(crate) fn covered_through(&self) -> Option<&MessageId> {
+        self.tail_start
+            .checked_sub(1)
+            .and_then(|index| self.history.get(index))
+            .map(|message| &message.id)
+    }
+
+    fn measured_until(&self, end: usize) -> Option<usize> {
+        end.checked_sub(1)
+            .and_then(|index| self.measured_through.get(index))
+            .copied()
+            .flatten()
+    }
+
     /// `original` must be the request this compaction was prepared with.
     pub async fn run(
         &self,
@@ -124,56 +146,143 @@ impl ContextCompaction {
         provider_id: &ProviderId,
         model_id: &ModelId,
     ) -> Result<CompactionOutcome> {
-        let covered = self
-            .covered_through
-            .as_ref()
-            .ok_or_else(|| eyre!("Missing compaction boundary"))?;
-        let native = providers.supports_native_compaction(provider_id, model_id)?;
-        let mut requests = Vec::new();
-        let summary = self
-            .summarize(
-                original,
-                providers,
-                provider_id,
-                model_id,
-                native,
-                &mut requests,
-            )
-            .await?;
-        let mut replacement =
-            retained_users(&original.messages, if native { 64_000 } else { 20_000 });
-        replacement.push(summary);
-        let checkpoint = CompactionCheckpoint {
-            covered_through: covered.clone(),
-            superseded_usage: Vec::new(),
-            previous_boundary: self.previous_boundary.clone(),
-            replacement,
-            provider_id: provider_id.clone(),
-            model_id: model_id.clone(),
-            prompt_version: 1,
-            usage: requests.last().and_then(|request| request.usage.clone()),
-        };
-        if let Some(barrier) = &self.usage_barrier {
-            self.store
-                .save_with_barrier(&checkpoint, barrier.clone())
-                .await?;
-        } else {
-            self.store.save(&checkpoint).await?;
+        if self.covered_through().is_none() {
+            return Err(eyre!("Missing compaction boundary"));
         }
-        let mut request = assemble(
-            &self.prefix,
-            &self.context,
-            Some(&checkpoint),
-            Vec::new(),
-            original.script_tool.clone(),
-            &original.options,
-        );
-        crate::context_state::append_notifications(&mut request, &self.context.notifications);
-        Ok(CompactionOutcome {
-            request,
-            notification: "Conversation context compacted.".into(),
-            requests,
-        })
+        let native = providers.supports_native_compaction(provider_id, model_id)?;
+        let budget = match providers.get_provider(provider_id) {
+            Some(provider) => provider
+                .get_model(model_id)
+                .await
+                .and_then(|model| model.compaction_point()),
+            None => None,
+        };
+        let mut requests = Vec::new();
+        let mut previous_boundary = self.previous_boundary.clone();
+        let mut rebuilt: Option<(ProviderRequest, Vec<usize>)> = None;
+        let mut start = 0;
+        let mut end = self.tail_start;
+        let mut removed = 0;
+        loop {
+            let (source, indices) = rebuilt
+                .as_ref()
+                .map_or((original, &self.message_indices), |(request, indices)| {
+                    (request, indices)
+                });
+            let items = indices
+                .get(end - start)
+                .copied()
+                .unwrap_or(source.messages.len());
+            let measured = if items == source.messages.len() {
+                source.measured
+            } else {
+                self.measured_until(end)
+                    .filter(|_| start == 0)
+                    .map(|tokens| MeasuredInput { items, tokens })
+            };
+            let request = ProviderRequest {
+                messages: source.messages.get(..items).unwrap_or_default().to_vec(),
+                script_tool: source.script_tool.clone(),
+                options: source.options.clone(),
+                measured,
+            };
+            let summary = match self
+                .summarize(
+                    &request,
+                    providers,
+                    provider_id,
+                    model_id,
+                    native,
+                    &mut requests,
+                )
+                .await
+            {
+                Ok(summary) => summary,
+                Err(error) if !native && kraai_provider_core::is_context_overflow_error(&error) => {
+                    let cut = budget.and_then(|budget| {
+                        (start + 1..end).rev().find(|cut| {
+                            self.measured_until(*cut)
+                                .is_some_and(|tokens| tokens.saturating_sub(removed) <= budget)
+                        })
+                    });
+                    let Some(cut) = cut else {
+                        return Err(error);
+                    };
+                    tracing::warn!(
+                        "Compaction input exceeded the context window; compacting the older part first"
+                    );
+                    end = cut;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let mut replacement =
+                retained_users(&request.messages, if native { 64_000 } else { 20_000 });
+            replacement.push(summary);
+            let last = end == self.tail_start;
+            let covered = end
+                .checked_sub(1)
+                .and_then(|index| self.history.get(index))
+                .ok_or_else(|| eyre!("Missing compaction boundary"))?;
+            let checkpoint = CompactionCheckpoint {
+                covered_through: covered.id.clone(),
+                superseded_usage: self
+                    .history
+                    .get(end..)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|message| message.id.clone())
+                    .collect(),
+                previous_boundary: previous_boundary.clone(),
+                replacement,
+                provider_id: provider_id.clone(),
+                model_id: model_id.clone(),
+                prompt_version: 1,
+                usage: requests.last().and_then(|request| request.usage.clone()),
+            };
+            if let Some(barrier) = &self.usage_barrier {
+                self.store
+                    .save_with_barrier(&checkpoint, barrier.clone())
+                    .await?;
+            } else {
+                self.store.save(&checkpoint).await?;
+            }
+            let kept_until = if last {
+                self.history.len()
+            } else {
+                self.tail_start
+            };
+            let (mut request, indices) = assemble(
+                &self.prefix,
+                &self.context,
+                Some(&checkpoint),
+                self.history.get(end..kept_until).unwrap_or_default(),
+                original.script_tool.clone(),
+                &original.options,
+            );
+            if last {
+                crate::context_state::append_notifications(
+                    &mut request,
+                    &self.context.notifications,
+                );
+                return Ok(CompactionOutcome {
+                    request,
+                    notification: "Conversation context compacted.".into(),
+                    requests,
+                });
+            }
+            removed = self.measured_until(end).unwrap_or_default().saturating_sub(
+                checkpoint
+                    .replacement
+                    .iter()
+                    .map(ConversationItem::estimated_tokens)
+                    .sum(),
+            );
+            previous_boundary = Some(checkpoint.covered_through);
+            rebuilt = Some((request, indices));
+            start = end;
+            end = self.tail_start;
+        }
     }
 }
 

@@ -186,6 +186,7 @@ where
         kraai_types::validate_model_options(definitions, &provider_request.options)
             .map_err(|errors| eyre!("Invalid model options: {errors:?}"))?;
         kraai_provider_core::validate_model_option_effects(definitions, &provider_request.options)?;
+        let input_tokens = provider_request.input_tokens();
         let options = provider_request.options;
         let supports_images = self
             .model_configs
@@ -205,7 +206,7 @@ where
             .map(|tool| tool.name.clone());
         let max_completion_tokens = model
             .as_ref()
-            .and_then(|model| model.output_limit(&provider_request.messages));
+            .and_then(|model| model.output_limit(input_tokens));
         let mut messages = normalize_chat_messages(provider_request.messages, &images, &self.id)?;
         if self.cache_hints.breakpoints {
             mark_breakpoints(&mut messages);
