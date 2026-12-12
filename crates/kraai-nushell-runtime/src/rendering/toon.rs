@@ -10,7 +10,7 @@ pub(crate) fn render(value: &OutputValue) -> String {
     match value {
         OutputValue::Record(fields) if fields.is_empty() => out.push_str("{}"),
         OutputValue::Record(fields) => record(&mut out, fields, 0),
-        OutputValue::List(items) => return list(items, items.len()),
+        OutputValue::List(items) => array(&mut out, None, items, 0),
         value @ (OutputValue::Nothing
         | OutputValue::Bool(_)
         | OutputValue::Int(_)
@@ -20,25 +20,6 @@ pub(crate) fn render(value: &OutputValue) -> String {
         | OutputValue::Binary(_)) => primitive(&mut out, value),
     }
     out
-}
-
-pub(crate) fn list(items: &[OutputValue], len: usize) -> String {
-    let mut out = String::new();
-    array(&mut out, None, items, len, 0);
-    out
-}
-
-pub(crate) fn min_len(value: &OutputValue) -> usize {
-    match value {
-        OutputValue::Text(text) | OutputValue::Literal(text) => text.len(),
-        OutputValue::List(items) => items.iter().map(min_len).sum(),
-        OutputValue::Record(fields) => fields.iter().map(|(_, value)| min_len(value)).sum(),
-        OutputValue::Nothing
-        | OutputValue::Bool(_)
-        | OutputValue::Int(_)
-        | OutputValue::Float(_)
-        | OutputValue::Binary(_) => 1,
-    }
 }
 
 fn record(out: &mut String, fields: &[(String, OutputValue)], depth: usize) {
@@ -56,7 +37,7 @@ fn record(out: &mut String, fields: &[(String, OutputValue)], depth: usize) {
                     record(out, nested, depth + 1);
                 }
             }
-            OutputValue::List(items) => array(out, Some(name), items, items.len(), depth),
+            OutputValue::List(items) => array(out, Some(name), items, depth),
             value @ (OutputValue::Nothing
             | OutputValue::Bool(_)
             | OutputValue::Int(_)
@@ -72,38 +53,114 @@ fn record(out: &mut String, fields: &[(String, OutputValue)], depth: usize) {
     }
 }
 
-fn array(out: &mut String, name: Option<&str>, items: &[OutputValue], len: usize, depth: usize) {
+fn array(out: &mut String, name: Option<&str>, items: &[OutputValue], depth: usize) {
+    let mut shape = Shape::default();
+    for item in items {
+        shape.push(item);
+    }
+    let form = shape.form();
+    header(
+        out,
+        name,
+        u64::try_from(items.len()).unwrap_or(u64::MAX),
+        &form,
+    );
+    for item in items {
+        row(out, item, &form, depth);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Shape {
+    started: bool,
+    primitive: bool,
+    inline: Option<String>,
+    columns: Option<Vec<String>>,
+}
+
+pub(crate) enum Form {
+    Empty,
+    Inline(String),
+    Table(Vec<String>),
+    List,
+}
+
+impl Shape {
+    pub(crate) fn push(&mut self, item: &OutputValue) {
+        if !self.started {
+            self.started = true;
+            self.primitive = true;
+            self.inline = Some(String::new());
+            self.columns = if let OutputValue::Record(fields) = item
+                && !fields.is_empty()
+                && fields.iter().all(|(_, value)| is_primitive(value))
+            {
+                Some(fields.iter().map(|(name, _)| name.clone()).collect())
+            } else {
+                None
+            };
+        } else if let Some(columns) = &self.columns
+            && !matches!(item, OutputValue::Record(fields)
+            if fields.len() == columns.len()
+                && fields.iter().zip(columns).all(|((name, value), column)| {
+                    name == column && is_primitive(value)
+                }))
+        {
+            self.columns = None;
+        }
+        self.primitive &= is_primitive(item);
+        if !self.primitive {
+            self.inline = None;
+        }
+        if let Some(inline) = &mut self.inline {
+            if !inline.is_empty() {
+                inline.push(',');
+            }
+            primitive(inline, item);
+            if inline.contains('\n') || inline.len() > INLINE_ARRAY_LIMIT {
+                self.inline = None;
+            }
+        }
+    }
+
+    pub(crate) fn form(self) -> Form {
+        match (self.started, self.primitive, self.inline, self.columns) {
+            (false, ..) => Form::Empty,
+            (true, true, Some(inline), _) => Form::Inline(inline),
+            (true, false, _, Some(columns)) => Form::Table(columns),
+            _ => Form::List,
+        }
+    }
+}
+
+pub(crate) fn header(out: &mut String, name: Option<&str>, len: u64, form: &Form) {
     if let Some(name) = name {
         key(out, name);
     }
     let _ = write!(out, "[{len}]");
-    if items.is_empty() {
-        out.push(':');
-        return;
-    }
-    if items.iter().all(is_primitive) {
-        let mut inline = String::new();
-        for (index, item) in items.iter().enumerate() {
-            if index != 0 {
-                inline.push(',');
-            }
-            primitive(&mut inline, item);
-        }
-        if !inline.contains('\n') && inline.len() <= INLINE_ARRAY_LIMIT {
+    match form {
+        Form::Empty | Form::List => out.push(':'),
+        Form::Inline(inline) => {
             out.push_str(": ");
-            out.push_str(&inline);
-            return;
+            out.push_str(inline);
         }
-    } else if let Some(columns) = table_columns(items) {
-        out.push('{');
-        for (index, column) in columns.iter().enumerate() {
-            if index != 0 {
-                out.push(',');
+        Form::Table(columns) => {
+            out.push('{');
+            for (index, column) in columns.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                key(out, column);
             }
-            key(out, column);
+            out.push_str("}:");
         }
-        out.push_str("}:");
-        for item in items {
+    }
+}
+
+pub(crate) fn row(out: &mut String, item: &OutputValue, form: &Form, depth: usize) {
+    match form {
+        Form::Empty | Form::Inline(_) => {}
+        Form::Table(_) => {
             out.push('\n');
             indent(out, depth + 1);
             if let OutputValue::Record(fields) = item {
@@ -115,13 +172,17 @@ fn array(out: &mut String, name: Option<&str>, items: &[OutputValue], len: usize
                 }
             }
         }
-        return;
+        Form::List => {
+            out.push('\n');
+            list_item(out, item, depth + 1);
+        }
     }
-    out.push(':');
-    for item in items {
-        out.push('\n');
-        list_item(out, item, depth + 1);
-    }
+}
+
+pub(crate) fn notice(out: &mut String, text: &str, depth: usize) {
+    out.push('\n');
+    indent(out, depth + 1);
+    out.push_str(text);
 }
 
 fn list_item(out: &mut String, item: &OutputValue, depth: usize) {
@@ -131,7 +192,7 @@ fn list_item(out: &mut String, item: &OutputValue, depth: usize) {
         OutputValue::Record(fields) => record(&mut nested, fields, depth + 1),
         OutputValue::List(items) => {
             indent(&mut nested, depth + 1);
-            array(&mut nested, None, items, items.len(), depth + 1);
+            array(&mut nested, None, items, depth + 1);
         }
         value @ (OutputValue::Nothing
         | OutputValue::Bool(_)
@@ -150,26 +211,6 @@ fn list_item(out: &mut String, item: &OutputValue, depth: usize) {
         out.push(' ');
         out.push_str(rest);
     }
-}
-
-fn table_columns(items: &[OutputValue]) -> Option<Vec<&str>> {
-    let Some(OutputValue::Record(first)) = items.first() else {
-        return None;
-    };
-    if first.is_empty() {
-        return None;
-    }
-    let columns: Vec<&str> = first.iter().map(|(name, _)| name.as_str()).collect();
-    items
-        .iter()
-        .all(|item| {
-            matches!(item, OutputValue::Record(fields)
-            if fields.len() == columns.len()
-                && fields.iter().zip(&columns).all(|((name, value), column)| {
-                    name == column && is_primitive(value)
-                }))
-        })
-        .then_some(columns)
 }
 
 fn is_primitive(value: &OutputValue) -> bool {

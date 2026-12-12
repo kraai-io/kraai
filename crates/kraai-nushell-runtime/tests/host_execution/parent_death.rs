@@ -27,13 +27,16 @@ async fn parent_death_agent() {
     let test_executable = std::env::current_exe().expect("test executable");
     let source =
         format!("^$env.{EXECUTABLE} --exact parent_death::parent_death_intermediate --nocapture");
+    let execution_id = kraai_execution_types::ScriptExecutionId::new(Ulid::generate());
+    let output_files = kraai_nushell_runtime::OutputFiles::new(&workspace, &execution_id);
     let mut execution = ScriptExecutionPlan::new(
-        kraai_execution_types::ScriptExecutionId::new(Ulid::generate()),
+        execution_id,
         host_executable(),
         source.into_bytes(),
         workspace.clone(),
         SandboxCapabilities::new([capability]),
         HANG_TIMEOUT * 4,
+        output_files,
     );
     execution.startup_timeout = HANG_TIMEOUT * 2;
     execution

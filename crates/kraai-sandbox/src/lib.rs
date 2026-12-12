@@ -1,5 +1,6 @@
 mod config;
 mod config_guard;
+mod denial_scan;
 mod error;
 mod output;
 mod output_capture;
@@ -15,7 +16,7 @@ pub use config::{LaunchPlan, PrivateTempConfig};
 pub use config_guard::protected_entry_names;
 pub use error::SandboxError;
 pub use output::{ExecutionOutput, OutputEvent, OutputStream, Termination};
-pub use output_capture::{MAX_CAPTURE_BYTES, OutputCapture};
+pub use output_capture::{MAX_CAPTURE_BYTES, OutputCapture, complete_utf8_prefix};
 pub use platform::availability_warning;
 pub use process::run;
 #[cfg(unix)]
@@ -32,8 +33,6 @@ use platform::linux::{
     bwrap_probe_failure_message, ensure_host_ipc_isolation_available, find_bwrap,
     restrict_only_moves, restricted_network_seccomp_program, run_bwrap_sandbox_probe,
 };
-#[cfg(all(test, unix))]
-use process::is_likely_sandbox_denied;
 
 #[cfg(test)]
 #[cfg(unix)]

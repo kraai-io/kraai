@@ -1,5 +1,5 @@
 use color_eyre::eyre::Result;
-use kraai_execution_types::{ScriptExecutionPhase, ScriptExecutionStatus};
+use kraai_execution_types::{OutputByteCounts, ScriptExecutionPhase, ScriptExecutionStatus};
 use kraai_persistence::ScriptExecutionCompletion;
 use kraai_types::SessionId;
 
@@ -97,6 +97,14 @@ impl RuntimeCore {
             CompletedScriptExecution { output, record }
         } else {
             let (status, error) = interrupted_execution_outcome(record.phase);
+            let files = kraai_nushell_runtime::OutputFiles::new(
+                &self.config.script_output_dir(&record.session_id),
+                &record.id,
+            );
+            let (stdout, stderr) = tokio::join!(
+                kraai_nushell_runtime::recover_output_file(&files.stdout),
+                kraai_nushell_runtime::recover_output_file(&files.stderr),
+            );
             let record = self
                 .execution_store
                 .finish(
@@ -109,6 +117,10 @@ impl RuntimeCore {
                         error: Some(error),
                         stdout: output.stdout.clone(),
                         stderr: output.stderr.clone(),
+                        output_bytes: OutputByteCounts {
+                            stdout: stdout.unwrap_or_default(),
+                            stderr: stderr.unwrap_or_default(),
+                        },
                     },
                 )
                 .await?;

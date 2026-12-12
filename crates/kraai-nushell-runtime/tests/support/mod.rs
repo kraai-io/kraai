@@ -24,13 +24,17 @@ impl FakeHost {
             .map(|directory| directory.join("sh"))
             .find(|candidate| candidate.is_file())
             .expect("missing test shell");
+        let execution_id = ScriptExecutionId::new(Ulid::generate());
+        let output_files =
+            kraai_nushell_runtime::OutputFiles::new(&std::env::temp_dir(), &execution_id);
         let mut plan = ScriptExecutionPlan::new(
-            ScriptExecutionId::new(Ulid::generate()),
+            execution_id,
             shell,
             source,
             std::env::current_dir().unwrap(),
             SandboxCapabilities::new([SandboxCapability::NoSandbox]),
             timeout,
+            output_files,
         );
         plan.host_arguments = vec![
             "-c".into(),

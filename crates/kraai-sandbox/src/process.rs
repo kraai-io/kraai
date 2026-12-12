@@ -11,9 +11,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{LaunchPlan, PreparedCommand};
 use crate::config_guard::ConfigGuard;
+use crate::denial_scan::{DenialScan, is_likely_sandbox_denied};
 use crate::error::SandboxError;
 use crate::output::{ExecutionOutput, OutputEvent, OutputStream, Termination};
-use crate::output_capture::OutputCapture;
+use crate::output_capture::{MAX_CAPTURE_BYTES, OutputCapture};
 use crate::platform::prepare_command;
 
 pub async fn run(
@@ -165,12 +166,13 @@ async fn spawn_and_wait(
         Termination::Exited { code } => code,
         Termination::TimedOut | Termination::Cancelled => None,
     };
-    let sandbox_denied = sandboxed && is_likely_sandbox_denied(exit_code, &stdout, &stderr);
+    let sandbox_denied =
+        sandboxed && is_likely_sandbox_denied(exit_code, &stdout.denial, &stderr.denial);
 
     Ok(ExecutionOutput {
         termination,
-        stdout,
-        stderr,
+        stdout: stdout.captured,
+        stderr: stderr.captured,
         sandbox_denied,
         protected_entries_undone: false,
     })
@@ -245,8 +247,11 @@ async fn read_output(
     stream: OutputStream,
     events: Option<Sender<OutputEvent>>,
     cancellation: CancellationToken,
-) -> std::io::Result<Vec<u8>> {
-    let mut captured = OutputCapture::new();
+) -> std::io::Result<ReadOutput> {
+    let mut captured = events
+        .is_none()
+        .then(|| OutputCapture::new(MAX_CAPTURE_BYTES));
+    let mut denial = DenialScan::default();
     let mut buffer = vec![0_u8; 16 * 1024];
     loop {
         let read = tokio::select! {
@@ -258,7 +263,10 @@ async fn read_output(
             break;
         }
         let bytes = buffer.get(..read).unwrap_or(&buffer);
-        captured.push(bytes);
+        denial.push(bytes);
+        if let Some(captured) = &mut captured {
+            captured.push(bytes);
+        }
         if let Some(events) = &events {
             let event = OutputEvent {
                 stream,
@@ -271,13 +279,21 @@ async fn read_output(
             }
         }
     }
-    Ok(captured.into_bytes())
+    Ok(ReadOutput {
+        captured: captured.map(OutputCapture::into_bytes).unwrap_or_default(),
+        denial,
+    })
+}
+
+struct ReadOutput {
+    captured: Vec<u8>,
+    denial: DenialScan,
 }
 
 async fn finish_outputs(
-    outputs: impl Future<Output = Result<(Vec<u8>, Vec<u8>), SandboxError>>,
+    outputs: impl Future<Output = Result<(ReadOutput, ReadOutput), SandboxError>>,
     stop_output: &CancellationToken,
-) -> Result<(Vec<u8>, Vec<u8>), SandboxError> {
+) -> Result<(ReadOutput, ReadOutput), SandboxError> {
     tokio::pin!(outputs);
     tokio::select! {
         output = &mut outputs => output,
@@ -289,9 +305,9 @@ async fn finish_outputs(
 }
 
 async fn join_outputs(
-    stdout: &mut tokio::task::JoinHandle<std::io::Result<Vec<u8>>>,
-    stderr: &mut tokio::task::JoinHandle<std::io::Result<Vec<u8>>>,
-) -> Result<(Vec<u8>, Vec<u8>), SandboxError> {
+    stdout: &mut tokio::task::JoinHandle<std::io::Result<ReadOutput>>,
+    stderr: &mut tokio::task::JoinHandle<std::io::Result<ReadOutput>>,
+) -> Result<(ReadOutput, ReadOutput), SandboxError> {
     let stdout = (&mut *stdout)
         .await
         .map_err(|error| SandboxError::Wait(error.to_string()))?
@@ -354,29 +370,4 @@ async fn terminate_process_tree(
         .await
         .map_err(|error| SandboxError::Wait(error.to_string()))?;
     Ok(())
-}
-
-pub(crate) fn is_likely_sandbox_denied(
-    exit_code: Option<i32>,
-    stdout: &[u8],
-    stderr: &[u8],
-) -> bool {
-    if exit_code == Some(0) {
-        return false;
-    }
-
-    const SANDBOX_DENIED_KEYWORDS: [&str; 5] = [
-        "read-only file",
-        "operation not permitted",
-        "access is denied",
-        "network unreachable",
-        "network is unreachable",
-    ];
-
-    [stdout, stderr].into_iter().any(|section| {
-        let lower = String::from_utf8_lossy(section).to_lowercase();
-        SANDBOX_DENIED_KEYWORDS
-            .iter()
-            .any(|keyword| lower.contains(keyword))
-    })
 }

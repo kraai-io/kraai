@@ -20,6 +20,7 @@ pub struct LaunchPlan {
     pub denied_paths: Vec<PathBuf>,
     pub capabilities: SandboxCapabilities,
     pub timeout: Duration,
+    /// Output sent here is not also returned in `ExecutionOutput`.
     pub output_events: Option<Sender<OutputEvent>>,
     pub process_spawned: Option<tokio::sync::oneshot::Sender<tokio::time::Instant>>,
     pub execution_started: Option<tokio::sync::oneshot::Receiver<tokio::time::Instant>>,

@@ -90,3 +90,9 @@ impl ScriptRewrites {
         self.bash.is_empty() && self.merged_calls == 0 && self.dropped_calls == 0
     }
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputByteCounts {
+    pub stdout: u64,
+    pub stderr: u64,
+}

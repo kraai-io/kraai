@@ -1,11 +1,10 @@
 use std::collections::VecDeque;
 
-pub const CAPTURE_HEAD_BYTES: usize = 32 * 1024;
-pub const CAPTURE_TAIL_BYTES: usize = 32 * 1024;
-pub const MAX_CAPTURE_BYTES: usize = CAPTURE_HEAD_BYTES + CAPTURE_TAIL_BYTES;
+pub const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 
-#[derive(Default)]
 pub struct OutputCapture {
+    head_limit: usize,
+    tail_limit: usize,
     bytes: Vec<u8>,
     emitted: usize,
     head_full: bool,
@@ -15,8 +14,18 @@ pub struct OutputCapture {
 }
 
 impl OutputCapture {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(limit: usize) -> Self {
+        let head_limit = limit / 2;
+        Self {
+            head_limit,
+            tail_limit: limit - head_limit,
+            bytes: Vec::new(),
+            emitted: 0,
+            head_full: false,
+            tail: VecDeque::new(),
+            omitted: 0,
+            finished: false,
+        }
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> &[u8] {
@@ -27,7 +36,7 @@ impl OutputCapture {
             self.push_tail(bytes);
             return &[];
         }
-        let room = CAPTURE_HEAD_BYTES.saturating_sub(self.bytes.len());
+        let room = self.head_limit.saturating_sub(self.bytes.len());
         let (head, rest) = bytes.split_at_checked(room).unwrap_or((bytes, &[]));
         self.bytes.extend_from_slice(head);
         if !rest.is_empty() {
@@ -75,16 +84,16 @@ impl OutputCapture {
     }
 
     fn push_tail(&mut self, bytes: &[u8]) {
-        let kept = bytes.len().min(CAPTURE_TAIL_BYTES);
+        let kept = bytes.len().min(self.tail_limit);
         let incoming = bytes.get(bytes.len() - kept..).unwrap_or_default();
-        let excess = (self.tail.len() + kept).saturating_sub(CAPTURE_TAIL_BYTES);
+        let excess = (self.tail.len() + kept).saturating_sub(self.tail_limit);
         self.tail.drain(..excess);
         self.tail.extend(incoming);
         self.omitted += excess + (bytes.len() - kept);
     }
 }
 
-fn complete_utf8_prefix(bytes: &[u8]) -> usize {
+pub fn complete_utf8_prefix(bytes: &[u8]) -> usize {
     let start = bytes.len().saturating_sub(4);
     let tail = bytes.get(start..).unwrap_or_default();
     let Some(offset) = tail.iter().rposition(|byte| byte & 0xc0 != 0x80) else {

@@ -1,9 +1,10 @@
+use std::collections::VecDeque;
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
 
 use kraai_execution_types::SandboxHint;
-use kraai_sandbox::{ExecutionOutput, Termination};
+use kraai_sandbox::{ExecutionOutput, OutputStream, Termination};
 
 const WRITE_DENIALS: [&str; 4] = [
     "read-only file",
@@ -13,62 +14,160 @@ const WRITE_DENIALS: [&str; 4] = [
 ];
 /// Lines a multi-line error may put between the failure and the path it names.
 const NEARBY_LINES: usize = 2;
+const MAX_LINE_BYTES: usize = 64 * 1024;
 #[cfg(unix)]
 const MAX_SOCKET_CANDIDATES: usize = 64;
 #[cfg(unix)]
 const AGENT_FAILURES: [&str; 2] = ["authentication agent", "connecting to agent"];
 
+#[derive(Clone)]
 pub(crate) struct HintContext {
     pub(crate) workspace_roots: Vec<PathBuf>,
     #[cfg(unix)]
     pub(crate) agent_socket: Option<PathBuf>,
 }
 
-impl HintContext {
+pub(crate) struct HintScan {
+    context: HintContext,
+    stdout: Lines,
+    stderr: Lines,
+    names_protected_entry: bool,
+    #[cfg(unix)]
+    socket_candidates: Vec<PathBuf>,
+    #[cfg(unix)]
+    agent_failure: bool,
+}
+
+#[derive(Default)]
+struct Lines {
+    partial: Vec<u8>,
+    recent: VecDeque<String>,
+    after_denial: usize,
+}
+
+impl HintScan {
+    pub(crate) fn new(context: HintContext) -> Self {
+        Self {
+            context,
+            stdout: Lines::default(),
+            stderr: Lines::default(),
+            names_protected_entry: false,
+            #[cfg(unix)]
+            socket_candidates: Vec::new(),
+            #[cfg(unix)]
+            agent_failure: false,
+        }
+    }
+
+    pub(crate) fn push(&mut self, stream: OutputStream, bytes: &[u8]) {
+        let mut partial = std::mem::take(&mut self.lines(stream).partial);
+        partial.extend_from_slice(bytes);
+        let mut start = 0;
+        while let Some(end) = partial
+            .get(start..)
+            .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
+        {
+            self.line(stream, partial.get(start..start + end).unwrap_or_default());
+            start += end + 1;
+        }
+        partial.drain(..start);
+        if partial.len() > MAX_LINE_BYTES {
+            self.line(stream, &partial);
+            partial.clear();
+        }
+        self.lines(stream).partial = partial;
+    }
+
     /// Hints cover rules a sandboxed script cannot lift with more capabilities, so only a
     /// failure or an undone change gets one.
-    pub(crate) fn hint(&self, output: &ExecutionOutput) -> Option<SandboxHint> {
+    pub(crate) fn hint(mut self, output: &ExecutionOutput) -> Option<SandboxHint> {
         if output.protected_entries_undone {
             return Some(SandboxHint::ProtectedEntryUndone);
         }
         if !matches!(output.termination, Termination::Exited { code } if code != Some(0)) {
             return None;
         }
-        let channels = [&output.stdout, &output.stderr].map(|bytes| String::from_utf8_lossy(bytes));
-        if channels
-            .iter()
-            .any(|text| self.names_denied_protected_entry(text))
-        {
+        for stream in [OutputStream::Stdout, OutputStream::Stderr] {
+            let partial = std::mem::take(&mut self.lines(stream).partial);
+            if !partial.is_empty() {
+                self.line(stream, &partial);
+            }
+        }
+        if self.names_protected_entry {
             return Some(SandboxHint::ProtectedEntry);
         }
         #[cfg(unix)]
-        if self.names_host_socket(&channels) {
+        if self.names_host_socket() {
             return Some(SandboxHint::HostSocket);
         }
         None
     }
 
-    fn names_denied_protected_entry(&self, text: &str) -> bool {
-        let lines: Vec<&str> = text.lines().collect();
-        let denied: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| {
-                let line = line.to_lowercase();
-                WRITE_DENIALS.iter().any(|denial| line.contains(denial))
-            })
-            .map(|(index, _)| index)
-            .collect();
-        denied.iter().any(|&index| {
-            let start = index.saturating_sub(NEARBY_LINES);
-            lines
-                .iter()
-                .skip(start)
-                .take(index - start + NEARBY_LINES + 1)
-                .any(|line| self.names_protected_entry(line))
-        })
+    fn lines(&mut self, stream: OutputStream) -> &mut Lines {
+        match stream {
+            OutputStream::Stdout => &mut self.stdout,
+            OutputStream::Stderr => &mut self.stderr,
+        }
     }
 
+    fn line(&mut self, stream: OutputStream, line: &[u8]) {
+        let text = String::from_utf8_lossy(line);
+        let text = text.strip_suffix('\r').unwrap_or(&text);
+        let lower = text.to_lowercase();
+        if !self.names_protected_entry {
+            let context = &self.context;
+            let lines = match stream {
+                OutputStream::Stdout => &mut self.stdout,
+                OutputStream::Stderr => &mut self.stderr,
+            };
+            let denied = WRITE_DENIALS.iter().any(|denial| lower.contains(denial));
+            let near_denial = denied || lines.after_denial > 0;
+            let mut names = false;
+            if denied {
+                names = lines
+                    .recent
+                    .iter()
+                    .any(|line| context.names_protected_entry(line));
+                lines.after_denial = NEARBY_LINES;
+            } else {
+                lines.after_denial = lines.after_denial.saturating_sub(1);
+            }
+            self.names_protected_entry =
+                names || (near_denial && context.names_protected_entry(text));
+            lines.recent.push_back(text.to_owned());
+            if lines.recent.len() > NEARBY_LINES {
+                lines.recent.pop_front();
+            }
+        }
+        #[cfg(unix)]
+        {
+            for path in absolute_paths(text) {
+                if self.socket_candidates.len() == MAX_SOCKET_CANDIDATES {
+                    break;
+                }
+                if !self.socket_candidates.iter().any(|known| known == path) {
+                    self.socket_candidates.push(path.to_path_buf());
+                }
+            }
+            self.agent_failure |= AGENT_FAILURES.iter().any(|failure| lower.contains(failure));
+        }
+    }
+
+    #[cfg(unix)]
+    fn names_host_socket(&self) -> bool {
+        self.socket_candidates
+            .iter()
+            .any(|path| self.context.is_host_socket(path))
+            || self.agent_failure
+                && self
+                    .context
+                    .agent_socket
+                    .as_deref()
+                    .is_some_and(|socket| self.context.is_host_socket(socket))
+    }
+}
+
+impl HintContext {
     fn names_protected_entry(&self, line: &str) -> bool {
         !is_script_excerpt(line)
             && kraai_sandbox::protected_entry_names().any(|name| {
@@ -89,29 +188,6 @@ impl HintContext {
             .rfind(|character: char| character.is_whitespace() || "'\"`([<=,;".contains(character))
             .map_or(before, |end| &before[end + 1..]);
         rooted || matches!(token, "" | "./" | ".\\")
-    }
-
-    #[cfg(unix)]
-    fn names_host_socket(&self, channels: &[std::borrow::Cow<'_, str>]) -> bool {
-        let mut candidates = Vec::new();
-        for path in channels.iter().flat_map(|text| absolute_paths(text)) {
-            if candidates.len() == MAX_SOCKET_CANDIDATES {
-                break;
-            }
-            if !candidates.contains(&path) {
-                candidates.push(path);
-            }
-        }
-        if candidates.iter().any(|path| self.is_host_socket(path)) {
-            return true;
-        }
-        self.agent_socket
-            .as_deref()
-            .is_some_and(|socket| self.is_host_socket(socket))
-            && channels.iter().any(|text| {
-                let text = text.to_lowercase();
-                AGENT_FAILURES.iter().any(|failure| text.contains(failure))
-            })
     }
 
     #[cfg(unix)]

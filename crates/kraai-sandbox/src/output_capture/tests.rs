@@ -1,7 +1,10 @@
 use super::*;
 
+const CAPTURE_HEAD_BYTES: usize = MAX_CAPTURE_BYTES / 2;
+const CAPTURE_TAIL_BYTES: usize = MAX_CAPTURE_BYTES - CAPTURE_HEAD_BYTES;
+
 fn capture(chunks: impl IntoIterator<Item = Vec<u8>>) -> Vec<u8> {
-    let mut capture = OutputCapture::new();
+    let mut capture = OutputCapture::new(MAX_CAPTURE_BYTES);
     let mut events = Vec::new();
     for chunk in chunks {
         events.extend_from_slice(capture.push(&chunk));

@@ -98,8 +98,6 @@ pub(super) async fn detached_output(
         .expect("detached output must not extend the execution timeout");
     let result = result.expect("capture detached output");
     assert_eq!(result.termination, expected);
-    assert!(String::from_utf8_lossy(&result.stdout).contains("captured stdout"));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("captured stderr"));
 }
 
 #[tokio::test]

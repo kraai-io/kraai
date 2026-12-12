@@ -251,6 +251,7 @@ impl SessionActor {
                     error,
                     stdout: Vec::new(),
                     stderr: Vec::new(),
+                    output_bytes: Default::default(),
                 },
             )
             .await?;
