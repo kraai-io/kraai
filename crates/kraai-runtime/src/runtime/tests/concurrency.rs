@@ -319,7 +319,7 @@ async fn stream_start_events_precede_a_snapshot_taken_right_after_the_stream_sta
         )
         .await
         .unwrap();
-    request.context_notifications = vec!["missing file automatically unpinned".into()];
+    request.context_notifications = vec!["missing file automatically closed".into()];
     let message_id = request.message_id.to_string();
     let mut events = harness.runtime.event_tx.subscribe();
     let (snapshot,) = harness

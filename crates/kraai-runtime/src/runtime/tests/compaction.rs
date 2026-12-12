@@ -112,7 +112,7 @@ impl Provider for TestSummarizer {
         _request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let is_summary = request.messages.iter().any(|message| {
-            matches!(message, ConversationItem::User { content } if content.display_text().contains("CONTEXT CHECKPOINT COMPACTION"))
+            matches!(message, ConversationItem::User { content } if content.display_text().contains("Summarize this conversation"))
         });
         if is_summary {
             assert!(request.script_tool.is_some());
@@ -335,7 +335,7 @@ impl Provider for OverflowingProvider {
         _request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let text = serde_json::to_string(&request.messages)?;
-        let kind = if text.contains("CONTEXT CHECKPOINT COMPACTION") {
+        let kind = if text.contains("Summarize this conversation") {
             "summary"
         } else if text.contains("summary of the work") {
             "compacted"

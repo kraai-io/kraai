@@ -50,7 +50,7 @@ async fn active_lease_rejection_does_not_require_the_database_write_lock() {
     observer
         .sessions()
         .sqlite_database()
-        .run(|connection, _| {
+        .transaction(|connection, _| {
             connection.busy_timeout(Duration::ZERO)?;
             Ok(())
         })

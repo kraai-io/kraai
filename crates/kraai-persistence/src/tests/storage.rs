@@ -48,9 +48,78 @@ async fn database_creation_records_the_schema_version() {
 }
 
 #[tokio::test]
+async fn version_3_context_records_migrate_to_open_and_close_mutations() {
+    let directory = tempfile::tempdir().unwrap();
+    open_persistence(directory.path())
+        .await
+        .unwrap()
+        .sessions()
+        .save(&session("session"))
+        .await
+        .unwrap();
+    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    let document = r#"{"revision":"e2","pinned":[{"path":"/workspace/a","scope":{"kind":"host"},"opened_event":"e0"}],"events":[{"id":"e1","source":{"kind":"runtime","component":"test"},"mutations":[{"kind":"pin-file","path":"/workspace/b","scope":{"kind":"host"}}]},{"id":"e2","source":{"kind":"runtime","component":"test"},"mutations":[{"kind":"unpin-file","path":"/workspace/a","reason":null}]}]}"#;
+    connection
+        .execute(
+            "INSERT INTO records(kind, id, session_id, data) VALUES ('context', 'session', 'session', ?1)",
+            [document],
+        )
+        .unwrap();
+    connection.pragma_update(None, "user_version", 3).unwrap();
+    drop(connection);
+
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    let document = persistence
+        .context()
+        .load(&SessionId::new("session"))
+        .await
+        .unwrap();
+    assert_eq!(document.opened.len(), 1);
+    assert_eq!(
+        document
+            .open_files()
+            .into_iter()
+            .map(|file| file.path)
+            .collect::<Vec<_>>(),
+        vec![PathBuf::from("/workspace/b")]
+    );
+}
+
+#[tokio::test]
+async fn an_open_database_upgraded_by_a_newer_build_rejects_reads_and_writes() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    persistence
+        .sessions()
+        .save(&session("existing"))
+        .await
+        .unwrap();
+    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    connection
+        .pragma_update(None, "user_version", database::SCHEMA_VERSION + 1)
+        .unwrap();
+
+    let write = persistence.sessions().save(&session("added")).await;
+    assert!(write.unwrap_err().to_string().contains("newer kraai"));
+    let read = persistence
+        .sessions()
+        .get(&SessionId::new("existing"))
+        .await;
+    assert!(read.unwrap_err().to_string().contains("newer kraai"));
+    let added: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sessions WHERE id = 'added'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(added == 0);
+}
+
+#[tokio::test]
 async fn other_schema_versions_are_rejected_without_changing_the_database() {
     let current = database::SCHEMA_VERSION;
-    for other in [current - 1, current + 1] {
+    for other in [current - 2, current + 1] {
         let directory = tempfile::tempdir().unwrap();
         let connection =
             rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
@@ -518,7 +587,7 @@ async fn closing_waits_for_abandoned_work_and_releases_the_database() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let pending = tokio::spawn(async move {
         writer
-            .run(move |_, _| {
+            .transaction(move |_, _| {
                 let _ = started_tx.send(());
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 Ok(())
@@ -528,7 +597,7 @@ async fn closing_waits_for_abandoned_work_and_releases_the_database() {
     started_rx.await.unwrap();
     pending.abort();
     database.close().await.unwrap();
-    assert!(database.run(|_, _| Ok(())).await.is_err());
+    assert!(database.transaction(|_, _| Ok(())).await.is_err());
     assert!(database.read(|_, _| Ok(())).await.is_err());
     drop(persistence);
     directory.close().unwrap();

@@ -1,7 +1,7 @@
 use super::super::*;
 use super::common::{cleanup_dir, test_dir, test_manager};
 use kraai_execution_types::{CommandInvocationId, ScriptExecutionId};
-use kraai_types::{ContextStateMutation, PinnedFileScope};
+use kraai_types::{ContextStateMutation, OpenFileScope};
 
 #[tokio::test]
 async fn discovery_warnings_are_reported_once_until_they_change() {
@@ -225,9 +225,9 @@ async fn persist_open_effect(manager: &mut AgentManager, session_id: &SessionId,
             1,
             &CommandInvocationId::new(Ulid::generate()),
             "kraai-open-files",
-            vec![ContextStateMutation::PinFile {
+            vec![ContextStateMutation::OpenFile {
                 path: path.to_path_buf(),
-                scope: PinnedFileScope::Workspace {
+                scope: OpenFileScope::Workspace {
                     root: session.workspace_dir,
                 },
             }],
@@ -237,7 +237,7 @@ async fn persist_open_effect(manager: &mut AgentManager, session_id: &SessionId,
 }
 
 #[tokio::test]
-async fn prepare_start_stream_injects_latest_pinned_file() {
+async fn prepare_start_stream_injects_latest_open_file() {
     let (mut manager, data_dir) = test_manager().await;
     let workspace_dir = test_dir("open-file-start");
     tokio::fs::create_dir_all(&workspace_dir).await.unwrap();
@@ -287,9 +287,9 @@ async fn prepare_start_stream_injects_latest_pinned_file() {
 }
 
 #[tokio::test]
-async fn missing_pinned_file_is_durably_unpinned_and_reported_once() {
+async fn missing_open_file_is_durably_closed_and_reported_once() {
     let (mut manager, data_dir) = test_manager().await;
-    let workspace_dir = test_dir("missing-pinned-file");
+    let workspace_dir = test_dir("missing-open-file");
     tokio::fs::create_dir_all(&workspace_dir).await.unwrap();
     let file_path = workspace_dir.join("removed.txt");
     tokio::fs::write(&file_path, "temporary\n").await.unwrap();
@@ -321,14 +321,14 @@ async fn missing_pinned_file_is_durably_unpinned_and_reported_once() {
             .context_notifications
             .iter()
             .filter(|notification| {
-                notification.contains("automatically unpinned")
+                notification.contains("automatically closed")
                     && notification.contains("removed.txt")
             })
             .count(),
         1,
     );
     let system_prompt = request_file_context(&request);
-    assert!(system_prompt.contains("automatically unpinned"));
+    assert!(system_prompt.contains("automatically closed"));
     assert!(system_prompt.contains("removed.txt"));
     assert!(!system_prompt.contains("[temporarily unavailable:"));
 
@@ -347,7 +347,7 @@ async fn missing_pinned_file_is_durably_unpinned_and_reported_once() {
         !next_refresh
             .notifications
             .iter()
-            .any(|notification| notification.contains("unpinned"))
+            .any(|notification| notification.contains("automatically closed"))
     );
     assert!(next_refresh.snapshots.is_empty());
 
@@ -719,7 +719,7 @@ async fn continuation_uses_active_workspace_agents_md_when_workspace_change_is_p
 }
 
 #[tokio::test]
-async fn prepare_continuation_injects_pinned_file() {
+async fn prepare_continuation_injects_open_file() {
     let (mut manager, data_dir) = test_manager().await;
     let workspace_dir = test_dir("open-file-continuation");
     tokio::fs::create_dir_all(&workspace_dir).await.unwrap();
@@ -773,7 +773,7 @@ async fn prepare_continuation_injects_pinned_file() {
 }
 
 #[tokio::test]
-async fn skills_are_advertised_without_pinning_or_injecting_instructions() {
+async fn skills_are_advertised_without_opening_or_injecting_instructions() {
     let (manager, data_dir) = test_manager().await;
     let workspace_dir = test_dir("skills-catalog");
     let skill_dir = workspace_dir.join(".agents/skills/review");

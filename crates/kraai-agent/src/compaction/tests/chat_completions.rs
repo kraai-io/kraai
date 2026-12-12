@@ -135,7 +135,7 @@ async fn chat_completions_compaction_replays_tools_and_resumes_with_native_calls
     assert!(first.pointer("/tools/0/function/name") == Some(&json!("kraai_nushell")));
     assert!(first.get("tool_choice") == Some(&json!("auto")));
     assert!(first.get("parallel_tool_calls") == Some(&json!(false)));
-    assert!(first.to_string().contains("pinned files"));
+    assert!(first.to_string().contains("open files"));
     let messages = first
         .get("messages")
         .and_then(Value::as_array)

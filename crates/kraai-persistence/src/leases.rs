@@ -2,7 +2,7 @@ use crate::SqliteSessionStore;
 use crate::database::now_nanos;
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_types::SessionId;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::time::Duration;
 
 pub const LEASE_DURATION: Duration = Duration::from_secs(30);
@@ -108,11 +108,12 @@ impl SqliteSessionStore {
         ensure!(!duration.is_zero(), "Lease duration must be positive");
         let session = session_id.clone();
         self.database
-            .run(move |connection, leases| {
-                ensure_claimable(connection, &session)?;
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let now = ensure_claimable(&transaction, &session)?;
+            .read(move |connection, _| ensure_claimable(connection, &session).map(drop))
+            .await?;
+        let session = session_id.clone();
+        self.database
+            .transaction(move |transaction, leases| {
+                let now = ensure_claimable(transaction, &session)?;
                 let token: i64 = transaction.query_row(
                     "UPDATE sessions SET lease_active = 1, lease_token = lease_token + 1,
                      lease_expires_at = ?2, revision = revision + 1
@@ -120,7 +121,6 @@ impl SqliteSessionStore {
                     params![session.as_str(), lease_expiry(now, duration)?],
                     |row| row.get(0),
                 )?;
-                transaction.commit()?;
                 leases.insert(session, token);
                 Ok(())
             })
@@ -136,7 +136,7 @@ impl SqliteSessionStore {
         let session = session_id.clone();
         let duration = self.turn_lease_duration;
         self.database
-            .run(move |connection, _| {
+            .transaction(move |connection, _| {
                 let updated = connection.execute(
                     "UPDATE sessions SET lease_expires_at = ?3
                      WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
@@ -172,7 +172,7 @@ impl SqliteSessionStore {
     async fn release(&self, session_id: &SessionId, turn_timer: Option<String>) -> Result<bool> {
         let session = session_id.clone();
         self.database
-            .run(move |connection, leases| {
+            .transaction(move |connection, leases| {
                 let Some(expected) = leases.remove(&session) else {
                     return Ok(false);
                 };
@@ -193,7 +193,7 @@ impl SqliteSessionStore {
         };
         let session = session_id.clone();
         self.database
-            .run(move |connection, _| {
+            .transaction(move |connection, _| {
                 connection.execute(
                     "UPDATE sessions SET turn_timer = ?3
                      WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",

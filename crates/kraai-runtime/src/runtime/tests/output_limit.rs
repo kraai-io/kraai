@@ -49,7 +49,7 @@ impl Provider for TruncatingProvider {
         _request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let text = serde_json::to_string(&request.messages)?;
-        let kind = if text.contains("CONTEXT CHECKPOINT COMPACTION") {
+        let kind = if text.contains("Summarize this conversation") {
             "summary"
         } else if text.contains("summary of the work") {
             "compacted"

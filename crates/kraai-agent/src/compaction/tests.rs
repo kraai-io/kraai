@@ -248,7 +248,7 @@ fn prepare(
     let history: Arc<[Message]> = history.into();
     let (original, message_indices) = assemble(
         "instructions",
-        &files("pinned files"),
+        &files("open files"),
         None,
         &history,
         Some(kraai_provider_core::ScriptToolDefinition::nushell()),
@@ -260,7 +260,7 @@ fn prepare(
             usage_store: Arc::new(kraai_persistence::SqliteRequestUsageStore::new(root)),
             session_id: SessionId::new("session"),
             prefix: "instructions".into(),
-            context: files("pinned files"),
+            context: files("open files"),
             history,
             message_indices,
             measured_through,
@@ -382,7 +382,7 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
     );
     assert!(replay.messages.get(1..3) == Some(saved.replacement.as_slice()));
     assert!(
-        matches!(outcome.request.messages.last(), Some(ConversationItem::FileContext { text }) if text == "pinned files")
+        matches!(outcome.request.messages.last(), Some(ConversationItem::FileContext { text }) if text == "open files")
     );
     assert!(
         outcome
@@ -427,7 +427,7 @@ async fn fallback_uses_one_conversation_request_and_accepts_large_summary() {
         assert!(sent.messages.len() == expected.len() + 1);
         assert!(sent.script_tool == context.original.script_tool);
         assert!(
-            matches!(sent.messages.last(), Some(ConversationItem::User { content: text }) if text.display_text().contains("CONTEXT CHECKPOINT"))
+            matches!(sent.messages.last(), Some(ConversationItem::User { content: text }) if text.display_text().contains("Summarize this conversation"))
         );
         drop(requests);
     }
@@ -584,7 +584,7 @@ async fn compaction_keeps_the_last_response_and_its_results_after_the_summary() 
         .iter()
         .map(|message| message.content.clone())
         .chain([ConversationItem::FileContext {
-            text: "pinned files".into(),
+            text: "open files".into(),
         }])
         .collect();
     assert!(outcome.request.messages.ends_with(&tail));
@@ -1089,7 +1089,7 @@ async fn file_removal_notifications_survive_compaction_without_becoming_retained
         false,
     );
     context.context.notifications =
-        vec!["removed.txt was automatically unpinned because it no longer exists.".into()];
+        vec!["removed.txt was automatically closed because it no longer exists.".into()];
     crate::context_state::append_notifications(
         &mut context.original,
         &context.compaction.context.notifications,

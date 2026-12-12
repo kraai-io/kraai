@@ -4,7 +4,7 @@ use kraai_execution_types::{
     ScriptOutputStream, ScriptProfileSnapshot, ScriptRewrites,
 };
 use kraai_types::{
-    ContextStateMutation, ConversationItem, MessageId, MessageStatus, PinnedFileScope, SessionId,
+    ContextStateMutation, ConversationItem, MessageId, MessageStatus, OpenFileScope, SessionId,
     ToolCallId,
 };
 use std::path::{Path, PathBuf};
@@ -308,9 +308,9 @@ async fn context_mutations_are_serialized_across_connections() {
     let b = open_persistence(directory.path()).await.unwrap();
     a.sessions().save(&session("session")).await.unwrap();
     let mutation = |name: &str| {
-        vec![ContextStateMutation::PinFile {
+        vec![ContextStateMutation::OpenFile {
             path: PathBuf::from(format!("/workspace/{name}")),
-            scope: PinnedFileScope::Workspace {
+            scope: OpenFileScope::Workspace {
                 root: PathBuf::from("/workspace"),
             },
         }]
@@ -467,7 +467,11 @@ async fn cancelled_waiter_does_not_interrupt_a_database_commit() {
     caller.abort();
     release_tx.send(()).unwrap();
     let _ = caller.await;
-    a.sessions().database.run(|_, _| Ok(())).await.unwrap();
+    a.sessions()
+        .database
+        .transaction(|_, _| Ok(()))
+        .await
+        .unwrap();
     assert!(
         a.sessions()
             .observe(&SessionId::new("session"))

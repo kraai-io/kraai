@@ -8,7 +8,7 @@ use crate::MessageId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
-pub enum PinnedFileScope {
+pub enum OpenFileScope {
     Workspace { root: PathBuf },
     Host,
 }
@@ -16,11 +16,11 @@ pub enum PinnedFileScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum ContextStateMutation {
-    PinFile {
+    OpenFile {
         path: PathBuf,
-        scope: PinnedFileScope,
+        scope: OpenFileScope,
     },
-    UnpinFile {
+    CloseFile {
         path: PathBuf,
         reason: Option<String>,
     },

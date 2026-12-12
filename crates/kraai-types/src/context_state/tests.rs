@@ -11,24 +11,24 @@ fn command_context_event_preserves_persisted_schema() {
             command_id: String::from("kraai-open-files"),
         },
         mutations: vec![
-            ContextStateMutation::PinFile {
+            ContextStateMutation::OpenFile {
                 path: PathBuf::from("file.rs"),
-                scope: PinnedFileScope::Workspace {
+                scope: OpenFileScope::Workspace {
                     root: PathBuf::from("workspace"),
                 },
             },
-            ContextStateMutation::PinFile {
+            ContextStateMutation::OpenFile {
                 path: PathBuf::from("host.rs"),
-                scope: PinnedFileScope::Host,
+                scope: OpenFileScope::Host,
             },
-            ContextStateMutation::UnpinFile {
+            ContextStateMutation::CloseFile {
                 path: PathBuf::from("removed.rs"),
                 reason: Some(String::from("gone")),
             },
         ],
         message_id: Some(MessageId::new("message")),
     };
-    let expected = r#"{"id":"event","source":{"kind":"command","execution_id":"execution","sequence":3,"invocation_id":"invocation","command_id":"kraai-open-files"},"mutations":[{"kind":"pin-file","path":"file.rs","scope":{"kind":"workspace","root":"workspace"}},{"kind":"pin-file","path":"host.rs","scope":{"kind":"host"}},{"kind":"unpin-file","path":"removed.rs","reason":"gone"}],"message_id":"message"}"#;
+    let expected = r#"{"id":"event","source":{"kind":"command","execution_id":"execution","sequence":3,"invocation_id":"invocation","command_id":"kraai-open-files"},"mutations":[{"kind":"open-file","path":"file.rs","scope":{"kind":"workspace","root":"workspace"}},{"kind":"open-file","path":"host.rs","scope":{"kind":"host"}},{"kind":"close-file","path":"removed.rs","reason":"gone"}],"message_id":"message"}"#;
     assert_eq!(
         serde_json::to_string(&event).as_deref().ok(),
         Some(expected)
@@ -41,13 +41,13 @@ fn command_context_event_preserves_persisted_schema() {
 
 #[test]
 fn runtime_context_event_preserves_optional_reason_and_unknown_fields() {
-    let original = r#"{"id":"event","source":{"kind":"runtime","component":"refresh","extra":true},"mutations":[{"kind":"unpin-file","path":"file.rs"}],"extra":true}"#;
+    let original = r#"{"id":"event","source":{"kind":"runtime","component":"refresh","extra":true},"mutations":[{"kind":"close-file","path":"file.rs"}],"extra":true}"#;
     let expected = ContextStateEvent {
         id: String::from("event"),
         source: ContextStateEventSource::Runtime {
             component: String::from("refresh"),
         },
-        mutations: vec![ContextStateMutation::UnpinFile {
+        mutations: vec![ContextStateMutation::CloseFile {
             path: PathBuf::from("file.rs"),
             reason: None,
         }],
@@ -60,7 +60,7 @@ fn runtime_context_event_preserves_optional_reason_and_unknown_fields() {
     assert_eq!(
         serde_json::to_string(&expected).as_deref().ok(),
         Some(
-            r#"{"id":"event","source":{"kind":"runtime","component":"refresh"},"mutations":[{"kind":"unpin-file","path":"file.rs","reason":null}]}"#
+            r#"{"id":"event","source":{"kind":"runtime","component":"refresh"},"mutations":[{"kind":"close-file","path":"file.rs","reason":null}]}"#
         ),
     );
 }

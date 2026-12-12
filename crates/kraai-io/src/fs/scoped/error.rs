@@ -32,6 +32,6 @@ pub enum ScopedReadError {
         #[source]
         source: std::io::Error,
     },
-    #[error("scoped pinned-file reads are unsupported on this platform: {0}")]
+    #[error("scoped open-file reads are unsupported on this platform: {0}")]
     UnsupportedPlatform(PathBuf),
 }

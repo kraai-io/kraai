@@ -28,8 +28,8 @@ fn open_file_scope_is_derived_from_the_actual_path_and_execution_authority() {
     .unwrap();
     assert!(matches!(
         workspace_mutations.first(),
-        Some(ContextStateMutation::PinFile {
-            scope: PinnedFileScope::Workspace { root },
+        Some(ContextStateMutation::OpenFile {
+            scope: OpenFileScope::Workspace { root },
             ..
         }) if root == workspace
     ));
@@ -45,8 +45,8 @@ fn open_file_scope_is_derived_from_the_actual_path_and_execution_authority() {
             .unwrap();
     assert!(matches!(
         host_mutations.first(),
-        Some(ContextStateMutation::PinFile {
-            scope: PinnedFileScope::Host,
+        Some(ContextStateMutation::OpenFile {
+            scope: OpenFileScope::Host,
             ..
         })
     ));
@@ -117,7 +117,7 @@ fn close_file_effects_keep_extra_payload_fields_and_require_the_matching_command
     .unwrap();
     assert!(matches!(
         mutations.first(),
-        Some(ContextStateMutation::UnpinFile { path, reason: None })
+        Some(ContextStateMutation::CloseFile { path, reason: None })
             if path == Path::new("/host/file")
     ));
 

@@ -97,7 +97,7 @@ impl SqliteSessionStore {
     }
 
     pub(crate) async fn load(&self) -> Result<()> {
-        self.database.run(|_, _| Ok(())).await
+        self.database.transaction(|_, _| Ok(())).await
     }
 
     pub async fn recent_user_inputs(&self, limit: usize) -> Result<Vec<String>> {
