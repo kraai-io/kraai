@@ -113,12 +113,12 @@ for (const { codex, symlinked } of fileContextCases) {
     assert.ok(!Object.values(history).some(message => message.content.type === 'file_context'));
     unwrap(await runtime.shutdown());
     const context = readRecord(join(directory, 'storage'), 'context', session);
-    const pins = context.events.flatMap(event => event.mutations)
-      .filter(mutation => mutation.kind === 'pin-file');
-    assert.equal(pins.length, 2);
-    for (const pin of pins) {
-      assert.equal(pin.scope.kind, 'workspace');
-      assert.equal(realpathSync.native(pin.scope.root), realpathSync.native(workspace));
+    const opens = context.events.flatMap(event => event.mutations)
+      .filter(mutation => mutation.kind === 'open-file');
+    assert.equal(opens.length, 2);
+    for (const open of opens) {
+      assert.equal(open.scope.kind, 'workspace');
+      assert.equal(realpathSync.native(open.scope.root), realpathSync.native(workspace));
     }
   });
 }
