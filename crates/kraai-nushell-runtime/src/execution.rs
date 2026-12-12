@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use kraai_execution_types::{NushellStartup, SandboxCapabilities, SandboxHint, ScriptExecutionId};
+use kraai_execution_types::{
+    NushellStartup, OutputByteCounts, SandboxCapabilities, SandboxHint, ScriptExecutionId,
+};
 use kraai_sandbox::{ExecutionOutput, LaunchPlan, OutputEvent, PrivateTempConfig};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
@@ -14,9 +16,9 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::effects::{RejectStateEffects, StateEffectHandler};
 use crate::host_calls::{HostServices, serve};
 use crate::images::{ImageAttachmentHandler, RejectImageAttachments};
-use crate::rendering::Marker;
+use crate::rendering::{Limits, Marker, OutputFiles, RenderTargets};
 use crate::request::{HOST_PROTOCOL_VERSION, HostRequest};
-use crate::sandbox_hints::HintContext;
+use crate::sandbox_hints::{HintContext, HintScan};
 use crate::transport;
 use crate::wire::write_request;
 
@@ -40,6 +42,7 @@ pub struct ScriptExecutionPlan {
     pub active_commands: Vec<String>,
     pub nushell_startup: NushellStartup,
     pub output_events: Option<UnboundedSender<OutputEvent>>,
+    pub output_files: OutputFiles,
     pub private_temp: PrivateTempConfig,
     pub web_search: Arc<dyn kraai_web::WebSearch>,
     pub mcp: Arc<dyn kraai_mcp::McpHost>,
@@ -55,6 +58,7 @@ impl ScriptExecutionPlan {
         workspace_root: PathBuf,
         capabilities: SandboxCapabilities,
         timeout: Duration,
+        output_files: OutputFiles,
     ) -> Self {
         Self {
             execution_id,
@@ -72,6 +76,7 @@ impl ScriptExecutionPlan {
             active_commands: Vec::new(),
             nushell_startup: NushellStartup::Clean,
             output_events: None,
+            output_files,
             private_temp: PrivateTempConfig::default(),
             web_search: Arc::new(kraai_web::ExaSearch::default()),
             mcp: Arc::new(kraai_mcp::McpManager::default()),
@@ -85,6 +90,7 @@ impl ScriptExecutionPlan {
 pub struct ScriptExecutionResult {
     pub execution_id: ScriptExecutionId,
     pub output: ExecutionOutput,
+    pub output_bytes: OutputByteCounts,
     pub sandbox_hint: Option<SandboxHint>,
 }
 
@@ -163,7 +169,12 @@ pub async fn execute(
         output_marker,
         output_frames_rx,
         raw_output_rx,
-        plan.output_events,
+        RenderTargets {
+            files: plan.output_files,
+            limits: Limits::default(),
+            events: plan.output_events,
+            hints: hints.map(HintScan::new),
+        },
     )));
     launch.private_temp = private_temp;
     launch.process_guard = Some(process_guard);
@@ -291,16 +302,18 @@ pub async fn execute(
                 drain_output(&mut channel_task, &channel_stop).await;
                 Ok(())
             };
-            (output.stdout, output.stderr) = renderer
+            let rendered = renderer
                 .await
                 .map_err(|error| RuntimeError::ChannelTask(error.to_string()))?;
+            output.stdout = rendered.stdout;
+            output.stderr = rendered.stderr;
             if cancellation.is_cancelled() {
                 output.termination = kraai_sandbox::Termination::Cancelled;
                 output.sandbox_denied = false;
             } else if output.termination != kraai_sandbox::Termination::TimedOut {
                 channel?;
             }
-            let (output, sandbox_hint) = match hints {
+            let (output, sandbox_hint) = match rendered.hints {
                 Some(hints) => tokio::task::spawn_blocking(move || {
                     let hint = hints.hint(&output);
                     (output, hint)
@@ -312,6 +325,7 @@ pub async fn execute(
             Ok(ScriptExecutionResult {
                 execution_id,
                 output,
+                output_bytes: rendered.byte_counts,
                 sandbox_hint,
             })
         }

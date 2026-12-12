@@ -17,13 +17,16 @@ async fn unavailable_host(mode: u32) {
     let host = workspace.join("kraai-nushell-host");
     std::fs::write(&host, "invalid executable\n").unwrap();
     std::fs::set_permissions(&host, std::fs::Permissions::from_mode(mode)).unwrap();
+    let execution_id = ScriptExecutionId::new(Ulid::generate());
+    let output_files = kraai_nushell_runtime::OutputFiles::new(workspace, &execution_id);
     let mut plan = ScriptExecutionPlan::new(
-        ScriptExecutionId::new(Ulid::generate()),
+        execution_id,
         host,
         b"'must not run'".to_vec(),
         workspace.to_path_buf(),
         SandboxCapabilities::new([SandboxCapability::NoSandbox]),
         HANG_TIMEOUT * 2,
+        output_files,
     );
     plan.startup_timeout = HANG_TIMEOUT * 2;
     let result = hang_guard(execute(plan, CancellationToken::new()))

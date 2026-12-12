@@ -21,13 +21,17 @@ impl Benchmark for Case {
     const DESCRIPTION: &'static str = "Start a Nushell host without the OS sandbox, map 4096 integers and return their sum through the private transport";
 
     async fn setup(context: &Context) -> Result<Self::Fixture> {
+        let execution_id = ScriptExecutionId::new("performance-script");
+        let output_files =
+            kraai_nushell_runtime::OutputFiles::new(&context.directory, &execution_id);
         let mut plan = ScriptExecutionPlan::new(
-            ScriptExecutionId::new("performance-script"),
+            execution_id,
             std::env::current_exe()?,
             b"1..4096 | each {|number| $number * 2 } | math sum | to json --raw".to_vec(),
             context.directory.clone(),
             SandboxCapabilities::new([SandboxCapability::NoSandbox]),
             Duration::from_secs(10),
+            output_files,
         );
         if context.profiling {
             plan.startup_timeout = Duration::from_secs(60);

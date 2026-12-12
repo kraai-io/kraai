@@ -48,6 +48,7 @@ async fn finished_execution() -> (RuntimeTestHarness, SessionId, CompletedScript
                 error: None,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
+                output_bytes: Default::default(),
             },
         )
         .await

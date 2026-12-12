@@ -62,7 +62,7 @@ impl Drop for Registration {
     unsafe_code,
     reason = "the callback context is owned by Registration until all callbacks have completed"
 )]
-unsafe extern "system" fn completed(context: *mut c_void, _timed_out: bool) {
+unsafe extern "system" fn completed(context: *mut c_void, _timed_out: u8) {
     let notification = unsafe { &*context.cast::<Mutex<Option<oneshot::Sender<()>>>>() };
     let sender = notification
         .lock()

@@ -418,6 +418,7 @@ async fn execution_sources_output_and_terminal_outcomes_survive_reopen() {
                 error: None,
                 stdout: b"complete\0binary".to_vec(),
                 stderr: Vec::new(),
+                output_bytes: Default::default(),
             },
         )
         .await

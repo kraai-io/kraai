@@ -15,6 +15,7 @@ pub use bash_habits::{BashRewrite, rewrite_bash_habits};
 pub use effects::{RejectStateEffects, StateEffectHandler};
 pub use execution::{RuntimeError, ScriptExecutionPlan, ScriptExecutionResult, execute};
 pub use images::{ImageAttachmentHandler, RejectImageAttachments};
+pub use rendering::{OutputFiles, recover_output_file};
 pub use startup_files::{StartupFile, startup_files};
 
 #[doc(hidden)]

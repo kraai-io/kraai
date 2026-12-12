@@ -48,6 +48,7 @@ async fn host_failure_recovery_preserves_live_sessions_and_skips_deleted_session
                             error: Some(message.into()),
                             stdout: Vec::new(),
                             stderr: Vec::new(),
+                            output_bytes: Default::default(),
                         },
                     )
                     .await?;

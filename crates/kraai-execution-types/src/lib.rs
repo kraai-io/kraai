@@ -23,7 +23,7 @@ pub use policy::{
 };
 pub use profile::{EnvironmentPolicy, NushellStartup, PathPolicy, ScriptProfileSnapshot};
 pub use script::{
-    SandboxHint, ScriptExecutionOutcome, ScriptExecutionPhase, ScriptExecutionStatus,
-    ScriptOutputStream, ScriptRewrites,
+    OutputByteCounts, SandboxHint, ScriptExecutionOutcome, ScriptExecutionPhase,
+    ScriptExecutionStatus, ScriptOutputStream, ScriptRewrites,
 };
 pub use web::{WebSearchRequest, WebSearchResponse};

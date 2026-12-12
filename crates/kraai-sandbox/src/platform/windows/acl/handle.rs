@@ -24,7 +24,7 @@ pub(super) fn ensure_single_link(file: &File) -> io::Result<()> {
     {
         return Err(api_error("GetFileInformationByHandleEx(FileStandardInfo)"));
     }
-    if !info.Directory && info.NumberOfLinks != 1 {
+    if info.Directory == 0 && info.NumberOfLinks != 1 {
         return Err(io::Error::other(
             "cannot grant sandbox access to a file with multiple hard links",
         ));

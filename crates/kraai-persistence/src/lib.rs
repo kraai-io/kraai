@@ -11,6 +11,7 @@ mod history;
 mod images;
 mod keyed_locks;
 mod leases;
+mod legacy_layout;
 mod message_references;
 mod messages;
 mod model_lists;
@@ -28,6 +29,7 @@ pub use images::FileImageStore;
 pub use leases::{
     ForeignSessionActivity, LEASE_DURATION, LEASE_RENEWAL_INTERVAL, SessionObservation,
 };
+pub use legacy_layout::move_legacy_state;
 pub use messages::{ConversationSnapshot, LinkRequest, MessageStore, SqliteMessageStore};
 pub use model_lists::{ModelListVersion, SqliteModelListStore, StoredModelList};
 pub use preferences::{WorkspacePreferences, WorkspacePreferencesStore};
