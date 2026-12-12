@@ -2,7 +2,7 @@ use super::*;
 use tokio::fs;
 
 #[tokio::test]
-async fn unpin_commits_remove_only_closed_snapshots_without_a_refresh() {
+async fn close_commits_remove_only_closed_snapshots_without_a_refresh() {
     for source in ["command", "runtime", "refresh"] {
         let root = std::env::temp_dir().join(format!("file-context-close-{}", Ulid::generate()));
         fs::create_dir(&root).await.unwrap();
@@ -14,13 +14,13 @@ async fn unpin_commits_remove_only_closed_snapshots_without_a_refresh() {
                 &SessionId::new("session"),
                 "test",
                 vec![
-                    ContextStateMutation::PinFile {
+                    ContextStateMutation::OpenFile {
                         path: closed.clone(),
-                        scope: PinnedFileScope::Host,
+                        scope: OpenFileScope::Host,
                     },
-                    ContextStateMutation::PinFile {
+                    ContextStateMutation::OpenFile {
                         path: retained.clone(),
-                        scope: PinnedFileScope::Host,
+                        scope: OpenFileScope::Host,
                     },
                 ],
             )
@@ -50,7 +50,7 @@ async fn unpin_commits_remove_only_closed_snapshots_without_a_refresh() {
             )
             .await
             .unwrap();
-        let mutations = vec![ContextStateMutation::UnpinFile {
+        let mutations = vec![ContextStateMutation::CloseFile {
             path: closed.clone(),
             reason: None,
         }];
@@ -92,7 +92,7 @@ async fn unpin_commits_remove_only_closed_snapshots_without_a_refresh() {
         assert!(saved.snapshots == snapshots.get(1..).unwrap_or_default());
         assert!(
             saved
-                .pinned_files()
+                .open_files()
                 .iter()
                 .map(|file| &file.path)
                 .eq(snapshots.get(1).map(|snapshot| &snapshot.path))
@@ -113,9 +113,9 @@ async fn unpin_commits_remove_only_closed_snapshots_without_a_refresh() {
             .append_runtime(
                 &SessionId::new("session"),
                 "test",
-                vec![ContextStateMutation::PinFile {
+                vec![ContextStateMutation::OpenFile {
                     path: closed,
-                    scope: PinnedFileScope::Host,
+                    scope: OpenFileScope::Host,
                 }],
             )
             .await
@@ -135,9 +135,9 @@ async fn snapshot_commit_checks_event_revision_and_atomically_applies_removals()
         .append_runtime(
             &SessionId::new("session"),
             "test",
-            vec![ContextStateMutation::PinFile {
+            vec![ContextStateMutation::OpenFile {
                 path: path.clone(),
-                scope: PinnedFileScope::Host,
+                scope: OpenFileScope::Host,
             }],
         )
         .await
@@ -170,14 +170,14 @@ async fn snapshot_commit_checks_event_revision_and_atomically_applies_removals()
         .append_runtime(
             &SessionId::new("session"),
             "test",
-            vec![ContextStateMutation::PinFile {
+            vec![ContextStateMutation::OpenFile {
                 path: path.clone(),
-                scope: PinnedFileScope::Host,
+                scope: OpenFileScope::Host,
             }],
         )
         .await
         .unwrap();
-    let removals = vec![ContextStateMutation::UnpinFile {
+    let removals = vec![ContextStateMutation::CloseFile {
         path,
         reason: Some("missing".into()),
     }];
@@ -247,23 +247,23 @@ fn event(id: &str, message: Option<&str>, mutation: ContextStateMutation) -> Con
     }
 }
 
-fn pin(path: &str, scope: PinnedFileScope) -> ContextStateMutation {
-    ContextStateMutation::PinFile {
+fn open_file(path: &str, scope: OpenFileScope) -> ContextStateMutation {
+    ContextStateMutation::OpenFile {
         path: path.into(),
         scope,
     }
 }
 
-fn unpin(path: &str) -> ContextStateMutation {
-    ContextStateMutation::UnpinFile {
+fn close_file(path: &str) -> ContextStateMutation {
+    ContextStateMutation::CloseFile {
         path: path.into(),
         reason: None,
     }
 }
 
-fn pinned(document: &ContextStateDocument) -> Vec<(String, PinnedFileScope, String)> {
+fn opened(document: &ContextStateDocument) -> Vec<(String, OpenFileScope, String)> {
     document
-        .pinned_files()
+        .open_files()
         .into_iter()
         .map(|file| {
             (
@@ -276,40 +276,48 @@ fn pinned(document: &ContextStateDocument) -> Vec<(String, PinnedFileScope, Stri
 }
 
 #[test]
-fn pins_keep_their_first_event_take_the_latest_scope_and_unpin_in_order() {
+fn open_files_keep_their_first_event_take_the_latest_scope_and_close_in_order() {
     let mut document = ContextStateDocument::default();
-    let workspace = PinnedFileScope::Workspace {
+    let workspace = OpenFileScope::Workspace {
         root: PathBuf::from("/workspace"),
     };
-    document.push_event(event("e1", None, pin("a", workspace)));
-    document.push_event(event("e2", None, pin("a", PinnedFileScope::Host)));
-    document.push_event(event("e3", None, pin("b", PinnedFileScope::Host)));
+    document.push_event(event("e1", None, open_file("a", workspace)));
+    document.push_event(event("e2", None, open_file("a", OpenFileScope::Host)));
+    document.push_event(event("e3", None, open_file("b", OpenFileScope::Host)));
     assert_eq!(
-        pinned(&document),
+        opened(&document),
         vec![
-            ("a".into(), PinnedFileScope::Host, "e1".into()),
-            ("b".into(), PinnedFileScope::Host, "e3".into()),
+            ("a".into(), OpenFileScope::Host, "e1".into()),
+            ("b".into(), OpenFileScope::Host, "e3".into()),
         ]
     );
-    document.push_event(event("e4", None, unpin("a")));
+    document.push_event(event("e4", None, close_file("a")));
     assert_eq!(
-        pinned(&document),
-        vec![("b".into(), PinnedFileScope::Host, "e3".into())]
+        opened(&document),
+        vec![("b".into(), OpenFileScope::Host, "e3".into())]
     );
 }
 
 #[test]
 fn folding_keeps_the_state_and_the_revertible_tail() {
     let mut document = ContextStateDocument::default();
-    document.push_event(event("e1", Some("old"), pin("a", PinnedFileScope::Host)));
-    document.push_event(event("e2", Some("recent"), pin("b", PinnedFileScope::Host)));
-    document.push_event(event("e3", None, unpin("a")));
-    document.push_event(event("e4", Some("recent"), unpin("b")));
-    let state = pinned(&document);
+    document.push_event(event(
+        "e1",
+        Some("old"),
+        open_file("a", OpenFileScope::Host),
+    ));
+    document.push_event(event(
+        "e2",
+        Some("recent"),
+        open_file("b", OpenFileScope::Host),
+    ));
+    document.push_event(event("e3", None, close_file("a")));
+    document.push_event(event("e4", Some("recent"), close_file("b")));
+    let state = opened(&document);
     let recent = HashSet::from([MessageId::new("recent")]);
     assert!(document.fold(&recent));
     assert!(!document.fold(&recent));
-    assert_eq!(pinned(&document), state);
+    assert_eq!(opened(&document), state);
     assert_eq!(
         document
             .events
@@ -320,15 +328,23 @@ fn folding_keeps_the_state_and_the_revertible_tail() {
     );
     assert!(document.fold(&HashSet::new()));
     assert!(document.events.is_empty());
-    assert_eq!(pinned(&document), state);
+    assert_eq!(opened(&document), state);
 }
 
 #[test]
-fn reverting_messages_restores_earlier_pins_and_keeps_only_their_snapshots() {
+fn reverting_messages_restores_earlier_open_files_and_keeps_only_their_snapshots() {
     let mut document = ContextStateDocument::default();
-    document.push_event(event("e1", Some("first"), pin("a", PinnedFileScope::Host)));
-    document.push_event(event("e2", Some("second"), unpin("a")));
-    document.push_event(event("e3", Some("second"), pin("b", PinnedFileScope::Host)));
+    document.push_event(event(
+        "e1",
+        Some("first"),
+        open_file("a", OpenFileScope::Host),
+    ));
+    document.push_event(event("e2", Some("second"), close_file("a")));
+    document.push_event(event(
+        "e3",
+        Some("second"),
+        open_file("b", OpenFileScope::Host),
+    ));
     document.snapshots = ["a", "b"]
         .into_iter()
         .zip(["e1", "e3"])
@@ -344,8 +360,8 @@ fn reverting_messages_restores_earlier_pins_and_keeps_only_their_snapshots() {
     assert!(document.revert(&HashSet::from([MessageId::new("second")])));
     assert_ne!(document.revision, revision);
     assert_eq!(
-        pinned(&document),
-        vec![("a".into(), PinnedFileScope::Host, "e1".into())]
+        opened(&document),
+        vec![("a".into(), OpenFileScope::Host, "e1".into())]
     );
     assert!(
         document
@@ -357,27 +373,35 @@ fn reverting_messages_restores_earlier_pins_and_keeps_only_their_snapshots() {
 }
 
 #[test]
-fn reverting_messages_drops_folded_pins_they_opened() {
+fn reverting_messages_drops_folded_open_files_they_opened() {
     let mut document = ContextStateDocument::default();
-    document.push_event(event("e1", Some("first"), pin("a", PinnedFileScope::Host)));
-    document.push_event(event("e2", None, pin("b", PinnedFileScope::Host)));
-    document.push_event(event("e3", Some("second"), pin("c", PinnedFileScope::Host)));
+    document.push_event(event(
+        "e1",
+        Some("first"),
+        open_file("a", OpenFileScope::Host),
+    ));
+    document.push_event(event("e2", None, open_file("b", OpenFileScope::Host)));
+    document.push_event(event(
+        "e3",
+        Some("second"),
+        open_file("c", OpenFileScope::Host),
+    ));
     assert!(document.fold(&HashSet::new()));
     assert!(document.events.is_empty());
     let revision = document.revision.clone();
     assert!(document.revert(&HashSet::from([MessageId::new("second")])));
     assert_ne!(document.revision, revision);
     assert_eq!(
-        pinned(&document),
+        opened(&document),
         vec![
-            ("a".into(), PinnedFileScope::Host, "e1".into()),
-            ("b".into(), PinnedFileScope::Host, "e2".into()),
+            ("a".into(), OpenFileScope::Host, "e1".into()),
+            ("b".into(), OpenFileScope::Host, "e2".into()),
         ]
     );
     assert!(document.revert(&HashSet::from([MessageId::new("first")])));
     assert_eq!(
-        pinned(&document),
-        vec![("b".into(), PinnedFileScope::Host, "e2".into())]
+        opened(&document),
+        vec![("b".into(), OpenFileScope::Host, "e2".into())]
     );
     assert!(!document.revert(&HashSet::from([MessageId::new("first")])));
 }

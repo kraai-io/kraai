@@ -11,7 +11,7 @@ pub use model_options::{
 };
 
 pub use context_state::{
-    ContextStateEvent, ContextStateEventSource, ContextStateMutation, PinnedFileScope,
+    ContextStateEvent, ContextStateEventSource, ContextStateMutation, OpenFileScope,
 };
 pub use cost::{CostSummary, RequestCost, RequestUsage, TokenRates, Usd};
 

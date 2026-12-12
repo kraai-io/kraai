@@ -109,7 +109,7 @@ impl SqliteModelListStore {
         let provider = provider.to_string();
         let (source, fetched_at) = seen.unzip();
         self.database
-            .run(move |connection, _| {
+            .transaction(move |connection, _| {
                 let changed = connection.execute(
                     "INSERT INTO model_lists (provider_id, claimed_until) VALUES (?1, ?3)
                      ON CONFLICT(provider_id) DO UPDATE SET claimed_until = excluded.claimed_until
@@ -131,7 +131,7 @@ impl SqliteModelListStore {
     ) -> Result<bool> {
         let provider = provider.to_string();
         self.database
-            .run(move |connection, _| {
+            .transaction(move |connection, _| {
                 let changed = connection.execute(
                     "UPDATE model_lists SET claimed_until = ?3
                      WHERE provider_id = ?1 AND claimed_until = ?2",
@@ -145,7 +145,7 @@ impl SqliteModelListStore {
     pub async fn release(&self, provider: &ProviderId, claimed_until: i64) -> Result<()> {
         let provider = provider.to_string();
         self.database
-            .run(move |connection, _| {
+            .transaction(move |connection, _| {
                 connection.execute(
                     "UPDATE model_lists SET claimed_until = 0
                      WHERE provider_id = ?1 AND claimed_until = ?2",
@@ -167,7 +167,7 @@ impl SqliteModelListStore {
         let ModelListVersion { source, fetched_at } = version.clone();
         let data = serde_json::to_string(data)?;
         self.database
-            .run(move |connection, _| {
+            .transaction(move |connection, _| {
                 let fetched_at = connection
                     .query_row(
                         "UPDATE model_lists SET source = ?2,

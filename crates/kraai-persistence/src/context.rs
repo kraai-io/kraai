@@ -2,7 +2,7 @@ use crate::database::{Database, assert_owner, bump_revision, read_record, write_
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_execution_types::{CommandInvocationId, ScriptExecutionId};
 use kraai_types::{
-    ContextStateEvent, ContextStateEventSource, ContextStateMutation, MessageId, PinnedFileScope,
+    ContextStateEvent, ContextStateEventSource, ContextStateMutation, MessageId, OpenFileScope,
     SessionId,
 };
 use rusqlite::OptionalExtension;
@@ -15,7 +15,7 @@ pub struct ContextStateDocument {
     #[serde(default)]
     pub revision: Option<String>,
     #[serde(default)]
-    pub pinned: Vec<PinnedFile>,
+    pub opened: Vec<OpenedFile>,
     pub events: Vec<ContextStateEvent>,
     #[serde(default)]
     pub snapshots: Vec<FileContextSnapshot>,
@@ -24,21 +24,21 @@ pub struct ContextStateDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinnedFile {
+pub struct OpenedFile {
     pub path: PathBuf,
-    pub scope: PinnedFileScope,
+    pub scope: OpenFileScope,
     pub opened_event: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<MessageId>,
 }
 
 impl ContextStateDocument {
-    pub fn pinned_files(&self) -> Vec<PinnedFile> {
-        let mut pinned = self.pinned.clone();
+    pub fn open_files(&self) -> Vec<OpenedFile> {
+        let mut opened = self.opened.clone();
         for event in &self.events {
-            apply(&mut pinned, event);
+            apply(&mut opened, event);
         }
-        pinned
+        opened
     }
 
     fn push_event(&mut self, event: ContextStateEvent) {
@@ -46,8 +46,8 @@ impl ContextStateDocument {
             .mutations
             .iter()
             .filter_map(|mutation| match mutation {
-                ContextStateMutation::UnpinFile { path, .. } => Some(path),
-                ContextStateMutation::PinFile { .. } => None,
+                ContextStateMutation::CloseFile { path, .. } => Some(path),
+                ContextStateMutation::OpenFile { .. } => None,
             })
             .collect();
         self.snapshots
@@ -70,7 +70,7 @@ impl ContextStateDocument {
             })
             .count();
         for event in self.events.drain(..folded) {
-            apply(&mut self.pinned, &event);
+            apply(&mut self.opened, &event);
         }
         folded > 0
     }
@@ -81,33 +81,33 @@ impl ContextStateDocument {
                 .as_ref()
                 .is_none_or(|message| !messages.contains(message))
         };
-        let before = (self.events.len(), self.pinned.len());
+        let before = (self.events.len(), self.opened.len());
         self.events.retain(|event| kept(&event.message_id));
-        self.pinned.retain(|file| kept(&file.message_id));
-        if (self.events.len(), self.pinned.len()) == before {
+        self.opened.retain(|file| kept(&file.message_id));
+        if (self.events.len(), self.opened.len()) == before {
             return false;
         }
-        let pinned: HashSet<_> = self
-            .pinned_files()
+        let opened: HashSet<_> = self
+            .open_files()
             .into_iter()
             .map(|file| (file.path, file.opened_event))
             .collect();
         self.snapshots.retain(|snapshot| {
-            pinned.contains(&(snapshot.path.clone(), snapshot.opened_event.clone()))
+            opened.contains(&(snapshot.path.clone(), snapshot.opened_event.clone()))
         });
         self.revision = Some(Ulid::generate().to_string());
         true
     }
 }
 
-fn apply(pinned: &mut Vec<PinnedFile>, event: &ContextStateEvent) {
+fn apply(opened: &mut Vec<OpenedFile>, event: &ContextStateEvent) {
     for mutation in &event.mutations {
         match mutation {
-            ContextStateMutation::PinFile { path, scope } => {
-                if let Some(existing) = pinned.iter_mut().find(|existing| &existing.path == path) {
+            ContextStateMutation::OpenFile { path, scope } => {
+                if let Some(existing) = opened.iter_mut().find(|existing| &existing.path == path) {
                     existing.scope = scope.clone();
                 } else {
-                    pinned.push(PinnedFile {
+                    opened.push(OpenedFile {
                         path: path.clone(),
                         scope: scope.clone(),
                         opened_event: event.id.clone(),
@@ -115,8 +115,8 @@ fn apply(pinned: &mut Vec<PinnedFile>, event: &ContextStateEvent) {
                     });
                 }
             }
-            ContextStateMutation::UnpinFile { path, .. } => {
-                pinned.retain(|existing| &existing.path != path);
+            ContextStateMutation::CloseFile { path, .. } => {
+                opened.retain(|existing| &existing.path != path);
             }
         }
     }

@@ -50,7 +50,7 @@ async fn active_lease_rejection_does_not_require_the_database_write_lock() {
     observer
         .sessions()
         .sqlite_database()
-        .run(|connection, _| {
+        .transaction(|connection, _| {
             connection.busy_timeout(Duration::ZERO)?;
             Ok(())
         })
@@ -329,6 +329,34 @@ async fn failed_release_stops_renewing_the_abandoned_claim() {
         .claim_turn(&SessionId::new("session"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn release_abandons_the_claim_when_the_write_cannot_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    persistence
+        .sessions()
+        .save(&session("session"))
+        .await
+        .unwrap();
+    persistence
+        .sessions()
+        .claim_turn(&SessionId::new("session"))
+        .await
+        .unwrap();
+    rusqlite::Connection::open(directory.path().join("kraai.sqlite3"))
+        .unwrap()
+        .pragma_update(None, "user_version", crate::database::SCHEMA_VERSION + 1)
+        .unwrap();
+    assert!(
+        persistence
+            .sessions()
+            .release_turn(&SessionId::new("session"))
+            .await
+            .is_err()
+    );
+    assert!(persistence.sessions().owned_sessions().is_empty());
 }
 
 #[tokio::test]

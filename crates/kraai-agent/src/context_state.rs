@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::Result;
 use kraai_io::fs::{ScopedReadError, read_regular_text_file, read_scoped_text_file};
-use kraai_persistence::{ContextStateStore, FileContextSnapshot, InstructionSnapshot, PinnedFile};
-use kraai_types::{ContextStateMutation, MessageId, PinnedFileScope, SessionId};
+use kraai_persistence::{ContextStateStore, FileContextSnapshot, InstructionSnapshot, OpenedFile};
+use kraai_types::{ContextStateMutation, MessageId, OpenFileScope, SessionId};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RefreshedContextState {
@@ -44,14 +44,14 @@ pub(crate) async fn refresh_context_state(
     workspace: &Path,
 ) -> Result<RefreshedContextState> {
     let document = store.load(session_id).await?;
-    let pinned = document.pinned_files();
+    let opened = document.open_files();
     let revision = document.revision;
     let previous = document.snapshots;
     let previous_instructions = document.instructions;
     let anchor = latest.clone();
     let workspace = workspace.to_path_buf();
     let (mut refreshed, removals) =
-        tokio::task::spawn_blocking(move || refresh_pinned_files(pinned, &anchor, &workspace))
+        tokio::task::spawn_blocking(move || refresh_open_files(opened, &anchor, &workspace))
             .await?;
     let previous: HashMap<_, _> = previous
         .iter()
@@ -155,34 +155,34 @@ fn refresh_instructions(
         .collect()
 }
 
-fn refresh_pinned_files(
-    pinned_files: Vec<PinnedFile>,
+fn refresh_open_files(
+    open_files: Vec<OpenedFile>,
     anchor: &MessageId,
     workspace: &Path,
 ) -> (RefreshedContextState, Vec<ContextStateMutation>) {
     let mut refreshed = RefreshedContextState::default();
     let mut removals = Vec::new();
-    for pinned in pinned_files {
-        let shown = display_path(&pinned.path, workspace);
-        let text = match read_pinned_file(&pinned) {
+    for opened in open_files {
+        let shown = display_path(&opened.path, workspace);
+        let text = match read_open_file(&opened) {
             Ok(contents) => render_file(&shown, &contents),
-            Err(PinnedReadFailure::Remove(reason)) => {
+            Err(OpenReadFailure::Remove(reason)) => {
                 refreshed.notifications.push(format!(
-                    "{shown} was automatically unpinned because {reason}."
+                    "{shown} was automatically closed because {reason}."
                 ));
-                removals.push(ContextStateMutation::UnpinFile {
-                    path: pinned.path,
+                removals.push(ContextStateMutation::CloseFile {
+                    path: opened.path,
                     reason: Some(reason),
                 });
                 continue;
             }
-            Err(PinnedReadFailure::Unavailable(error)) => {
+            Err(OpenReadFailure::Unavailable(error)) => {
                 format!("Opened file: {shown}\n[temporarily unavailable: {error}]")
             }
         };
         refreshed.snapshots.push(FileContextSnapshot {
-            path: pinned.path,
-            opened_event: pinned.opened_event,
+            path: opened.path,
+            opened_event: opened.opened_event,
             anchor: anchor.clone(),
             text,
         });
@@ -222,28 +222,28 @@ fn render_file(path: &str, contents: &str) -> String {
     text
 }
 
-enum PinnedReadFailure {
+enum OpenReadFailure {
     Remove(String),
     Unavailable(String),
 }
 
-fn read_pinned_file(pinned: &PinnedFile) -> Result<String, PinnedReadFailure> {
-    match &pinned.scope {
-        PinnedFileScope::Workspace { root } => {
-            read_scoped_text_file(root, &pinned.path).map_err(|error| match error {
+fn read_open_file(opened: &OpenedFile) -> Result<String, OpenReadFailure> {
+    match &opened.scope {
+        OpenFileScope::Workspace { root } => {
+            read_scoped_text_file(root, &opened.path).map_err(|error| match error {
                 ScopedReadError::NotFound(_) => {
-                    PinnedReadFailure::Remove(String::from("it no longer exists"))
+                    OpenReadFailure::Remove(String::from("it no longer exists"))
                 }
-                ScopedReadError::OutsideRoot(_) => PinnedReadFailure::Remove(String::from(
+                ScopedReadError::OutsideRoot(_) => OpenReadFailure::Remove(String::from(
                     "it no longer resolves within its authorized workspace",
                 )),
                 ScopedReadError::NotFile(_) => {
-                    PinnedReadFailure::Remove(String::from("it is no longer a regular file"))
+                    OpenReadFailure::Remove(String::from("it is no longer a regular file"))
                 }
                 ScopedReadError::OpenRoot { source, .. }
                     if source.kind() == std::io::ErrorKind::NotFound =>
                 {
-                    PinnedReadFailure::Remove(String::from(
+                    OpenReadFailure::Remove(String::from(
                         "its authorized workspace no longer exists",
                     ))
                 }
@@ -252,15 +252,15 @@ fn read_pinned_file(pinned: &PinnedFile) -> Result<String, PinnedReadFailure> {
                 | ScopedReadError::Inspect { .. }
                 | ScopedReadError::ReadText { .. }
                 | ScopedReadError::UnsupportedPlatform(_)) => {
-                    PinnedReadFailure::Unavailable(other.to_string())
+                    OpenReadFailure::Unavailable(other.to_string())
                 }
             })
         }
-        PinnedFileScope::Host => read_regular_text_file(&pinned.path).map_err(|error| {
+        OpenFileScope::Host => read_regular_text_file(&opened.path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
-                PinnedReadFailure::Remove(String::from("it no longer exists"))
+                OpenReadFailure::Remove(String::from("it no longer exists"))
             } else {
-                PinnedReadFailure::Unavailable(error.to_string())
+                OpenReadFailure::Unavailable(error.to_string())
             }
         }),
     }

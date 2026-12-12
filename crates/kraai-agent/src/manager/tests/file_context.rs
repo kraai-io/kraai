@@ -1,7 +1,7 @@
 use super::super::*;
 use super::common::{cleanup_dir, open_persistence, test_manager};
 use kraai_persistence::{CompactionCheckpoint, ScriptExecutionStore, SqliteCompactionStore};
-use kraai_types::{ContextStateMutation, PinnedFileScope};
+use kraai_types::{ContextStateMutation, OpenFileScope};
 
 async fn open(manager: &AgentManager, session: &SessionId, path: &Path) {
     manager
@@ -9,9 +9,9 @@ async fn open(manager: &AgentManager, session: &SessionId, path: &Path) {
         .append_runtime(
             session,
             "test",
-            vec![ContextStateMutation::PinFile {
+            vec![ContextStateMutation::OpenFile {
                 path: path.into(),
-                scope: PinnedFileScope::Host,
+                scope: OpenFileScope::Host,
             }],
         )
         .await
@@ -24,7 +24,7 @@ async fn close(manager: &AgentManager, session: &SessionId, path: &Path) {
         .append_runtime(
             session,
             "test",
-            vec![ContextStateMutation::UnpinFile {
+            vec![ContextStateMutation::CloseFile {
                 path: path.into(),
                 reason: None,
             }],
@@ -279,11 +279,7 @@ async fn unreadable_files_do_not_leave_stale_contents_and_recovery_refreshes_the
     );
     tokio::fs::remove_file(&path).await.unwrap();
     let removed = request(&manager, &session).await;
-    assert!(
-        texts(&removed)
-            .join("\n")
-            .contains("automatically unpinned")
-    );
+    assert!(texts(&removed).join("\n").contains("automatically closed"));
     assert!(
         manager
             .context_state_store
@@ -406,9 +402,9 @@ async fn open_from_script(
             1,
             &kraai_execution_types::CommandInvocationId::new(Ulid::generate()),
             "kraai-open-files",
-            vec![ContextStateMutation::PinFile {
+            vec![ContextStateMutation::OpenFile {
                 path: path.into(),
-                scope: PinnedFileScope::Host,
+                scope: OpenFileScope::Host,
             }],
         )
         .await
@@ -496,7 +492,7 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
     );
     let document = manager.context_state_store.load(&session).await.unwrap();
     assert!(document.events.is_empty());
-    assert_eq!(document.pinned.len(), 1);
+    assert_eq!(document.opened.len(), 1);
     manager.undo_last_user_message(&session).await.unwrap();
     manager.undo_last_user_message(&session).await.unwrap();
     assert!(
@@ -505,7 +501,7 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
             .load(&session)
             .await
             .unwrap()
-            .pinned_files()
+            .open_files()
             .is_empty()
     );
     manager

@@ -135,9 +135,9 @@ async fn cancelled_unpolled_effect_commit_keeps_session_and_shutdown_ownership()
     assert_eq!(events.len(), 1);
     assert_eq!(
         events.first().unwrap().mutations,
-        vec![ContextStateMutation::PinFile {
+        vec![ContextStateMutation::OpenFile {
             path: PathBuf::from("/workspace/source.rs"),
-            scope: PinnedFileScope::Workspace {
+            scope: OpenFileScope::Workspace {
                 root: PathBuf::from("/workspace")
             },
         }]

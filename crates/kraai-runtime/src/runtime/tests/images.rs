@@ -6,7 +6,7 @@ use kraai_nushell_runtime::ImageAttachmentHandler;
 use kraai_types::{ContentPart, ConversationItem, MessageContent};
 
 #[tokio::test]
-async fn failed_script_images_recover_and_reopen_without_source_or_pins() {
+async fn failed_script_images_recover_and_reopen_without_source_or_open_files() {
     let (mut harness, session_id, completed) = completed_script_with_image(true).await;
     let image = completed
         .record

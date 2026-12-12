@@ -38,7 +38,7 @@ pub use stream_deltas::StreamDelta;
 pub use usage::{RequestUsageStore, SqliteRequestUsageStore};
 
 pub use context::{
-    ContextStateDocument, ContextStateStore, FileContextSnapshot, InstructionSnapshot, PinnedFile,
+    ContextStateDocument, ContextStateStore, FileContextSnapshot, InstructionSnapshot, OpenedFile,
     SqliteContextStateStore,
 };
 pub use executions::{

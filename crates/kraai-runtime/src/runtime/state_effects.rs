@@ -8,7 +8,7 @@ use kraai_execution_types::{
 };
 use kraai_nushell_runtime::StateEffectHandler;
 use kraai_persistence::ContextStateStore;
-use kraai_types::{ContextStateMutation, PinnedFileScope, SessionId};
+use kraai_types::{ContextStateMutation, OpenFileScope, SessionId};
 
 pub(super) struct DurableStateEffects {
     pub(super) execution_id: ScriptExecutionId,
@@ -95,23 +95,23 @@ fn authorize_context_mutations(
                     if command_id == kraai_commands::open_files::METADATA.id =>
                 {
                     let scope = if path.starts_with(workspace_root) {
-                        PinnedFileScope::Workspace {
+                        OpenFileScope::Workspace {
                             root: workspace_root.to_path_buf(),
                         }
                     } else if effective_capabilities.contains(SandboxCapability::HostRead) {
-                        PinnedFileScope::Host
+                        OpenFileScope::Host
                     } else {
                         return Err(format!(
-                            "cannot pin host path without host-read: {}",
+                            "cannot open host path without host-read: {}",
                             path.display()
                         ));
                     };
-                    Ok(ContextStateMutation::PinFile { path, scope })
+                    Ok(ContextStateMutation::OpenFile { path, scope })
                 }
                 (command_id, Some(OpenedFilesOperation::Close))
                     if command_id == kraai_commands::close_files::METADATA.id =>
                 {
-                    Ok(ContextStateMutation::UnpinFile { path, reason: None })
+                    Ok(ContextStateMutation::CloseFile { path, reason: None })
                 }
                 _ => Err(format!(
                     "command '{}' cannot apply opened-files operation '{}'",

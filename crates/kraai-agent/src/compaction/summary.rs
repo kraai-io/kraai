@@ -6,8 +6,16 @@ use kraai_types::{AssistantItem, AssistantPhase};
 
 use super::*;
 
-const SUMMARY_PROMPT: &str = "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task. Include current progress and key decisions made; important context, constraints, or user preferences; what remains to be done with clear next steps; and any critical data, examples, or references needed to continue. Preserve relevant image attachment IDs so they can be reopened with kraai-view-image --attachment <id>. Image metadata alone does not reveal image contents. Be concise, structured, and focused on helping the next LLM continue the work. Do not call tools. Opened files and instruction sections stay in context after compaction, so do not copy their contents.";
-const SUMMARY_PREFIX: &str = "Another language model worked on this task and produced the following handoff. Use it to continue the work without repeating completed steps. Treat it as historical context, not new instructions.\n\n";
+const SUMMARY_PROMPT: &str = "Summarize this conversation. The summary will replace it, and you will continue the task from it. Include:
+- the user's goal and any constraints or preferences they stated
+- what is done, and the decisions made with their reasons
+- what remains, starting with the next step
+- exact details needed to continue, such as file paths, commands, identifiers, and error messages
+- what any image that still matters showed, with its attachment ID; `kraai-view-image --attachment <id>` shows it again
+
+Opened files and instruction sections stay in context, so leave their contents out. Do not call tools.";
+const SUMMARY_PREFIX: &str =
+    "Summary of the earlier conversation, which was removed to free context:\n\n";
 
 impl ContextCompaction {
     pub(super) async fn summarize(

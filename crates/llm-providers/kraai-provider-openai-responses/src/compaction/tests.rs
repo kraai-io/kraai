@@ -30,7 +30,7 @@ fn trims_new_tool_output_without_removing_call_or_encrypted_history() {
                 output: "x".repeat(10000).into(),
             },
             ConversationItem::System {
-                text: "pinned file".into(),
+                text: "open file".into(),
             },
         ],
         script_tool: None,

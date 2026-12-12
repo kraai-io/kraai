@@ -12,7 +12,7 @@ use rusqlite::{
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 const READER_CONNECTIONS: usize = 4;
 
 #[derive(Default)]
@@ -86,15 +86,17 @@ impl Database {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         )?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 =
-            transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let version = ensure_schema_not_newer(&transaction)?;
         ensure!(
-            version == 0 || version == SCHEMA_VERSION,
+            version == 0 || version == 3 || version == SCHEMA_VERSION,
             "Database {} has schema version {version}, but this build needs version \
              {SCHEMA_VERSION}. Delete the database to recreate it",
             self.path.display()
         );
         transaction.execute_batch(include_str!("schema.sql"))?;
+        if version == 3 {
+            transaction.execute_batch(include_str!("migrations/4.sql"))?;
+        }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
         Ok(connection)
@@ -131,16 +133,6 @@ impl Database {
         result
     }
 
-    pub(crate) async fn run<T: Send + 'static>(
-        &self,
-        operation: impl FnOnce(&mut Connection, &LeaseTokens) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        let database = self.clone();
-        tokio::task::spawn_blocking(move || database.with_writer(operation))
-            .await
-            .context("Database task failed")?
-    }
-
     pub(crate) async fn read<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Connection, &LeaseTokens) -> Result<T> + Send + 'static,
@@ -172,7 +164,10 @@ impl Database {
             let result = connection
                 .transaction()
                 .map_err(Into::into)
-                .and_then(|transaction| operation(&transaction, &database.leases));
+                .and_then(|transaction| {
+                    ensure_schema_not_newer(&transaction)?;
+                    operation(&transaction, &database.leases)
+                });
             if connection.is_autocommit() {
                 database
                     .readers
@@ -214,19 +209,45 @@ impl Database {
         .context("Database task failed")?
     }
 
+    pub(crate) async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &LeaseTokens) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let database = self.clone();
+        tokio::task::spawn_blocking(move || database.with_writer(operation))
+            .await
+            .context("Database task failed")?
+    }
+
     pub(crate) async fn transaction<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.run(move |connection, leases| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction = begin_write(connection)?;
             let result = operation(&transaction, leases)?;
             transaction.commit()?;
             Ok(result)
         })
         .await
     }
+}
+
+pub(crate) fn begin_write(connection: &mut Connection) -> Result<Transaction<'_>> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_schema_not_newer(&transaction)?;
+    Ok(transaction)
+}
+
+fn ensure_schema_not_newer(connection: &Connection) -> Result<i64> {
+    let version: i64 = connection
+        .prepare_cached("PRAGMA user_version")?
+        .query_row([], |row| row.get(0))?;
+    ensure!(
+        version <= SCHEMA_VERSION,
+        "A newer kraai updated the database. Restart with the newer kraai to continue"
+    );
+    Ok(version)
 }
 
 pub(crate) fn now_nanos() -> Result<i64> {
