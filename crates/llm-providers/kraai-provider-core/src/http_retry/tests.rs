@@ -733,14 +733,22 @@ async fn overloads_stop_at_the_rate_limit_budget_with_their_body() {
     .unwrap();
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(
-        response
-            .text()
-            .await
-            .unwrap()
-            .contains("server_is_overloaded")
-    );
     assert!(collector.snapshot().is_empty());
+    let error = ProviderError::from_response("OpenAI", "responses", response).await;
+    assert!(
+        matches!(
+            error,
+            ProviderError::Overloaded {
+                retry_after: Some(delay),
+                ..
+            } if delay == Duration::from_secs(1)
+        ),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("server_is_overloaded"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -1197,5 +1205,30 @@ fn statuses_classify_into_transient_and_permanent_failures() {
             String::new()
         ),
         ProviderError::ContextWindowExceeded(_)
+    ));
+    let from_body = |status, body| {
+        ProviderError::from_body(
+            status,
+            &reqwest::header::HeaderMap::new(),
+            body,
+            String::new(),
+        )
+    };
+    assert!(matches!(
+        from_body(
+            StatusCode::from_u16(529).unwrap(),
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#
+        ),
+        ProviderError::Overloaded {
+            retry_after: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        from_body(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"),
+        ProviderError::Unavailable {
+            status: Some(503),
+            ..
+        }
     ));
 }

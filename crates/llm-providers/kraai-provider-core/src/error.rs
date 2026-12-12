@@ -108,6 +108,12 @@ impl ProviderError {
         if let Some(error) = Self::from_api_error(body) {
             return error;
         }
+        if is_overload_body(body) {
+            return Self::Overloaded {
+                message,
+                retry_after: crate::rate_limit::overload_retry_after(headers, body),
+            };
+        }
         match crate::rate_limit::classify(headers, body) {
             RateLimit::Exhausted => Self::QuotaExhausted(message),
             RateLimit::ResetsIn(delay) if status == StatusCode::TOO_MANY_REQUESTS => {
@@ -163,7 +169,7 @@ impl ProviderError {
                 message,
                 retry_after,
             },
-            Some("overloaded" | "overloaded_error" | "server_is_overloaded") => Self::Overloaded {
+            Some(code) if OVERLOAD_CODES.contains(&code) => Self::Overloaded {
                 message,
                 retry_after,
             },
@@ -221,6 +227,18 @@ pub fn retry_delay(report: &color_eyre::Report) -> Option<Duration> {
 
 fn is_transient_transport(error: &reqwest::Error) -> bool {
     error.is_timeout() || error.is_connect() || error.is_body() || error.is_request()
+}
+
+const OVERLOAD_CODES: [&str; 3] = ["overloaded", "overloaded_error", "server_is_overloaded"];
+
+fn is_overload_body(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    ["/error/code", "/error/type", "/code"]
+        .into_iter()
+        .filter_map(|pointer| value.pointer(pointer)?.as_str())
+        .any(|code| OVERLOAD_CODES.contains(&code))
 }
 
 fn api_error_code(body: &str) -> Option<String> {
