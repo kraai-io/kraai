@@ -69,13 +69,15 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
-    let mut file = kraai_io::fs::open_scoped_file(workspace, path).ok()?;
+    let file = kraai_io::fs::open_scoped_file(workspace, path).ok()?;
     if file.metadata().ok()?.len() > MAX_FILE_BYTES {
         return None;
     }
     let mut text = String::new();
-    file.read_to_string(&mut text).ok()?;
-    Some(text)
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (u64::try_from(text.len()).ok()? <= MAX_FILE_BYTES).then_some(text)
 }
 
 pub(crate) fn has_rereads(stdout: &str, files: &[ReadFile]) -> bool {
