@@ -205,7 +205,6 @@ pub fn is_transient_error(report: &color_eyre::Report) -> bool {
     })
 }
 
-/// The delay a provider asked for before retrying a request that failed with this error.
 pub fn retry_delay(report: &color_eyre::Report) -> Option<Duration> {
     report
         .chain()

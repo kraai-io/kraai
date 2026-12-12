@@ -58,7 +58,6 @@ pub(crate) fn overload_retry_after(headers: &HeaderMap, body: &str) -> Option<Du
     })
 }
 
-/// Reads the retry delay that OpenAI copies into an error object's `headers` field.
 pub fn embedded_retry_after(error: &Value) -> Option<Duration> {
     let headers = error
         .get("headers")?
