@@ -60,8 +60,11 @@ GAP = 44
 FONT = "'SF Pro Display', -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', sans-serif"
 BAR = 20
 BAR_STEP = 52
-BARS_TOP = 170
-VALUE_ROOM = 76
+BARS_TOP = 158
+LABEL_GAP = 10
+LABEL_SIZE = 14
+LABEL_SPACING = -0.2
+INTER_SEMIBOLD_TNUM_EM = {".": 0.27, " ": 0.27, "k": 0.57, "M": 0.92, "$": 0.65, "%": 1.0, "s": 0.55, "<": 0.65, "B": 0.66}
 LOGO = 18
 
 
@@ -94,6 +97,10 @@ def text(x, y, body, size, fill, weight=400, spacing=0.0):
         f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" font-weight="{weight}" '
         f'fill="{fill}"{letter}>{escape(body)}</text>'
     )
+
+
+def label_width(label: str) -> float:
+    return sum(INTER_SEMIBOLD_TNUM_EM.get(ch, 0.65) * LABEL_SIZE + LABEL_SPACING for ch in label)
 
 
 def pill_bar(x, y, length):
@@ -147,10 +154,10 @@ def render(figure: Figure, theme: dict) -> str:
     columns = figure.columns or len(figure.panels)
     rows = -(-len(figure.panels) // columns)
     panel_width = (WIDTH - 2 * PAD - GAP * (columns - 1)) / columns
-    bar_room = panel_width - VALUE_ROOM
     bar_count = max(len(panel.bars) for panel in figure.panels)
-    row_height = BARS_TOP + bar_count * BAR_STEP + 14
-    height = rows * row_height
+    bars_bottom = BARS_TOP + (bar_count - 1) * BAR_STEP + 12 + BAR
+    row_step = bars_bottom + GAP - PAD
+    height = (rows - 1) * row_step + bars_bottom + PAD
 
     parts = [
         f'<rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1}" rx="20" '
@@ -159,10 +166,12 @@ def render(figure: Figure, theme: dict) -> str:
     ]
     for index, panel in enumerate(figure.panels):
         x = PAD + index % columns * (panel_width + GAP)
-        top = index // columns * row_height
-        parts.append(text(x, top + 104, panel.headline, 68, "url(#number)", 700, -2.5))
-        parts.append(text(x, top + 134, panel.caption, 15, theme["text"], 500, -0.2))
-        maximum = max(bar.value for bar in panel.bars)
+        top = index // columns * row_step
+        parts.append(text(x, top + 92, panel.headline, 68, "url(#number)", 700, -2.5))
+        parts.append(text(x, top + 122, panel.caption, 15, theme["text"], 500, -0.2))
+        scale = min(
+            (panel_width - LABEL_GAP - label_width(bar.label)) / bar.value for bar in panel.bars if bar.value
+        )
         for b, bar in enumerate(panel.bars):
             y = top + BARS_TOP + b * BAR_STEP
             kraai = is_kraai(bar.tool)
@@ -174,7 +183,7 @@ def render(figure: Figure, theme: dict) -> str:
             parts.append(
                 text(x + LOGO + 7, y + 2, figure.tool_names[bar.tool], 13, name_color, 600 if kraai else 400)
             )
-            length = max(bar_room * bar.value / maximum, BAR)
+            length = max(scale * bar.value, BAR)
             shape = pill_bar(x, y + 12, length)
             if kraai:
                 parts.append(
@@ -184,7 +193,15 @@ def render(figure: Figure, theme: dict) -> str:
             else:
                 parts.append(f'<rect {shape} fill="{theme["other"]}"/>')
             parts.append(
-                text(x + length + 10, y + 27, bar.label, 14, name_color, 600 if kraai else 400, -0.2)
+                text(
+                    x + length + LABEL_GAP,
+                    y + 27,
+                    bar.label,
+                    LABEL_SIZE,
+                    name_color,
+                    600 if kraai else 400,
+                    LABEL_SPACING,
+                )
             )
 
     body = "\n  ".join(parts)
