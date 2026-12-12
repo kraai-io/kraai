@@ -220,7 +220,7 @@ impl kraai_provider_core::Provider for ScriptedProvider {
                     Err(kraai_provider_core::ProviderError::StreamInterrupted(reason).into())
                 }
                 ScriptedChunkKind::Overloaded(retry_after) => {
-                    Err(kraai_provider_core::ProviderError::RateLimited {
+                    Err(kraai_provider_core::ProviderError::Overloaded {
                         message: String::from("overloaded"),
                         retry_after: Some(retry_after),
                     }

@@ -14,8 +14,13 @@ pub enum ProviderError {
     #[error("Provider stream interrupted: {0}")]
     StreamInterrupted(String),
 
-    #[error("{message}{}", retry_after_hint(*.retry_after))]
+    #[error("{message}{}", reset_hint(*.retry_after))]
     RateLimited {
+        message: String,
+        retry_after: Option<Duration>,
+    },
+    #[error("{message}{}", retry_hint(*.retry_after))]
+    Overloaded {
         message: String,
         retry_after: Option<Duration>,
     },
@@ -55,9 +60,15 @@ pub enum ProviderError {
     ModelCacheRefreshFailed(Vec<ProviderModelCacheRefreshError>),
 }
 
-fn retry_after_hint(retry_after: Option<Duration>) -> String {
+fn reset_hint(retry_after: Option<Duration>) -> String {
     retry_after
         .map(|delay| format!(" (resets in {})", crate::rate_limit::describe(delay)))
+        .unwrap_or_default()
+}
+
+fn retry_hint(retry_after: Option<Duration>) -> String {
+    retry_after
+        .map(|delay| format!(" (retry in {})", crate::rate_limit::describe(delay)))
         .unwrap_or_default()
 }
 
@@ -152,21 +163,11 @@ impl ProviderError {
                 message,
                 retry_after,
             },
-            Some("overloaded" | "overloaded_error" | "server_is_overloaded")
-                if retry_after.is_some() =>
-            {
-                Self::RateLimited {
-                    message,
-                    retry_after,
-                }
-            }
-            Some(
-                "server_error"
-                | "overloaded"
-                | "overloaded_error"
-                | "server_is_overloaded"
-                | "request_timeout",
-            ) => Self::Unavailable {
+            Some("overloaded" | "overloaded_error" | "server_is_overloaded") => Self::Overloaded {
+                message,
+                retry_after,
+            },
+            Some("server_error" | "request_timeout") => Self::Unavailable {
                 status: None,
                 message,
             },
@@ -179,6 +180,7 @@ impl ProviderError {
             self,
             Self::StreamInterrupted(_)
                 | Self::RateLimited { .. }
+                | Self::Overloaded { .. }
                 | Self::Unavailable { .. }
                 | Self::Transport(_)
         )
@@ -209,7 +211,10 @@ pub fn retry_delay(report: &color_eyre::Report) -> Option<Duration> {
     report
         .chain()
         .find_map(|cause| match cause.downcast_ref::<ProviderError>() {
-            Some(ProviderError::RateLimited { retry_after, .. }) => *retry_after,
+            Some(
+                ProviderError::RateLimited { retry_after, .. }
+                | ProviderError::Overloaded { retry_after, .. },
+            ) => *retry_after,
             _ => None,
         })
 }

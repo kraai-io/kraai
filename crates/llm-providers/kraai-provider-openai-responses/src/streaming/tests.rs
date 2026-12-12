@@ -166,8 +166,12 @@ async fn nested_overload_errors_carry_their_retry_delay() {
     let error = events.first().unwrap().as_ref().unwrap_err();
     assert_eq!(
         error.to_string(),
-        "OpenAI response stream failed: server_is_overloaded: Our servers are currently overloaded. (resets in 5m 28s)"
+        "OpenAI response stream failed: server_is_overloaded: Our servers are currently overloaded. (retry in 5m 28s)"
     );
+    assert!(matches!(
+        error.downcast_ref::<ProviderError>(),
+        Some(ProviderError::Overloaded { .. })
+    ));
     assert_eq!(
         kraai_provider_core::retry_delay(error),
         Some(std::time::Duration::from_secs(328))
@@ -227,6 +231,7 @@ async fn failed_responses_are_classified_by_error_code() {
         ("server_error", true, false),
         ("rate_limit_exceeded", true, false),
         ("request_timeout", true, false),
+        ("server_is_overloaded", true, false),
         ("context_length_exceeded", false, true),
         ("invalid_prompt", false, false),
     ] {
