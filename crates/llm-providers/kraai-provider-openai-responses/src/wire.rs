@@ -41,21 +41,14 @@ pub(crate) struct ResponsesStreamEvent {
     pub response: Option<ResponsesCompletedResponse>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct ResponsesCompletedResponse {
     #[serde(default)]
     pub usage: Option<ResponsesUsage>,
     #[serde(default)]
-    pub error: Option<ResponsesError>,
+    pub error: Option<serde_json::Value>,
     #[serde(default)]
     pub incomplete_details: Option<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ResponsesError {
-    pub code: Option<String>,
-    #[serde(default)]
-    pub message: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
