@@ -233,6 +233,7 @@ impl StreamReader {
         let mut response = ResponseState::default();
         let mut reissues = 0_u32;
         let mut waited = Duration::ZERO;
+        let mut waits = 0_u32;
         let mut warned_about_output_limit = false;
         let mut empty_retries = 0_u32;
         let could_compact = compacted || compaction.is_some();
@@ -409,10 +410,11 @@ impl StreamReader {
                         }) {
                             Some(delay) => {
                                 waited += delay;
+                                waits += 1;
                                 if let Some(observer) = context.retry_observer() {
                                     observer.on_retry_scheduled(&ProviderRetryEvent {
-                                        operation: "responses",
-                                        retry_number: reissues + 1,
+                                        operation: "stream",
+                                        retry_number: waits,
                                         delay,
                                         reason: String::from("Provider overloaded mid-response"),
                                     });

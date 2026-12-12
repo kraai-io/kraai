@@ -848,6 +848,65 @@ async fn transient_pre_boundary_failure_reissues_the_request() {
 }
 
 #[tokio::test]
+async fn mid_stream_overload_waits_are_numbered_and_do_not_use_up_reissues() {
+    let overloaded = || {
+        vec![ScriptedChunk::overloaded(std::time::Duration::from_millis(
+            1,
+        ))]
+    };
+    let harness = RuntimeTestHarness::new(vec![
+        overloaded(),
+        overloaded(),
+        overloaded(),
+        vec![ScriptedChunk::plain("complete answer")],
+    ])
+    .await;
+    let session_id = create_session_with_profile(&harness.handle, "test-profile").await;
+    harness
+        .handle
+        .send_message(
+            session_id.clone(),
+            String::from("answer"),
+            String::from("mock-model"),
+            String::from("mock"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let events = harness
+        .events
+        .wait_for("stream completion after overloads", |events| {
+            events.iter().any(|event| {
+                matches!(event, Event::StreamComplete { session_id: id, .. } if id == &session_id)
+                    || matches!(event, Event::StreamError { session_id: id, .. } if id == &session_id)
+            })
+        })
+        .await;
+    let retries: Vec<_> = events
+        .iter()
+        .filter_map(|event| {
+            if let Event::ProviderRetryScheduled {
+                session_id: id,
+                operation,
+                retry_number,
+                ..
+            } = event
+                && id == &session_id
+            {
+                Some((operation.as_str(), *retry_number))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(retries, vec![("stream", 1), ("stream", 2), ("stream", 3)]);
+    assert!(!events.iter().any(|event| {
+        matches!(event, Event::StreamError { session_id: id, .. } if id == &session_id)
+    }));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_runtime_that_lost_the_session_does_not_reissue_the_request() {
     let harness = RuntimeTestHarness::new(vec![
         vec![

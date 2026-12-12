@@ -33,6 +33,7 @@ enum ScriptedChunkKind {
     Error(String),
     ErrorWithSource(String, String),
     Interrupted(String),
+    Overloaded(std::time::Duration),
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +111,12 @@ impl ScriptedChunk {
             kind: ScriptedChunkKind::Interrupted(reason.into()),
         }
     }
+
+    pub(super) fn overloaded(retry_after: std::time::Duration) -> Self {
+        Self {
+            kind: ScriptedChunkKind::Overloaded(retry_after),
+        }
+    }
 }
 
 pub(super) type ProviderRequests = Arc<StdMutex<Vec<ProviderRequest>>>;
@@ -176,8 +183,8 @@ impl kraai_provider_core::Provider for ScriptedProvider {
             .pop_front()
             .ok_or_else(|| eyre!("no scripted stream remaining"))?;
 
-        Ok(Box::pin(stream::iter(script.into_iter().map(
-            |chunk| match chunk.kind {
+        Ok(Box::pin(stream::iter(script.into_iter().map(|chunk| {
+            match chunk.kind {
                 ScriptedChunkKind::Reasoning(payload) => {
                     Ok(kraai_provider_core::ProviderStreamEvent::Reasoning { payload })
                 }
@@ -212,8 +219,15 @@ impl kraai_provider_core::Provider for ScriptedProvider {
                 ScriptedChunkKind::Interrupted(reason) => {
                     Err(kraai_provider_core::ProviderError::StreamInterrupted(reason).into())
                 }
-            },
-        ))))
+                ScriptedChunkKind::Overloaded(retry_after) => {
+                    Err(kraai_provider_core::ProviderError::RateLimited {
+                        message: String::from("overloaded"),
+                        retry_after: Some(retry_after),
+                    }
+                    .into())
+                }
+            }
+        }))))
     }
 }
 
