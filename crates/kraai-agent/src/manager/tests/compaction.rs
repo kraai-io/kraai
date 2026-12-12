@@ -267,7 +267,7 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
 }
 
 #[tokio::test]
-async fn compaction_triggers_at_eighty_percent_of_reported_usage_and_unreported_content() {
+async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unreported_content() {
     let (manager, data_dir) = test_manager().await;
     let session = manager.create_session().await.unwrap();
     manager
@@ -321,7 +321,7 @@ async fn compaction_triggers_at_eighty_percent_of_reported_usage_and_unreported_
                 context(&manager, &session).await,
                 &system,
                 Some(tool.clone()),
-                Some(10_000),
+                Some(8_000),
                 &kraai_types::ModelSelection {
                     provider_id: ProviderId::new("mock"),
                     model_id: ModelId::new("mock-model"),
@@ -333,7 +333,7 @@ async fn compaction_triggers_at_eighty_percent_of_reported_usage_and_unreported_
             .due_compaction();
         assert_eq!(pending.is_some(), expected);
     }
-    for limit in [None, Some(0), Some(usize::MAX)] {
+    for limit in [None, Some(usize::MAX)] {
         let pending = manager
             .build_model_context(
                 &session,
@@ -374,7 +374,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             context(&manager, &session).await,
             &system,
             None,
-            Some(10_000),
+            Some(8_000),
             &kraai_types::ModelSelection {
                 provider_id: ProviderId::new("mock"),
                 model_id: ModelId::new("mock-model"),
@@ -445,7 +445,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             context(&manager, &session).await,
             &system,
             None,
-            Some(10_000),
+            Some(8_000),
             &kraai_types::ModelSelection {
                 provider_id: ProviderId::new("mock"),
                 model_id: ModelId::new("mock-model"),
@@ -469,7 +469,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             context(&manager, &session).await,
             &system,
             None,
-            Some(10_000),
+            Some(8_000),
             &kraai_types::ModelSelection {
                 provider_id: ProviderId::new("mock"),
                 model_id: ModelId::new("mock-model"),
@@ -581,7 +581,7 @@ async fn projected_compaction(
             context(manager, session).await,
             &prompt("instructions"),
             None,
-            Some(10_000),
+            Some(8_000),
             &kraai_types::ModelSelection {
                 provider_id: ProviderId::new("mock"),
                 model_id: ModelId::new("mock-model"),

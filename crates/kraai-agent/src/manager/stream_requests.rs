@@ -132,9 +132,11 @@ impl AgentManager {
             .build_turn_system_prompt(session_id, &profile, &workspace_dir)
             .await?;
 
-        let max_context = self
-            .resolve_model_max_context(&provider_id, &model_id)
-            .await;
+        let model = self.resolve_model(&provider_id, &model_id).await;
+        let max_context = model.as_ref().and_then(|model| model.max_context);
+        let compaction_point = model
+            .as_ref()
+            .and_then(kraai_provider_core::Model::compaction_point);
         let model_context::ModelContext {
             request: provider_request,
             compaction: context_compaction,
@@ -146,7 +148,7 @@ impl AgentManager {
                 context,
                 &system_prompt,
                 Some(ScriptToolDefinition::nushell()),
-                max_context,
+                compaction_point,
                 &selection,
             )
             .await?;

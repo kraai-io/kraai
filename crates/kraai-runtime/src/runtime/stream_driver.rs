@@ -281,7 +281,7 @@ impl StreamReader {
             }
             match end {
                 // A response cut off before it ran a script would leave the turn with nothing done.
-                // When the context left before compaction set the limit, compacting makes room for
+                // When the context left in the window set the limit, compacting makes room for
                 // a retry. A response with neither a call nor text means the provider dropped the
                 // cut off call, so it is retried once with a notice. Otherwise the model sees the cut
                 // off call as an invalid call, or the cut off text stands.

@@ -129,16 +129,13 @@ impl AgentManager {
         })
     }
 
-    pub(super) async fn resolve_model_max_context(
+    pub(super) async fn resolve_model(
         &self,
         provider_id: &ProviderId,
         model_id: &ModelId,
-    ) -> Option<usize> {
+    ) -> Option<kraai_provider_core::Model> {
         let provider = read(&self.providers).get_provider(provider_id)?;
-        provider
-            .get_model(model_id)
-            .await
-            .and_then(|model| model.max_context)
+        provider.get_model(model_id).await
     }
 }
 
