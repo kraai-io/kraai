@@ -41,6 +41,7 @@ impl OutputCapture {
         self.bytes.extend_from_slice(head);
         if !rest.is_empty() {
             let split = self.bytes.split_off(complete_utf8_prefix(&self.bytes));
+            self.tail_limit += self.head_limit - self.bytes.len();
             self.head_full = true;
             self.push_tail(&split);
             self.push_tail(rest);

@@ -180,3 +180,22 @@ fn agent_failures_get_a_hint_when_the_agent_socket_exists() {
         Some(SandboxHint::HostSocket)
     );
 }
+
+#[test]
+fn a_denial_split_by_the_line_size_cap_still_gets_a_hint() {
+    let stderr = format!("{}permission denied AGENTS.md\n", "x".repeat(65_523));
+    assert_eq!(
+        hint(context(), &output(1, &stderr)),
+        Some(SandboxHint::ProtectedEntry)
+    );
+}
+
+#[test]
+fn a_name_after_wide_whitespace_is_read_without_panicking() {
+    let filler = "y".repeat(40_000);
+    let stderr = format!("{filler}\n\u{2003}AGENTS.md: Permission denied\n{filler}\n");
+    assert_eq!(
+        hint(context(), &output(1, &stderr)),
+        Some(SandboxHint::ProtectedEntry)
+    );
+}

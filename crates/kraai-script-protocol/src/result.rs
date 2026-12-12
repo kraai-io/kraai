@@ -15,8 +15,19 @@ pub fn channel_needs_output_file(bytes: &[u8], total: u64) -> bool {
 }
 
 fn truncated(bytes: &[u8], total: u64) -> bool {
-    total.max(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-        > u64::try_from(CHANNEL_DISPLAY_LIMIT).unwrap_or(u64::MAX)
+    stream_len(bytes, total) > u64::try_from(CHANNEL_DISPLAY_LIMIT).unwrap_or(u64::MAX)
+}
+
+fn stream_len(bytes: &[u8], total: u64) -> u64 {
+    if total > 0 {
+        total
+    } else {
+        u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+    }
+}
+
+fn shows_channel(bytes: &[u8], total: u64) -> bool {
+    !bytes.is_empty() || truncated(bytes, total)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,8 +56,8 @@ pub fn render_tool_call_result(result: ToolCallResultView<'_>) -> String {
     }
     rendered.push('>');
 
-    let has_body = !result.stdout.is_empty()
-        || !result.stderr.is_empty()
+    let has_body = shows_channel(result.stdout, result.output_bytes.stdout)
+        || shows_channel(result.stderr, result.output_bytes.stderr)
         || result.diagnostic.is_some_and(|value| !value.is_empty())
         || result.sandbox_blocked.is_some()
         || result.sandbox_hint.is_some()
@@ -127,10 +138,10 @@ fn render_channel(
     total: u64,
     file: Option<&Path>,
 ) {
-    if bytes.is_empty() {
+    if !shows_channel(bytes, total) {
         return;
     }
-    let total = total.max(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+    let total = stream_len(bytes, total);
     let text = std::str::from_utf8(bytes).ok();
     let truncated = text.is_some() && truncated(bytes, total);
     rendered.push('<');

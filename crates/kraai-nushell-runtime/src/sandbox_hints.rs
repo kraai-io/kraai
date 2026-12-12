@@ -15,6 +15,7 @@ const WRITE_DENIALS: [&str; 4] = [
 /// Lines a multi-line error may put between the failure and the path it names.
 const NEARBY_LINES: usize = 2;
 const MAX_LINE_BYTES: usize = 64 * 1024;
+const LINE_CARRY_BYTES: usize = 4 * 1024;
 #[cfg(unix)]
 const MAX_SOCKET_CANDIDATES: usize = 64;
 #[cfg(unix)]
@@ -73,7 +74,7 @@ impl HintScan {
         partial.drain(..start);
         if partial.len() > MAX_LINE_BYTES {
             self.line(stream, &partial);
-            partial.clear();
+            partial.drain(..partial.len() - LINE_CARRY_BYTES);
         }
         self.lines(stream).partial = partial;
     }
@@ -185,8 +186,12 @@ impl HintContext {
                 .is_some_and(|parent| parent.ends_with(root.to_string_lossy().as_ref()))
         });
         let token = before
-            .rfind(|character: char| character.is_whitespace() || "'\"`([<=,;".contains(character))
-            .map_or(before, |end| &before[end + 1..]);
+            .char_indices()
+            .rev()
+            .find(|(_, character)| character.is_whitespace() || "'\"`([<=,;".contains(*character))
+            .map_or(before, |(end, character)| {
+                &before[end + character.len_utf8()..]
+            });
         rooted || matches!(token, "" | "./" | ".\\")
     }
 

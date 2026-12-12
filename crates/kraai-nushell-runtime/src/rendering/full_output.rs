@@ -231,6 +231,7 @@ async fn stitch(path: &Path) -> std::io::Result<u64> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let len = file.metadata().await?.len();
+            checkpoint(path, len, len).await?;
             (len, len)
         }
         Err(error) => return Err(error),
@@ -263,9 +264,7 @@ async fn stitch(path: &Path) -> std::io::Result<u64> {
             file_len += tokio::io::copy(&mut reader, &mut file).await?;
             file.flush().await?;
             stream_end = offset + segment_len;
-            let progress = progress_path(path);
-            tokio::fs::write(&progress, format!("{file_len} {stream_end}")).await?;
-            tokio::fs::rename(&progress, &marker).await?;
+            checkpoint(path, file_len, stream_end).await?;
         }
         drop(reader);
         segments::remove(&segment).await?;
@@ -273,6 +272,12 @@ async fn stitch(path: &Path) -> std::io::Result<u64> {
     file.flush().await?;
     segments::remove(&marker).await?;
     Ok(stream_end)
+}
+
+async fn checkpoint(path: &Path, file_len: u64, stream_end: u64) -> std::io::Result<()> {
+    let progress = progress_path(path);
+    tokio::fs::write(&progress, format!("{file_len} {stream_end}")).await?;
+    tokio::fs::rename(&progress, tail_prefix(path)).await
 }
 
 async fn write_whole(mut file: File, bytes: &[u8]) -> std::io::Result<()> {

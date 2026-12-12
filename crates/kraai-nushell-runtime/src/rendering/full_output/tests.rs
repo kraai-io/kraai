@@ -40,8 +40,8 @@ fn notice(omitted: usize) -> String {
 fn first_and_last_halves() -> (Vec<u8>, Vec<u8>) {
     let bytes = letters(100_000);
     let mut expected = bytes.get(..20_000).unwrap().to_vec();
-    expected.extend(notice(60_000).bytes());
-    expected.extend(bytes.get(80_000..).unwrap());
+    expected.extend(notice(55_000).bytes());
+    expected.extend(bytes.get(75_000..).unwrap());
     (bytes, expected)
 }
 
@@ -158,4 +158,31 @@ async fn recovery_without_a_file_reports_nothing() {
         recover_output_file(&directory.path().join("missing")).await,
         None
     );
+}
+
+#[tokio::test]
+async fn a_stitch_that_fails_leaves_a_checkpoint_to_resume_from() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("out.stdout");
+    let (bytes, expected) = first_and_last_halves();
+    stop_before_finishing(&path, &bytes).await;
+    let segments = super::segments::list(&super::tail_prefix(&path))
+        .await
+        .unwrap();
+    let (_, unreadable) = segments.first().unwrap();
+    let kept = std::fs::read(unreadable).unwrap();
+    std::fs::remove_file(unreadable).unwrap();
+    std::fs::create_dir(unreadable).unwrap();
+
+    assert_eq!(recover_output_file(&path).await, None);
+    assert_eq!(
+        std::fs::read_to_string(super::tail_prefix(&path)).unwrap(),
+        "20000 20000"
+    );
+
+    std::fs::remove_dir(unreadable).unwrap();
+    std::fs::write(unreadable, kept).unwrap();
+    assert_eq!(recover_output_file(&path).await, Some(100_000));
+    assert_eq!(std::fs::read(&path).unwrap(), expected);
+    assert_eq!(only_file(directory.path()), ["out.stdout"]);
 }

@@ -220,3 +220,52 @@ fn truncated_text_reports_the_size_of_the_whole_stream() {
     let omitted = 10_000_000 - super::CHANNEL_DISPLAY_LIMIT;
     assert!(rendered.contains(&format!("\n[{omitted} bytes omitted]\n")));
 }
+
+fn render_stdout(stdout: &[u8], total: u64, file: Option<&std::path::Path>) -> String {
+    render_tool_call_result(ToolCallResultView {
+        status: ScriptExecutionStatus::Completed,
+        exit_code: Some(0),
+        elapsed_millis: None,
+        stdout,
+        stderr: &[],
+        output_bytes: OutputByteCounts {
+            stdout: total,
+            stderr: 0,
+        },
+        diagnostic: None,
+        stdout_file: file,
+        stderr_file: None,
+        sandbox_blocked: None,
+        sandbox_hint: None,
+        rewrites: &ScriptRewrites::default(),
+    })
+}
+
+#[test]
+fn a_capture_with_its_own_notice_keeps_the_real_size() {
+    let half = super::CHANNEL_DISPLAY_LIMIT / 2;
+    let captured = format!(
+        "{}\n[kraai: 1 bytes omitted from the middle of this output]\n{}",
+        "x".repeat(half),
+        "x".repeat(half)
+    );
+    let total = u64::try_from(super::CHANNEL_DISPLAY_LIMIT + 1).unwrap();
+    let rendered = render_stdout(captured.as_bytes(), total, None);
+    assert!(rendered.contains(&format!("byte_count=\"{total}\"")));
+    assert!(rendered.contains("\n[1 bytes omitted]\n"));
+}
+
+#[test]
+fn a_recovered_stream_without_a_capture_still_names_its_file() {
+    let file = std::path::Path::new("/out/run.stdout");
+    let rendered = render_stdout(b"", 1 << 20, Some(file));
+    assert!(rendered.contains(
+        "<stdout byte_count=\"1048576\" full_output=\"/out/run.stdout\" truncated=\"true\">"
+    ));
+    assert!(rendered.contains("\n[1048576 bytes omitted]\n"));
+    assert_eq!(
+        render_stdout(b"", 0, None),
+        render_stdout(b"", 10, None),
+        "a short stream with no capture has nothing to show"
+    );
+}

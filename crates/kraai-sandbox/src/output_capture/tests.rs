@@ -76,3 +76,16 @@ fn untruncated_binary_and_split_unicode_are_preserved() {
         assert_eq!(capture(bytes.iter().map(|byte| vec![*byte])), bytes);
     }
 }
+
+#[test]
+fn a_character_held_back_from_the_head_still_fits_in_the_limit() {
+    let limit = 16 * 1024;
+    let mut text = "a".repeat(limit / 2 - 1);
+    text.push('€');
+    text.push_str(&"b".repeat(limit - text.len()));
+    for input in [text.into_bytes(), vec![b'c'; limit]] {
+        let mut capture = OutputCapture::new(limit);
+        capture.push(&input);
+        assert_eq!(capture.into_bytes(), input);
+    }
+}

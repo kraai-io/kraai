@@ -46,7 +46,7 @@ impl Segments {
                 segment.file.flush().await?;
                 self.closed.push_back((segment.offset, segment.path));
             }
-            while self.closed.len() >= self.max {
+            while self.closed.len() > self.max {
                 if let Some((offset, path)) = self.closed.pop_front() {
                     tokio::fs::remove_file(&path).await?;
                     dropped.push(offset);
