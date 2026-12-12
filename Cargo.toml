@@ -173,7 +173,7 @@ object = { version = "0.41.0", default-features = false, features = [
   "read_core",
   "std",
 ] }
-process-wrap = { version = "10.0.1", default-features = false, features = [
+process-wrap = { version = "11.0.0", default-features = false, features = [
   "job-object",
   "kill-on-drop",
   "process-group",
@@ -221,7 +221,7 @@ napi-build = "2.4.1"
 napi-derive = "3.6.3"
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 webbrowser = "1.2.4"
-windows-sys = "0.61.2"
+windows-sys = "0.101.0"
 
 [patch.crates-io]
 ts-rs-macros = { git = "https://github.com/Aleph-Alpha/ts-rs", rev = "a6bbbd183aae4142c273e3ff2042d30a3b1a808f" }
