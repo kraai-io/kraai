@@ -93,6 +93,7 @@ async fn requests_go_to_the_responses_endpoint_with_a_raw_script_tool() {
         .generate_reply_stream(
             &id,
             ProviderRequest {
+                measured: None,
                 messages: vec![
                     ConversationItem::System {
                         text: "Be brief.".into(),
@@ -212,6 +213,7 @@ async fn reasoning_requests_keep_the_model_default_reasoning_context() {
         .generate_reply_stream(
             &id,
             ProviderRequest {
+                measured: None,
                 messages: vec![ConversationItem::User {
                     content: "Hello".into(),
                 }],

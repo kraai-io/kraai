@@ -121,26 +121,34 @@ impl AgentManager {
             .iter()
             .flat_map(|checkpoint| &checkpoint.superseded_usage)
             .collect();
+        let usage = |message: &Message| {
+            (!superseded_usage.contains(&message.id))
+                .then(|| snapshot::message_context_usage(message))
+                .flatten()
+                .map(|context| context.usage)
+        };
         let reported = history
             .iter()
             .enumerate()
             .rev()
-            .filter(|(_, message)| !superseded_usage.contains(&message.id))
-            .find_map(|(index, message)| {
-                snapshot::message_context_usage(message)
-                    .map(|context| (index, context.usage.used_context_tokens()))
-            });
-        let unreported_tokens: usize = history
+            .find_map(|(index, message)| usage(message).map(|usage| (index, usage)));
+        let measured_through: Vec<_> = history
             .iter()
-            .skip(reported.map_or(0, |(index, _)| index + 1))
-            .map(|message| message.content.estimated_tokens())
-            .sum();
-        let covered_through = history.last().map(|message| message.id.clone());
-        let mut request = assemble(
+            .skip(1)
+            .map(|message| usage(message).map(|usage| usage.prompt_tokens()))
+            .chain([None])
+            .collect();
+        let tail_start = reported
+            .as_ref()
+            .map(|(index, _)| *index)
+            .filter(|index| *index > 0)
+            .unwrap_or(history.len());
+        let history: Arc<[Message]> = history.into();
+        let (mut request, mut message_indices) = assemble(
             &prompt.prefix,
             &files,
             previous.as_ref(),
-            history,
+            &history,
             script_tool,
             &selection.options,
         );
@@ -152,25 +160,29 @@ impl AgentManager {
             })
         {
             request.messages.insert(1, user.clone());
+            message_indices.iter_mut().for_each(|index| *index += 1);
         }
         crate::context_state::append_notifications(&mut request, &files.notifications);
-        let request_tokens: usize = request
-            .messages
-            .iter()
-            .map(ConversationItem::estimated_tokens)
-            .sum();
-        let projected_tokens = reported
-            .map_or(0, |(_, used)| used.saturating_add(unreported_tokens))
-            .max(request_tokens);
-        let compact_first = compaction_point.is_some_and(|point| projected_tokens >= point);
+        request.measured = reported.and_then(|(index, usage)| {
+            message_indices
+                .get(index)
+                .map(|item| kraai_provider_core::MeasuredInput {
+                    items: item + 1,
+                    tokens: usage.used_context_tokens(),
+                })
+        });
+        let compact_first = compaction_point.is_some_and(|point| request.input_tokens() >= point);
         let notifications = files.notifications.clone();
-        let compaction = covered_through.is_some().then(|| ContextCompaction {
+        let compaction = (!history.is_empty()).then(|| ContextCompaction {
             store,
             usage_store: self.usage_store.clone(),
             session_id: session_id.clone(),
             prefix: prompt.prefix.clone(),
             context: files,
-            covered_through,
+            history,
+            message_indices,
+            measured_through,
+            tail_start,
             previous_boundary: previous.map(|checkpoint| checkpoint.covered_through),
             on_usage: None,
             usage_barrier: None,

@@ -84,6 +84,7 @@ pub struct ProviderRequest {
     pub messages: Vec<ConversationItem>,
     pub script_tool: Option<ScriptToolDefinition>,
     pub options: kraai_types::ModelOptionValues,
+    pub measured: Option<crate::MeasuredInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -97,12 +97,16 @@ pub struct TokenUsage {
 }
 
 impl TokenUsage {
-    pub fn used_context_tokens(&self) -> usize {
+    pub fn prompt_tokens(&self) -> usize {
         self.input_tokens
-            .saturating_add(self.output_tokens)
-            .saturating_add(self.reasoning_tokens)
             .saturating_add(self.cache_read_tokens)
             .saturating_add(self.cache_write_tokens)
+    }
+
+    pub fn used_context_tokens(&self) -> usize {
+        self.prompt_tokens()
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.reasoning_tokens)
     }
 }
 

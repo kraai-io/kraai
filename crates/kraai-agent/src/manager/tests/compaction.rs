@@ -287,7 +287,7 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
         name: "tool".into(),
         description: "tool instructions".into(),
     };
-    for (input, expected) in [(6794, false), (6795, true), (8800, true), (3200, false)] {
+    for (input, expected) in [(6793, false), (6794, true), (8800, true), (3200, false)] {
         let mut message = manager
             .message_store
             .get(&assistant)
@@ -435,7 +435,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
         manager.undo_last_user_message(&session).await.unwrap(),
         Some("abandoned request".into())
     );
-    manager
+    let resumed = manager
         .add_message(&session, ChatRole::User, "continue".into(), None)
         .await
         .unwrap();
@@ -480,7 +480,14 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
         .unwrap()
         .due_compaction();
     let pending = pending.expect("expected compaction after new usage");
-    assert_eq!(pending.covered_through, Some(next));
+    assert_eq!(pending.covered_through(), Some(&resumed));
+    assert_eq!(
+        pending
+            .history
+            .get(pending.tail_start)
+            .map(|message| &message.id),
+        Some(&next)
+    );
     assert_eq!(pending.previous_boundary, Some(saved.covered_through));
     cleanup_dir(data_dir).await;
 }

@@ -21,6 +21,8 @@ use crate::handle::RuntimeEventSender;
 
 const MAX_STREAM_REISSUES: u32 = 2;
 const MAX_EMPTY_RESPONSE_RETRIES: u32 = 2;
+const OVERFLOW_AFTER_COMPACTION: &str =
+    "The conversation still exceeds the context window after compaction";
 const EMPTY_RESPONSE_NOTICE: &str = "Your previous response was empty. Continue.";
 pub(super) const POST_BOUNDARY_DRAIN_YIELD_INTERVAL: usize = 256;
 
@@ -86,6 +88,7 @@ struct ResponseRequest {
     provider_request: ProviderRequest,
     context: ProviderRequestContext,
     compaction: Option<ContextCompaction>,
+    compacted: bool,
 }
 
 impl StreamReader {
@@ -109,6 +112,7 @@ impl StreamReader {
                 .observe_usage(self.barrier.clone(), on_auxiliary_usage)
                 .with_image_resolver(self.image_resolver())
         });
+        let compacted = compact_first && compaction.is_some();
         let provider_request = match compaction.take_if(|_| compact_first) {
             Some(compaction) => {
                 match self
@@ -145,6 +149,7 @@ impl StreamReader {
             provider_request,
             context,
             compaction,
+            compacted,
         })
         .await
     }
@@ -223,11 +228,13 @@ impl StreamReader {
             mut provider_request,
             context,
             mut compaction,
+            compacted,
         } = request;
         let mut response = ResponseState::default();
         let mut reissues = 0_u32;
         let mut warned_about_output_limit = false;
         let mut empty_retries = 0_u32;
+        let could_compact = compacted || compaction.is_some();
         loop {
             let started = Instant::now();
             let stream = match self
@@ -263,10 +270,16 @@ impl StreamReader {
                             Err(RestartFailure::Stopped) => return StreamDriveResult::Stopped,
                         }
                     }
-                    let error = format!(
-                        "Provider request {message_id} failed to start after {} ms: {error:#}",
-                        started.elapsed().as_millis()
-                    );
+                    let error = if could_compact
+                        && kraai_provider_core::is_context_overflow_error(&error)
+                    {
+                        format!("{OVERFLOW_AFTER_COMPACTION}: {error:#}")
+                    } else {
+                        format!(
+                            "Provider request {message_id} failed to start after {} ms: {error:#}",
+                            started.elapsed().as_millis()
+                        )
+                    };
                     tracing::error!(request_id = %message_id, provider_id = %provider_id, model_id = %model_id,
                         elapsed_ms = started.elapsed().as_millis(), error = %error,
                         "Provider request failed to start");
@@ -293,14 +306,15 @@ impl StreamReader {
                         None => None,
                     };
                     let context_bound = model.as_ref().is_some_and(|model| {
-                        model.output_limited_by_context(&provider_request.messages)
+                        model.output_limited_by_context(provider_request.input_tokens())
                     });
                     let compaction = match compaction.take_if(|_| context_bound) {
                         Some(compaction) => Some(compaction),
                         None if !warned_about_output_limit && response.is_empty() => {
                             warned_about_output_limit = true;
-                            let limit = model
-                                .and_then(|model| model.output_limit(&provider_request.messages));
+                            let limit = model.and_then(|model| {
+                                model.output_limit(provider_request.input_tokens())
+                            });
                             provider_request
                                 .messages
                                 .push(ConversationItem::FileContext {
@@ -382,6 +396,11 @@ impl StreamReader {
                     }
                     let compaction = compaction.take_if(|_| overflow);
                     if compaction.is_none() {
+                        if overflow && could_compact {
+                            return StreamDriveResult::FailedDuringStream {
+                                error: format!("{OVERFLOW_AFTER_COMPACTION}: {error}"),
+                            };
+                        }
                         if !transient || reissues >= MAX_STREAM_REISSUES {
                             return StreamDriveResult::FailedDuringStream { error };
                         }

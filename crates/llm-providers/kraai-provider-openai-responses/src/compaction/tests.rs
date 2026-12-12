@@ -17,6 +17,7 @@ fn trims_new_tool_output_without_removing_call_or_encrypted_history() {
         })],
     };
     let mut request = ProviderRequest {
+        measured: None,
         messages: vec![
             encrypted.clone(),
             call.clone(),
@@ -62,6 +63,7 @@ fn truncated_images_remain_reopenable_without_resolving_the_blobs() {
             .map(|image| ContentPart::Image { image }),
     );
     let mut request = ProviderRequest {
+        measured: None,
         messages: vec![ConversationItem::ScriptResult {
             outcome: kraai_execution_types::ScriptExecutionOutcome {
                 status: kraai_execution_types::ScriptExecutionStatus::Completed,

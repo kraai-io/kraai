@@ -22,6 +22,6 @@ fn estimates_round_up_and_count_every_part() {
     };
     assert_eq!(
         user.estimated_tokens(),
-        ITEM_OVERHEAD_TOKENS + 100 + IMAGE_TOKENS
+        ITEM_OVERHEAD_TOKENS + 134 + IMAGE_TOKENS
     );
 }

@@ -43,7 +43,7 @@ fn assembly_preserves_history_and_context_section_order() {
     })
     .collect();
     let file = |text: &str| ConversationItem::FileContext { text: text.into() };
-    let request = assemble(
+    let (request, indices) = assemble(
         "instructions",
         &RefreshedContextState {
             snapshots,
@@ -63,7 +63,7 @@ fn assembly_preserves_history_and_context_section_order() {
             ..Default::default()
         },
         Some(&previous),
-        vec![
+        &[
             message("user", user.clone()),
             message("reply", reply.clone()),
         ],
@@ -89,12 +89,13 @@ fn assembly_preserves_history_and_context_section_order() {
             file("reply file"),
         ],
     );
+    assert_eq!(indices, vec![6, 10]);
 }
 
 #[tokio::test]
 async fn missing_boundary_fails_before_requesting_compaction() {
     let (mut context, providers, requests, root) = fixture(false, Vec::new(), false);
-    context.covered_through = None;
+    context.tail_start = 0;
     let error = context
         .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
         .await
