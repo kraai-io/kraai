@@ -10,14 +10,6 @@
       deny.settings = {
         advisories.ignore = [
           {
-            id = "RUSTSEC-2026-0194";
-            reason = "quick-xml via wayland-scanner parses bundled protocol XML at build time only";
-          }
-          {
-            id = "RUSTSEC-2026-0195";
-            reason = "quick-xml via wayland-scanner parses bundled protocol XML at build time only";
-          }
-          {
             id = "RUSTSEC-2026-0628";
             reason = "calamine via nu-command 0.117, which pins ^0.38; nushell main has 0.39 (nushell/nushell#19723), remove on nushell 0.118";
           }
