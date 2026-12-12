@@ -12,7 +12,7 @@ fn preferences_use_session_storage_root_without_home() {
             .canonicalize()
             .expect("canonical workspace");
         let root = crate::agent_state_root().expect("session storage root");
-        let expected = root.join("workspaces");
+        let expected = root.join("data/workspaces");
         let path = WorkspacePreferencesStore::new(&root).preference_path(&workspace);
         assert_eq!(path.parent(), Some(expected.as_path()));
         return;
@@ -43,7 +43,7 @@ fn preferences_preserve_storage_format_and_ignore_unrelated_temp_files() {
     let workspace = Path::new("workspace");
     assert!(store.load(workspace).unwrap() == WorkspacePreferences::default());
     std::fs::create_dir_all(&store.root).unwrap();
-    let path = root.join("workspaces/776f726b7370616365.json");
+    let path = root.join("data/workspaces/776f726b7370616365.json");
     std::fs::write(&path, br#"{"provider_id":"provider"}"#).unwrap();
     let preferences = store.load(workspace).unwrap();
     assert!(preferences.provider_id.as_deref() == Some("provider"));
