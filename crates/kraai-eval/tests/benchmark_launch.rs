@@ -71,7 +71,7 @@ fn more_tasks_and_attempts_reuse_the_same_results_folder() {
     let root = temporary("benchmark-folder");
     let runner = std::env::current_exe().unwrap();
     let mut folders = Vec::new();
-    for (count, attempts) in [("5", "1"), ("10", "1"), ("10", "2")] {
+    for (count, attempts, concurrency) in [("5", "1", "1"), ("10", "1", "4"), ("10", "2", "8")] {
         let plan = dry_run(
             &root,
             &runner,
@@ -82,12 +82,18 @@ fn more_tasks_and_attempts_reuse_the_same_results_folder() {
                 count,
                 "--attempts",
                 attempts,
+                "--concurrency",
+                concurrency,
             ],
         )
         .unwrap();
         assert!(
             plan.get("dataset").and_then(serde_json::Value::as_str)
-                == Some("terminal-bench/terminal-bench@4.0.0")
+                == Some("terminal-bench/terminal-bench@4.1.0")
+        );
+        assert!(
+            plan.get("concurrency").and_then(serde_json::Value::as_u64)
+                == Some(concurrency.parse().unwrap())
         );
         assert!(
             plan.get("tasks").and_then(serde_json::Value::as_u64) == Some(count.parse().unwrap())
@@ -109,7 +115,7 @@ fn more_tasks_and_attempts_reuse_the_same_results_folder() {
         folder.starts_with(
             root.canonicalize()
                 .unwrap()
-                .join("terminal-bench-4.0.0/gpt-6-astra-low")
+                .join("terminal-bench-4.1.0/gpt-6-astra-low")
         )
     );
     fs::remove_dir_all(root).unwrap();

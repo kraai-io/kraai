@@ -59,7 +59,7 @@ class IncrementalPlanTests(unittest.IsolatedAsyncioTestCase):
                 job_name="job", jobs_dir=root, tasks=tasks[:5],
                 agents=[AgentConfig(name="oracle")],
             )
-            args = argparse.Namespace(job_dir=root, dataset="fixture@1", registry_path=None)
+            args = argparse.Namespace(job_dir=root, dataset="fixture@1")
             with patch("kraai_harbor.plan.DatasetConfig.get_task_configs", new=AsyncMock(return_value=tasks[:5][::-1])):
                 initial = await prepare_initial_config(args, [f"task-{i}" for i in range(5)])
             config.tasks = JobConfig.model_validate_json(initial.read_text()).tasks
@@ -100,7 +100,7 @@ class IncrementalPlanTests(unittest.IsolatedAsyncioTestCase):
             archive_interrupted(job.job_dir)
             self.assertFalse(interrupted.exists())
             args = argparse.Namespace(
-                job_dir=job.job_dir, dataset="fixture@1", registry_path=None, attempts=1,
+                job_dir=job.job_dir, dataset="fixture@1", attempts=1, concurrency=1,
             )
             for count, attempts, remaining in [(10, 1, 5), (10, 2, 10), (10, 2, 0), (5, 1, 0), (5, 3, 5)]:
                 args.attempts = attempts
@@ -129,7 +129,7 @@ class NamespacedResolutionTests(unittest.IsolatedAsyncioTestCase):
         from kraai_harbor.plan import resolve_tasks
 
         tasks = [TaskConfig(name="org-a/task", ref="v1"), TaskConfig(name="org-b/task", ref="v1")]
-        args = argparse.Namespace(dataset="org/dataset@v1", registry_path=None)
+        args = argparse.Namespace(dataset="org/dataset@v1")
         with patch("kraai_harbor.plan.DatasetConfig.get_task_configs", new=AsyncMock(return_value=tasks[::-1])):
             resolved = await resolve_tasks(args, ["org-a/task", "org-b/task"])
         self.assertEqual(resolved, tasks)
@@ -145,6 +145,6 @@ class NamespacedResolutionTests(unittest.IsolatedAsyncioTestCase):
             targets = attempt_targets(Path("unused"), ["org-a/task"], 2, "org/dataset@v1")
         self.assertEqual(dict(targets), {"org-a/task": 2, "org-b/task": 1})
         with patch("kraai_harbor.state.completed_trials", return_value=results):
-            counts = progress(Path("unused"), ["org-a/task", "org-b/task"], 2)
+            counts = progress(Path("unused"), "org/dataset@v1", ["org-a/task", "org-b/task"], 2)
         self.assertEqual(counts["tasks"]["org-a/task"]["remaining"], 1)
         self.assertEqual(counts["tasks"]["org-b/task"]["remaining"], 1)

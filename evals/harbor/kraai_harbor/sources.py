@@ -1,19 +1,7 @@
-import json
 import re
 from pathlib import Path
 
 _URL = re.compile(r"https?://[^\s\"'<>\\`()\[\]{}]+")
-
-
-def repositories(registry: Path) -> set[str]:
-    if not registry.is_file():
-        return set()
-    return {
-        re.sub(r"^https?://|\.git$", "", task["git_url"])
-        for dataset in json.loads(registry.read_text())
-        for task in dataset.get("tasks", [])
-        if isinstance(task.get("git_url"), str)
-    }
 
 
 def source_urls(trial: Path, task: str, known: set[str]) -> list[str]:

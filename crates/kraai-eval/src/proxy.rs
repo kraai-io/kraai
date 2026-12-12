@@ -368,6 +368,7 @@ enum DownstreamDelivery {
 }
 
 struct ForwardOutcome {
+    counted: bool,
     status: Option<u16>,
     delivery: DownstreamDelivery,
     usage: Option<UsageMetrics>,
@@ -382,6 +383,7 @@ struct ForwardOutcome {
 impl ForwardOutcome {
     fn pending() -> Self {
         Self {
+            counted: false,
             status: None,
             delivery: DownstreamDelivery::Incomplete,
             usage: None,
@@ -401,6 +403,13 @@ impl ForwardOutcome {
             stage: "response_headers",
             ..Self::pending()
         }
+    }
+
+    fn uses_request_cap(&self) -> bool {
+        self.usage.is_some()
+            || self
+                .status
+                .is_some_and(|status| (400..500).contains(&status) && status != 429)
     }
 }
 

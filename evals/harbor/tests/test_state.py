@@ -1,10 +1,16 @@
 import argparse
 import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fixtures import Fixture
+from kraai_harbor import datasets
+from unittest.mock import patch
+
 from kraai_harbor.datasets import (
+    DISABLED_TASKS,
+    SOURCE_REPOSITORIES,
     TERMINAL_BENCH,
-    default_registry,
     eligible_tasks,
     order_tasks,
     select_tasks,
@@ -26,11 +32,10 @@ class StateTests(Fixture):
             full_dataset=False,
             docker_compose=[],
             allow_agent_host=[],
-            registry_path=None,
         )
         self.tasks = ["one", "two"]
 
-    def trial(self, name, task, reward=1, error=None, finished=True):
+    def trial(self, name, task, reward=1, error=None, finished=True, agent_started=True):
         path = self.args.job_dir / name
         path.mkdir(parents=True)
         (path / "config.json").write_text("{}")
@@ -42,10 +47,77 @@ class StateTests(Fixture):
                     "finished_at": "2026-09-20T00:00:00Z" if finished else None,
                     "verifier_result": {"rewards": {"reward": reward}},
                     "exception_info": {"exception_type": error} if error else None,
+                    "agent_setup": {"started_at": "2026-09-20T00:00:00Z"} if agent_started else None,
                 }
             )
         )
         return path
+
+    def test_errors_from_failed_model_requests_or_environments_are_rerun(self):
+        prepare_run(self.args, self.tasks)
+        completed = {"status": 200, "path": "/v1/responses", "usage": {"total_tokens": 1}, "error": None}
+        for name, events in {
+            "overloaded": [completed, {"status": 503, "error": None}],
+            "rate-limited": [completed, {"status": 429, "response_bytes": 81, "error": None}],
+            "failed-mid-stream": [completed, {**completed, "usage": None}],
+            "agent-bug": [{"status": 503, "error": None}, completed],
+            "request-cap": [completed, {"status": 429, "response_bytes": 0, "error": None}],
+        }.items():
+            controller = self.trial(name, "one", reward=0, error="NonZeroAgentExitCodeError") / "kraai-controller"
+            controller.mkdir()
+            (controller / "proxy.events.jsonl").write_text(
+                "".join(json.dumps(event) + "\n" for event in events)
+            )
+        self.trial("environment-failed", "two", reward=0, error="RuntimeError", agent_started=False)
+        unreachable = self.trial("unreachable", "two", reward=0, error="AgentTimeoutError") / "kraai-controller"
+        unreachable.mkdir()
+        (unreachable / "proxy.events.jsonl").write_text(json.dumps({"status": None, "error": "connect"}) + "\n")
+        passed = self.trial("passed-after-retries", "two") / "kraai-controller"
+        passed.mkdir()
+        (passed / "proxy.events.jsonl").write_text(json.dumps({"status": 503, "error": None}) + "\n")
+        summary = progress(self.args.job_dir, self.args.dataset, self.tasks, 2)
+        self.assertEqual(summary["tasks"]["one"]["errors"], 2)
+        self.assertEqual(summary["tasks"]["one"]["remaining"], 0)
+        self.assertEqual(summary["tasks"]["two"]["passed"], 1)
+        self.assertEqual(summary["tasks"]["two"]["errors"], 0)
+        archive_interrupted(self.args.job_dir)
+        self.assertEqual(
+            sorted(path.name for path in self.args.job_dir.iterdir() if path.is_dir()),
+            ["agent-bug", "passed-after-retries", "request-cap"],
+        )
+        self.assertEqual(len(list(self.root.glob("interrupted/*"))), 5)
+
+    def test_timeouts_are_rerun_when_provider_waits_took_a_tenth_of_the_run(self):
+        prepare_run(self.args, self.tasks)
+        start = datetime(2026, 9, 20, tzinfo=timezone.utc)
+        base = start.timestamp() * 1000
+
+        def request(end_s, duration_s, **fields):
+            fields = {"status": 200, "path": "/v1/responses", "usage": {"total_tokens": 1}, **fields}
+            return {"timestamp_ms": base + end_s * 1000, "duration_ms": duration_s * 1000, "error": None, **fields}
+
+        for name, events in {
+            "waited-out-overload": [request(60, 10), request(70, 1, status=503), request(410, 10)],
+            "waited-mid-stream": [request(60, 10), request(200, 140, usage=None), request(400, 10)],
+            "brief-overload": [request(60, 10), request(70, 1, status=503), request(100, 10)],
+            "slow-agent": [request(60, 10), request(900, 30)],
+        }.items():
+            trial = self.trial(name, "one", reward=0, error="AgentTimeoutError")
+            result = json.loads((trial / "result.json").read_text())
+            result["agent_execution"] = {
+                "started_at": start.isoformat(),
+                "finished_at": (start + timedelta(seconds=1000)).isoformat(),
+            }
+            (trial / "result.json").write_text(json.dumps(result))
+            (trial / "kraai-controller").mkdir()
+            (trial / "kraai-controller" / "proxy.events.jsonl").write_text(
+                "".join(json.dumps(event) + "\n" for event in events)
+            )
+        archive_interrupted(self.args.job_dir)
+        self.assertEqual(
+            sorted(path.name for path in self.args.job_dir.iterdir() if path.is_dir()),
+            ["brief-overload", "slow-agent"],
+        )
 
     def test_resume_counts_passes_failures_and_errors_but_not_cancellation(self):
         prepare_run(self.args, self.tasks)
@@ -65,9 +137,6 @@ class StateTests(Fixture):
 
     def test_trials_that_saw_benchmark_sources_are_flagged(self):
         prepare_run(self.args, self.tasks)
-        (self.args.job_dir / "kraai-registry.json").write_text(
-            json.dumps([{"tasks": [{"git_url": "https://github.com/example/bench.git"}]}])
-        )
         transcripts = {
             "by-name": "see https://github.com/mirror/tasks/one/solution/solve.py\\nnext",
             "by-repo": '{"text":"https://github.com/example/bench/blob/main/README.md'
@@ -79,7 +148,8 @@ class StateTests(Fixture):
             agent = self.trial(name, "one") / "agent"
             agent.mkdir()
             (agent / "runner.stdout.jsonl").write_text(text)
-        summary = progress(self.args.job_dir, self.tasks, 3)
+        with patch.dict(SOURCE_REPOSITORIES, {self.args.dataset: {"github.com/example/bench"}}):
+            summary = progress(self.args.job_dir, self.args.dataset, self.tasks, 3)
         self.assertEqual(summary["tasks"]["one"]["leaked"], 2)
         self.assertEqual(
             summary["leaks"],
@@ -139,7 +209,7 @@ class StateTests(Fixture):
         path = self.trial("one", "one") / "result.json"
         path.write_text("{")
         with self.assertRaisesRegex(ValueError, "refusing to rerun"):
-            progress(self.args.job_dir, self.tasks, 2)
+            progress(self.args.job_dir, self.args.dataset, self.tasks, 2)
 
     def test_wrong_shaped_results_are_rejected_without_moving_or_changing_them(self):
         from kraai_harbor.plan import attempt_targets
@@ -160,7 +230,7 @@ class StateTests(Fixture):
                 path.write_text(json.dumps(result))
                 before = path.read_bytes()
                 for action in (
-                    lambda: progress(self.args.job_dir, self.tasks, 2),
+                    lambda: progress(self.args.job_dir, self.args.dataset, self.tasks, 2),
                     lambda: attempt_targets(self.args.job_dir, self.tasks, 2, self.args.dataset),
                     lambda: archive_interrupted(self.args.job_dir),
                 ):
@@ -182,7 +252,7 @@ class StateTests(Fixture):
         archived = list(self.root.glob("interrupted/*/trial.log"))
         self.assertEqual(len(archived), 1)
         self.assertEqual(archived[0].read_text(), "adapter initialization failed")
-        self.assertEqual(progress(self.args.job_dir, self.tasks, 2)["completed"], 0)
+        self.assertEqual(progress(self.args.job_dir, self.args.dataset, self.tasks, 2)["completed"], 0)
 
     def test_lock_prevents_concurrent_run_and_releases_after_error(self):
         path = self.root / "locks/job.lock"
@@ -205,24 +275,19 @@ class StateTests(Fixture):
                 select_tasks("test@1", tasks, count)
 
     def test_gpu_tasks_are_disabled_before_sampling(self):
-        path = default_registry(TERMINAL_BENCH)
-        registry = json.loads(path.read_text())[0]
-        available = {task["name"] for task in registry["tasks"]}
+        disabled = set(DISABLED_TASKS[TERMINAL_BENCH])
+        available = disabled | {"cad-model", "shadow-relay"}
         eligible = eligible_tasks(TERMINAL_BENCH, available, [])
-        self.assertEqual(len(available), 66)
-        self.assertEqual(len(eligible), 61)
-        self.assertFalse(
-            set(select_tasks(TERMINAL_BENCH, list(eligible), 61))
-            & set(registry["disabled_tasks"])
-        )
+        self.assertEqual(eligible, {"cad-model", "shadow-relay"})
+        self.assertLessEqual({"fp8-rmsnorm-gemm", "jax-speedrun-gpu", "math-eval-grader"}, disabled)
         with self.assertRaisesRegex(ValueError, "temporarily disabled"):
             eligible_tasks(TERMINAL_BENCH, available, ["jax-speedrun-gpu"])
 
     def test_codex_priority_covers_release_and_extends_by_prefix(self):
-        registry = default_registry(TERMINAL_BENCH)
-        tasks = [task["name"] for task in json.loads(registry.read_text())[0]["tasks"]]
-        stats = json.loads(registry.with_name("terminal-bench-4.0.0-priority.json").read_text())["tasks"]
-        self.assertEqual(set(stats), set(tasks))
+        path = Path(datasets.__file__).parent / "datasets/terminal-bench-4.0.0-priority.json"
+        stats = json.loads(path.read_text())["tasks"]
+        tasks = list(stats)
+        self.assertEqual(len(tasks), 66)
         self.assertEqual(sum(row["attempts"] for row in stats.values()), 330)
         self.assertEqual(sum(row["passes"] for row in stats.values()), 167)
         for row in stats.values():

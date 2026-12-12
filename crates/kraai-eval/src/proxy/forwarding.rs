@@ -52,15 +52,20 @@ where
 {
     let method = Method::from_bytes(request.method.as_bytes())?;
     if state.request_count.fetch_add(1, Ordering::Relaxed) >= state.max_requests {
+        state.request_count.fetch_sub(1, Ordering::Relaxed);
         *outcome = ForwardOutcome::rejected(429);
         write_error(stream, 429, "Proxy Request Limit Exceeded").await?;
         return Ok(());
     }
+    outcome.counted = true;
     outcome.stage = "upstream_headers";
     let response = match send_upstream(state, method, request).await {
         Ok(response) => response,
         Err(error) => {
-            *outcome = ForwardOutcome::rejected(502);
+            *outcome = ForwardOutcome {
+                counted: true,
+                ..ForwardOutcome::rejected(502)
+            };
             write_error(stream, 502, "Bad Gateway")
                 .await
                 .wrap_err_with(|| format!("upstream request failed: {error:#}"))?;

@@ -101,3 +101,80 @@ async fn connections_past_the_cap_wait_for_a_free_slot() {
     drop(proxy);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn only_answered_model_turns_and_client_errors_use_up_the_request_cap() {
+    let root = std::env::temp_dir().join(format!("kraai-proxy-cap-{}", ulid::Ulid::generate()));
+    fs::create_dir(&root).unwrap();
+    let mut upstream = http::Listener::bind("/v1/").await.unwrap();
+    let upstream_address = upstream.local_addr().unwrap();
+    let answered = r#"{"usage":{"total_tokens":3,"input_tokens":2,"output_tokens":1}}"#;
+    let upstream_task = tokio::spawn(async move {
+        for (status, body) in [
+            ("503 Service Unavailable", "{}"),
+            ("429 Too Many Requests", "{}"),
+            ("200 OK", r#"{"data":[]}"#),
+            ("200 OK", "{}"),
+            ("400 Bad Request", "{}"),
+            ("200 OK", answered),
+        ] {
+            let (mut stream, _) = upstream.accept().await?;
+            read_request(&mut stream).await?;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+            stream.shutdown().await?;
+        }
+        Ok::<_, color_eyre::Report>(())
+    });
+    let proxy = ModelProxy::start(ProxyServerConfig {
+        listen: ProxyListen::loopback(),
+        upstream: format!("http://{upstream_address}"),
+        credentials: api_key_credentials("real-secret"),
+        allowed_paths: BTreeSet::from([String::from("/v1/models"), String::from("/v1/responses")]),
+        kind: String::from("openai"),
+        base_path: String::from("/v1"),
+        log_path: root.join("proxy.events.jsonl"),
+        max_requests: 2,
+        model: None,
+        shutdown_drain_timeout: kraai_test_support::HANG_TIMEOUT,
+        limits: ConnectionLimits::default(),
+    })
+    .unwrap();
+    let client = Client::builder()
+        .timeout(kraai_test_support::HANG_TIMEOUT)
+        .build()
+        .unwrap();
+    let mut statuses = Vec::new();
+    for path in [
+        "responses",
+        "responses",
+        "models",
+        "responses",
+        "responses",
+        "responses",
+        "responses",
+    ] {
+        let url = format!("{}/{path}", proxy.base_url());
+        let request = if path == "models" {
+            client.get(url)
+        } else {
+            client.post(url).body("{}")
+        };
+        let response = request.bearer_auth(&proxy.token).send().await.unwrap();
+        statuses.push(response.status().as_u16());
+    }
+    assert_eq!(statuses, [503, 429, 200, 200, 400, 200, 429]);
+    upstream_task.await.unwrap().unwrap();
+    tokio::task::spawn_blocking(move || proxy.finish())
+        .await
+        .unwrap()
+        .unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

@@ -43,6 +43,9 @@ impl<'a> RequestRecord<'a> {
         let usage = record_usage_metrics(self.state, &self.outcome.body)?;
         self.outcome.reported_cost = usage.as_ref().and_then(|usage| usage.reported_cost);
         self.outcome.usage = usage.map(|usage| usage.tokens);
+        if self.outcome.counted && !self.outcome.uses_request_cap() {
+            self.state.request_count.fetch_sub(1, Ordering::Relaxed);
+        }
         let elapsed = self.started.elapsed();
         record_request_metrics(self.state, &self.outcome, elapsed)?;
         write_event(

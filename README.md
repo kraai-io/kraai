@@ -117,7 +117,11 @@ Run `just check` before pushing.
 benchmark's tasks in `evals/tasks/in-house` are Git repos with hidden tests the
 agent never sees. Terminal-Bench 4 runs through [Harbor](https://harborframework.com).
 Every model request goes through a local proxy that records its tokens.
-`kraai-eval` needs Linux, plus Docker for Terminal-Bench.
+`kraai-eval` needs Linux, plus rootless Podman for Terminal-Bench, whose
+verifiers need container root to own the files they write. Podman 4.9 breaks
+Compose healthchecks, so use a newer one, such as `nixpkgs#podman`. Some
+verifiers run as random user IDs up to 2^30, so give your user at least
+1,100,000,000 subordinate IDs in `/etc/subuid` and `/etc/subgid`.
 
 Each agent has a profile in `evals/harnesses`. Profiles that use an API key
 send requests to `KRAAI_EVAL_BASE_URL` with the key in `KRAAI_EVAL_API_KEY`,
@@ -126,7 +130,7 @@ and `codex.toml` use the ChatGPT login saved by Kraai instead.
 
 ```sh
 just eval run in-house --harness evals/harnesses/kraai-openai-responses.toml --model gpt-6-astra --reasoning low --tasks 3 --attempts 5 --price-input 10 --price-output 50 --price-cache-read 1
-just eval run terminal-bench --harness evals/harnesses/kraai-openai-responses.toml --model gpt-6-astra --reasoning low --tasks 20
+just eval run terminal-bench --harness evals/harnesses/kraai-openai-responses.toml --model gpt-6-astra --reasoning low --tasks 20 --concurrency 4
 just eval check in-house
 just eval-view
 ```
