@@ -16,9 +16,8 @@ pub struct HttpRetryPolicy {
     /// Attempts must enforce their own timeout; one started within this budget may complete
     /// after it expires. Time spent waiting out rate limits does not count.
     pub max_elapsed: Duration,
-    /// Rate limits with a provider-given reset time, overloaded (503) responses, and the waits
-    /// after them don't count toward `max_attempts` or `max_elapsed`; this caps their total time
-    /// instead.
+    /// Rate limits and 503s with a provider-given delay, and the waits after them, don't count
+    /// toward `max_attempts` or `max_elapsed`; this caps their total time instead.
     pub max_rate_limit_wait: Duration,
 }
 
@@ -132,7 +131,7 @@ where
                         let (response, body) = buffer_error(response).await?;
                         let delay =
                             crate::rate_limit::overload_retry_after(response.headers(), &body);
-                        (response, true, delay)
+                        (response, delay.is_some(), delay)
                     }
                     _ => {
                         let delay = crate::rate_limit::retry_after(response.headers());
