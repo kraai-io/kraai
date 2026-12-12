@@ -146,20 +146,31 @@ fn write_with_sync(
 /// Private and preserved files start owner-only, so their contents are never readable more
 /// widely than intended while the replacement is being written.
 fn open_temporary(path: &Path, mode: &WriteMode) -> io::Result<fs::File> {
-    #[cfg(windows)]
-    if matches!(mode, WriteMode::Private) {
-        return super::owner_only::create_private_file(path);
+    match mode {
+        WriteMode::Private => create_private_file(path),
+        WriteMode::Preserve(_) => create_unix_owner_only(path),
+        WriteMode::Create | WriteMode::Replace => {
+            OpenOptions::new().write(true).create_new(true).open(path)
+        }
     }
+}
+
+pub fn create_private_file(path: &Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    return super::owner_only::create_private_file(path);
+    #[cfg(not(windows))]
+    create_unix_owner_only(path)
+}
+
+fn create_unix_owner_only(path: &Path) -> io::Result<fs::File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    if matches!(mode, WriteMode::Private | WriteMode::Preserve(_)) {
+    {
         use std::os::unix::fs::OpenOptionsExt;
 
         options.mode(0o600);
     }
-    #[cfg(not(any(unix, windows)))]
-    let _ = mode;
     options.open(path)
 }
 

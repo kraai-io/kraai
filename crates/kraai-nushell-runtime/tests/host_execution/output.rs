@@ -323,8 +323,8 @@ print "started"
 
 #[tokio::test]
 async fn markers_do_not_count_toward_the_capture_limit() {
-    let expected: String = (1..=10000).map(|n| format!("{n}\n")).collect();
-    assert_script("1..10000 | each {|n| print $n }; null", &expected).await;
+    let expected: String = (1..=3000).map(|n| format!("{n}\n")).collect();
+    assert_script("1..3000 | each {|n| print $n }; null", &expected).await;
 }
 
 #[tokio::test]
@@ -338,10 +338,26 @@ print -e ("e" | fill -c e -w 1100000)
     let mut execution = plan(source.as_bytes().to_vec(), &workspace);
     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     execution.output_events = Some(sender);
-    let result = execute(execution, CancellationToken::new())
+    let files = execution.output_files.clone();
+    let executed = execute(execution, CancellationToken::new())
         .await
-        .expect("execute large output")
-        .output;
+        .expect("execute large output");
+    let result = executed.output;
+    let saved_stdout = std::fs::read(&files.stdout).expect("read saved stdout");
+    assert!(saved_stdout.starts_with(b"[200000]{n,text}:\n  1,automatic output\n"));
+    assert!(saved_stdout.ends_with(b"\n  200000,automatic output\n"));
+    assert_eq!(
+        saved_stdout.iter().filter(|byte| **byte == b'\n').count(),
+        200_001
+    );
+    assert_eq!(executed.output_bytes.stdout, saved_stdout.len() as u64);
+    let mut long_line = "e".repeat(1_100_000);
+    long_line.push('\n');
+    assert_eq!(
+        std::fs::read_to_string(&files.stderr).expect("read saved stderr"),
+        long_line
+    );
+    assert_eq!(executed.output_bytes.stderr, long_line.len() as u64);
     assert_eq!(result.termination, Termination::Exited { code: Some(0) });
     assert_eq!(
         std::fs::read_to_string(workspace.0.join("finished.txt")).expect("read completion marker"),
@@ -358,7 +374,7 @@ print -e ("e" | fill -c e -w 1100000)
     assert_eq!(stdout, result.stdout);
     assert_eq!(stderr, result.stderr);
     for output in [&stdout, &stderr] {
-        assert!(output.len() <= kraai_sandbox::MAX_CAPTURE_BYTES + 200);
+        assert!(output.len() <= kraai_script_protocol::CHANNEL_DISPLAY_LIMIT + 200);
         assert!(
             String::from_utf8_lossy(output)
                 .contains("bytes omitted from the middle of this output;")

@@ -13,10 +13,7 @@ use crate::{
     bwrap_probe_failure_message, find_bwrap, restricted_network_seccomp_program,
     run_bwrap_sandbox_probe,
 };
-use crate::{
-    LaunchPlan, MAX_CAPTURE_BYTES, OutputStream, SandboxError, Termination,
-    is_likely_sandbox_denied, run,
-};
+use crate::{LaunchPlan, MAX_CAPTURE_BYTES, OutputStream, SandboxError, Termination, run};
 
 pub(crate) mod git_worktree;
 
@@ -104,26 +101,6 @@ fn rejects_relative_executable() {
     let _ = std::fs::remove_dir_all(workspace);
 }
 
-#[test]
-fn sandbox_denial_keywords_are_detected() {
-    for denial in [
-        &b"fatal: Unable to create 'index.lock': Read-only file system"[..],
-        b"Read-only filesystem or storage medium",
-        b"Operation not permitted",
-        b"Access is denied.",
-        b"Network unreachable",
-    ] {
-        assert!(is_likely_sandbox_denied(Some(1), b"", denial));
-        assert!(!is_likely_sandbox_denied(Some(0), b"", denial));
-    }
-    for unrelated in [
-        &b"cat: /root/secret: Permission denied"[..],
-        b"test sandbox::tests::denied ... FAILED",
-    ] {
-        assert!(!is_likely_sandbox_denied(Some(1), unrelated, unrelated));
-    }
-}
-
 #[tokio::test]
 async fn no_sandbox_captures_output_and_clears_unspecified_environment() {
     let workspace = temp_dir("capture");
@@ -177,14 +154,9 @@ async fn live_output_events_carry_every_byte_past_the_capture_limit() {
     let output = output.expect("process should run");
     assert_eq!(stdout.len(), 5 + MAX_CAPTURE_BYTES * 2);
     assert!(stdout.starts_with(b"first"));
-    assert!(output.stdout.len() > MAX_CAPTURE_BYTES);
-    assert!(output.stdout.len() < stdout.len());
-    let head = crate::output_capture::CAPTURE_HEAD_BYTES;
-    let tail = crate::output_capture::CAPTURE_TAIL_BYTES;
-    assert!(output.stdout.starts_with(&stdout[..head]));
-    assert!(output.stdout.ends_with(&stdout[stdout.len() - tail..]));
     assert_eq!(stderr, b"problem");
-    assert_eq!(stderr, output.stderr);
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
     let _ = std::fs::remove_dir_all(workspace);
 }
 

@@ -107,6 +107,7 @@ pub(super) async fn completed_script_with_image(
                 error: None,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
+                output_bytes: Default::default(),
             },
         )
         .await

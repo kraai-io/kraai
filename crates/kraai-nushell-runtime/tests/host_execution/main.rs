@@ -42,13 +42,16 @@ impl Drop for TestWorkspace {
 
 fn plan(source: impl Into<Vec<u8>>, workspace: &TestWorkspace) -> ScriptExecutionPlan {
     let capabilities = SandboxCapabilities::new([SandboxCapability::NoSandbox]);
+    let execution_id = kraai_execution_types::ScriptExecutionId::new(Ulid::generate());
+    let output_files = kraai_nushell_runtime::OutputFiles::new(&workspace.0, &execution_id);
     let mut plan = ScriptExecutionPlan::new(
-        kraai_execution_types::ScriptExecutionId::new(Ulid::generate()),
+        execution_id,
         host_executable(),
         source.into(),
         workspace.0.clone(),
         capabilities,
         HANG_TIMEOUT * 2,
+        output_files,
     );
     plan.startup_timeout = HANG_TIMEOUT * 2;
     plan.environment

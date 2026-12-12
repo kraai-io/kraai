@@ -55,6 +55,7 @@ async fn unreadable_queue_after_a_script_ends_the_turn() {
                             error: None,
                             stdout: b"hello\n".to_vec(),
                             stderr: Vec::new(),
+                            output_bytes: Default::default(),
                         },
                     )
                     .await?;

@@ -14,6 +14,7 @@ kraai-execution-types = { workspace = true }
 kraai-io.workspace = true
 kraai-mcp.workspace = true
 kraai-sandbox = { workspace = true }
+kraai-script-protocol = { workspace = true }
 kraai-web.workspace = true
 miette = { workspace = true }
 nu-cli = { workspace = true }
@@ -31,6 +32,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
 ulid = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
@@ -51,6 +53,7 @@ path = "src/bin/kraai-nushell-host.rs"
 [dev-dependencies]
 async-trait.workspace = true
 kraai-test-support = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
