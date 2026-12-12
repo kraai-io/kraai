@@ -62,7 +62,7 @@ impl AgentManager {
         history: Vec<Message>,
         prompt: &prompts::TurnSystemPrompt,
         script_tool: Option<ScriptToolDefinition>,
-        max_context: Option<usize>,
+        compaction_point: Option<usize>,
         selection: &kraai_types::ModelSelection,
     ) -> AgentResult<ModelContext> {
         let store = self.persistence.compactions().clone();
@@ -162,9 +162,7 @@ impl AgentManager {
         let projected_tokens = reported
             .map_or(0, |(_, used)| used.saturating_add(unreported_tokens))
             .max(request_tokens);
-        let compact_first = max_context.is_some_and(|limit| {
-            limit > 0 && projected_tokens >= kraai_provider_core::compaction_point(limit)
-        });
+        let compact_first = compaction_point.is_some_and(|point| projected_tokens >= point);
         let notifications = files.notifications.clone();
         let compaction = covered_through.is_some().then(|| ContextCompaction {
             store,

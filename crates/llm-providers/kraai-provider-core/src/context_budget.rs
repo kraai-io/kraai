@@ -1,27 +1,25 @@
 use kraai_types::ConversationItem;
 
-const COMPACTION_PERCENT: usize = 80;
-
-pub fn compaction_point(max_context: usize) -> usize {
-    max_context.saturating_mul(COMPACTION_PERCENT) / 100
-}
+const COMPACTION_RESERVE_PERCENT: usize = 20;
 
 impl crate::Model {
-    /// A response stops at the compaction point to leave room for the compaction request, which
-    /// itself may use the rest of the window.
+    pub fn compaction_point(&self) -> Option<usize> {
+        let limit = self.max_context.filter(|limit| *limit > 0)?;
+        let reserve = limit.saturating_mul(COMPACTION_RESERVE_PERCENT) / 100;
+        // A response that starts just short of the point can run past it by max output, and the
+        // summary after it can take max output again.
+        let reserve = self
+            .max_output
+            .map_or(reserve, |max| max.saturating_mul(2).min(reserve));
+        Some(limit - reserve)
+    }
+
     pub fn output_limit(&self, messages: &[ConversationItem]) -> Option<usize> {
         let input: usize = messages
             .iter()
             .map(ConversationItem::estimated_tokens)
             .sum();
-        let room = self.max_context.map(|limit| {
-            let point = compaction_point(limit);
-            if input < point {
-                point - input
-            } else {
-                limit.saturating_sub(input)
-            }
-        });
+        let room = self.max_context.map(|limit| limit.saturating_sub(input));
         self.max_output
             .into_iter()
             .chain(room)
