@@ -209,24 +209,34 @@ impl Database {
         .context("Database task failed")?
     }
 
+    pub(crate) async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Connection, &LeaseTokens) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let database = self.clone();
+        tokio::task::spawn_blocking(move || database.with_writer(operation))
+            .await
+            .context("Database task failed")?
+    }
+
     pub(crate) async fn transaction<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let database = self.clone();
-        tokio::task::spawn_blocking(move || {
-            database.with_writer(move |connection, leases| {
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                ensure_schema_not_newer(&transaction)?;
-                let result = operation(&transaction, leases)?;
-                transaction.commit()?;
-                Ok(result)
-            })
+        self.run(move |connection, leases| {
+            let transaction = begin_write(connection)?;
+            let result = operation(&transaction, leases)?;
+            transaction.commit()?;
+            Ok(result)
         })
         .await
-        .context("Database task failed")?
     }
+}
+
+pub(crate) fn begin_write(connection: &mut Connection) -> Result<Transaction<'_>> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    ensure_schema_not_newer(&transaction)?;
+    Ok(transaction)
 }
 
 fn ensure_schema_not_newer(connection: &Connection) -> Result<i64> {

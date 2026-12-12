@@ -332,6 +332,34 @@ async fn failed_release_stops_renewing_the_abandoned_claim() {
 }
 
 #[tokio::test]
+async fn release_abandons_the_claim_when_the_write_cannot_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    persistence
+        .sessions()
+        .save(&session("session"))
+        .await
+        .unwrap();
+    persistence
+        .sessions()
+        .claim_turn(&SessionId::new("session"))
+        .await
+        .unwrap();
+    rusqlite::Connection::open(directory.path().join("kraai.sqlite3"))
+        .unwrap()
+        .pragma_update(None, "user_version", crate::database::SCHEMA_VERSION + 1)
+        .unwrap();
+    assert!(
+        persistence
+            .sessions()
+            .release_turn(&SessionId::new("session"))
+            .await
+            .is_err()
+    );
+    assert!(persistence.sessions().owned_sessions().is_empty());
+}
+
+#[tokio::test]
 async fn failed_tip_commit_rolls_back_the_message_and_title() {
     let directory = tempfile::tempdir().unwrap();
     let persistence = open_persistence(directory.path()).await.unwrap();

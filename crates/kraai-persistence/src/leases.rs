@@ -1,5 +1,5 @@
 use crate::SqliteSessionStore;
-use crate::database::now_nanos;
+use crate::database::{begin_write, now_nanos};
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_types::SessionId;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -112,8 +112,9 @@ impl SqliteSessionStore {
             .await?;
         let session = session_id.clone();
         self.database
-            .transaction(move |transaction, leases| {
-                let now = ensure_claimable(transaction, &session)?;
+            .run(move |connection, leases| {
+                let transaction = begin_write(connection)?;
+                let now = ensure_claimable(&transaction, &session)?;
                 let token: i64 = transaction.query_row(
                     "UPDATE sessions SET lease_active = 1, lease_token = lease_token + 1,
                      lease_expires_at = ?2, revision = revision + 1
@@ -121,6 +122,7 @@ impl SqliteSessionStore {
                     params![session.as_str(), lease_expiry(now, duration)?],
                     |row| row.get(0),
                 )?;
+                transaction.commit()?;
                 leases.insert(session, token);
                 Ok(())
             })
@@ -172,16 +174,18 @@ impl SqliteSessionStore {
     async fn release(&self, session_id: &SessionId, turn_timer: Option<String>) -> Result<bool> {
         let session = session_id.clone();
         self.database
-            .transaction(move |connection, leases| {
+            .run(move |connection, leases| {
                 let Some(expected) = leases.remove(&session) else {
                     return Ok(false);
                 };
-                let updated = connection.execute(
+                let transaction = begin_write(connection)?;
+                let updated = transaction.execute(
                     "UPDATE sessions SET lease_active = 0, revision = revision + 1,
                          turn_timer = COALESCE(?3, turn_timer)
                      WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
                     params![session.as_str(), expected, turn_timer],
                 )?;
+                transaction.commit()?;
                 Ok(updated == 1)
             })
             .await
