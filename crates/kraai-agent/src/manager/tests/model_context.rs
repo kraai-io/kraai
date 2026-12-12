@@ -61,6 +61,10 @@ async fn model_switches_use_current_context_limits_after_restarting() {
         );
     }
     let session = manager.create_session().await.unwrap();
+    manager
+        .add_message(&session, ChatRole::User, "x".repeat(9_000).into(), None)
+        .await
+        .unwrap();
     let mut previous_usage = None;
     for (provider, model, max_context, compact) in [
         ("first", "standard", Some(10_000), false),

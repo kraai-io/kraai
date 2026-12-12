@@ -125,6 +125,10 @@ impl AgentManager {
             (!superseded_usage.contains(&message.id))
                 .then(|| snapshot::message_context_usage(message))
                 .flatten()
+                .filter(|context| {
+                    context.provider_id == selection.provider_id
+                        && context.model_id == selection.model_id
+                })
                 .map(|context| context.usage)
         };
         let reported = history
@@ -138,9 +142,9 @@ impl AgentManager {
             .map(|message| usage(message).map(|usage| usage.prompt_tokens()))
             .chain([None])
             .collect();
-        let tail_start = reported
-            .as_ref()
-            .map(|(index, _)| *index)
+        let tail_start = history
+            .iter()
+            .rposition(|message| snapshot::message_context_usage(message).is_some())
             .filter(|index| *index > 0)
             .unwrap_or(history.len());
         let history: Arc<[Message]> = history.into();

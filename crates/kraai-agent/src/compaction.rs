@@ -226,16 +226,13 @@ impl ContextCompaction {
                 .ok_or_else(|| eyre!("Missing compaction boundary"))?;
             let checkpoint = CompactionCheckpoint {
                 covered_through: covered.id.clone(),
-                superseded_usage: if last {
-                    self.history
-                        .get(end..)
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|message| message.id.clone())
-                        .collect()
-                } else {
-                    Vec::new()
-                },
+                superseded_usage: self
+                    .history
+                    .get(end..)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|message| message.id.clone())
+                    .collect(),
                 previous_boundary: previous_boundary.clone(),
                 replacement,
                 provider_id: provider_id.clone(),

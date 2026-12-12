@@ -643,6 +643,10 @@ async fn an_overflowing_compaction_summarizes_the_older_part_first() {
             .unwrap()
             .expect("missing first checkpoint");
         assert_eq!(first.previous_boundary, None);
+        assert_eq!(
+            first.superseded_usage,
+            ["b", "b-result", "c", "result"].map(MessageId::new)
+        );
         let second = context
             .store
             .get(&MessageId::new("b-result"))
@@ -650,6 +654,7 @@ async fn an_overflowing_compaction_summarizes_the_older_part_first() {
             .unwrap()
             .expect("missing second checkpoint");
         assert_eq!(second.previous_boundary, Some(MessageId::new("a-result")));
+        assert_eq!(second.superseded_usage, ["c", "result"].map(MessageId::new));
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
 }

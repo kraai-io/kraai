@@ -356,6 +356,62 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
 }
 
 #[tokio::test]
+async fn usage_reported_by_another_model_is_not_reused_as_a_measurement() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    manager
+        .add_message(&session, ChatRole::User, "large input".into(), None)
+        .await
+        .unwrap();
+    let assistant = manager
+        .add_message(&session, ChatRole::Assistant, "answer".into(), None)
+        .await
+        .unwrap();
+    manager
+        .add_message(&session, ChatRole::User, "next".into(), None)
+        .await
+        .unwrap();
+    let mut message = manager
+        .message_store
+        .get(&assistant)
+        .await
+        .unwrap()
+        .unwrap();
+    message.generation = Some(MessageGeneration {
+        options: Default::default(),
+        provider_id: ProviderId::new("mock"),
+        model_id: ModelId::new("mock-model"),
+        max_context: Some(10_000),
+        usage: Some(TokenUsage {
+            input_tokens: 100,
+            ..Default::default()
+        }),
+    });
+    manager.message_store.save(&message).await.unwrap();
+    for (model, measured) in [("mock-model", true), ("other-model", false)] {
+        let context = manager
+            .build_model_context(
+                &session,
+                context(&manager, &session).await,
+                &prompt("system"),
+                None,
+                Some(8_000),
+                &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new(model),
+                    options: Default::default(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(context.request.measured.is_some(), measured);
+        let compaction = context.compaction.expect("missing compaction");
+        assert_eq!(compaction.history[compaction.tail_start].id, assistant);
+    }
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
 async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
     let (manager, data_dir) = test_manager().await;
     let session = manager.create_session().await.unwrap();
