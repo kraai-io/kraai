@@ -920,6 +920,7 @@ async fn long_script_output_is_excerpted_and_saved_where_scripts_can_read_it() {
     let output_dir = harness.runtime.config.script_output_dir(&session_id);
     let stdout: String = (0..5000).map(|line| format!("line {line}\n")).collect();
     let full_output = stdout.clone();
+    let run_directory = output_dir.clone();
     let request = harness
         .runtime
         .with_session_actor(&session_id, move |actor| {
@@ -930,6 +931,15 @@ async fn long_script_output_is_excerpted_and_saved_where_scripts_can_read_it() {
                     .mark_running(&pending.request.id)
                     .await
                     .expect("start execution");
+                let files =
+                    kraai_nushell_runtime::OutputFiles::new(&run_directory, &pending.request.id);
+                tokio::fs::write(&files.stdout, &stdout)
+                    .await
+                    .expect("save run output");
+                let output_bytes = kraai_execution_types::OutputByteCounts {
+                    stdout: stdout.len() as u64,
+                    stderr: 0,
+                };
                 let record = store
                     .finish(
                         &pending.request.id,
@@ -941,6 +951,7 @@ async fn long_script_output_is_excerpted_and_saved_where_scripts_can_read_it() {
                             error: None,
                             stdout: stdout.into_bytes(),
                             stderr: Vec::new(),
+                            output_bytes,
                         },
                     )
                     .await
@@ -1134,6 +1145,30 @@ async fn recovery_reports_a_script_that_was_running_as_interrupted() {
         .mark_running(&pending.request.id)
         .await
         .unwrap();
+    let files = kraai_nushell_runtime::OutputFiles::new(
+        &harness.runtime.config.script_output_dir(&session_id),
+        &pending.request.id,
+    );
+    let head = "a".repeat(20_000);
+    tokio::fs::write(&files.stdout, &head).await.unwrap();
+    let tail_segment = format!("{}.tail.50000", files.stdout.display());
+    tokio::fs::write(&tail_segment, "z".repeat(1_000))
+        .await
+        .unwrap();
+    let list_spool = format!("{}.list.3", files.stdout.display());
+    tokio::fs::write(&list_spool, "rows").await.unwrap();
+    harness
+        .runtime
+        .execution_store
+        .append_output(
+            &pending.request.id,
+            vec![(
+                kraai_execution_types::ScriptOutputStream::Stdout,
+                head.as_bytes()[..8_192].to_vec(),
+            )],
+        )
+        .await
+        .unwrap();
 
     harness
         .runtime
@@ -1147,12 +1182,26 @@ async fn recovery_reports_a_script_that_was_running_as_interrupted() {
         .unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].status, Some(ScriptExecutionStatus::Interrupted));
+    assert_eq!(records[0].output_bytes.stdout, 51_000);
+    let mut expected = head.clone();
+    expected.push_str("\n[kraai: 30000 bytes omitted from the middle of this output]\n");
+    expected.push_str(&"z".repeat(1_000));
+    assert_eq!(
+        tokio::fs::read_to_string(&files.stdout).await.unwrap(),
+        expected
+    );
+    assert!(!tokio::fs::try_exists(&tail_segment).await.unwrap());
+    assert!(!tokio::fs::try_exists(&list_spool).await.unwrap());
     let history = harness.handle.get_chat_history(session_id).await;
     let result = history
         .values()
         .find(|message| message.role() == ChatRole::ToolCallResult)
         .expect("recovered script result");
     assert!(result.display_text().contains("status=\"interrupted\""));
+    assert!(result.display_text().contains(&format!(
+        "<stdout byte_count=\"51000\" full_output=\"{}\" truncated=\"true\">",
+        files.stdout.display()
+    )));
     assert!(
         result
             .display_text()

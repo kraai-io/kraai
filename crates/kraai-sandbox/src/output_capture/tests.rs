@@ -1,7 +1,10 @@
 use super::*;
 
+const CAPTURE_HEAD_BYTES: usize = MAX_CAPTURE_BYTES / 2;
+const CAPTURE_TAIL_BYTES: usize = MAX_CAPTURE_BYTES - CAPTURE_HEAD_BYTES;
+
 fn capture(chunks: impl IntoIterator<Item = Vec<u8>>) -> Vec<u8> {
-    let mut capture = OutputCapture::new();
+    let mut capture = OutputCapture::new(MAX_CAPTURE_BYTES);
     let mut events = Vec::new();
     for chunk in chunks {
         events.extend_from_slice(capture.push(&chunk));
@@ -71,5 +74,18 @@ fn truncation_keeps_unicode_valid_at_each_byte_boundary() {
 fn untruncated_binary_and_split_unicode_are_preserved() {
     for bytes in ["a🦀z".as_bytes(), &[0xff, 0x00, 0xe2, 0x82]] {
         assert_eq!(capture(bytes.iter().map(|byte| vec![*byte])), bytes);
+    }
+}
+
+#[test]
+fn a_character_held_back_from_the_head_still_fits_in_the_limit() {
+    let limit = 16 * 1024;
+    let mut text = "a".repeat(limit / 2 - 1);
+    text.push('€');
+    text.push_str(&"b".repeat(limit - text.len()));
+    for input in [text.into_bytes(), vec![b'c'; limit]] {
+        let mut capture = OutputCapture::new(limit);
+        capture.push(&input);
+        assert_eq!(capture.into_bytes(), input);
     }
 }

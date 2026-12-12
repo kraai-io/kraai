@@ -3,7 +3,7 @@ use crate::database::{
 };
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_execution_types::{
-    SandboxCapabilities, SandboxHint, ScriptExecutionId, ScriptExecutionPhase,
+    OutputByteCounts, SandboxCapabilities, SandboxHint, ScriptExecutionId, ScriptExecutionPhase,
     ScriptExecutionStatus, ScriptOutputStream, ScriptProfileSnapshot, ScriptRewrites,
 };
 use kraai_types::{MessageId, SessionId, ToolCallId};
@@ -56,6 +56,8 @@ pub struct ScriptExecutionRecord {
     pub sandbox_hint: Option<SandboxHint>,
     pub error: Option<String>,
     #[serde(default)]
+    pub output_bytes: OutputByteCounts,
+    #[serde(default)]
     pub settled: bool,
 }
 
@@ -84,6 +86,7 @@ pub struct ScriptExecutionCompletion {
     pub error: Option<String>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub output_bytes: OutputByteCounts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,6 +250,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                     sandbox_denied: false,
                     sandbox_hint: None,
                     error: None,
+                    output_bytes: OutputByteCounts::default(),
                     settled: false,
                 };
                 transaction.execute(
@@ -446,6 +450,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
             record.sandbox_denied = completion.sandbox_denied;
             record.sandbox_hint = completion.sandbox_hint;
             record.error = completion.error;
+            record.output_bytes = completion.output_bytes;
             Ok(())
         }).await
     }

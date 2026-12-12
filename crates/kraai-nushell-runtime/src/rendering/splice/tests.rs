@@ -1,18 +1,18 @@
 use kraai_sandbox::{OutputEvent, OutputStream};
 
-use super::{List, Marker, OutputFrame, OutputValue, render};
+use super::super::OutputValue;
+use super::{Limits, Marker, OutputFiles, OutputFrame, RenderTargets, RenderedOutput, render};
 
-#[test]
-fn long_lists_stop_keeping_rows_once_they_fill_the_capture_but_keep_counting() {
-    let mut list = List::default();
-    let rows = kraai_sandbox::MAX_CAPTURE_BYTES;
-    for _ in 0..rows {
-        list.push(OutputValue::Text("0123456789".into()));
+fn targets(directory: &std::path::Path) -> RenderTargets {
+    RenderTargets {
+        files: OutputFiles {
+            stdout: directory.join("run.stdout"),
+            stderr: directory.join("run.stderr"),
+        },
+        limits: Limits::default(),
+        events: None,
+        hints: None,
     }
-    assert!(list.items.len() < rows / 10);
-    let rendered = list.render();
-    assert!(rendered.starts_with(&format!("[{rows}]:\n")));
-    assert!(rendered.len() > kraai_sandbox::MAX_CAPTURE_BYTES);
 }
 
 fn event(stream: OutputStream, bytes: &[u8]) -> OutputEvent {
@@ -28,7 +28,10 @@ async fn markers_are_replaced_by_frames_that_arrive_later_even_when_split() {
     let (frames_tx, frames) = tokio::sync::mpsc::channel(8);
     let (raw_tx, raw) = tokio::sync::mpsc::channel(8);
     let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
-    let task = tokio::spawn(render(marker.clone(), frames, raw, Some(events_tx)));
+    let directory = tempfile::tempdir().unwrap();
+    let mut targets = targets(directory.path());
+    targets.events = Some(events_tx);
+    let task = tokio::spawn(render(marker.clone(), frames, raw, targets));
 
     let value = marker.encode(1);
     let (head, tail) = value.split_at(5);
@@ -69,7 +72,7 @@ async fn markers_are_replaced_by_frames_that_arrive_later_even_when_split() {
     drop(raw_tx);
     drop(frames_tx);
 
-    let (stdout, stderr) = task.await.unwrap();
+    let RenderedOutput { stdout, stderr, .. } = task.await.unwrap();
     assert_eq!(
         String::from_utf8_lossy(&stdout),
         "before\n4\n[2]: 5,6\n\x1eplain\n[1]: cut off\n"
@@ -82,4 +85,85 @@ async fn markers_are_replaced_by_frames_that_arrive_later_even_when_split() {
         }
     }
     assert_eq!(streamed, stdout);
+}
+
+#[tokio::test]
+async fn long_streams_report_their_real_size_and_save_every_byte() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_frames_tx, frames) = tokio::sync::mpsc::channel(1);
+    let (raw_tx, raw) = tokio::sync::mpsc::channel(8);
+    let task = tokio::spawn(render(
+        Marker::random(),
+        frames,
+        raw,
+        targets(directory.path()),
+    ));
+    let line = b"0123456789abcdef\n";
+    let mut stdout = Vec::new();
+    while stdout.len() <= kraai_sandbox::MAX_CAPTURE_BYTES * 3 {
+        stdout.extend_from_slice(line);
+        raw_tx.send(event(OutputStream::Stdout, line)).await.ok();
+    }
+    raw_tx
+        .send(event(OutputStream::Stderr, b"short\n"))
+        .await
+        .ok();
+    drop(raw_tx);
+
+    let rendered = task.await.unwrap();
+    assert!(rendered.stdout.len() < stdout.len());
+    assert_eq!(rendered.byte_counts.stdout, stdout.len() as u64);
+    assert_eq!(rendered.byte_counts.stderr, 6);
+    assert_eq!(
+        std::fs::read(directory.path().join("run.stdout")).unwrap(),
+        stdout
+    );
+    assert!(!directory.path().join("run.stderr").exists());
+}
+
+#[tokio::test]
+async fn long_lists_are_saved_whole_and_leave_no_spool_behind() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = Marker::random();
+    let (frames_tx, frames) = tokio::sync::mpsc::channel(8);
+    let (raw_tx, raw) = tokio::sync::mpsc::channel(8);
+    let task = tokio::spawn(render(
+        marker.clone(),
+        frames,
+        raw,
+        targets(directory.path()),
+    ));
+    let rows = 50_000;
+    for start in (0..rows).step_by(1_000) {
+        let values = (start..start + 1_000).map(OutputValue::Int).collect();
+        frames_tx
+            .send(OutputFrame::Items { list: 7, values })
+            .await
+            .ok();
+    }
+    frames_tx
+        .send(OutputFrame::ListEnd { id: 1, list: 7 })
+        .await
+        .ok();
+    let mut placed = marker.encode(1);
+    placed.push(b'\n');
+    raw_tx.send(event(OutputStream::Stdout, &placed)).await.ok();
+    drop(raw_tx);
+    drop(frames_tx);
+
+    let rendered = task.await.unwrap();
+    let saved = std::fs::read_to_string(directory.path().join("run.stdout")).unwrap();
+    let mut expected = format!("[{rows}]:");
+    for index in 0..rows {
+        expected.push_str(&format!("\n  - {index}"));
+    }
+    expected.push('\n');
+    assert_eq!(saved, expected);
+    assert_eq!(rendered.byte_counts.stdout, expected.len() as u64);
+    assert!(rendered.stdout.starts_with(b"[50000]:\n  - 0\n"));
+    let left: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["run.stdout"]);
 }

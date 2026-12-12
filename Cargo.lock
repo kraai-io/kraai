@@ -3361,6 +3361,7 @@ dependencies = [
  "kraai-io",
  "kraai-mcp",
  "kraai-sandbox",
+ "kraai-script-protocol",
  "kraai-test-support",
  "kraai-web",
  "miette 7.6.0",
@@ -3379,8 +3380,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
  "ulid",
  "windows-sys 0.61.2",
 ]

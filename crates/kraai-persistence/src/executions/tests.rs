@@ -70,6 +70,7 @@ async fn execution_timing_starts_at_running_and_survives_reopen() {
                     error: None,
                     stdout: Vec::new(),
                     stderr: Vec::new(),
+                    output_bytes: Default::default(),
                 },
             )
             .await
@@ -129,6 +130,7 @@ async fn image_results_survive_failure_and_reopen_with_idempotent_sequences() {
                 error: Some("failed after viewing image".into()),
                 stdout: b"later output".to_vec(),
                 stderr: Vec::new(),
+                output_bytes: Default::default(),
             },
         )
         .await
@@ -230,6 +232,7 @@ async fn output_appends_leave_the_record_alone_and_require_a_running_execution()
                 error: None,
                 stdout: b"out".to_vec(),
                 stderr: Vec::new(),
+                output_bytes: Default::default(),
             },
         )
         .await

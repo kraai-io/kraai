@@ -538,6 +538,7 @@ async fn heartbeat_renews_during_approval_and_running_scripts_without_the_manage
                 error: None,
                 stdout: Vec::new(),
                 stderr: Vec::new(),
+                output_bytes: Default::default(),
             },
         )
         .await

@@ -3,9 +3,9 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use kraai_execution_types::SandboxHint;
-use kraai_sandbox::{ExecutionOutput, Termination};
+use kraai_sandbox::{ExecutionOutput, OutputStream, Termination};
 
-use super::HintContext;
+use super::{HintContext, HintScan};
 
 const WORKSPACE: &str = "/home/user/project";
 
@@ -15,6 +15,19 @@ fn context() -> HintContext {
         #[cfg(unix)]
         agent_socket: None,
     }
+}
+
+fn hint(context: HintContext, output: &ExecutionOutput) -> Option<SandboxHint> {
+    let mut scan = HintScan::new(context);
+    for (stream, bytes) in [
+        (OutputStream::Stdout, &output.stdout),
+        (OutputStream::Stderr, &output.stderr),
+    ] {
+        for chunk in bytes.chunks(5) {
+            scan.push(stream, chunk);
+        }
+    }
+    scan.hint(output)
 }
 
 fn output(code: i32, stderr: &str) -> ExecutionOutput {
@@ -37,7 +50,7 @@ fn denied_writes_to_protected_entries_get_a_hint() {
         "rm: cannot remove 'AGENTS.md': Device or resource busy\n",
     ] {
         assert_eq!(
-            context().hint(&output(1, stderr)),
+            hint(context(), &output(1, stderr)),
             Some(SandboxHint::ProtectedEntry),
             "{stderr}"
         );
@@ -47,10 +60,10 @@ fn denied_writes_to_protected_entries_get_a_hint() {
 #[test]
 fn successful_scripts_get_no_hint() {
     let stderr = "/bin/sh: line 1: .kraai/foo: Read-only file system\n";
-    assert_eq!(context().hint(&output(0, stderr)), None);
+    assert_eq!(hint(context(), &output(0, stderr)), None);
     let mut timed_out = output(1, stderr);
     timed_out.termination = Termination::TimedOut;
-    assert_eq!(context().hint(&timed_out), None);
+    assert_eq!(hint(context(), &timed_out), None);
 }
 
 #[test]
@@ -66,7 +79,7 @@ fn unrelated_failures_get_no_hint() {
         "cat AGENTS.md\nline two\nline three\nline four\n/usr/share/file: Read-only file system\n",
         "Error: I/O error\nline 1: open AGENTS.md; 'x' | save notes.txt\n  at columns 25 to 34: Read-only filesystem or storage medium\nhelp: The error occurred at '/home/user/project/notes.txt'\n",
     ] {
-        assert_eq!(context().hint(&output(1, stderr)), None, "{stderr}");
+        assert_eq!(hint(context(), &output(1, stderr)), None, "{stderr}");
     }
 }
 
@@ -75,7 +88,7 @@ fn undone_changes_get_a_hint_even_when_the_script_succeeds() {
     let mut undone = output(0, "");
     undone.protected_entries_undone = true;
     assert_eq!(
-        context().hint(&undone),
+        hint(context(), &undone),
         Some(SandboxHint::ProtectedEntryUndone)
     );
 }
@@ -108,7 +121,7 @@ impl Drop for SocketDirectory {
 #[cfg(unix)]
 fn socket_hint(context: &HintContext, socket: &Path, template: &str) -> Option<SandboxHint> {
     let stderr = template.replace("{socket}", &socket.display().to_string());
-    context.hint(&output(1, &stderr))
+    hint(context.clone(), &output(1, &stderr))
 }
 
 #[test]
@@ -157,13 +170,32 @@ fn agent_failures_get_a_hint_when_the_agent_socket_exists() {
     let directory = SocketDirectory::new();
     let (socket, _listener) = directory.socket();
     let stderr = "Could not open a connection to your authentication agent.\n";
-    assert_eq!(context().hint(&output(2, stderr)), None);
+    assert_eq!(hint(context(), &output(2, stderr)), None);
     let with_agent = HintContext {
         workspace_roots: vec![PathBuf::from(WORKSPACE)],
         agent_socket: Some(socket),
     };
     assert_eq!(
-        with_agent.hint(&output(2, stderr)),
+        hint(with_agent, &output(2, stderr)),
         Some(SandboxHint::HostSocket)
+    );
+}
+
+#[test]
+fn a_denial_split_by_the_line_size_cap_still_gets_a_hint() {
+    let stderr = format!("{}permission denied AGENTS.md\n", "x".repeat(65_523));
+    assert_eq!(
+        hint(context(), &output(1, &stderr)),
+        Some(SandboxHint::ProtectedEntry)
+    );
+}
+
+#[test]
+fn a_name_after_wide_whitespace_is_read_without_panicking() {
+    let filler = "y".repeat(40_000);
+    let stderr = format!("{filler}\n\u{2003}AGENTS.md: Permission denied\n{filler}\n");
+    assert_eq!(
+        hint(context(), &output(1, &stderr)),
+        Some(SandboxHint::ProtectedEntry)
     );
 }

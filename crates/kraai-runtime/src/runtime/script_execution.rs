@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use color_eyre::eyre::{Context, Result, eyre};
 use kraai_execution_types::{
-    SandboxCapabilities, SandboxCapability, SandboxHint, ScriptExecutionId, ScriptExecutionStatus,
+    SandboxCapabilities, SandboxCapability, ScriptExecutionId, ScriptExecutionStatus,
     ScriptOutputStream, ScriptProfileSnapshot, ScriptRewrites,
 };
-use kraai_nushell_runtime::{RuntimeError, ScriptExecutionPlan};
+use kraai_nushell_runtime::{OutputFiles, RuntimeError, ScriptExecutionPlan};
 use kraai_persistence::{
     NewScriptExecution, PersistedScriptOutput, ScriptExecutionCompletion, ScriptExecutionRecord,
 };
@@ -68,6 +68,7 @@ impl CompletedScriptExecution {
             elapsed_millis: self.record.elapsed_millis(),
             stdout: &self.output.stdout,
             stderr: &self.output.stderr,
+            output_bytes: self.record.output_bytes,
             diagnostic: self.record.error.as_deref(),
             stdout_file,
             stderr_file,
@@ -95,11 +96,14 @@ impl RuntimeCore {
         &self,
         completed: &CompletedScriptExecution,
     ) -> Result<kraai_types::MessageContent> {
-        let directory = self.config.script_output_dir(&completed.record.session_id);
-        let id = &completed.record.id;
+        let files = OutputFiles::new(
+            &self.config.script_output_dir(&completed.record.session_id),
+            &completed.record.id,
+        );
+        let totals = completed.record.output_bytes;
         let (stdout_file, stderr_file) = tokio::join!(
-            save_output_channel(&directory, id, "stdout", &completed.output.stdout),
-            save_output_channel(&directory, id, "stderr", &completed.output.stderr),
+            saved_output_file(files.stdout, &completed.output.stdout, totals.stdout),
+            saved_output_file(files.stderr, &completed.output.stderr, totals.stderr),
         );
         completed.render_result(stdout_file.as_deref(), stderr_file.as_deref())
     }
@@ -149,6 +153,7 @@ impl RuntimeCore {
                             error: Some(error.to_string()),
                             stdout: Vec::new(),
                             stderr: Vec::new(),
+                            output_bytes: Default::default(),
                         },
                     )
                     .await?;
@@ -185,6 +190,10 @@ impl RuntimeCore {
             request.workspace_root.clone(),
             request.effective_capabilities.clone(),
             request.timeout,
+            OutputFiles::new(
+                &self.config.script_output_dir(&request.session_id),
+                &execution_id,
+            ),
         );
         plan.host_arguments = host.arguments;
         plan.environment = request.environment;
@@ -226,9 +235,7 @@ impl RuntimeCore {
             .err();
 
         let completion = match execution {
-            Ok(result) => {
-                completion_from_output(result.output, result.sandbox_hint, output_persistence_error)
-            }
+            Ok(result) => completion_from_output(result, output_persistence_error),
             Err(error) => {
                 let error = match error {
                     RuntimeError::Transport(message) => RuntimeError::Transport(format!(
@@ -328,43 +335,21 @@ async fn persist_output_events(
     first_error.map_or(Ok(()), Err)
 }
 
-async fn save_output_channel(
-    directory: &Path,
-    id: &ScriptExecutionId,
-    channel: &str,
-    bytes: &[u8],
-) -> Option<PathBuf> {
-    if !channel_needs_output_file(bytes) {
+async fn saved_output_file(path: PathBuf, bytes: &[u8], total: u64) -> Option<PathBuf> {
+    if !channel_needs_output_file(bytes, total) {
         return None;
     }
-    let path = directory.join(format!("{id}.{channel}"));
-    let write = {
-        let directory = directory.to_path_buf();
-        let path = path.clone();
-        let bytes = bytes.to_vec();
-        tokio::task::spawn_blocking(move || {
-            kraai_io::fs::create_dir_all(&directory)?;
-            kraai_io::fs::atomic_replace_private_unsynced(&path, &bytes)
-        })
-    };
-    match write.await {
-        Ok(Ok(())) => Some(path),
-        Ok(Err(error)) => {
-            tracing::warn!("Failed to save {channel} of script execution {id}: {error}");
-            None
-        }
-        Err(error) => {
-            tracing::warn!("Saving {channel} of script execution {id} stopped: {error}");
-            None
-        }
-    }
+    tokio::fs::try_exists(&path)
+        .await
+        .unwrap_or(false)
+        .then_some(path)
 }
 
 fn completion_from_output(
-    output: kraai_sandbox::ExecutionOutput,
-    sandbox_hint: Option<SandboxHint>,
+    result: kraai_nushell_runtime::ScriptExecutionResult,
     output_persistence_error: Option<String>,
 ) -> ScriptExecutionCompletion {
+    let output = result.output;
     let status = if output_persistence_error.is_some() {
         ScriptExecutionStatus::RuntimeError
     } else {
@@ -382,11 +367,12 @@ fn completion_from_output(
         status,
         exit_code,
         sandbox_denied: output.sandbox_denied,
-        sandbox_hint,
+        sandbox_hint: result.sandbox_hint,
         error: output_persistence_error
             .map(|error| format!("Failed to persist live script output: {error}")),
         stdout: output.stdout,
         stderr: output.stderr,
+        output_bytes: result.output_bytes,
     }
 }
 
@@ -430,6 +416,7 @@ fn completion_from_runtime_error(
         error: Some(diagnostic),
         stdout: output.stdout,
         stderr: output.stderr,
+        output_bytes: Default::default(),
     }
 }
 

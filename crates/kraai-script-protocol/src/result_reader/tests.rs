@@ -18,6 +18,7 @@ fn view<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> ToolCallResultView<'a> {
         elapsed_millis: Some(1250),
         stdout,
         stderr,
+        output_bytes: Default::default(),
         diagnostic: None,
         stdout_file: None,
         stderr_file: None,
