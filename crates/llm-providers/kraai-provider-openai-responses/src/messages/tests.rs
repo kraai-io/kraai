@@ -105,6 +105,7 @@ fn normalizes_typed_cross_provider_history() {
                 },
                 call_id: ToolCallId::new("call-1"),
                 output: "result".to_string().into(),
+                abridged: None,
             },
             ConversationItem::FileContext {
                 text: "Current file snapshot".to_string(),
@@ -193,6 +194,7 @@ async fn ordered_images_and_script_results_use_distinct_wire_messages() {
             },
             call_id: ToolCallId::new("call"),
             output: content,
+            abridged: None,
         },
     ];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));

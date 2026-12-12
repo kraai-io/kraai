@@ -70,6 +70,7 @@ async fn updates(
             call_id,
             output,
             outcome,
+            ..
         } => {
             vec![content::tool_result(runtime, call_id.to_string(), output, *outcome).await?]
         }

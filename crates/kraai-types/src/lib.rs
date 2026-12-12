@@ -35,8 +35,8 @@ pub enum ChatRole {
 }
 
 pub use conversation::{
-    AssistantItem, AssistantPhase, ContentPart, ConversationItem, MessageContent, ScriptCall,
-    ScriptRewrite,
+    AbridgedOutput, AssistantItem, AssistantPhase, ContentPart, ConversationItem, MessageContent,
+    ScriptCall, ScriptRewrite,
 };
 mod conversation;
 mod token_estimate;

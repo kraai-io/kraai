@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::{Context, Result, eyre};
+use kraai_agent::{AbridgedStdout, ScriptResultOutput};
 use kraai_execution_types::{
     SandboxCapabilities, SandboxCapability, ScriptExecutionId, ScriptExecutionStatus,
     ScriptOutputStream, ScriptProfileSnapshot, ScriptRewrites,
@@ -56,17 +57,18 @@ pub(crate) struct PendingScriptApproval {
 }
 
 impl CompletedScriptExecution {
-    fn render_result(
+    fn render_text(
         &self,
+        stdout: &[u8],
         stdout_file: Option<&Path>,
         stderr_file: Option<&Path>,
-    ) -> Result<kraai_types::MessageContent> {
+    ) -> Result<String> {
         let outcome = self.record.outcome()?;
-        let text = render_tool_call_result(ToolCallResultView {
+        Ok(render_tool_call_result(ToolCallResultView {
             status: outcome.status,
             exit_code: outcome.exit_code,
             elapsed_millis: self.record.elapsed_millis(),
-            stdout: &self.output.stdout,
+            stdout,
             stderr: &self.output.stderr,
             output_bytes: self.record.output_bytes,
             diagnostic: self.record.error.as_deref(),
@@ -78,7 +80,15 @@ impl CompletedScriptExecution {
                 .then_some(&self.record.effective_capabilities),
             sandbox_hint: self.record.sandbox_hint,
             rewrites: &self.record.rewrites,
-        });
+        }))
+    }
+
+    fn render_result(
+        &self,
+        stdout_file: Option<&Path>,
+        stderr_file: Option<&Path>,
+    ) -> Result<kraai_types::MessageContent> {
+        let text = self.render_text(&self.output.stdout, stdout_file, stderr_file)?;
         let mut content = kraai_types::MessageContent::from(text);
         content.0.extend(
             self.record
@@ -95,7 +105,8 @@ impl RuntimeCore {
     pub(crate) async fn render_script_result(
         &self,
         completed: &CompletedScriptExecution,
-    ) -> Result<kraai_types::MessageContent> {
+        workspace: Option<&Path>,
+    ) -> Result<ScriptResultOutput> {
         let files = OutputFiles::new(
             &self.config.script_output_dir(&completed.record.session_id),
             &completed.record.id,
@@ -105,7 +116,62 @@ impl RuntimeCore {
             saved_output_file(files.stdout, &completed.output.stdout, totals.stdout),
             saved_output_file(files.stderr, &completed.output.stderr, totals.stderr),
         );
-        completed.render_result(stdout_file.as_deref(), stderr_file.as_deref())
+        let (stdout_file, stderr_file) = (stdout_file.as_deref(), stderr_file.as_deref());
+        let output = completed.render_result(stdout_file, stderr_file)?;
+        let abridged = match workspace {
+            Some(workspace) => match self.abridge_rereads(completed, workspace).await {
+                Ok(abridged) => abridged,
+                Err(error) => {
+                    tracing::warn!(execution_id = %completed.record.id, error = %format!("{error:#}"), "Unable to abridge reread files");
+                    None
+                }
+            },
+            None => None,
+        };
+        let abridged = match abridged {
+            Some(abridged) => Some(kraai_types::AbridgedOutput {
+                text: completed.render_text(
+                    abridged.stdout.as_bytes(),
+                    stdout_file,
+                    stderr_file,
+                )?,
+                references: abridged.references,
+            }),
+            None => None,
+        };
+        Ok(ScriptResultOutput { output, abridged })
+    }
+
+    async fn abridge_rereads(
+        &self,
+        completed: &CompletedScriptExecution,
+        workspace: &Path,
+    ) -> Result<Option<AbridgedStdout>> {
+        if channel_needs_output_file(
+            &completed.output.stdout,
+            completed.record.output_bytes.stdout,
+        ) {
+            return Ok(None);
+        }
+        let Ok(stdout) = std::str::from_utf8(&completed.output.stdout) else {
+            return Ok(None);
+        };
+        if stdout.is_empty() {
+            return Ok(None);
+        }
+        let source = self
+            .execution_store
+            .read_source(&completed.record.id)
+            .await?;
+        Ok(self
+            .agent_manager
+            .abridge_rereads(
+                &completed.record.source_message_id,
+                &String::from_utf8_lossy(&source),
+                workspace,
+                stdout,
+            )
+            .await?)
     }
 
     pub(crate) async fn prepare_script_execution(

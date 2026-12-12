@@ -32,6 +32,7 @@ mod intercepted;
 mod mcp;
 mod model_context;
 mod prompts;
+mod rereads;
 mod sessions;
 mod snapshot;
 mod stream_requests;
@@ -39,7 +40,9 @@ mod streaming;
 mod usage;
 
 pub use history_changes::{HistoryChange, HistoryObserver, StreamedItem};
+pub use rereads::AbridgedStdout;
 pub use snapshot::{SessionSnapshotData, SessionSnapshotReader};
+pub use streaming::ScriptResultOutput;
 
 #[cfg(test)]
 mod tests;

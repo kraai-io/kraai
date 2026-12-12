@@ -56,6 +56,28 @@ impl AgentManager {
         Ok(history)
     }
 
+    pub(super) async fn retained_history(
+        &self,
+        from: &MessageId,
+        identity: (&ProviderId, &ModelId),
+    ) -> AgentResult<Vec<Message>> {
+        let history = self.get_model_history(from, identity, false).await?;
+        let checkpoints = self
+            .persistence
+            .compactions()
+            .compatible_checkpoints(
+                history.iter().map(|message| &message.id),
+                identity.0,
+                identity.1,
+            )
+            .await?;
+        let start = history
+            .iter()
+            .rposition(|message| checkpoints.contains_key(&message.id))
+            .map_or(0, |index| index + 1);
+        Ok(history.into_iter().skip(start).collect())
+    }
+
     pub(super) async fn build_model_context(
         &self,
         session_id: &SessionId,

@@ -266,7 +266,16 @@ impl SessionActor {
         let outcome = completed.record.outcome()?;
         let status = outcome.status;
         let execution_id = completed.record.id.to_string();
-        let result = self.runtime.render_script_result(&completed).await?;
+        let workspace = self
+            .runtime
+            .agent_manager
+            .script_turn_context(&self.session_id)
+            .ok()
+            .map(|turn| turn.workspace_dir);
+        let result = self
+            .runtime
+            .render_script_result(&completed, workspace.as_deref())
+            .await?;
         self.runtime
             .agent_manager
             .add_script_result_to_history(
@@ -293,7 +302,7 @@ impl SessionActor {
             session_id: self.session_id.clone(),
             execution_id,
             call_id: completed.record.call_id.to_string(),
-            output: result,
+            output: result.output,
             outcome,
         });
         let turn_active = self.runtime.agent_manager.is_turn_active(&self.session_id);

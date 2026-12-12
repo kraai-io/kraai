@@ -497,6 +497,7 @@ async fn structured_reasoning_fragments_survive_tool_continuation() {
                 },
                 call_id: ToolCallId::new("call-1"),
                 output: "files".into(),
+                abridged: None,
             },
         ],
         &kraai_provider_core::ResolvedImages::default(),

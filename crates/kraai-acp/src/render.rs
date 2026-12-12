@@ -343,6 +343,7 @@ impl Renderer {
                     call_id,
                     output,
                     outcome,
+                    ..
                 } => {
                     self.result(runtime, call_id.to_string(), output, *outcome)
                         .await?;

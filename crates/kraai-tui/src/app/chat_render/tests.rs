@@ -71,8 +71,7 @@ fn completed_calls_preserve_mixed_text_pending_calls_and_queued_messages() {
             call_id: ToolCallId::new("completed"),
             output: String::from(
                 "<tool_call_result status=\"completed\" exit_code=\"0\" elapsed_ms=\"125\">\n<stdout>hidden-output</stdout>\n</tool_call_result>",
-            ).into(),
-        },
+            ).into(), abridged: None,},
     );
     let mut state = AppState {
         chat: ChatView {
@@ -311,6 +310,7 @@ fn duplicate_completed_call_sources_use_last_item_and_update_cached_result() {
             },
             call_id: ToolCallId::new(String::from("same-call")),
             output: String::from("<tool_call_result status=\"completed\" />").into(),
+            abridged: None,
         },
     );
     let mut state = AppState {
@@ -358,8 +358,7 @@ fn consecutive_scripts_group_across_hidden_calls_but_not_visible_messages() {
             exit_code: Some(i32::from(exit)),
         },
         call_id: ToolCallId::new(id),
-        output: format!("<tool_call_result status=\"completed\" exit_code=\"{exit}\" elapsed_ms=\"300\">output-{id}</tool_call_result>").into(),
-    })
+        output: format!("<tool_call_result status=\"completed\" exit_code=\"{exit}\" elapsed_ms=\"300\">output-{id}</tool_call_result>").into(), abridged: None,})
     };
     let mut state = AppState {
         chat: ChatView {
@@ -452,6 +451,7 @@ fn a_changed_outcome_redraws_a_script_whose_text_stayed_the_same() {
                 call_id: ToolCallId::new("call"),
                 output: String::from("<tool_call_result elapsed_ms=\"300\"></tool_call_result>")
                     .into(),
+                abridged: None,
             },
         )
     };
@@ -519,6 +519,7 @@ fn a_result_with_images_reads_its_sections_and_lists_the_images_after_them() {
                 },
                 kraai_types::ContentPart::Image { image },
             ]),
+            abridged: None,
         },
     );
     let state = AppState {

@@ -12,6 +12,7 @@ mod empty_response;
 mod harness;
 mod host_failure;
 mod queue;
+mod rereads;
 mod script_recovery;
 mod scripts;
 mod usage_cancellation;
