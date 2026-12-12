@@ -6,7 +6,7 @@ use kraai_types::{AssistantItem, AssistantPhase};
 
 use super::*;
 
-const SUMMARY_PROMPT: &str = "Summarize this conversation. The summary will replace it, and you will continue the task from the summary alone. Include:
+const SUMMARY_PROMPT: &str = "Summarize this conversation. The summary will replace it, and you will continue the task from it. Include:
 - the user's goal and any constraints or preferences they stated
 - what is done, and the decisions made with their reasons
 - what remains, starting with the next step
