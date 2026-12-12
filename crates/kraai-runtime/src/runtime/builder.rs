@@ -262,7 +262,7 @@ impl RuntimeBuilder {
         let legacy_root = storage_root.clone();
         tokio::task::spawn_blocking(move || kraai_persistence::move_legacy_state(&legacy_root))
             .await
-            .wrap_err("Failed to move old state under data")?;
+            .wrap_err("Failed to move old state under data")??;
         if host_options.initialize_tracing {
             Self::init_tracing(&storage_root)?;
         }

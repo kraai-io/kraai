@@ -82,7 +82,7 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     if let Ok(storage_root) = kraai_persistence::agent_state_root() {
-        kraai_persistence::move_legacy_state(&storage_root);
+        kraai_persistence::move_legacy_state(&storage_root)?;
     }
 
     let runtime_builder = RuntimeBuilder::new(kraai_providers::DefaultProviders)
