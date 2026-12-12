@@ -829,7 +829,7 @@ async fn usage_limits_beyond_the_budget_fail_at_once_with_their_reset() {
     .unwrap();
 
     assert!(collector.snapshot().is_empty());
-    assert!(cooldown.remaining() > Duration::from_secs(7200));
+    assert!(cooldown.remaining().0 > Duration::from_secs(7200));
     let error = ProviderError::from_response("OpenAI Codex", "responses", response).await;
     assert!(
         matches!(
@@ -842,6 +842,37 @@ async fn usage_limits_beyond_the_budget_fail_at_once_with_their_reset() {
         "{error}"
     );
     assert!(error.to_string().ends_with("(resets in 2h 1m)"), "{error}");
+}
+
+#[tokio::test]
+async fn a_pause_from_an_overload_fails_later_requests_as_overloaded() {
+    let url = spawn_server(vec![ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: vec![("Retry-After", String::from("7260"))],
+        body: "overloaded",
+    }])
+    .await;
+    let cooldown = Arc::new(ProviderCooldown::default());
+    let context = ProviderRequestContext::default().with_cooldown(cooldown);
+    let client = reqwest::Client::builder().build().unwrap();
+    let send = || client.get(&url).send();
+
+    let response = send_with_retry("responses", &test_policy(), &context, send)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let error = send_with_retry("responses", &test_policy(), &context, send)
+        .await
+        .unwrap_err();
+    let error = error.downcast_ref::<ProviderError>().unwrap();
+    assert!(matches!(error, ProviderError::Overloaded { .. }), "{error}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("responses is paused by an earlier overload (retry in 2h"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -1117,7 +1148,7 @@ async fn zero_attempt_policy_is_normalized_to_one_attempt() {
 #[tokio::test]
 async fn shared_cooldown_beyond_the_budget_fails_fast_without_sending() {
     let cooldown = Arc::new(ProviderCooldown::default());
-    cooldown.defer(kraai_test_support::HANG_TIMEOUT * 2);
+    cooldown.defer(kraai_test_support::HANG_TIMEOUT * 2, PauseCause::RateLimit);
     let context = ProviderRequestContext::default().with_cooldown(cooldown);
     let sent = std::sync::atomic::AtomicBool::new(false);
     let client = reqwest::Client::builder().build().unwrap();

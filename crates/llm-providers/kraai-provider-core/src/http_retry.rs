@@ -45,27 +45,36 @@ impl HttpRetryPolicy {
 /// Shared across a provider's requests so a server's Retry-After pauses all of them.
 #[derive(Debug, Default)]
 pub struct ProviderCooldown {
-    until: std::sync::Mutex<Option<tokio::time::Instant>>,
+    until: std::sync::Mutex<Option<(tokio::time::Instant, PauseCause)>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PauseCause {
+    RateLimit,
+    Overload,
 }
 
 impl ProviderCooldown {
-    fn remaining(&self) -> Duration {
+    fn remaining(&self) -> (Duration, PauseCause) {
         self.until
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .map_or(Duration::ZERO, |until| {
-                until.saturating_duration_since(tokio::time::Instant::now())
+            .map_or((Duration::ZERO, PauseCause::RateLimit), |(until, cause)| {
+                (
+                    until.saturating_duration_since(tokio::time::Instant::now()),
+                    cause,
+                )
             })
     }
 
-    fn defer(&self, delay: Duration) {
+    fn defer(&self, delay: Duration, cause: PauseCause) {
         let until = tokio::time::Instant::now() + delay;
         let mut current = self
             .until
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if current.is_none_or(|current| current < until) {
-            *current = Some(until);
+        if current.is_none_or(|(current, _)| current < until) {
+            *current = Some((until, cause));
         }
     }
 }
@@ -100,11 +109,18 @@ where
 
     loop {
         if let Some(cooldown) = request_context.cooldown() {
-            let remaining = cooldown.remaining();
+            let (remaining, cause) = cooldown.remaining();
             if !fits_budget(rate_limited, remaining, policy.max_rate_limit_wait) {
-                return Err(ProviderError::RateLimited {
-                    message: format!("{operation} is paused by an earlier rate limit"),
-                    retry_after: Some(remaining),
+                let retry_after = Some(remaining);
+                return Err(match cause {
+                    PauseCause::RateLimit => ProviderError::RateLimited {
+                        message: format!("{operation} is paused by an earlier rate limit"),
+                        retry_after,
+                    },
+                    PauseCause::Overload => ProviderError::Overloaded {
+                        message: format!("{operation} is paused by an earlier overload"),
+                        retry_after,
+                    },
                 }
                 .into());
             }
@@ -138,14 +154,15 @@ where
                         (response, false, delay)
                     }
                 };
-                if let (Some(cooldown), Some(retry_after)) =
-                    (request_context.cooldown(), retry_after)
-                    && matches!(
-                        status,
-                        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-                    )
+                let pause = match status {
+                    StatusCode::TOO_MANY_REQUESTS => Some(PauseCause::RateLimit),
+                    StatusCode::SERVICE_UNAVAILABLE => Some(PauseCause::Overload),
+                    _ => None,
+                };
+                if let (Some(cooldown), Some(retry_after), Some(pause)) =
+                    (request_context.cooldown(), retry_after, pause)
                 {
-                    cooldown.defer(retry_after);
+                    cooldown.defer(retry_after, pause);
                 }
                 if is_rate_limit {
                     rate_limited += attempt_started.elapsed();
