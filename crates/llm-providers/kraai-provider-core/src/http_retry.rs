@@ -68,7 +68,9 @@ impl ProviderCooldown {
     }
 
     fn defer(&self, delay: Duration, cause: PauseCause) {
-        let until = tokio::time::Instant::now() + delay;
+        let Some(until) = tokio::time::Instant::now().checked_add(delay) else {
+            return;
+        };
         let mut current = self
             .until
             .lock()

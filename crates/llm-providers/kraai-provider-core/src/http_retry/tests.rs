@@ -1232,3 +1232,10 @@ fn statuses_classify_into_transient_and_permanent_failures() {
         }
     ));
 }
+
+#[test]
+fn a_delay_too_large_for_the_clock_leaves_the_cooldown_alone() {
+    let cooldown = ProviderCooldown::default();
+    cooldown.defer(Duration::MAX, PauseCause::Overload);
+    assert_eq!(cooldown.remaining().0, Duration::ZERO);
+}
