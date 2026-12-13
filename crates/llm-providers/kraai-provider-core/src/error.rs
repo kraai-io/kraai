@@ -202,6 +202,15 @@ pub fn is_context_overflow_error(report: &color_eyre::Report) -> bool {
     })
 }
 
+pub fn is_overload_error(report: &color_eyre::Report) -> bool {
+    report.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<ProviderError>(),
+            Some(ProviderError::Overloaded { .. })
+        )
+    })
+}
+
 pub fn is_transient_error(report: &color_eyre::Report) -> bool {
     report.chain().any(|cause| {
         cause

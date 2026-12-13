@@ -34,6 +34,7 @@ enum ScriptedChunkKind {
     ErrorWithSource(String, String),
     Interrupted(String),
     Overloaded(std::time::Duration),
+    RateLimited(std::time::Duration),
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +116,12 @@ impl ScriptedChunk {
     pub(super) fn overloaded(retry_after: std::time::Duration) -> Self {
         Self {
             kind: ScriptedChunkKind::Overloaded(retry_after),
+        }
+    }
+
+    pub(super) fn rate_limited(retry_after: std::time::Duration) -> Self {
+        Self {
+            kind: ScriptedChunkKind::RateLimited(retry_after),
         }
     }
 }
@@ -222,6 +229,13 @@ impl kraai_provider_core::Provider for ScriptedProvider {
                 ScriptedChunkKind::Overloaded(retry_after) => {
                     Err(kraai_provider_core::ProviderError::Overloaded {
                         message: String::from("overloaded"),
+                        retry_after: Some(retry_after),
+                    }
+                    .into())
+                }
+                ScriptedChunkKind::RateLimited(retry_after) => {
+                    Err(kraai_provider_core::ProviderError::RateLimited {
+                        message: String::from("rate limited"),
                         retry_after: Some(retry_after),
                     }
                     .into())

@@ -386,6 +386,7 @@ impl StreamReader {
                     transient,
                     overflow,
                     retry_after,
+                    overloaded,
                 } => {
                     let error = format!(
                         "Provider request {message_id} stream failed after {} ms: {error}",
@@ -404,11 +405,11 @@ impl StreamReader {
                                 error: format!("{OVERFLOW_AFTER_COMPACTION}: {error}"),
                             };
                         }
-                        match retry_after.filter(|delay| {
-                            waited.saturating_add(*delay)
-                                <= DEFAULT_HTTP_RETRY_POLICY.max_rate_limit_wait
-                        }) {
-                            Some(delay) => {
+                        match retry_after.filter(|delay| !delay.is_zero()) {
+                            Some(delay)
+                                if waited.saturating_add(delay)
+                                    <= DEFAULT_HTTP_RETRY_POLICY.max_rate_limit_wait =>
+                            {
                                 waited += delay;
                                 waits += 1;
                                 if let Some(observer) = context.retry_observer() {
@@ -416,11 +417,16 @@ impl StreamReader {
                                         operation: "stream",
                                         retry_number: waits,
                                         delay,
-                                        reason: String::from("Provider overloaded mid-response"),
+                                        reason: String::from(if overloaded {
+                                            "Provider overloaded mid-response"
+                                        } else {
+                                            "Provider rate limited mid-response"
+                                        }),
                                     });
                                 }
                                 tokio::time::sleep(delay).await;
                             }
+                            Some(_) => return StreamDriveResult::FailedDuringStream { error },
                             None if !transient || reissues >= MAX_STREAM_REISSUES => {
                                 return StreamDriveResult::FailedDuringStream { error };
                             }
@@ -558,6 +564,7 @@ impl StreamReader {
                         transient: kraai_provider_core::is_transient_error(&error),
                         overflow: kraai_provider_core::is_context_overflow_error(&error),
                         retry_after: kraai_provider_core::retry_delay(&error),
+                        overloaded: kraai_provider_core::is_overload_error(&error),
                         error: format!("{error:#}"),
                     };
                 }
@@ -686,6 +693,7 @@ enum ResponseEnd {
         transient: bool,
         overflow: bool,
         retry_after: Option<Duration>,
+        overloaded: bool,
     },
 }
 
