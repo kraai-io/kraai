@@ -139,7 +139,11 @@ impl App {
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
                     return;
                 }
-                if apply_state && !self.apply_item_started(&message_id, item_index, item) {
+                if !apply_state {
+                    return;
+                }
+                self.state.turn.retry_waiting = false;
+                if !self.apply_item_started(&message_id, item_index, item) {
                     self.request_sync_for_session(&session_id);
                 }
             }
@@ -260,6 +264,7 @@ impl App {
                     return;
                 }
                 if apply_state {
+                    self.state.turn.retry_waiting = false;
                     self.discard_streamed_content(&message_id);
                 }
             }

@@ -505,3 +505,22 @@ mod session_model;
 mod sheets;
 mod startup;
 mod submission_recovery;
+
+#[test]
+fn a_restarted_stream_is_no_longer_waiting_to_retry() {
+    let mut harness = test_harness();
+    harness.app.state.current_session_id = Some(SessionId::new("session"));
+    harness
+        .app
+        .apply_runtime_event(retry_scheduled("session"), true);
+    assert!(harness.app.state.turn.retry_waiting);
+    harness.app.apply_runtime_event(
+        Event::StreamRestarted {
+            session_id: SessionId::new("session"),
+            message_id: String::from("message"),
+            reason: String::from("overloaded"),
+        },
+        true,
+    );
+    assert!(!harness.app.state.turn.retry_waiting);
+}
