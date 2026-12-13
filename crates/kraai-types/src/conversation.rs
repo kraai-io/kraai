@@ -1,4 +1,4 @@
-use crate::{ChatRole, ProviderId, ToolCallId};
+use crate::{ChatRole, MessageId, ProviderId, ToolCallId};
 use kraai_execution_types::ImageAttachment;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -190,7 +190,18 @@ pub enum ConversationItem {
         call_id: ToolCallId,
         output: MessageContent,
         outcome: kraai_execution_types::ScriptExecutionOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        abridged: Option<AbridgedOutput>,
     },
+}
+
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbridgedOutput {
+    pub text: String,
+    pub references: Vec<MessageId>,
 }
 
 impl ConversationItem {

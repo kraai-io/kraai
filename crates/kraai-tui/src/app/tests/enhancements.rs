@@ -179,8 +179,7 @@ fn ctrl_o_expands_script_source_and_output_in_the_chat_and_keeps_the_draft() {
             call_id: ToolCallId::new("tool"),
             output: String::from(
                 "<tool_call_result status=\"completed\" exit_code=\"0\" elapsed_ms=\"125\">\n<stdout>secret-output</stdout>\n</tool_call_result>",
-            ).into(),
-        },
+            ).into(), abridged: None,},
         status: MessageStatus::Complete,
         agent_profile_id: None,
         generation: None,

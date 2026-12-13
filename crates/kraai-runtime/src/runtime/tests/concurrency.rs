@@ -543,7 +543,7 @@ async fn slow_snapshot_history_does_not_block_commands_or_state_events() {
             message_id.clone(),
             "test-profile".into(),
             kraai_types::ToolCallId::new("test-call"),
-            "old history".into(),
+            kraai_types::MessageContent::from("old history").into(),
             kraai_execution_types::ScriptExecutionOutcome {
                 status: kraai_execution_types::ScriptExecutionStatus::Completed,
                 exit_code: Some(0),
@@ -586,7 +586,8 @@ async fn slow_snapshot_history_does_not_block_commands_or_state_events() {
                 exit_code: Some(0),
             },
             call_id: kraai_types::ToolCallId::new("test-call"),
-            output: "old history".into()
+            output: "old history".into(),
+            abridged: None,
         }
     );
     harness.shutdown().await;

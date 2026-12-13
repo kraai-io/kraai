@@ -22,6 +22,7 @@ fn message(id: &str, role: ChatRole, content: &str) -> Message {
             },
             call_id: ToolCallId::new("test-call"),
             output: content.into(),
+            abridged: None,
         },
     };
     Message {

@@ -86,11 +86,10 @@ pub(crate) fn assemble(
             messages.push(item);
         }
     }
-    drop(retained);
     let mut indices = Vec::with_capacity(history.len());
     for message in history {
         indices.push(messages.len());
-        messages.push(message.content.clone());
+        messages.push(crate::rereads::model_item(&message.content, &retained));
         if let Some(files) = anchored.remove(&message.id) {
             messages.extend(files);
         }

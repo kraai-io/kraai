@@ -5,6 +5,7 @@ mod context_state;
 mod manager;
 mod profiles;
 mod request_usage;
+mod rereads;
 pub use request_usage::{AuxiliaryRequestUsage, AuxiliaryUsageRecorder};
 mod skills;
 
@@ -12,7 +13,7 @@ pub use compaction::{CompactionOutcome, ContextCompaction};
 pub use skills::discover_skill_read_roots;
 
 pub use manager::{
-    AgentManager, CancelledStreamResult, HistoryChange, HistoryObserver, PendingStreamRequest,
-    ScriptTurnContext, SessionContextUsage, SessionSnapshotData, SessionSnapshotReader,
-    StreamedItem,
+    AbridgedStdout, AgentManager, CancelledStreamResult, HistoryChange, HistoryObserver,
+    PendingStreamRequest, ScriptResultOutput, ScriptTurnContext, SessionContextUsage,
+    SessionSnapshotData, SessionSnapshotReader, StreamedItem,
 };

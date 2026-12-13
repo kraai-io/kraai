@@ -56,6 +56,7 @@ fn display_text_borrows_existing_text() {
             },
             call_id: ToolCallId::new("call"),
             output: text.into(),
+            abridged: None,
         },
         ConversationItem::Assistant {
             items: ["", text, ""]

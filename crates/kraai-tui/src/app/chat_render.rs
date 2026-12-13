@@ -232,6 +232,7 @@ impl AppState {
                 call_id,
                 output,
                 outcome,
+                ..
             } = &msg.content
             {
                 let source = sources.get(call_id.as_str()).copied();

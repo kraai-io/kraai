@@ -1069,6 +1069,7 @@ async fn script_calls_in_one_response_merge_into_the_first_call() {
                 call_id,
                 outcome,
                 output,
+                ..
             } = &message.content
             {
                 Some((

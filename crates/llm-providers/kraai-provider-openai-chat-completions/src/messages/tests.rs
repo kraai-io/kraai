@@ -213,6 +213,7 @@ async fn preserves_user_and_script_image_order() {
             },
             call_id: ToolCallId::new("call"),
             output: content,
+            abridged: None,
         },
     ];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));

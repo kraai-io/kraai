@@ -131,7 +131,7 @@ async fn cancellation_during_continuation_preparation_cancels_the_started_stream
             completed.record.call_id.clone(),
             harness
                 .runtime
-                .render_script_result(&completed)
+                .render_script_result(&completed, None)
                 .await
                 .unwrap(),
             completed.record.outcome().unwrap(),

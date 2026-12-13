@@ -90,6 +90,7 @@ async fn live_and_replayed_results_use_durable_outcomes() {
                     call_id: ToolCallId::new("call"),
                     output,
                     outcome,
+                    abridged: None,
                 },
                 status: MessageStatus::Complete,
                 agent_profile_id: None,

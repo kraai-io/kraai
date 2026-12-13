@@ -1,6 +1,21 @@
 use super::*;
 use kraai_types::ScriptCall;
 
+#[derive(Clone)]
+pub struct ScriptResultOutput {
+    pub output: kraai_types::MessageContent,
+    pub abridged: Option<kraai_types::AbridgedOutput>,
+}
+
+impl From<kraai_types::MessageContent> for ScriptResultOutput {
+    fn from(output: kraai_types::MessageContent) -> Self {
+        Self {
+            output,
+            abridged: None,
+        }
+    }
+}
+
 impl AgentManager {
     #[cfg(test)]
     pub(super) async fn add_message(
@@ -23,7 +38,7 @@ impl AgentManager {
         message_id: MessageId,
         profile_id: String,
         call_id: ToolCallId,
-        content: kraai_types::MessageContent,
+        content: ScriptResultOutput,
         outcome: kraai_execution_types::ScriptExecutionOutcome,
     ) -> AgentResult<bool> {
         self.require_session(session_id).await?;
@@ -35,8 +50,9 @@ impl AgentManager {
                     session_id: session_id.clone(),
                     content: ConversationItem::ScriptResult {
                         call_id,
-                        output: content,
+                        output: content.output,
                         outcome,
+                        abridged: content.abridged,
                     },
                     status: MessageStatus::Complete,
                     agent_profile_id: Some(profile_id),

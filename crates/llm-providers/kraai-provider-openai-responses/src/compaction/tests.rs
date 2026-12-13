@@ -28,6 +28,7 @@ fn trims_new_tool_output_without_removing_call_or_encrypted_history() {
                 },
                 call_id: ToolCallId::new("call"),
                 output: "x".repeat(10000).into(),
+                abridged: None,
             },
             ConversationItem::System {
                 text: "open file".into(),
@@ -71,6 +72,7 @@ fn truncated_images_remain_reopenable_without_resolving_the_blobs() {
             },
             call_id: ToolCallId::new("call"),
             output,
+            abridged: None,
         }],
         script_tool: None,
         options: Default::default(),

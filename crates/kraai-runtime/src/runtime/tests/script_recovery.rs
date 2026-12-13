@@ -131,7 +131,7 @@ pub(super) async fn completed_script_with_image(
                 completed.record.call_id.clone(),
                 harness
                     .runtime
-                    .render_script_result(&completed)
+                    .render_script_result(&completed, None)
                     .await
                     .unwrap(),
                 completed.record.outcome().unwrap(),

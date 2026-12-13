@@ -61,8 +61,14 @@ impl RuntimeCore {
             .await?
             .and_then(|message| match message.content {
                 kraai_types::ConversationItem::ScriptResult {
-                    output, outcome, ..
-                } => Some((output, outcome)),
+                    output,
+                    outcome,
+                    abridged,
+                    ..
+                } => Some((
+                    kraai_agent::ScriptResultOutput { output, abridged },
+                    outcome,
+                )),
                 kraai_types::ConversationItem::FileContext { .. }
                 | kraai_types::ConversationItem::Compaction { .. }
                 | kraai_types::ConversationItem::System { .. }
@@ -126,7 +132,7 @@ impl RuntimeCore {
                 .await?;
             CompletedScriptExecution { record, output }
         };
-        let result = self.render_script_result(&completed).await?;
+        let result = self.render_script_result(&completed, None).await?;
         self.agent_manager
             .add_script_result_to_history(
                 &completed.record.session_id,

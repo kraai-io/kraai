@@ -1,0 +1,362 @@
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+use kraai_types::{ContentPart, ConversationItem, MessageId};
+
+const MIN_ABRIDGED_LINES: usize = 4;
+const MIN_ABRIDGED_BYTES: usize = 400;
+const MAX_CANDIDATE_TOKENS: usize = 128;
+const MAX_CANDIDATE_FILES: usize = 16;
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ANCHORS: usize = 32;
+
+pub(crate) struct ReadFile {
+    display: String,
+    text: String,
+}
+
+impl ReadFile {
+    #[cfg(test)]
+    pub(crate) fn new(display: &str, text: &str) -> Self {
+        Self {
+            display: display.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Abridged {
+    pub(crate) stdout: String,
+    pub(crate) references: Vec<usize>,
+}
+
+pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFile> {
+    let mut tokens = HashSet::new();
+    let mut paths = Vec::new();
+    let mut files = Vec::new();
+    for token in script
+        .split(|c: char| c.is_whitespace() || "|;(){}[]".contains(c))
+        .map(|token| token.trim_matches(['"', '\'', '`']))
+        .filter(|token| !token.is_empty() && !token.starts_with(['-', '$']))
+        .filter(|token| tokens.insert(*token))
+        .take(MAX_CANDIDATE_TOKENS)
+    {
+        let path = normalize(&workspace.join(token));
+        if paths.contains(&path) {
+            continue;
+        }
+        if let Some(text) = read_workspace_file(workspace, &path) {
+            let display = path.strip_prefix(workspace).unwrap_or(&path);
+            files.push(ReadFile {
+                display: display.display().to_string(),
+                text,
+            });
+            if files.len() == MAX_CANDIDATE_FILES {
+                break;
+            }
+        }
+        paths.push(path);
+    }
+    files
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|component| !matches!(component, Component::CurDir))
+        .collect()
+}
+
+fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
+    let file = kraai_io::fs::open_scoped_file(workspace, path).ok()?;
+    if file.metadata().ok()?.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (u64::try_from(text.len()).ok()? <= MAX_FILE_BYTES).then_some(text)
+}
+
+pub(crate) fn has_rereads(stdout: &str, files: &[ReadFile]) -> bool {
+    let output = lines(stdout);
+    files.iter().any(|file| {
+        FileIndex::new(&file.text)
+            .runs(&output)
+            .iter()
+            .any(|run| large_enough(&output, run.output, run.len))
+    })
+}
+
+pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Option<Abridged> {
+    let output = lines(stdout);
+    let earlier: Vec<_> = earlier.iter().map(|text| lines(text)).collect();
+    let mut elisions: Vec<Elision> = Vec::new();
+    for file in files {
+        let index = FileIndex::new(&file.text);
+        let reads: Vec<_> = index
+            .runs(&output)
+            .into_iter()
+            .filter(|run| large_enough(&output, run.output, run.len))
+            .collect();
+        if reads.is_empty() {
+            continue;
+        }
+        let covers: Vec<_> = earlier
+            .iter()
+            .enumerate()
+            .flat_map(|(result, text)| {
+                index.runs(text).into_iter().map(move |run| Cover {
+                    start: run.file,
+                    end: run.file + run.len,
+                    result,
+                })
+            })
+            .collect();
+        for read in reads {
+            for (start, end, result) in covered_segments(read, &covers) {
+                let elision = Elision {
+                    output: read.output + (start - read.file),
+                    len: end - start,
+                    pointer: pointer(&file.display, start, end, earlier.len() - result),
+                    result,
+                };
+                if large_enough(&output, elision.output, elision.len)
+                    && !elisions.iter().any(|other| other.overlaps(&elision))
+                {
+                    elisions.push(elision);
+                }
+            }
+        }
+    }
+    if elisions.is_empty() {
+        return None;
+    }
+    elisions.sort_by_key(|elision| elision.output);
+    let mut text = String::with_capacity(stdout.len());
+    let mut next = 0;
+    for elision in &elisions {
+        for line in output.get(next..elision.output).unwrap_or_default() {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text.push_str(&elision.pointer);
+        text.push('\n');
+        next = elision.output + elision.len;
+    }
+    for line in output.get(next..).unwrap_or_default() {
+        text.push_str(line);
+        text.push('\n');
+    }
+    if !stdout.ends_with('\n') {
+        text.pop();
+    }
+    let mut references: Vec<_> = elisions.iter().map(|elision| elision.result).collect();
+    references.sort_unstable();
+    references.dedup();
+    Some(Abridged {
+        stdout: text,
+        references,
+    })
+}
+
+pub(crate) fn model_item(
+    item: &ConversationItem,
+    retained: &HashSet<&MessageId>,
+) -> ConversationItem {
+    if let ConversationItem::ScriptResult {
+        call_id,
+        output,
+        outcome,
+        abridged: Some(abridged),
+    } = item
+        && abridged.references.iter().all(|id| retained.contains(id))
+    {
+        let mut output = output.clone();
+        if let Some(ContentPart::Text { text }) = output
+            .0
+            .iter_mut()
+            .find(|part| matches!(part, ContentPart::Text { .. }))
+        {
+            text.clone_from(&abridged.text);
+        }
+        return ConversationItem::ScriptResult {
+            call_id: call_id.clone(),
+            output,
+            outcome: *outcome,
+            abridged: None,
+        };
+    }
+    item.clone()
+}
+
+fn pointer(display: &str, start: usize, end: usize, ago: usize) -> String {
+    let results = if ago == 1 {
+        "tool result"
+    } else {
+        "tool results"
+    };
+    format!(
+        "[{display} lines {}-{end} unchanged since you read them {ago} {results} ago]",
+        start + 1
+    )
+}
+
+struct Elision {
+    output: usize,
+    len: usize,
+    pointer: String,
+    result: usize,
+}
+
+impl Elision {
+    fn overlaps(&self, other: &Self) -> bool {
+        self.output < other.output + other.len && other.output < self.output + self.len
+    }
+}
+
+struct Cover {
+    start: usize,
+    end: usize,
+    result: usize,
+}
+
+fn covered_segments(read: Run, covers: &[Cover]) -> Vec<(usize, usize, usize)> {
+    let end = read.file + read.len;
+    let mut segments = Vec::new();
+    let mut at = read.file;
+    while at < end {
+        let best = covers
+            .iter()
+            .filter(|cover| cover.start <= at && at < cover.end)
+            .max_by_key(|cover| (cover.end.min(end), cover.result));
+        if let Some(cover) = best {
+            let stop = cover.end.min(end);
+            segments.push((at, stop, cover.result));
+            at = stop;
+        } else {
+            at = covers
+                .iter()
+                .map(|cover| cover.start)
+                .filter(|start| *start > at)
+                .min()
+                .unwrap_or(end)
+                .min(end);
+        }
+    }
+    segments
+}
+
+fn large_enough(output: &[&str], start: usize, len: usize) -> bool {
+    len >= MIN_ABRIDGED_LINES
+        && output
+            .get(start..start + len)
+            .unwrap_or_default()
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            >= MIN_ABRIDGED_BYTES
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<_> = text.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    lines
+}
+
+fn trim_cr(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+fn numbered(line: &str) -> Option<(usize, &str)> {
+    let rest = line.trim_start_matches(' ');
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .filter(|digits| *digits > 0)?;
+    let number = rest.get(..digits)?.parse().ok()?;
+    let text = rest.get(digits..)?.strip_prefix(['|', ':', '\t', '-'])?;
+    Some((number, text))
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    output: usize,
+    file: usize,
+    len: usize,
+}
+
+struct FileIndex<'a> {
+    lines: Vec<&'a str>,
+    positions: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> FileIndex<'a> {
+    fn new(text: &'a str) -> Self {
+        let lines: Vec<_> = lines(text).into_iter().map(trim_cr).collect();
+        let mut positions: HashMap<_, Vec<_>> = HashMap::new();
+        for (index, line) in lines.iter().enumerate() {
+            positions.entry(*line).or_default().push(index);
+        }
+        Self { lines, positions }
+    }
+
+    fn matches(&self, output: &str, at: usize) -> bool {
+        let Some(expected) = self.lines.get(at) else {
+            return false;
+        };
+        let output = trim_cr(output);
+        output == *expected
+            || numbered(output).is_some_and(|(number, text)| number == at + 1 && text == *expected)
+    }
+
+    fn extend(&self, output: &[&str], start: usize, file: usize) -> usize {
+        output
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .take_while(|(offset, line)| self.matches(line, file + offset))
+            .count()
+    }
+
+    fn runs(&self, output: &[&str]) -> Vec<Run> {
+        let mut runs = Vec::new();
+        let mut start = 0;
+        while let Some(line) = output.get(start) {
+            let line = trim_cr(line);
+            let anchors = numbered(line)
+                .and_then(|(number, _)| number.checked_sub(1))
+                .into_iter()
+                .chain(
+                    self.positions
+                        .get(line)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .take(MAX_ANCHORS),
+                );
+            let best = anchors
+                .map(|file| (file, self.extend(output, start, file)))
+                .filter(|(_, len)| *len > 0)
+                .max_by_key(|(_, len)| *len);
+            if let Some((file, len)) = best {
+                runs.push(Run {
+                    output: start,
+                    file,
+                    len,
+                });
+                start += len;
+            } else {
+                start += 1;
+            }
+        }
+        runs
+    }
+}
+
+#[cfg(test)]
+mod tests;

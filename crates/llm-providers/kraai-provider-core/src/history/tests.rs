@@ -29,6 +29,7 @@ fn provider_switch_discards_only_foreign_opaque_items() {
         },
         call_id: ToolCallId::new("call"),
         output: "files".into(),
+        abridged: None,
     };
     let prepared = prepare_history(
         [

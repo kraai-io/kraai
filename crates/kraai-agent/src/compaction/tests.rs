@@ -314,6 +314,7 @@ fn result(id: &str, call: &str, output: &str) -> Message {
             },
             call_id: ToolCallId::new(call),
             output: output.into(),
+            abridged: None,
         },
     )
 }
