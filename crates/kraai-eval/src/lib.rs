@@ -20,6 +20,7 @@ mod runner;
 mod sandbox;
 mod suite;
 mod temporary_directory;
+mod test_counts;
 mod validation;
 pub mod viewer;
 mod workspace;
@@ -39,6 +40,7 @@ pub use provider_config::{KraaiProviderConfig, KraaiProviderKind};
 pub use proxy::service::{ProxyServiceRequest, serve_model_proxy};
 pub use proxy::{EvalUpstream, ModelProxyRequest};
 pub use suite::{SuiteOutcome, SuiteRequest, SuiteResult, run_suite};
+pub use test_counts::TestCounts;
 pub use validation::{MutationValidation, TaskValidation, validate_task};
 
 pub use progress::{ProgressReporter, ProgressSnapshot};

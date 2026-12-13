@@ -1,0 +1,30 @@
+id = "brook-features"
+prompt = """
+Please implement everything in the "Not implemented yet" section of LANGUAGE.md.
+"""
+schema_version = 1
+[source]
+directory = "fixture"
+
+[runner]
+rust_toolchain = true
+timeout_seconds = 1800
+
+[grader]
+hidden_patch = "hidden.patch"
+mutation_patches = [
+  "mutations/shared-loop-variable.patch",
+  "mutations/break-crosses-functions.patch",
+  "mutations/continue-ends-while.patch",
+  "mutations/index-evaluated-twice.patch",
+  "mutations/first-duplicate-key-wins.patch",
+]
+reference_patch = "reference.patch"
+
+[[grader.commands]]
+command = [
+  "sh",
+  "-c",
+  "grade_dir=$(mktemp -d); trap 'rm -rf \"$grade_dir\"' EXIT; cargo build --offline --lib --target-dir \"$grade_dir/target\" && rustc --edition=2024 --test tests/hidden.rs --extern brook=\"$grade_dir/target/debug/libbrook.rlib\" -L dependency=\"$grade_dir/target/debug/deps\" -o \"$grade_dir/tests\" && \"$grade_dir/tests\"",
+]
+timeout_seconds = 120

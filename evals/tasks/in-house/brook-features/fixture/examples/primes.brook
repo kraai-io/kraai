@@ -1,0 +1,25 @@
+# Sieve of Eratosthenes.
+fn primes(limit) {
+    let composite = [];
+    let i = 0;
+    while i < limit {
+        push(composite, false);
+        i = i + 1;
+    }
+    let found = [];
+    let n = 2;
+    while n < limit {
+        if !composite[n] {
+            push(found, n);
+            let multiple = n * n;
+            while multiple < limit {
+                composite[multiple] = true;
+                multiple = multiple + n;
+            }
+        }
+        n = n + 1;
+    }
+    return found;
+}
+
+print(primes(50));

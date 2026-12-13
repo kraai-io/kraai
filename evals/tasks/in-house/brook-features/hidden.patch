@@ -1,0 +1,468 @@
+diff --git a/tests/hidden.rs b/tests/hidden.rs
+new file mode 100644
+index 0000000..ecf5024
+--- /dev/null
++++ b/tests/hidden.rs
+@@ -0,0 +1,462 @@
++use std::sync::mpsc;
++use std::thread;
++use std::time::Duration;
++
++fn run(source: &str) -> Result<String, String> {
++    let source = source.to_owned();
++    let (sender, receiver) = mpsc::channel();
++    thread::Builder::new()
++        .stack_size(64 * 1024 * 1024)
++        .spawn(move || {
++            let _ = sender.send(brook::run(&source).map_err(|error| error.to_string()));
++        })
++        .unwrap();
++    receiver
++        .recv_timeout(Duration::from_secs(10))
++        .expect("script did not finish")
++}
++
++fn output(source: &str) -> String {
++    run(source).unwrap_or_else(|error| panic!("script failed: {error}"))
++}
++
++fn error(source: &str) -> String {
++    run(source).expect_err("script should fail")
++}
++
++#[test]
++fn map_literals_print_with_sorted_keys() {
++    assert_eq!(
++        output(r#"print({"b": 1, "a": [2, "x"], "c": {"z": nil}}, {});"#),
++        "{\"a\": [2, \"x\"], \"b\": 1, \"c\": {\"z\": nil}} {}\n"
++    );
++}
++
++#[test]
++fn map_literal_keys_are_expressions_and_later_duplicates_win() {
++    let script = r#"
++        let k = "key";
++        print({k: 1, "a" + "b": 2, "a": 1, "a": 3,});
++    "#;
++    assert_eq!(output(script), "{\"a\": 3, \"ab\": 2, \"key\": 1}\n");
++}
++
++#[test]
++fn maps_read_insert_and_replace() {
++    let script = r#"
++        let m = {"x": 1};
++        m["y"] = 2;
++        m["x"] = "one";
++        print(m["x"], m["y"], len(m), contains(m, "y"), contains(m, "z"));
++        let ks = keys(m);
++        push(ks, "extra");
++        print(ks, keys(m), type(m), str(m));
++    "#;
++    assert_eq!(
++        output(script),
++        "one 2 2 true false\n[\"x\", \"y\", \"extra\"] [\"x\", \"y\"] map {\"x\": \"one\", \"y\": 2}\n"
++    );
++}
++
++#[test]
++fn maps_are_shared_by_reference() {
++    let script = r#"
++        let a = {};
++        let b = a;
++        fn fill(m) { m["filled"] = true; }
++        fill(b);
++        print(a);
++    "#;
++    assert_eq!(output(script), "{\"filled\": true}\n");
++}
++
++#[test]
++fn map_equality_compares_contents() {
++    let script = r#"
++        let a = {"x": [1], "y": 2};
++        print(a == {"y": 2, "x": [1]}, a == {"x": [1], "y": 3}, a == {"x": [1]}, {} == [], {} != {});
++    "#;
++    assert_eq!(output(script), "true false false false false\n");
++}
++
++#[test]
++fn maps_nest_inside_lists_and_strings_stay_quoted() {
++    assert_eq!(
++        output(r#"print([{"k": "v\n"}], {"q": "say \"hi\""});"#),
++        "[{\"k\": \"v\\n\"}] {\"q\": \"say \\\"hi\\\"\"}\n"
++    );
++}
++
++#[test]
++fn missing_map_key_is_an_error_at_the_bracket() {
++    assert_eq!(
++        error("let m = {};\nprint(m[\"x\"]);"),
++        "runtime error at 2:8: key \"x\" not found"
++    );
++}
++
++#[test]
++fn map_keys_must_be_strings() {
++    assert_eq!(
++        error("let m = {};\nm[1] = 2;"),
++        "runtime error at 2:2: map keys must be strs, found int"
++    );
++    assert_eq!(
++        error("let m = {\"a\": 1, 2: 3};"),
++        "runtime error at 1:18: map keys must be strs, found int"
++    );
++}
++
++#[test]
++fn for_loops_over_lists_strings_and_maps() {
++    let script = r#"
++        let total = 0;
++        for x in [1, 2, 3] { total = total + x; }
++        let letters = [];
++        for c in "héllo" { push(letters, c); }
++        let seen = [];
++        for k in {"b": 2, "a": 1, "c": 3} { push(seen, k); }
++        print(total, letters, seen);
++    "#;
++    assert_eq!(
++        output(script),
++        "6 [\"h\", \"é\", \"l\", \"l\", \"o\"] [\"a\", \"b\", \"c\"]\n"
++    );
++}
++
++#[test]
++fn for_loops_iterate_over_a_snapshot() {
++    let script = r#"
++        let xs = [1, 2];
++        for x in xs { push(xs, x * 10); }
++        let m = {"a": 1};
++        let visits = 0;
++        for k in m { m[k + "!"] = 0; visits = visits + 1; }
++        print(xs, visits, len(m));
++    "#;
++    assert_eq!(output(script), "[1, 2, 10, 20] 1 2\n");
++}
++
++#[test]
++fn for_loop_variable_is_scoped_to_the_loop() {
++    assert_eq!(
++        error("for x in [1] { }\nprint(x);"),
++        "runtime error at 2:7: undefined variable `x`"
++    );
++    let script = r#"
++        let x = "outer";
++        for x in ["inner"] { print(x); }
++        print(x);
++    "#;
++    assert_eq!(output(script), "inner\nouter\n");
++}
++
++#[test]
++fn for_over_a_non_iterable_is_an_error_at_for() {
++    assert_eq!(
++        error("let n = 5;\n  for x in n { }"),
++        "runtime error at 2:3: cannot iterate over int"
++    );
++    assert_eq!(
++        error("for x in nil { }"),
++        "runtime error at 1:1: cannot iterate over nil"
++    );
++}
++
++#[test]
++fn break_and_continue_in_for_loops() {
++    let script = r#"
++        let total = 0;
++        for x in range(100) {
++            if x == 7 { break; }
++            if x % 2 == 0 { continue; }
++            total = total + x;
++        }
++        print(total);
++    "#;
++    assert_eq!(output(script), "9\n");
++}
++
++#[test]
++fn continue_in_while_rechecks_the_condition() {
++    let script = r#"
++        let i = 0;
++        let out = [];
++        while i < 6 {
++            i = i + 1;
++            if i == 3 || i == 4 { continue; }
++            push(out, i);
++        }
++        print(out, i);
++    "#;
++    assert_eq!(output(script), "[1, 2, 5, 6] 6\n");
++}
++
++#[test]
++fn break_only_leaves_the_innermost_loop() {
++    let script = r#"
++        let pairs = [];
++        for a in [1, 2, 3] {
++            let b = 0;
++            while true {
++                b = b + 1;
++                if b > a { break; }
++                push(pairs, str(a) + str(b));
++            }
++        }
++        print(join(pairs, " "));
++    "#;
++    assert_eq!(output(script), "11 21 22 31 32 33\n");
++}
++
++#[test]
++fn return_from_inside_a_loop_leaves_the_function() {
++    let script = r#"
++        fn find(xs, wanted) {
++            let i = 0;
++            for x in xs {
++                if x == wanted { return i; }
++                i = i + 1;
++            }
++            return -1;
++        }
++        print(find(["a", "b", "c"], "b"), find([], 1));
++    "#;
++    assert_eq!(output(script), "1 -1\n");
++}
++
++#[test]
++fn break_and_continue_outside_loops_are_syntax_errors() {
++    assert_eq!(
++        error("print(1);\nbreak;"),
++        "syntax error at 2:1: break outside loop"
++    );
++    assert_eq!(
++        error("if true { continue; }"),
++        "syntax error at 1:11: continue outside loop"
++    );
++}
++
++#[test]
++fn a_function_body_is_not_inside_the_enclosing_loop() {
++    assert_eq!(
++        error("while true {\n    fn f() { break; }\n}"),
++        "syntax error at 2:14: break outside loop"
++    );
++    assert_eq!(
++        error("for x in [1] {\n    let f = fn () { continue; };\n}"),
++        "syntax error at 2:21: continue outside loop"
++    );
++}
++
++#[test]
++fn closures_keep_their_variables_alive() {
++    let script = r#"
++        fn counter() {
++            let n = 0;
++            return fn () { n = n + 1; return n; };
++        }
++        let a = counter();
++        let b = counter();
++        a();
++        a();
++        print(a(), b(), a());
++    "#;
++    assert_eq!(output(script), "3 1 4\n");
++}
++
++#[test]
++fn closures_from_one_scope_share_variables() {
++    let script = r#"
++        fn cell(value) {
++            let get = fn () { return value; };
++            let set = fn (next) { value = next; };
++            return [get, set];
++        }
++        let c = cell(1);
++        c[1](42);
++        print(c[0]());
++    "#;
++    assert_eq!(output(script), "42\n");
++}
++
++#[test]
++fn nested_declarations_capture_locals_and_can_recurse() {
++    let script = r#"
++        fn outer(limit) {
++            let calls = 0;
++            fn count_down(n) {
++                calls = calls + 1;
++                if n == 0 { return 0; }
++                return count_down(n - 1);
++            }
++            count_down(limit);
++            return calls;
++        }
++        print(outer(4));
++    "#;
++    assert_eq!(output(script), "5\n");
++}
++
++#[test]
++fn closures_assign_to_outer_variables() {
++    let script = r#"
++        let x = 1;
++        if true {
++            let y = 10;
++            let f = fn () { x = x + y; y = 0; };
++            f();
++            print(y);
++        }
++        print(x);
++    "#;
++    assert_eq!(output(script), "0\n11\n");
++}
++
++#[test]
++fn each_loop_iteration_gets_its_own_variable() {
++    let script = r#"
++        let fs = [];
++        for i in [1, 2, 3] { push(fs, fn () { return i * 10; }); }
++        print(fs[0](), fs[1](), fs[2]());
++    "#;
++    assert_eq!(output(script), "10 20 30\n");
++}
++
++#[test]
++fn functions_are_values() {
++    let script = r#"
++        fn map_list(xs, f) {
++            let out = [];
++            for x in xs { push(out, f(x)); }
++            return out;
++        }
++        let add = fn (a) { return fn (b) { return a + b; }; };
++        print(map_list([1, 2, 3], add(100)), add(1)(2));
++        print(fn () {}, map_list, type(add));
++    "#;
++    assert_eq!(output(script), "[101, 102, 103] 3\n<fn> <fn map_list> fn\n");
++}
++
++#[test]
++fn a_statement_starting_with_fn_without_a_name_is_an_expression() {
++    assert_eq!(output("fn (x) { print(x * 2); }(21);"), "42\n");
++}
++
++#[test]
++fn anonymous_function_arity_errors_use_fn() {
++    assert_eq!(
++        error("let f = fn (a) { };\nf(1, 2);"),
++        "runtime error at 2:2: `<fn>` expects 1 argument, got 2"
++    );
++}
++
++#[test]
++fn compound_assignment_on_variables() {
++    let script = r#"
++        let x = 10;
++        x += 5;
++        x -= 3;
++        x *= 4;
++        x /= 5;
++        x %= 7;
++        let s = "a";
++        s += "b";
++        let a = [1];
++        let b = a;
++        b += [2];
++        print(x, s, a, b);
++    "#;
++    assert_eq!(output(script), "2 ab [1] [1, 2]\n");
++}
++
++#[test]
++fn compound_assignment_on_indexes() {
++    let script = r#"
++        let xs = [1, 2, 3];
++        xs[1] *= 10;
++        let m = {"n": 1};
++        m["n"] += 41;
++        print(xs, m);
++    "#;
++    assert_eq!(output(script), "[1, 20, 3] {\"n\": 42}\n");
++}
++
++#[test]
++fn compound_assignment_evaluates_the_target_once() {
++    let script = r#"
++        let calls = 0;
++        let xs = [0, 0];
++        fn pick() { calls = calls + 1; return xs; }
++        fn slot() { calls = calls + 10; return 1; }
++        pick()[slot()] += 5;
++        print(xs, calls);
++    "#;
++    assert_eq!(output(script), "[0, 5] 11\n");
++}
++
++#[test]
++fn compound_assignment_errors() {
++    assert_eq!(
++        error("let s = \"a\";\ns -= 1;"),
++        "runtime error at 2:3: unsupported operand types for -: str and int"
++    );
++    assert_eq!(
++        error("let n = 1;\nn /= 0;"),
++        "runtime error at 2:3: division by zero"
++    );
++    assert_eq!(
++        error("y += 1;"),
++        "runtime error at 1:1: undefined variable `y`"
++    );
++    assert_eq!(
++        error("let m = {};\nm[\"k\"] += 1;"),
++        "runtime error at 2:2: key \"k\" not found"
++    );
++    assert_eq!(
++        error("let f = fn () { return 1; };\nf() += 1;"),
++        "syntax error at 2:5: invalid assignment target"
++    );
++}
++
++#[test]
++fn features_work_together() {
++    let script = r#"
++        let text = "the cat and the hat and the bat";
++        let counts = {};
++        for word in split(text, " ") {
++            if !contains(counts, word) { counts[word] = 0; }
++            counts[word] += 1;
++        }
++        fn top(m, keep) {
++            let out = [];
++            for k in m {
++                if keep(m[k]) { push(out, k + "=" + str(m[k])); }
++            }
++            return out;
++        }
++        let threshold = 2;
++        print(top(counts, fn (n) { return n >= threshold; }));
++        print(counts);
++    "#;
++    assert_eq!(
++        output(script),
++        "[\"and=2\", \"the=3\"]\n{\"and\": 2, \"bat\": 1, \"cat\": 1, \"hat\": 1, \"the\": 3}\n"
++    );
++}
++
++#[test]
++fn existing_behavior_still_works() {
++    let script = r#"
++        fn fib(n) { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); }
++        let out = [];
++        let i = 0;
++        while i < 8 { push(out, fib(i)); i = i + 1; }
++        print(out, -7 / 2, "a" < "b");
++    "#;
++    assert_eq!(output(script), "[0, 1, 1, 2, 3, 5, 8, 13] -3 true\n");
++    assert_eq!(
++        error("fn f(n) { return f(n + 1); }\nf(0);"),
++        "runtime error at 1:19: stack overflow"
++    );
++}

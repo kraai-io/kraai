@@ -15,7 +15,7 @@ use crate::workspace::{
 };
 use crate::{
     EvaluationMetrics, ExperimentIdentity, NetworkPolicy, RunRequest, RunResult, RunStatus,
-    SandboxRecord, TaskManifest, cargo_dependencies, manifest, proxy,
+    SandboxRecord, TaskManifest, TestCounts, cargo_dependencies, manifest, proxy,
 };
 
 pub(crate) struct Execution<'a> {
@@ -235,6 +235,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
     )?;
 
     let mut graders = Vec::new();
+    let mut tests = None;
     let mut passed = false;
     if runner_outcome.success() {
         set_progress(request, "preparing hidden grading workspace");
@@ -285,6 +286,9 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
                 serde_json::json!({"index": index, "outcome": outcome_json(&outcome)}),
             )?;
             passed &= outcome.success();
+            if let Some(counts) = TestCounts::from_libtest_output(&outcome.stdout) {
+                *tests.get_or_insert_with(TestCounts::default) += counts;
+            }
             graders.push(process_record(&outcome));
         }
     }
@@ -297,7 +301,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         RunStatus::Failed
     };
     let result = RunResult {
-        schema_version: 6,
+        schema_version: 7,
         experiment_id: experiment_id.to_owned(),
         artifact_path: artifact_path.to_path_buf(),
         task_id: task.id.clone(),
@@ -319,6 +323,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         status,
         runner: Some(process_record(&runner_outcome)),
         graders,
+        tests,
         submission_sha256: Some(submission_sha256),
         started_at_ms,
         completed_at_ms: unix_timestamp_ms()?,

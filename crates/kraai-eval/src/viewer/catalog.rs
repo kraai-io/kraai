@@ -65,6 +65,7 @@ pub struct Metrics {
     pub requests: Option<u128>,
     pub duration_ms: Option<u128>,
     pub cost_usd: Option<f64>,
+    pub score: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]

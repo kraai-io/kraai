@@ -63,6 +63,7 @@ impl Catalog {
         );
         let mut metrics = self.native_metrics(directory, &result.metrics);
         metrics.duration_ms = Some(result.duration_ms);
+        metrics.score = result.score();
         self.insert(
             directory,
             Attempt {
