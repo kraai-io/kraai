@@ -29,7 +29,7 @@ impl RuntimeCore {
 
     pub(crate) async fn finish_turn(&self, session_id: &SessionId) {
         self.agent_manager.clear_active_turn(session_id);
-        self.event_tx.finish_timer(session_id);
+        self.event_tx.finish_turn(session_id);
         self.release_turn(session_id).await;
     }
 

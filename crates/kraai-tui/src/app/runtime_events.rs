@@ -124,7 +124,7 @@ impl App {
                     return;
                 }
                 self.state.turn.is_streaming = true;
-                self.state.turn.retry_waiting = false;
+                self.state.turn.retry_until = None;
                 self.state.turn.profile_locked = true;
                 self.state.turn.script_phase = ScriptPhase::Idle;
                 self.state.turn.profile_lock_stale_after_terminal_event = false;
@@ -139,7 +139,10 @@ impl App {
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
                     return;
                 }
-                if apply_state && !self.apply_item_started(&message_id, item_index, item) {
+                if !apply_state {
+                    return;
+                }
+                if !self.apply_item_started(&message_id, item_index, item) {
                     self.request_sync_for_session(&session_id);
                 }
             }
@@ -206,7 +209,7 @@ impl App {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     if apply_state {
                         self.state.turn.is_streaming = false;
-                        self.state.turn.retry_waiting = false;
+                        self.state.turn.retry_until = None;
                         self.last_statusline_animation_tick = None;
                     }
                     self.request_sync_for_session(&session_id);
@@ -222,7 +225,7 @@ impl App {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     if apply_state {
                         self.state.turn.is_streaming = false;
-                        self.state.turn.retry_waiting = false;
+                        self.state.turn.retry_until = None;
                         self.last_statusline_animation_tick = None;
                         self.state.turn.profile_lock_stale_after_terminal_event =
                             self.state.turn.profile_locked;
@@ -238,7 +241,7 @@ impl App {
             Event::StreamCancelled { session_id, .. } => {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     self.state.turn.is_streaming = false;
-                    self.state.turn.retry_waiting = false;
+                    self.state.turn.retry_until = None;
                     self.last_statusline_animation_tick = None;
                     self.state.turn.profile_lock_stale_after_terminal_event =
                         self.state.turn.profile_locked;
@@ -263,9 +266,14 @@ impl App {
                     self.discard_streamed_content(&message_id);
                 }
             }
-            Event::ProviderRetryScheduled { session_id, .. } => {
+            Event::ProviderRetryScheduled {
+                session_id,
+                delay_seconds,
+                ..
+            } => {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
-                    self.state.turn.retry_waiting = true;
+                    self.state.turn.retry_until =
+                        Instant::now().checked_add(Duration::from_secs(delay_seconds));
                     self.state.turn.profile_lock_stale_after_terminal_event = false;
                 }
             }
@@ -274,7 +282,7 @@ impl App {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     if apply_state {
                         self.state.turn.is_streaming = false;
-                        self.state.turn.retry_waiting = false;
+                        self.state.turn.retry_until = None;
                         self.last_statusline_animation_tick = None;
                         self.state.turn.profile_lock_stale_after_terminal_event =
                             self.state.turn.profile_locked;

@@ -304,7 +304,7 @@ impl App {
                 self.state.usage.cost_recovery_list_pending = true;
                 self.event_lag_session_resync_pending = true;
                 self.event_lag_script_resync_pending = true;
-                self.state.turn.retry_waiting = false;
+                self.state.turn.retry_until = None;
                 if self.startup_sync != StartupSync::WaitingForRuntime {
                     self.request_sync();
                 }
@@ -341,6 +341,13 @@ impl App {
         let expired = self.state.feedback.expire(now);
         let expired =
             expired | (self.state.palette.muted.is_some() && self.state.feedback.advance_fade(now));
+        let expired = expired
+            | self
+                .state
+                .turn
+                .retry_until
+                .take_if(|until| *until <= now)
+                .is_some();
         if !self.state.runtime_is_active() {
             self.last_statusline_animation_tick = None;
             return expired;

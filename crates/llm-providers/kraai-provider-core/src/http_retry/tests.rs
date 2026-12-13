@@ -606,6 +606,152 @@ async fn rate_limits_without_a_reset_count_toward_the_attempt_limit() {
 }
 
 #[tokio::test]
+async fn overloads_with_a_delay_retry_past_the_attempt_and_elapsed_limits() {
+    let overloaded = || ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: vec![("Retry-After", String::from("0"))],
+        body: "overloaded",
+    };
+    let url = spawn_server(vec![
+        overloaded(),
+        overloaded(),
+        overloaded(),
+        ScriptedResponse::Status {
+            status_line: "200 OK",
+            headers: Vec::new(),
+            body: "ok",
+        },
+    ])
+    .await;
+    let policy = HttpRetryPolicy {
+        max_attempts: 1,
+        max_elapsed: Duration::ZERO,
+        ..test_policy()
+    };
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &policy,
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(collector.snapshot().len(), 3);
+}
+
+#[tokio::test]
+async fn overloads_without_a_delay_count_toward_the_attempt_limit() {
+    let overloaded = || ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: Vec::new(),
+        body: "overloaded",
+    };
+    let url = spawn_server(vec![overloaded(), overloaded(), overloaded()]).await;
+    let policy = HttpRetryPolicy {
+        max_attempts: 2,
+        ..test_policy()
+    };
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &policy,
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.text().await.unwrap(), "overloaded");
+    assert_eq!(collector.snapshot().len(), 1);
+}
+
+#[tokio::test]
+async fn overloads_wait_for_the_delay_in_the_error_body() {
+    let url = spawn_server(vec![
+        ScriptedResponse::Status {
+            status_line: "503 Service Unavailable",
+            headers: Vec::new(),
+            body: r#"{"error":{"code":"server_is_overloaded","headers":{"retry-after-ms":"30"}}}"#,
+        },
+        ScriptedResponse::Status {
+            status_line: "200 OK",
+            headers: Vec::new(),
+            body: "ok",
+        },
+    ])
+    .await;
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &test_policy(),
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let events = collector.snapshot();
+    let [event] = events.as_slice() else {
+        panic!("expected one retry event");
+    };
+    assert_eq!(event.delay, Duration::from_millis(30));
+}
+
+#[tokio::test]
+async fn overloads_stop_at_the_rate_limit_budget_with_their_body() {
+    let url = spawn_server(vec![ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: Vec::new(),
+        body: r#"{"error":{"code":"server_is_overloaded","headers":{"retry-after":"1"}}}"#,
+    }])
+    .await;
+    let policy = HttpRetryPolicy {
+        max_rate_limit_wait: Duration::from_millis(500),
+        ..test_policy()
+    };
+    let collector = Arc::new(RetryCollector::default());
+    let client = reqwest::Client::builder().build().unwrap();
+
+    let response = send_with_retry(
+        "test",
+        &policy,
+        &ProviderRequestContext::with_retry_observer(collector.clone()),
+        || client.get(&url).send(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(collector.snapshot().is_empty());
+    let error = ProviderError::from_response("OpenAI", "responses", response).await;
+    assert!(
+        matches!(
+            error,
+            ProviderError::Overloaded {
+                retry_after: Some(delay),
+                ..
+            } if delay == Duration::from_secs(1)
+        ),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("server_is_overloaded"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn exhausted_quota_fails_without_retrying() {
     let body = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
     let url = spawn_server(vec![ScriptedResponse::Status {
@@ -691,7 +837,7 @@ async fn usage_limits_beyond_the_budget_fail_at_once_with_their_reset() {
     .unwrap();
 
     assert!(collector.snapshot().is_empty());
-    assert!(cooldown.remaining() > Duration::from_secs(7200));
+    assert!(cooldown.remaining().0 > Duration::from_secs(7200));
     let error = ProviderError::from_response("OpenAI Codex", "responses", response).await;
     assert!(
         matches!(
@@ -704,6 +850,37 @@ async fn usage_limits_beyond_the_budget_fail_at_once_with_their_reset() {
         "{error}"
     );
     assert!(error.to_string().ends_with("(resets in 2h 1m)"), "{error}");
+}
+
+#[tokio::test]
+async fn a_pause_from_an_overload_fails_later_requests_as_overloaded() {
+    let url = spawn_server(vec![ScriptedResponse::Status {
+        status_line: "503 Service Unavailable",
+        headers: vec![("Retry-After", String::from("7260"))],
+        body: "overloaded",
+    }])
+    .await;
+    let cooldown = Arc::new(ProviderCooldown::default());
+    let context = ProviderRequestContext::default().with_cooldown(cooldown);
+    let client = reqwest::Client::builder().build().unwrap();
+    let send = || client.get(&url).send();
+
+    let response = send_with_retry("responses", &test_policy(), &context, send)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let error = send_with_retry("responses", &test_policy(), &context, send)
+        .await
+        .unwrap_err();
+    let error = error.downcast_ref::<ProviderError>().unwrap();
+    assert!(matches!(error, ProviderError::Overloaded { .. }), "{error}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("responses is paused by an earlier overload (retry in 2h"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -979,7 +1156,7 @@ async fn zero_attempt_policy_is_normalized_to_one_attempt() {
 #[tokio::test]
 async fn shared_cooldown_beyond_the_budget_fails_fast_without_sending() {
     let cooldown = Arc::new(ProviderCooldown::default());
-    cooldown.defer(kraai_test_support::HANG_TIMEOUT * 2);
+    cooldown.defer(kraai_test_support::HANG_TIMEOUT * 2, PauseCause::RateLimit);
     let context = ProviderRequestContext::default().with_cooldown(cooldown);
     let sent = std::sync::atomic::AtomicBool::new(false);
     let client = reqwest::Client::builder().build().unwrap();
@@ -1029,4 +1206,36 @@ fn statuses_classify_into_transient_and_permanent_failures() {
         ),
         ProviderError::ContextWindowExceeded(_)
     ));
+    let from_body = |status, body| {
+        ProviderError::from_body(
+            status,
+            &reqwest::header::HeaderMap::new(),
+            body,
+            String::new(),
+        )
+    };
+    assert!(matches!(
+        from_body(
+            StatusCode::from_u16(529).unwrap(),
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#
+        ),
+        ProviderError::Overloaded {
+            retry_after: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        from_body(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"),
+        ProviderError::Unavailable {
+            status: Some(503),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_delay_too_large_for_the_clock_leaves_the_cooldown_alone() {
+    let cooldown = ProviderCooldown::default();
+    cooldown.defer(Duration::MAX, PauseCause::Overload);
+    assert_eq!(cooldown.remaining().0, Duration::ZERO);
 }

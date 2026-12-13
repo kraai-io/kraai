@@ -1,13 +1,13 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use kraai_agent::{ContextCompaction, PendingStreamRequest};
 use kraai_execution_types::{SandboxCapabilities, ScriptRewrites};
 use kraai_provider_core::{
-    ProviderManager, ProviderRequest, ProviderRequestContext, ProviderStreamEvent,
-    ScriptToolDefinition,
+    DEFAULT_HTTP_RETRY_POLICY, ProviderManager, ProviderRequest, ProviderRequestContext,
+    ProviderRetryEvent, ProviderStreamEvent, ScriptToolDefinition,
 };
 use kraai_script_protocol::{InvalidScriptBlock, ProtocolError, ScriptBlock, parse_script_input};
 use kraai_types::{ConversationItem, MessageId, ModelId, ProviderId, ScriptCall, SessionId};
@@ -232,6 +232,8 @@ impl StreamReader {
         } = request;
         let mut response = ResponseState::default();
         let mut reissues = 0_u32;
+        let mut waited = Duration::ZERO;
+        let mut waits = 0_u32;
         let mut warned_about_output_limit = false;
         let mut empty_retries = 0_u32;
         let could_compact = compacted || compaction.is_some();
@@ -383,6 +385,8 @@ impl StreamReader {
                     error,
                     transient,
                     overflow,
+                    retry_after,
+                    overloaded,
                 } => {
                     let error = format!(
                         "Provider request {message_id} stream failed after {} ms: {error}",
@@ -401,10 +405,33 @@ impl StreamReader {
                                 error: format!("{OVERFLOW_AFTER_COMPACTION}: {error}"),
                             };
                         }
-                        if !transient || reissues >= MAX_STREAM_REISSUES {
-                            return StreamDriveResult::FailedDuringStream { error };
+                        match retry_after.filter(|delay| !delay.is_zero()) {
+                            Some(delay)
+                                if waited.saturating_add(delay)
+                                    <= DEFAULT_HTTP_RETRY_POLICY.max_rate_limit_wait =>
+                            {
+                                waited += delay;
+                                waits += 1;
+                                if let Some(observer) = context.retry_observer() {
+                                    observer.on_retry_scheduled(&ProviderRetryEvent {
+                                        operation: "stream",
+                                        retry_number: waits,
+                                        delay,
+                                        reason: String::from(if overloaded {
+                                            "Provider overloaded mid-response"
+                                        } else {
+                                            "Provider rate limited mid-response"
+                                        }),
+                                    });
+                                }
+                                tokio::time::sleep(delay).await;
+                            }
+                            Some(_) => return StreamDriveResult::FailedDuringStream { error },
+                            None if !transient || reissues >= MAX_STREAM_REISSUES => {
+                                return StreamDriveResult::FailedDuringStream { error };
+                            }
+                            None => reissues += 1,
                         }
-                        reissues += 1;
                     }
                     if let Err(failure) = self
                         .restart(
@@ -536,6 +563,8 @@ impl StreamReader {
                     return ResponseEnd::Interrupted {
                         transient: kraai_provider_core::is_transient_error(&error),
                         overflow: kraai_provider_core::is_context_overflow_error(&error),
+                        retry_after: kraai_provider_core::retry_delay(&error),
+                        overloaded: kraai_provider_core::is_overload_error(&error),
                         error: format!("{error:#}"),
                     };
                 }
@@ -663,6 +692,8 @@ enum ResponseEnd {
         error: String,
         transient: bool,
         overflow: bool,
+        retry_after: Option<Duration>,
+        overloaded: bool,
     },
 }
 

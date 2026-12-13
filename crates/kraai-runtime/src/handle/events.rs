@@ -9,6 +9,7 @@ pub(crate) struct TurnSnapshot {
     pub(crate) sequence: u64,
     pub(crate) timer: crate::TurnTimer,
     pub(crate) outcome: Option<crate::TurnOutcome>,
+    pub(crate) retry_until: Option<std::time::Instant>,
 }
 
 #[derive(Clone)]
@@ -23,6 +24,7 @@ struct EventState {
     sequence: u64,
     timers: std::collections::HashMap<SessionId, crate::TurnTimer>,
     outcomes: std::collections::HashMap<SessionId, crate::TurnOutcome>,
+    retries: std::collections::HashMap<SessionId, std::time::Instant>,
 }
 
 impl RuntimeEventSender {
@@ -36,6 +38,7 @@ impl RuntimeEventSender {
                 sequence: 0,
                 timers: Default::default(),
                 outcomes: Default::default(),
+                retries: Default::default(),
             })),
         }
     }
@@ -43,6 +46,7 @@ impl RuntimeEventSender {
     pub(crate) fn send(&self, event: Event) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         Self::record_outcome(&mut state, &event);
+        Self::record_retry(&mut state, &event);
         let update: Option<fn(&mut crate::TurnTimer, std::time::Instant)> = match &event {
             Event::StreamStart { .. } => Some(crate::TurnTimer::resume),
             Event::ScriptApprovalRequested { .. } => Some(crate::TurnTimer::pause),
@@ -161,6 +165,30 @@ impl RuntimeEventSender {
         state.outcomes.insert(session_id.clone(), outcome);
     }
 
+    fn record_retry(state: &mut EventState, event: &Event) {
+        let Some(session_id) = event.session_id() else {
+            return;
+        };
+        if let Event::ProviderRetryScheduled { delay_seconds, .. } = event {
+            match std::time::Instant::now()
+                .checked_add(std::time::Duration::from_secs(*delay_seconds))
+            {
+                Some(until) => state.retries.insert(session_id.clone(), until),
+                None => state.retries.remove(session_id),
+            };
+        } else if matches!(
+            event,
+            Event::StreamStart { .. }
+                | Event::StreamComplete { .. }
+                | Event::StreamError { .. }
+                | Event::StreamCancelled { .. }
+                | Event::ContinuationFailed { .. }
+                | Event::TurnCompleted { .. }
+        ) {
+            state.retries.remove(session_id);
+        }
+    }
+
     pub(crate) fn clear_outcome(&self, session_id: &SessionId) {
         self.state
             .lock()
@@ -173,9 +201,15 @@ impl RuntimeEventSender {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state.timers.remove(session_id);
         state.outcomes.remove(session_id);
+        state.retries.remove(session_id);
     }
 
-    pub(crate) fn finish_timer(&self, session_id: &SessionId) {
+    pub(crate) fn finish_turn(&self, session_id: &SessionId) {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retries
+            .remove(session_id);
         self.update_timer(session_id, crate::TurnTimer::finish);
     }
 
@@ -206,6 +240,7 @@ impl RuntimeEventSender {
             sequence: state.sequence,
             timer: state.timers.get(session_id).copied().unwrap_or_default(),
             outcome: state.outcomes.get(session_id).cloned(),
+            retry_until: state.retries.get(session_id).copied(),
         }
     }
 

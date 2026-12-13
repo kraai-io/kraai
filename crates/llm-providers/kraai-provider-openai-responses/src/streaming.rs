@@ -4,10 +4,11 @@ use color_eyre::eyre::{Result, ensure, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
     ProviderError, ProviderStreamEvent, SseEvent, StopReason, StreamStatus, adapt_provider_stream,
+    embedded_retry_after,
 };
 use kraai_types::{AssistantPhase, ScriptCall, ToolCallId};
 
-use crate::wire::{ResponsesError, ResponsesStreamEvent, ResponsesUsage};
+use crate::wire::{ResponsesStreamEvent, ResponsesUsage};
 
 pub(crate) fn adapt_responses_stream(
     source: BoxStream<'static, Result<SseEvent>>,
@@ -28,19 +29,31 @@ pub(crate) fn adapt_responses_stream(
             };
             let event: ResponsesStreamEvent = serde_json::from_str(&payload)?;
             if event.kind == "error" {
-                let error: ResponsesError = serde_json::from_str(&payload)?;
-                let code = error.code.clone();
-                return Err(ProviderError::from_stream_error(
-                    code.as_deref(),
-                    format!(
-                        "OpenAI response stream failed: {}",
-                        format_response_error(error)
-                    ),
-                )
-                .into());
+                let event: serde_json::Value = serde_json::from_str(&payload)?;
+                let error = event
+                    .get("error")
+                    .filter(|error| error.is_object())
+                    .unwrap_or(&event);
+                return Err(stream_error(error, &payload).into());
             }
             completion.ingest(event, pending)
         },
+    )
+}
+
+fn stream_error(error: &serde_json::Value, fallback: &str) -> ProviderError {
+    let field = |key| error.get(key).and_then(serde_json::Value::as_str);
+    let code = field("code");
+    let detail = match (code, field("message")) {
+        (Some(code), Some(message)) => format!("{code}: {message}"),
+        (None, Some(message)) => message.to_string(),
+        (Some(code), None) => code.to_string(),
+        (None, None) => fallback.to_string(),
+    };
+    ProviderError::from_stream_error(
+        code,
+        embedded_retry_after(error),
+        format!("OpenAI response stream failed: {detail}"),
     )
 }
 
@@ -188,20 +201,13 @@ impl Completion {
                 return Ok(StreamStatus::Complete);
             }
             "response.failed" | "response.incomplete" => {
-                let code = event
-                    .response
-                    .as_ref()
-                    .and_then(|response| response.error.as_ref())
-                    .and_then(|error| error.code.clone());
-                let detail = event
-                    .response
-                    .map(format_response_failure)
-                    .unwrap_or_else(|| String::from("no failure details were provided"));
-                return Err(ProviderError::from_stream_error(
-                    code.as_deref(),
-                    format!("OpenAI response stream failed: {detail}"),
-                )
-                .into());
+                let response = event.response.unwrap_or_default();
+                let fallback = response.incomplete_details.map_or_else(
+                    || String::from("no failure details were provided"),
+                    |details| details.to_string(),
+                );
+                let error = response.error.unwrap_or_default();
+                return Err(stream_error(&error, &fallback).into());
             }
             _ => {}
         }
@@ -213,23 +219,6 @@ fn parse_phase(phase: Option<&str>) -> AssistantPhase {
     match phase {
         Some("commentary") => AssistantPhase::Commentary,
         _ => AssistantPhase::FinalAnswer,
-    }
-}
-
-fn format_response_failure(response: crate::wire::ResponsesCompletedResponse) -> String {
-    if let Some(error) = response.error {
-        return format_response_error(error);
-    }
-    response.incomplete_details.map_or_else(
-        || String::from("no failure details were provided"),
-        |details| details.to_string(),
-    )
-}
-
-fn format_response_error(error: ResponsesError) -> String {
-    match error.code {
-        Some(code) => format!("{code}: {}", error.message),
-        None => error.message,
     }
 }
 

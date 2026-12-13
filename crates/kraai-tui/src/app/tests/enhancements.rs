@@ -54,7 +54,8 @@ fn narrow_status_keeps_error_ahead_of_model_metadata() {
         let mut state = AppState::default();
         state.turn.script_phase = phase;
         state.turn.is_streaming = streaming;
-        state.turn.retry_waiting = retry;
+        state.turn.retry_until =
+            retry.then(|| std::time::Instant::now() + std::time::Duration::from_secs(60));
         assert!(screen(&state, 60, 15).contains(expected));
     }
 }

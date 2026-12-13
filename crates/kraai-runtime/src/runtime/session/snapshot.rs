@@ -25,6 +25,7 @@ struct CapturedSnapshot {
     event_sequence: u64,
     turn_timer: crate::TurnTimer,
     turn_outcome: Option<crate::TurnOutcome>,
+    retry_until: Option<std::time::Instant>,
 }
 
 impl SessionActor {
@@ -87,6 +88,7 @@ impl SessionActor {
             event_sequence: turn.sequence,
             turn_timer,
             turn_outcome: turn.outcome,
+            retry_until: turn.retry_until,
         })
     }
 }
@@ -124,6 +126,7 @@ async fn finish_snapshot(
         event_sequence,
         turn_timer,
         turn_outcome,
+        retry_until,
     } = captured;
     let mut data = reader.load().await?;
     data.profiles.profile_locked |= foreign_owner;
@@ -180,6 +183,10 @@ async fn finish_snapshot(
         pending_script,
         profiles: data.profiles,
         activity,
+        retry_wait_millis: retry_until
+            .map(|until| until.saturating_duration_since(std::time::Instant::now()))
+            .filter(|wait| !wait.is_zero())
+            .map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
         queued_messages,
         turn_outcome,
     })

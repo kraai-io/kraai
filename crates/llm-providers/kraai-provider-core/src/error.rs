@@ -14,8 +14,13 @@ pub enum ProviderError {
     #[error("Provider stream interrupted: {0}")]
     StreamInterrupted(String),
 
-    #[error("{message}{}", retry_after_hint(*.retry_after))]
+    #[error("{message}{}", reset_hint(*.retry_after))]
     RateLimited {
+        message: String,
+        retry_after: Option<Duration>,
+    },
+    #[error("{message}{}", retry_hint(*.retry_after))]
+    Overloaded {
         message: String,
         retry_after: Option<Duration>,
     },
@@ -55,9 +60,15 @@ pub enum ProviderError {
     ModelCacheRefreshFailed(Vec<ProviderModelCacheRefreshError>),
 }
 
-fn retry_after_hint(retry_after: Option<Duration>) -> String {
+fn reset_hint(retry_after: Option<Duration>) -> String {
     retry_after
         .map(|delay| format!(" (resets in {})", crate::rate_limit::describe(delay)))
+        .unwrap_or_default()
+}
+
+fn retry_hint(retry_after: Option<Duration>) -> String {
+    retry_after
+        .map(|delay| format!(" (retry in {})", crate::rate_limit::describe(delay)))
         .unwrap_or_default()
 }
 
@@ -96,6 +107,12 @@ impl ProviderError {
     pub fn from_body(status: StatusCode, headers: &HeaderMap, body: &str, message: String) -> Self {
         if let Some(error) = Self::from_api_error(body) {
             return error;
+        }
+        if is_overload_body(body) {
+            return Self::Overloaded {
+                message,
+                retry_after: crate::rate_limit::overload_retry_after(headers, body),
+            };
         }
         match crate::rate_limit::classify(headers, body) {
             RateLimit::Exhausted => Self::QuotaExhausted(message),
@@ -136,7 +153,11 @@ impl ProviderError {
         }
     }
 
-    pub fn from_stream_error(code: Option<&str>, message: String) -> Self {
+    pub fn from_stream_error(
+        code: Option<&str>,
+        retry_after: Option<Duration>,
+        message: String,
+    ) -> Self {
         match code {
             Some("context_length_exceeded" | "context_window_exceeded") => {
                 Self::ContextWindowExceeded(message)
@@ -146,15 +167,13 @@ impl ProviderError {
             }
             Some("rate_limit_exceeded") => Self::RateLimited {
                 message,
-                retry_after: None,
+                retry_after,
             },
-            Some(
-                "server_error"
-                | "overloaded"
-                | "overloaded_error"
-                | "server_is_overloaded"
-                | "request_timeout",
-            ) => Self::Unavailable {
+            Some(code) if OVERLOAD_CODES.contains(&code) => Self::Overloaded {
+                message,
+                retry_after,
+            },
+            Some("server_error" | "request_timeout") => Self::Unavailable {
                 status: None,
                 message,
             },
@@ -167,6 +186,7 @@ impl ProviderError {
             self,
             Self::StreamInterrupted(_)
                 | Self::RateLimited { .. }
+                | Self::Overloaded { .. }
                 | Self::Unavailable { .. }
                 | Self::Transport(_)
         )
@@ -182,6 +202,15 @@ pub fn is_context_overflow_error(report: &color_eyre::Report) -> bool {
     })
 }
 
+pub fn is_overload_error(report: &color_eyre::Report) -> bool {
+    report.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<ProviderError>(),
+            Some(ProviderError::Overloaded { .. })
+        )
+    })
+}
+
 pub fn is_transient_error(report: &color_eyre::Report) -> bool {
     report.chain().any(|cause| {
         cause
@@ -193,8 +222,32 @@ pub fn is_transient_error(report: &color_eyre::Report) -> bool {
     })
 }
 
+pub fn retry_delay(report: &color_eyre::Report) -> Option<Duration> {
+    report
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<ProviderError>() {
+            Some(
+                ProviderError::RateLimited { retry_after, .. }
+                | ProviderError::Overloaded { retry_after, .. },
+            ) => *retry_after,
+            _ => None,
+        })
+}
+
 fn is_transient_transport(error: &reqwest::Error) -> bool {
     error.is_timeout() || error.is_connect() || error.is_body() || error.is_request()
+}
+
+const OVERLOAD_CODES: [&str; 3] = ["overloaded", "overloaded_error", "server_is_overloaded"];
+
+fn is_overload_body(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    ["/error/code", "/error/type", "/code"]
+        .into_iter()
+        .filter_map(|pointer| value.pointer(pointer)?.as_str())
+        .any(|code| OVERLOAD_CODES.contains(&code))
 }
 
 fn api_error_code(body: &str) -> Option<String> {

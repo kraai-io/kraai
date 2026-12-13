@@ -64,7 +64,7 @@ fn the_line_starts_one_column_in_with_what_the_turn_is_doing() {
     );
     assert_eq!(colour_at(&state, 60, "Working"), Some(theme::ACCENT));
     assert_eq!(colour_at(&state, 60, "Astra"), Some(theme::MUTED));
-    state.turn.retry_waiting = true;
+    state.turn.retry_until = Some(Instant::now() + Duration::from_secs(60));
     assert_eq!(colour_at(&state, 60, "Retrying"), Some(theme::WAITING));
 
     state.palette.muted = Some(Color::Rgb(88, 82, 115));
@@ -72,7 +72,7 @@ fn the_line_starts_one_column_in_with_what_the_turn_is_doing() {
         .checked_sub(Duration::from_millis(800))
         .unwrap();
     assert_eq!(colour_at(&state, 60, "Retrying"), Some(theme::WAITING));
-    state.turn.retry_waiting = false;
+    state.turn.retry_until = None;
     assert_eq!(
         colour_at(&state, 60, "Working"),
         Some(Color::Rgb(101, 97, 129))
@@ -80,7 +80,7 @@ fn the_line_starts_one_column_in_with_what_the_turn_is_doing() {
     state.palette.muted = None;
 
     state.turn.is_streaming = false;
-    state.turn.retry_waiting = false;
+    state.turn.retry_until = None;
     state.turn.script_phase = ScriptPhase::AwaitingApproval;
     assert!(row(&state, 60).starts_with(" Needs approval  Astra  "));
     assert_eq!(colour_at(&state, 60, "Needs"), Some(theme::WAITING));

@@ -42,8 +42,10 @@ mod test_support;
 pub use config::{DynamicConfig, DynamicValue, ModelConfig, ProviderConfig, ProviderManagerConfig};
 pub use definition::{FieldDefinition, FieldValueKind, ProviderDefinition, ValidationError};
 pub use error::{
-    ProviderError, ProviderModelCacheRefreshError, is_context_overflow_error, is_transient_error,
+    ProviderError, ProviderModelCacheRefreshError, is_context_overflow_error, is_overload_error,
+    is_transient_error, retry_delay,
 };
+pub use rate_limit::embedded_retry_after;
 
 pub use http_retry::{
     DEFAULT_HTTP_RETRY_POLICY, HttpRetryPolicy, ProviderCooldown, send_with_retry,

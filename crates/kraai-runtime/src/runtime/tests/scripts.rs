@@ -1,6 +1,6 @@
 use kraai_execution_types::ScriptExecutionStatus;
 use kraai_persistence::{ScriptExecutionStore, SqliteScriptExecutionStore};
-use kraai_types::{AssistantItem, AssistantPhase, ChatRole, ScriptCall, TokenUsage};
+use kraai_types::{AssistantItem, AssistantPhase, ChatRole, ScriptCall, SessionId, TokenUsage};
 
 use super::super::stream_driver::POST_BOUNDARY_DRAIN_YIELD_INTERVAL;
 use super::harness::FullHistory as _;
@@ -844,6 +844,138 @@ async fn transient_pre_boundary_failure_reissues_the_request() {
         .map(|message| message.display_text().into_owned())
         .collect();
     assert_eq!(replies, vec![String::from("complete answer")]);
+    harness.shutdown().await;
+}
+
+async fn run_until_the_stream_ends(
+    scripts: Vec<Vec<ScriptedChunk>>,
+) -> (RuntimeTestHarness, SessionId, Vec<Event>) {
+    let harness = RuntimeTestHarness::new(scripts).await;
+    let session_id = create_session_with_profile(&harness.handle, "test-profile").await;
+    harness
+        .handle
+        .send_message(
+            session_id.clone(),
+            String::from("answer"),
+            String::from("mock-model"),
+            String::from("mock"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let events = harness
+        .events
+        .wait_for("stream end", |events| {
+            events.iter().any(|event| {
+                matches!(event, Event::StreamComplete { session_id: id, .. } if id == &session_id)
+                    || matches!(event, Event::StreamError { session_id: id, .. } if id == &session_id)
+            })
+        })
+        .await;
+    (harness, session_id, events)
+}
+
+fn stream_waits<'a>(events: &'a [Event], session_id: &SessionId) -> Vec<(&'a str, u32, &'a str)> {
+    events
+        .iter()
+        .filter_map(|event| {
+            if let Event::ProviderRetryScheduled {
+                session_id: id,
+                operation,
+                retry_number,
+                reason,
+                ..
+            } = event
+                && id == session_id
+            {
+                Some((operation.as_str(), *retry_number, reason.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn stream_failed(events: &[Event], session_id: &SessionId) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::StreamError { session_id: id, .. } if id == session_id))
+}
+
+#[tokio::test]
+async fn mid_stream_overload_waits_are_numbered_and_do_not_use_up_reissues() {
+    let overloaded = || {
+        vec![ScriptedChunk::overloaded(std::time::Duration::from_millis(
+            1,
+        ))]
+    };
+    let (harness, session_id, events) = run_until_the_stream_ends(vec![
+        overloaded(),
+        overloaded(),
+        overloaded(),
+        vec![ScriptedChunk::plain("complete answer")],
+    ])
+    .await;
+    let reason = "Provider overloaded mid-response";
+    assert_eq!(
+        stream_waits(&events, &session_id),
+        vec![
+            ("stream", 1, reason),
+            ("stream", 2, reason),
+            ("stream", 3, reason)
+        ]
+    );
+    assert!(!stream_failed(&events, &session_id));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn mid_stream_rate_limit_waits_say_they_are_rate_limits() {
+    let (harness, session_id, events) = run_until_the_stream_ends(vec![
+        vec![ScriptedChunk::rate_limited(
+            std::time::Duration::from_millis(1),
+        )],
+        vec![ScriptedChunk::plain("complete answer")],
+    ])
+    .await;
+    assert_eq!(
+        stream_waits(&events, &session_id),
+        vec![("stream", 1, "Provider rate limited mid-response")]
+    );
+    assert!(!stream_failed(&events, &session_id));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn mid_stream_overloads_with_a_zero_delay_use_up_reissues() {
+    let overloaded = || vec![ScriptedChunk::overloaded(std::time::Duration::ZERO)];
+    let (harness, session_id, events) = run_until_the_stream_ends(vec![
+        overloaded(),
+        overloaded(),
+        overloaded(),
+        vec![ScriptedChunk::plain("complete answer")],
+    ])
+    .await;
+    assert!(stream_waits(&events, &session_id).is_empty());
+    assert!(stream_failed(&events, &session_id));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn mid_stream_overloads_beyond_the_wait_budget_fail_without_reissuing() {
+    let (harness, session_id, events) = run_until_the_stream_ends(vec![
+        vec![ScriptedChunk::overloaded(
+            kraai_provider_core::DEFAULT_HTTP_RETRY_POLICY.max_rate_limit_wait
+                + std::time::Duration::from_secs(1),
+        )],
+        vec![ScriptedChunk::plain("complete answer")],
+    ])
+    .await;
+    assert!(stream_waits(&events, &session_id).is_empty());
+    assert!(stream_failed(&events, &session_id));
+    assert!(!events.iter().any(|event| {
+        matches!(event, Event::StreamRestarted { session_id: id, .. } if id == &session_id)
+    }));
     harness.shutdown().await;
 }
 

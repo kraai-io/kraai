@@ -302,6 +302,7 @@ pub struct SessionSnapshot {
     pub pending_script: Option<PendingScriptInfo>,
     pub profiles: kraai_types::AgentProfilesState,
     pub activity: SessionActivity,
+    pub retry_wait_millis: Option<u64>,
     pub queued_messages: usize,
     /// How the last turn this process ran for the session ended. `None` once a message is
     /// submitted or a stream starts.

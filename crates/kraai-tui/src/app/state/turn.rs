@@ -8,7 +8,7 @@ use crate::app::types::{RunningScript, ScriptApprovalAction, ScriptPhase};
 
 pub(in crate::app) struct Turn {
     pub(in crate::app) is_streaming: bool,
-    pub(in crate::app) retry_waiting: bool,
+    pub(in crate::app) retry_until: Option<std::time::Instant>,
     pub(in crate::app) timer: TurnTimer,
     pub(in crate::app) cancelled: bool,
     pub(in crate::app) context_usage: Option<SessionContextUsage>,
@@ -28,7 +28,7 @@ impl Default for Turn {
     fn default() -> Self {
         Self {
             is_streaming: false,
-            retry_waiting: false,
+            retry_until: None,
             timer: TurnTimer::default(),
             cancelled: false,
             context_usage: None,
@@ -47,6 +47,10 @@ impl Default for Turn {
 }
 
 impl Turn {
+    pub(in crate::app) fn retry_waiting(&self, now: std::time::Instant) -> bool {
+        self.retry_until.is_some_and(|until| now < until)
+    }
+
     pub(in crate::app) fn has_local_approval(&self, session_id: Option<&SessionId>) -> bool {
         self.script_phase == ScriptPhase::AwaitingApproval
             && self.pending_script.is_some()
@@ -62,7 +66,7 @@ impl Turn {
 
     pub(in crate::app) fn is_active(&self, session_id: Option<&SessionId>) -> bool {
         self.is_streaming
-            || self.retry_waiting
+            || self.retry_waiting(std::time::Instant::now())
             || self.decision_pending(session_id)
             || self.script_phase == ScriptPhase::Executing
             || (self.profile_locked
@@ -72,7 +76,7 @@ impl Turn {
 
     pub(in crate::app) fn blocks_user_commands(&self) -> bool {
         self.is_streaming
-            || self.retry_waiting
+            || self.retry_waiting(std::time::Instant::now())
             || self.script_phase == ScriptPhase::Executing
             || self.script_phase == ScriptPhase::AwaitingApproval
             || (self.profile_locked

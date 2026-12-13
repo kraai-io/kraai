@@ -146,7 +146,7 @@ pub(in crate::app) fn activity_text(state: &AppState, now: Instant) -> (String, 
         return (String::from("Needs approval"), waiting);
     }
     if state.runtime_is_active() {
-        let activity = if state.turn.retry_waiting {
+        let activity = if state.turn.retry_waiting(now) {
             "Retrying"
         } else if state.turn.script_phase == ScriptPhase::Executing {
             "Running"
@@ -157,7 +157,7 @@ pub(in crate::app) fn activity_text(state: &AppState, now: Instant) -> (String, 
             Some(elapsed) => format!("{activity} {}", whole_seconds(elapsed)),
             None => activity.to_owned(),
         };
-        let colour = if state.turn.retry_waiting {
+        let colour = if state.turn.retry_waiting(now) {
             theme::WAITING
         } else {
             theme::ACCENT
