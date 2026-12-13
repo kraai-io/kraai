@@ -292,7 +292,13 @@ fn snapshot_watermarks_only_suppress_covered_events_for_the_same_session() {
             sequence: 9,
             event: retry_scheduled("other-session"),
         }));
-    assert!(harness.app.state.turn.retry_waiting());
+    assert!(
+        harness
+            .app
+            .state
+            .turn
+            .retry_waiting(std::time::Instant::now())
+    );
     harness.app.state.turn.retry_until = None;
 
     harness.app.state.current_session_id = Some(SessionId::new("session"));
@@ -302,7 +308,13 @@ fn snapshot_watermarks_only_suppress_covered_events_for_the_same_session() {
             sequence: 10,
             event: retry_scheduled("session"),
         }));
-    assert!(!harness.app.state.turn.retry_waiting());
+    assert!(
+        !harness
+            .app
+            .state
+            .turn
+            .retry_waiting(std::time::Instant::now())
+    );
 }
 
 #[test]
@@ -536,7 +548,13 @@ fn an_idle_snapshot_ends_a_retry_wait() {
     harness
         .app
         .apply_runtime_event(retry_scheduled("session"), true);
-    assert!(harness.app.state.turn.retry_waiting());
+    assert!(
+        harness
+            .app
+            .state
+            .turn
+            .retry_waiting(std::time::Instant::now())
+    );
     harness
         .app
         .handle_runtime_response(RuntimeResponse::SessionSnapshot {
@@ -544,5 +562,36 @@ fn an_idle_snapshot_ends_a_retry_wait() {
             session_id: SessionId::new("session"),
             result: Box::new(Ok(session_snapshot_at(10, None))),
         });
-    assert!(!harness.app.state.turn.retry_waiting());
+    assert!(
+        !harness
+            .app
+            .state
+            .turn
+            .retry_waiting(std::time::Instant::now())
+    );
+}
+
+#[test]
+fn the_status_line_redraws_when_a_retry_wait_ends() {
+    let mut harness = test_harness();
+    let now = std::time::Instant::now();
+    let until = now + std::time::Duration::from_secs(1);
+    harness.app.state.turn.retry_until = Some(until);
+    assert!(!harness.app.advance_statusline_animation(now));
+    assert!(
+        !harness
+            .app
+            .advance_statusline_animation(now + std::time::Duration::from_millis(500))
+    );
+    assert!(harness.app.advance_statusline_animation(until));
+    assert!(!harness.app.state.turn.retry_waiting(until));
+
+    harness.app.state.turn.is_streaming = true;
+    harness.app.state.turn.retry_until = Some(until);
+    assert!(harness.app.advance_statusline_animation(until));
+    assert!(
+        super::ui::activity_text(&harness.app.state, until)
+            .0
+            .starts_with("Working")
+    );
 }

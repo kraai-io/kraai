@@ -341,6 +341,13 @@ impl App {
         let expired = self.state.feedback.expire(now);
         let expired =
             expired | (self.state.palette.muted.is_some() && self.state.feedback.advance_fade(now));
+        let expired = expired
+            | self
+                .state
+                .turn
+                .retry_until
+                .take_if(|until| *until <= now)
+                .is_some();
         if !self.state.runtime_is_active() {
             self.last_statusline_animation_tick = None;
             return expired;

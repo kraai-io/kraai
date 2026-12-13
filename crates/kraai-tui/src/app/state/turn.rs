@@ -47,9 +47,8 @@ impl Default for Turn {
 }
 
 impl Turn {
-    pub(in crate::app) fn retry_waiting(&self) -> bool {
-        self.retry_until
-            .is_some_and(|until| std::time::Instant::now() < until)
+    pub(in crate::app) fn retry_waiting(&self, now: std::time::Instant) -> bool {
+        self.retry_until.is_some_and(|until| now < until)
     }
 
     pub(in crate::app) fn has_local_approval(&self, session_id: Option<&SessionId>) -> bool {
@@ -67,7 +66,7 @@ impl Turn {
 
     pub(in crate::app) fn is_active(&self, session_id: Option<&SessionId>) -> bool {
         self.is_streaming
-            || self.retry_waiting()
+            || self.retry_waiting(std::time::Instant::now())
             || self.decision_pending(session_id)
             || self.script_phase == ScriptPhase::Executing
             || (self.profile_locked
@@ -77,7 +76,7 @@ impl Turn {
 
     pub(in crate::app) fn blocks_user_commands(&self) -> bool {
         self.is_streaming
-            || self.retry_waiting()
+            || self.retry_waiting(std::time::Instant::now())
             || self.script_phase == ScriptPhase::Executing
             || self.script_phase == ScriptPhase::AwaitingApproval
             || (self.profile_locked
