@@ -192,3 +192,48 @@ fn concurrent_producers_publish_in_sequence_order() {
         Err(broadcast::error::TryRecvError::Empty)
     ));
 }
+
+#[test]
+fn a_retry_wait_lasts_until_its_delay_or_the_stream_ends() {
+    let sender = RuntimeEventSender::new(4);
+    let session = SessionId::new("session");
+    let wait = || sender.turn_snapshot(&session).retry_wait;
+    let retry = |delay_seconds| Event::ProviderRetryScheduled {
+        session_id: session.clone(),
+        provider_id: String::new(),
+        model_id: String::new(),
+        operation: String::from("stream"),
+        retry_number: 1,
+        delay_seconds,
+        reason: String::new(),
+    };
+    assert_eq!(wait(), None);
+
+    sender.send(retry(60));
+    let remaining = wait().unwrap();
+    assert!(remaining > std::time::Duration::from_secs(59));
+    assert!(remaining <= std::time::Duration::from_secs(60));
+    assert_eq!(
+        sender.turn_snapshot(&SessionId::new("other")).retry_wait,
+        None
+    );
+    sender.send(Event::ItemDelta {
+        session_id: session.clone(),
+        message_id: "message".into(),
+        item_index: 0,
+        delta: "text".into(),
+    });
+    assert!(wait().is_some());
+
+    sender.send(Event::StreamError {
+        session_id: session.clone(),
+        message_id: "message".into(),
+        error: "failed".into(),
+    });
+    assert_eq!(wait(), None);
+
+    sender.send(retry(0));
+    assert_eq!(wait(), None);
+    sender.send(retry(u64::MAX));
+    assert_eq!(wait(), None);
+}

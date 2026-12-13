@@ -257,6 +257,7 @@ fn session_snapshot_at(
             profile_locked: false,
         },
         activity,
+        retry_wait_millis: None,
         queued_messages: 0,
         turn_outcome: None,
     }
@@ -542,33 +543,32 @@ fn a_retry_shows_until_its_delay_ends_whatever_arrives_meanwhile() {
 }
 
 #[test]
-fn an_idle_snapshot_ends_a_retry_wait() {
+fn a_snapshot_carries_the_retry_wait() {
     let mut harness = test_harness();
     harness.app.state.current_session_id = Some(SessionId::new("session"));
-    harness
-        .app
-        .apply_runtime_event(retry_scheduled("session"), true);
-    assert!(
-        harness
-            .app
-            .state
-            .turn
-            .retry_waiting(std::time::Instant::now())
-    );
+    let mut waiting = session_snapshot_at(10, None);
+    waiting.activity = SessionActivity::Streaming;
+    waiting.retry_wait_millis = Some(60_000);
+    let before = std::time::Instant::now();
     harness
         .app
         .handle_runtime_response(RuntimeResponse::SessionSnapshot {
             model_save_id: 0,
             session_id: SessionId::new("session"),
-            result: Box::new(Ok(session_snapshot_at(10, None))),
+            result: Box::new(Ok(waiting)),
         });
-    assert!(
-        !harness
-            .app
-            .state
-            .turn
-            .retry_waiting(std::time::Instant::now())
-    );
+    let until = harness.app.state.turn.retry_until.unwrap();
+    assert!(until >= before + std::time::Duration::from_secs(60));
+    assert!(until <= std::time::Instant::now() + std::time::Duration::from_secs(60));
+
+    harness
+        .app
+        .handle_runtime_response(RuntimeResponse::SessionSnapshot {
+            model_save_id: 0,
+            session_id: SessionId::new("session"),
+            result: Box::new(Ok(session_snapshot_at(11, None))),
+        });
+    assert_eq!(harness.app.state.turn.retry_until, None);
 }
 
 #[test]
