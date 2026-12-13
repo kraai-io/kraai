@@ -9,7 +9,7 @@ pub(crate) struct TurnSnapshot {
     pub(crate) sequence: u64,
     pub(crate) timer: crate::TurnTimer,
     pub(crate) outcome: Option<crate::TurnOutcome>,
-    pub(crate) retry_wait: Option<std::time::Duration>,
+    pub(crate) retry_until: Option<std::time::Instant>,
 }
 
 #[derive(Clone)]
@@ -204,7 +204,12 @@ impl RuntimeEventSender {
         state.retries.remove(session_id);
     }
 
-    pub(crate) fn finish_timer(&self, session_id: &SessionId) {
+    pub(crate) fn finish_turn(&self, session_id: &SessionId) {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retries
+            .remove(session_id);
         self.update_timer(session_id, crate::TurnTimer::finish);
     }
 
@@ -235,11 +240,7 @@ impl RuntimeEventSender {
             sequence: state.sequence,
             timer: state.timers.get(session_id).copied().unwrap_or_default(),
             outcome: state.outcomes.get(session_id).cloned(),
-            retry_wait: state
-                .retries
-                .get(session_id)
-                .map(|until| until.saturating_duration_since(std::time::Instant::now()))
-                .filter(|wait| !wait.is_zero()),
+            retry_until: state.retries.get(session_id).copied(),
         }
     }
 

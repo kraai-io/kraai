@@ -82,7 +82,7 @@ fn terminal_events_do_not_finish_a_turn_before_cleanup() {
             timer
         );
     }
-    sender.finish_timer(&SessionId::new("session"));
+    sender.finish_turn(&SessionId::new("session"));
     assert!(
         sender
             .turn_snapshot(&SessionId::new("session"))
@@ -152,7 +152,7 @@ fn session_timing_survives_detaching_and_other_session_activity() {
     let _receiver = sender.subscribe();
     assert_eq!(sender.turn_snapshot(&SessionId::new("first")).timer, first);
     assert!(first.elapsed(std::time::Instant::now()).is_some());
-    sender.finish_timer(&SessionId::new("first"));
+    sender.finish_turn(&SessionId::new("first"));
     let finished = sender.turn_snapshot(&SessionId::new("first")).timer;
     assert!(finished.elapsed(std::time::Instant::now()).is_none());
     assert!(finished.last_duration().is_some());
@@ -194,10 +194,10 @@ fn concurrent_producers_publish_in_sequence_order() {
 }
 
 #[test]
-fn a_retry_wait_lasts_until_its_delay_or_the_stream_ends() {
+fn a_retry_wait_lasts_until_its_delay_or_the_turn_ends() {
     let sender = RuntimeEventSender::new(4);
     let session = SessionId::new("session");
-    let wait = || sender.turn_snapshot(&session).retry_wait;
+    let until = || sender.turn_snapshot(&session).retry_until;
     let retry = |delay_seconds| Event::ProviderRetryScheduled {
         session_id: session.clone(),
         provider_id: String::new(),
@@ -207,14 +207,15 @@ fn a_retry_wait_lasts_until_its_delay_or_the_stream_ends() {
         delay_seconds,
         reason: String::new(),
     };
-    assert_eq!(wait(), None);
+    assert_eq!(until(), None);
 
+    let before = std::time::Instant::now();
     sender.send(retry(60));
-    let remaining = wait().unwrap();
-    assert!(remaining > std::time::Duration::from_secs(59));
-    assert!(remaining <= std::time::Duration::from_secs(60));
+    let deadline = until().unwrap();
+    assert!(deadline >= before + std::time::Duration::from_secs(60));
+    assert!(deadline <= std::time::Instant::now() + std::time::Duration::from_secs(60));
     assert_eq!(
-        sender.turn_snapshot(&SessionId::new("other")).retry_wait,
+        sender.turn_snapshot(&SessionId::new("other")).retry_until,
         None
     );
     sender.send(Event::ItemDelta {
@@ -223,17 +224,20 @@ fn a_retry_wait_lasts_until_its_delay_or_the_stream_ends() {
         item_index: 0,
         delta: "text".into(),
     });
-    assert!(wait().is_some());
+    assert_eq!(until(), Some(deadline));
 
     sender.send(Event::StreamError {
         session_id: session.clone(),
         message_id: "message".into(),
         error: "failed".into(),
     });
-    assert_eq!(wait(), None);
+    assert_eq!(until(), None);
 
-    sender.send(retry(0));
-    assert_eq!(wait(), None);
+    sender.send(retry(60));
+    sender.finish_turn(&session);
+    assert_eq!(until(), None);
+
+    sender.send(retry(60));
     sender.send(retry(u64::MAX));
-    assert_eq!(wait(), None);
+    assert_eq!(until(), None);
 }
