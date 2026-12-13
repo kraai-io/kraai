@@ -388,6 +388,9 @@ impl App {
                         self.apply_agent_profiles_state(snapshot.profiles);
                         self.state.turn.is_streaming =
                             matches!(snapshot.activity, kraai_runtime::SessionActivity::Streaming);
+                        if !self.state.turn.is_streaming {
+                            self.state.turn.retry_until = None;
+                        }
                         if !matches!(
                             snapshot.activity,
                             kraai_runtime::SessionActivity::ExecutingScript

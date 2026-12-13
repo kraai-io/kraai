@@ -304,7 +304,7 @@ impl App {
                 self.state.usage.cost_recovery_list_pending = true;
                 self.event_lag_session_resync_pending = true;
                 self.event_lag_script_resync_pending = true;
-                self.state.turn.retry_waiting = false;
+                self.state.turn.retry_until = None;
                 if self.startup_sync != StartupSync::WaitingForRuntime {
                     self.request_sync();
                 }

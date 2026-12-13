@@ -185,7 +185,7 @@ impl App {
                 .collect();
             if self.state.mode == UiMode::Chat
                 && (self.state.turn.is_streaming
-                    || self.state.turn.retry_waiting
+                    || self.state.turn.retry_waiting()
                     || self.state.turn.script_phase == ScriptPhase::Executing
                     || !held.is_empty())
             {

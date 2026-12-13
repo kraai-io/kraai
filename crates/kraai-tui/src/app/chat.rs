@@ -364,7 +364,7 @@ impl App {
         self.state.turn.script_approval_action = ScriptApprovalAction::Allow;
         self.state.turn.script_phase = ScriptPhase::Idle;
         self.state.turn.is_streaming = false;
-        self.state.turn.retry_waiting = false;
+        self.state.turn.retry_until = None;
         self.state.turn.profile_lock_stale_after_terminal_event = false;
         self.state.turn.timer = kraai_runtime::TurnTimer::default();
         self.state.feedback = feedback::VisualFeedback::default();
@@ -521,7 +521,7 @@ impl App {
         self.state.chat.optimistic_messages.clear();
         self.state.turn.pending_script = None;
         self.state.turn.is_streaming = false;
-        self.state.turn.retry_waiting = false;
+        self.state.turn.retry_until = None;
         self.state.turn.profile_locked = false;
         self.state.turn.profile_lock_stale_after_terminal_event = false;
         self.state.turn.script_phase = ScriptPhase::Idle;
