@@ -7,6 +7,7 @@
     };
     rust = {
       enable = true;
+      dynamicDerivations.enable = true;
       deny.settings = {
         advisories.ignore = [
           {
@@ -39,8 +40,6 @@
     pkgs,
     ...
   }: {
-    treefmt.settings.formatter.baseline-lock.excludes = ["evals/**"];
-
     baseline.rust = {
       # Its macro emits items in HashMap order, so every build of a parser crate gets a
       # different crate hash and cached dependents stop linking against a rebuilt copy.
