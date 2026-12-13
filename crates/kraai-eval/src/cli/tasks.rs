@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -24,14 +24,15 @@ pub(super) fn default_directory(set: &str) -> PathBuf {
     root.join(set)
 }
 
-pub(super) fn discover(directory: &Path) -> Result<BTreeMap<String, Task>> {
+pub(super) fn discover(directory: &Path) -> Result<Vec<Task>> {
     let entries = fs::read_dir(directory).wrap_err_with(|| {
         format!(
             "read task directory {}; use --tasks-dir to select another",
             directory.display()
         )
     })?;
-    let mut tasks = BTreeMap::new();
+    let mut ids = BTreeSet::new();
+    let mut tasks = Vec::new();
     for entry in entries {
         let path = entry?.path();
         let manifest = if path.is_dir() {
@@ -47,20 +48,27 @@ pub(super) fn discover(directory: &Path) -> Result<BTreeMap<String, Task>> {
             continue;
         }
         let task = load(&manifest)?;
-        let id = task.manifest.id.clone();
-        if tasks.insert(id.clone(), task).is_some() {
-            bail!("duplicate task id {id} in {}", directory.display());
+        if !ids.insert(task.manifest.id.clone()) {
+            bail!(
+                "duplicate task id {} in {}",
+                task.manifest.id,
+                directory.display()
+            );
         }
+        tasks.push(task);
     }
     if tasks.is_empty() {
         bail!("no task manifests found in {}", directory.display());
     }
+    tasks.sort_by(|a, b| {
+        (a.manifest.order, &a.manifest.id).cmp(&(b.manifest.order, &b.manifest.id))
+    });
     Ok(tasks)
 }
 
 pub(super) fn select(directory: &Path, selectors: &[String]) -> Result<Vec<Task>> {
     if selectors.is_empty() {
-        return Ok(discover(directory)?.into_values().collect());
+        return discover(directory);
     }
     let mut catalog = None;
     let mut ids = BTreeSet::new();
@@ -77,7 +85,12 @@ pub(super) fn select(directory: &Path, selectors: &[String]) -> Result<Vec<Task>
             }
             catalog
                 .as_mut()
-                .and_then(|tasks| tasks.remove(selector))
+                .and_then(|tasks: &mut Vec<Task>| {
+                    let index = tasks
+                        .iter()
+                        .position(|task| task.manifest.id == *selector)?;
+                    Some(tasks.remove(index))
+                })
                 .ok_or_else(|| color_eyre::eyre::eyre!("unknown or repeated task {selector:?}"))?
         };
         if !ids.insert(task.manifest.id.clone()) {

@@ -1,4 +1,5 @@
 id = "transactional-recovery"
+order = 5
 prompt = """
 The journal works for plain writes and clean restarts, but retries, checkpoints, and recovery after a crash mid-write are buggy. Please fix it. README.md describes the intended behavior.
 """

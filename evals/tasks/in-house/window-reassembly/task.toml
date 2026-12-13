@@ -1,4 +1,5 @@
 id = "window-reassembly"
+order = 1
 prompt = """
 long_reordered_stream in tests/public.rs fails. Can you fix the reassembler? README.md describes how it should behave.
 """

@@ -1,4 +1,5 @@
 id = "dependency-waves"
+order = 2
 prompt = """
 Implement `plan` in src/lib.rs. README.md describes how it should schedule jobs and which errors it returns.
 """

@@ -23,9 +23,7 @@ pub(super) fn run(
         prices,
         ..
     } = prepared;
-    let mut tasks = tasks::discover(tasks_dir)?
-        .into_values()
-        .collect::<Vec<_>>();
+    let mut tasks = tasks::discover(tasks_dir)?;
     if let Some(count) = args.tasks {
         ensure!(
             usize::try_from(count).is_ok_and(|count| count <= tasks.len()),

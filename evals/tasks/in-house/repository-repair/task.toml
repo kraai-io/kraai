@@ -1,4 +1,5 @@
 id = "repository-repair"
+order = 4
 prompt = """
 We have a few bug reports about the asset router. Sibling URLs like /docsets get routed through the /docs mount, setting one override on a request drops the mount's other settings, and percent-encoded traversal reaches the asset lookup. Can you track these down and fix them? README.md documents how routing is supposed to work.
 """

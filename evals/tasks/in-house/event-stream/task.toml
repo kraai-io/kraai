@@ -1,4 +1,5 @@
 id = "event-stream"
+order = 3
 prompt = """
 Implement the event-stream decoder in src/lib.rs. README.md has the details.
 """
