@@ -231,8 +231,11 @@ impl Provider for OpenAiCodexProvider {
         Ok(())
     }
 
-    fn supports_native_compaction(&self, _model_id: &ModelId) -> bool {
-        true
+    fn supports_native_compaction(&self, model_id: &ModelId) -> bool {
+        self.model_configs
+            .get(model_id)
+            .and_then(|config| config.native_compaction)
+            .unwrap_or(true)
     }
 
     async fn compact_stream(

@@ -21,6 +21,7 @@ fn explicit_settings_override_catalog_capabilities() {
         max_context: Some(4096),
         max_output: Some(2048),
         supports_images: Some(false),
+        native_compaction: None,
         options: Vec::new(),
         remove_options: Vec::new(),
     }

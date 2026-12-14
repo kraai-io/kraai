@@ -20,6 +20,7 @@ members = [
   "crates/kraai-tui",
   "crates/kraai-types",
   "crates/kraai-workspace-fs",
+  "crates/llm-providers/kraai-provider-anthropic",
   "crates/llm-providers/kraai-provider-core",
   "crates/llm-providers/kraai-provider-openai-chat-completions",
   "crates/llm-providers/kraai-provider-openai-codex",
@@ -109,6 +110,7 @@ kraai-io = { path = "crates/kraai-io" }
 kraai-mcp = { path = "crates/kraai-mcp" }
 kraai-nushell-runtime = { path = "crates/kraai-nushell-runtime" }
 kraai-persistence = { path = "crates/kraai-persistence" }
+kraai-provider-anthropic = { path = "crates/llm-providers/kraai-provider-anthropic" }
 kraai-provider-core = { path = "crates/llm-providers/kraai-provider-core" }
 kraai-provider-openai-chat-completions = { path = "crates/llm-providers/kraai-provider-openai-chat-completions" }
 kraai-provider-openai-codex = { path = "crates/llm-providers/kraai-provider-openai-codex" }

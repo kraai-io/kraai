@@ -453,7 +453,6 @@ async fn fallback_uses_one_conversation_request_and_accepts_large_summary() {
 async fn failed_or_malformed_native_compaction_never_replaces_history_or_uses_text_fallback() {
     let payload = serde_json::json!({"type":"compaction","encrypted_content":"opaque"});
     for (events, fail) in [
-        (vec![], false),
         (
             vec![
                 ProviderStreamEvent::Compaction {
@@ -1124,3 +1123,5 @@ async fn file_removal_notifications_survive_compaction_without_becoming_retained
 mod chat_completions;
 
 mod assembly;
+
+mod native_fallback;

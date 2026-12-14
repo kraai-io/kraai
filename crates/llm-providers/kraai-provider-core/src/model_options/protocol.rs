@@ -45,7 +45,7 @@ pub fn reasoning_toggle_option(protocol: ModelOptionsProtocol) -> Option<ModelOp
     let (path, enabled, disabled) = match protocol {
         ModelOptionsProtocol::AnthropicMessages => (
             None,
-            patch(serde_json::json!({"thinking": {"type": "enabled"}})),
+            patch(serde_json::json!({"thinking": {"type": "adaptive", "display": "summarized"}})),
             patch(serde_json::json!({"thinking": {"type": "disabled"}})),
         ),
         ModelOptionsProtocol::OpenRouterChatCompletions => (
@@ -63,7 +63,7 @@ pub fn reasoning_toggle_option(protocol: ModelOptionsProtocol) -> Option<ModelOp
         }
     };
     Some(option(
-        "reasoning_enabled",
+        kraai_types::REASONING_TOGGLE_OPTION_ID,
         "Thinking enabled",
         path,
         ModelOptionKind::Boolean { enabled, disabled },
@@ -76,9 +76,9 @@ pub fn reasoning_budget_option(
     max: Option<i64>,
 ) -> Option<ModelOptionDefinition> {
     let path = match protocol {
-        ModelOptionsProtocol::AnthropicMessages => "/thinking/budget_tokens",
         ModelOptionsProtocol::OpenRouterChatCompletions => "/reasoning/max_tokens",
-        ModelOptionsProtocol::OpenAiResponses
+        ModelOptionsProtocol::AnthropicMessages
+        | ModelOptionsProtocol::OpenAiResponses
         | ModelOptionsProtocol::OpenAiChatCompletions
         | ModelOptionsProtocol::DeepSeekChatCompletions => return None,
     };

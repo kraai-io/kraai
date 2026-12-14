@@ -146,6 +146,7 @@ fn configured_metadata_and_options_override_discovery_and_can_remove_controls() 
         max_context: Some(4096),
         max_output: None,
         supports_images: Some(false),
+        native_compaction: None,
         options: vec![override_option],
         remove_options: vec!["processing_mode_enabled".into(), "service_tier".into()],
     };
@@ -213,6 +214,7 @@ fn configured_models_absent_from_discovery_keep_their_identity_and_custom_option
             max_context: Some(32768),
             max_output: None,
             supports_images: Some(true),
+            native_compaction: None,
             options: vec![kraai_provider_core::reasoning_effort_option(
                 ModelOptionsProtocol::OpenAiResponses,
                 ["custom-effort".into()],

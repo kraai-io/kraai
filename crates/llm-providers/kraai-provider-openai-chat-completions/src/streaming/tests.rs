@@ -1,5 +1,7 @@
 use super::*;
 use futures::{StreamExt, stream};
+use kraai_provider_core::ScriptArguments;
+use kraai_types::ToolCallId;
 use serde_json::{Value, json};
 
 fn data(value: Value) -> Result<SseEvent> {

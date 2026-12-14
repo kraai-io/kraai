@@ -363,3 +363,27 @@ fn bound_choices_keep_values_outside_the_advertised_list() {
     );
     assert!(validate_model_options(&definitions, &values).is_ok());
 }
+
+#[test]
+fn a_saved_thinking_toggle_becomes_the_off_level() {
+    let mut levels = effort(&[THINKING_OFF, "low"]);
+    levels.id = REASONING_EFFORT_OPTION_ID.into();
+    let definitions = vec![levels];
+    for (enabled, expected) in [
+        (
+            false,
+            ModelOptionValues::from([(
+                REASONING_EFFORT_OPTION_ID.into(),
+                ModelOptionValue::Choice(THINKING_OFF.into()),
+            )]),
+        ),
+        (true, ModelOptionValues::new()),
+    ] {
+        let mut values = ModelOptionValues::from([(
+            REASONING_TOGGLE_OPTION_ID.into(),
+            ModelOptionValue::Boolean(enabled),
+        )]);
+        reconcile_model_option_values(&definitions, &mut values);
+        assert_eq!(values, expected);
+    }
+}

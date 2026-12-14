@@ -78,6 +78,12 @@ impl ContextCompaction {
                             ..
                         } => text.push_str(&delta),
                         ProviderStreamEvent::Usage(usage) => observer.save_usage(usage).await?,
+                        ProviderStreamEvent::ScriptCall(_) if native => {
+                            return Err(ProviderError::NativeCompactionUnsupported(
+                                "the compaction request was answered with a tool call".into(),
+                            )
+                            .into());
+                        }
                         ProviderStreamEvent::ScriptCall(_) => {
                             return Err(UnexpectedToolCall.into());
                         }
@@ -96,6 +102,12 @@ impl ContextCompaction {
                     }
                 }
                 if native {
+                    if compactions.is_empty() {
+                        return Err(ProviderError::NativeCompactionUnsupported(
+                            "the response contained no compaction item".into(),
+                        )
+                        .into());
+                    }
                     if compactions.len() != 1 {
                         return Err(eyre!(
                             "Native compaction expected exactly one compaction item, received {}",

@@ -1,6 +1,6 @@
 use super::*;
 use futures::TryStreamExt;
-use kraai_provider_core::{ScriptToolDefinition, StopReason};
+use kraai_provider_core::{DynamicValue, ScriptToolDefinition, StopReason};
 use kraai_test_support::http;
 use kraai_types::{ConversationItem, ScriptCall, ToolCallId};
 use serde_json::{Value, json};

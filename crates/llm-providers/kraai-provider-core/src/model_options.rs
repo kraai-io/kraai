@@ -39,6 +39,24 @@ pub fn apply_model_options(
     Ok(headers)
 }
 
+pub(crate) fn effects_patch(
+    definitions: &[ModelOptionDefinition],
+    values: &ModelOptionValues,
+) -> Result<ModelRequestPatch> {
+    let (writes, headers) = collect_model_option_effects(definitions, values)?;
+    let mut body = Value::Object(serde_json::Map::new());
+    for (path, value) in writes {
+        set_body_value(&mut body, &path, value)?;
+    }
+    let Value::Object(body) = body else {
+        return Err(eyre!("Model option patch is not an object"));
+    };
+    Ok(ModelRequestPatch {
+        body: body.into_iter().collect(),
+        headers,
+    })
+}
+
 pub fn validate_model_option_effects(
     definitions: &[ModelOptionDefinition],
     values: &ModelOptionValues,

@@ -1,4 +1,3 @@
-use kraai_types::ModelOptionValues;
 use serde_json::json;
 
 use super::*;
@@ -173,7 +172,7 @@ fn independent_modes_are_optional_allow_explicit_off_and_compose_body_and_header
 }
 
 #[test]
-fn unsupported_protocol_controls_are_not_exposed_and_toggle_gates_dependent_controls() {
+fn unsupported_protocol_controls_are_not_exposed_and_the_toggle_becomes_an_off_level() {
     let metadata: DiscoveredModelOptions = serde_json::from_value(json!({
         "reasoning_options":[{"type":"toggle"},{"type":"budget_tokens","min":1024,"max":16384}]
     }))
@@ -183,36 +182,67 @@ fn unsupported_protocol_controls_are_not_exposed_and_toggle_gates_dependent_cont
         ModelOptionsProtocol::OpenAiChatCompletions
     ));
     let definitions = metadata.definitions(ModelOptionsProtocol::OpenRouterChatCompletions);
-    let mut body = json!({});
+    assert!(
+        definitions
+            .iter()
+            .all(|definition| definition.id != "reasoning_enabled" && !definition.required)
+    );
+    let body = |values: ModelOptionValues| {
+        let mut body = json!({});
+        crate::apply_model_options(&definitions, &values, &mut body).unwrap();
+        body
+    };
+    let level = |id: &str| {
+        (
+            kraai_types::REASONING_EFFORT_OPTION_ID.to_string(),
+            ModelOptionValue::Choice(id.into()),
+        )
+    };
+    assert_eq!(body(ModelOptionValues::new()), json!({}));
+    assert_eq!(
+        body(ModelOptionValues::from([level(kraai_types::THINKING_OFF)])),
+        json!({"reasoning":{"enabled":false}})
+    );
+    assert_eq!(
+        body(ModelOptionValues::from([
+            level("low"),
+            ("reasoning_budget".into(), ModelOptionValue::Integer(4096)),
+        ])),
+        json!({"reasoning":{"enabled":true,"effort":"low","max_tokens":4096}})
+    );
+    let deepseek = metadata.definitions(ModelOptionsProtocol::DeepSeekChatCompletions);
+    let mut off = json!({});
     crate::apply_model_options(
-        &definitions,
-        &ModelOptionValues::from([("reasoning_enabled".into(), ModelOptionValue::Boolean(false))]),
-        &mut body,
+        &deepseek,
+        &ModelOptionValues::from([level(kraai_types::THINKING_OFF)]),
+        &mut off,
     )
     .unwrap();
-    assert_eq!(body, json!({"reasoning":{"enabled":false}}));
-    let options = ModelOptionValues::from([
-        ("reasoning_enabled".into(), ModelOptionValue::Boolean(true)),
-        ("reasoning_budget".into(), ModelOptionValue::Integer(4096)),
-    ]);
-    crate::apply_model_options(&definitions, &options, &mut body).unwrap();
+    assert_eq!(off, json!({"thinking":{"type":"disabled"}}));
+}
+
+#[test]
+fn the_toggle_stays_separate_when_another_option_depends_on_it() {
+    let metadata: DiscoveredModelOptions = serde_json::from_value(json!({
+        "reasoning_options":[{"type":"toggle"}],
+        "options":[{"id":"reasoning_budget","label":"Budget","type":"integer","required":false,
+            "binding":{"type":"body","path":"/reasoning/max_tokens"},
+            "active_when":{"option":"reasoning_enabled","value":true}}]
+    }))
+    .unwrap();
+    let definitions = metadata.definitions(ModelOptionsProtocol::OpenRouterChatCompletions);
+    kraai_types::validate_model_option_values(&definitions, &ModelOptionValues::new(), false)
+        .unwrap();
+    let effort = definitions
+        .iter()
+        .find(|definition| definition.id == kraai_types::REASONING_EFFORT_OPTION_ID)
+        .unwrap();
     assert_eq!(
-        body,
-        json!({"reasoning":{"enabled":true,"max_tokens":4096}})
-    );
-    let toggle_only: DiscoveredModelOptions =
-        serde_json::from_value(json!({"reasoning_options":[{"type":"toggle"}]})).unwrap();
-    let definitions = toggle_only.definitions(ModelOptionsProtocol::OpenRouterChatCompletions);
-    assert!(
-        crate::apply_model_options(
-            &definitions,
-            &ModelOptionValues::from([
-                ("reasoning_enabled".into(), ModelOptionValue::Boolean(false)),
-                ("reasoning_budget".into(), ModelOptionValue::Integer(4096)),
-            ]),
-            &mut json!({}),
-        )
-        .is_err()
+        effort
+            .active_when
+            .as_ref()
+            .map(|condition| &condition.option),
+        Some(&kraai_types::REASONING_TOGGLE_OPTION_ID.to_string())
     );
 }
 
@@ -248,6 +278,6 @@ fn models_without_reasoning_metadata_still_send_explicit_reasoning_settings() {
     .unwrap();
     assert_eq!(
         body,
-        json!({"reasoning":{"effort":"high","max_tokens":2048}})
+        json!({"reasoning":{"enabled":true,"effort":"high","max_tokens":2048}})
     );
 }

@@ -1,11 +1,13 @@
 mod api_key;
-pub use api_key::ApiKeyAuth;
+pub use api_key::{ApiKeyAuth, ApiKeyHeader};
 mod auth;
 pub use auth::{
     LoginMethod, PendingBrowserLogin, PendingDeviceCodeLogin, ProviderAuth, ProviderAuthStatus,
     ProviderLoginState, ProviderSet, ProviderSetup,
 };
 
+mod base_url;
+pub use base_url::{base_url, base_url_field, checked_base_url, validate_base_url};
 mod config;
 mod definition;
 mod error;
@@ -42,8 +44,8 @@ mod test_support;
 pub use config::{DynamicConfig, DynamicValue, ModelConfig, ProviderConfig, ProviderManagerConfig};
 pub use definition::{FieldDefinition, FieldValueKind, ProviderDefinition, ValidationError};
 pub use error::{
-    ProviderError, ProviderModelCacheRefreshError, is_context_overflow_error, is_overload_error,
-    is_transient_error, retry_delay,
+    ProviderError, ProviderModelCacheRefreshError, is_context_overflow_error,
+    is_native_compaction_unsupported, is_overload_error, is_transient_error, retry_delay,
 };
 pub use rate_limit::embedded_retry_after;
 
@@ -59,9 +61,11 @@ pub use model_options::{
     reasoning_effort_option, reasoning_toggle_option, service_tier_options,
     validate_model_option_effects,
 };
-pub use provider::{Model, Provider, ProviderRequest, ScriptToolDefinition};
+pub use provider::{Model, Provider, ProviderRequest};
+mod script_tool;
 pub use registry::{ProviderFactory, ProviderRegistry};
 pub use request_context::{ProviderRequestContext, ProviderRetryEvent, ProviderRetryObserver};
+pub use script_tool::{ScriptArguments, ScriptToolDefinition, script_call};
 pub use sse::{MAX_SSE_EVENT_BYTES, SseEvent, stream_sse_data};
 pub use stream::{ProviderStreamEvent, StopReason, StreamStatus, adapt_provider_stream};
 

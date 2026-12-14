@@ -150,10 +150,10 @@ async fn generate_reply_stream_forwards_retry_observer_to_http_retry_layer() {
         id: ProviderId::new("openai-chat-completions"),
         client,
         base_url: url,
-        auth: ApiKeyAuth::resolve(&BTreeMap::from([(
-            String::from("api_key"),
-            DynamicValue::from("test-key"),
-        )]))
+        auth: ApiKeyAuth::resolve(
+            &BTreeMap::from([(String::from("api_key"), DynamicValue::from("test-key"))]),
+            ApiKeyHeader::Bearer,
+        )
         .unwrap(),
         only_listed_models: false,
         cache_hints: CacheHints::default(),
@@ -211,10 +211,10 @@ async fn successful_http_status_does_not_hide_a_streamed_provider_failure() {
         id: ProviderId::new("fixture"),
         client: Client::builder().tls_certs_only([]).build().unwrap(),
         base_url: url,
-        auth: ApiKeyAuth::resolve(&BTreeMap::from([(
-            String::from("api_key"),
-            DynamicValue::from("test-key"),
-        )]))
+        auth: ApiKeyAuth::resolve(
+            &BTreeMap::from([(String::from("api_key"), DynamicValue::from("test-key"))]),
+            ApiKeyHeader::Bearer,
+        )
         .unwrap(),
         only_listed_models: false,
         cache_hints: CacheHints::default(),
@@ -291,10 +291,10 @@ async fn model_cache_replacement_preserves_selection_metadata_and_failed_refresh
             id: ProviderId::new("fixture"),
             client,
             base_url: url,
-            auth: ApiKeyAuth::resolve(&BTreeMap::from([(
-                String::from("api_key"),
-                DynamicValue::from("fixture-key"),
-            )]))
+            auth: ApiKeyAuth::resolve(
+                &BTreeMap::from([(String::from("api_key"), DynamicValue::from("fixture-key"))]),
+                ApiKeyHeader::Bearer,
+            )
             .unwrap(),
             only_listed_models,
             cache_hints: CacheHints::default(),
@@ -303,6 +303,7 @@ async fn model_cache_replacement_preserves_selection_metadata_and_failed_refresh
                 ModelId::new("alpha"),
                 ConfiguredModelMetadata {
                     supports_images: None,
+                    native_compaction: None,
                     name: Some(String::from("Configured alpha")),
                     max_context: Some(4096),
                     max_output: None,

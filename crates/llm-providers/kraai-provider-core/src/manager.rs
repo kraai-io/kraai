@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use color_eyre::Result;
@@ -18,6 +18,7 @@ pub struct ProviderManager {
     providers: Arc<BTreeMap<ProviderId, Arc<dyn Provider>>>,
     pricing: crate::pricing::Pricing,
     cooldowns: Arc<std::sync::Mutex<HashMap<ProviderId, Arc<crate::http_retry::ProviderCooldown>>>>,
+    no_native_compaction: Arc<std::sync::Mutex<HashSet<(ProviderId, ModelId)>>>,
 }
 
 impl ProviderManager {
@@ -183,6 +184,7 @@ impl ProviderManager {
         self.pricing = pricing;
         self.pricing.start().await;
         self.providers = providers;
+        self.no_native_compaction = Arc::default();
         Ok(())
     }
 
@@ -206,7 +208,20 @@ impl ProviderManager {
             .providers
             .get(provider_id)
             .ok_or_else(|| ProviderError::ProviderNotFound(provider_id.clone()))?;
-        Ok(provider.supports_native_compaction(model_id))
+        let disabled = self
+            .no_native_compaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&(provider_id.clone(), model_id.clone()));
+        Ok(!disabled && provider.supports_native_compaction(model_id))
+    }
+
+    /// Makes compaction for this model use the built-in summarizer for the rest of the run.
+    pub fn disable_native_compaction(&self, provider_id: &ProviderId, model_id: &ModelId) {
+        self.no_native_compaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((provider_id.clone(), model_id.clone()));
     }
 
     pub async fn compact_stream(

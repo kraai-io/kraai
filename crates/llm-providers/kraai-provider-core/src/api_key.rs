@@ -1,15 +1,23 @@
 use color_eyre::eyre::{Result, eyre};
 use reqwest::RequestBuilder;
+use reqwest::header::HeaderValue;
 
 use crate::{DynamicConfig, DynamicValue, FieldDefinition, FieldValueKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiKeyHeader {
+    Bearer,
+    XApiKey,
+}
 
 #[derive(Clone)]
 pub struct ApiKeyAuth {
     api_key: Option<String>,
+    header: ApiKeyHeader,
 }
 
 impl ApiKeyAuth {
-    pub fn resolve(config: &DynamicConfig) -> Result<Self> {
+    pub fn resolve(config: &DynamicConfig, header: ApiKeyHeader) -> Result<Self> {
         let setting = |key: &str| {
             config
                 .get(key)
@@ -31,10 +39,10 @@ impl ApiKeyAuth {
             ),
             (None, None) => None,
         };
-        Ok(Self { api_key })
+        Ok(Self { api_key, header })
     }
 
-    pub fn fields() -> [FieldDefinition; 2] {
+    pub fn fields(default_env_var: &str) -> [FieldDefinition; 2] {
         [
             FieldDefinition {
                 key: String::from("api_key"),
@@ -42,7 +50,7 @@ impl ApiKeyAuth {
                 value_kind: FieldValueKind::SecretString,
                 required: false,
                 secret: true,
-                help_text: Some(String::from("Inline bearer token for API-key auth")),
+                help_text: Some(String::from("Inline API key")),
                 default_value: None,
             },
             FieldDefinition {
@@ -54,15 +62,22 @@ impl ApiKeyAuth {
                 help_text: Some(String::from(
                     "Environment variable that stores the API key. Clear it for servers that need no auth",
                 )),
-                default_value: Some(DynamicValue::from("OPENAI_API_KEY")),
+                default_value: Some(DynamicValue::from(default_env_var)),
             },
         ]
     }
 
     pub fn apply(&self, request: RequestBuilder) -> RequestBuilder {
-        match &self.api_key {
-            Some(api_key) => request.bearer_auth(api_key),
-            None => request,
+        match (&self.api_key, self.header) {
+            (Some(api_key), ApiKeyHeader::Bearer) => request.bearer_auth(api_key),
+            (Some(api_key), ApiKeyHeader::XApiKey) => match HeaderValue::from_str(api_key) {
+                Ok(mut value) => {
+                    value.set_sensitive(true);
+                    request.header("x-api-key", value)
+                }
+                Err(_) => request.header("x-api-key", api_key),
+            },
+            (None, _) => request,
         }
     }
 }

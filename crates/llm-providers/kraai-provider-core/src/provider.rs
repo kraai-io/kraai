@@ -62,27 +62,10 @@ pub trait Provider: Send + Sync {
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptToolDefinition {
-    pub name: String,
-    pub description: String,
-}
-
-impl ScriptToolDefinition {
-    pub const NAME: &str = "kraai_nushell";
-
-    pub fn nushell() -> Self {
-        Self {
-            name: Self::NAME.to_string(),
-            description: "Execute a complete Nushell script.".to_string(),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct ProviderRequest {
     pub messages: Vec<ConversationItem>,
-    pub script_tool: Option<ScriptToolDefinition>,
+    pub script_tool: Option<crate::ScriptToolDefinition>,
     pub options: kraai_types::ModelOptionValues,
     pub measured: Option<crate::MeasuredInput>,
 }

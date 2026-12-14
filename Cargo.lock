@@ -3442,6 +3442,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "kraai-provider-anthropic"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "color-eyre",
+ "futures",
+ "kraai-execution-types",
+ "kraai-io",
+ "kraai-provider-core",
+ "kraai-test-support",
+ "kraai-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "kraai-provider-core"
 version = "0.1.0"
 dependencies = [
@@ -3540,6 +3559,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "color-eyre",
+ "kraai-provider-anthropic",
  "kraai-provider-core",
  "kraai-provider-openai-chat-completions",
  "kraai-provider-openai-codex",

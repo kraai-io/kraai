@@ -781,3 +781,21 @@ async fn configured_custom_models_send_their_settings_without_native_discovery_e
     assert_eq!(body.get("model"), Some(&json!("custom-model")));
     assert_eq!(body.get("priority_processing"), Some(&json!(true)));
 }
+
+#[tokio::test]
+async fn models_configured_without_native_compaction_use_kraai_summaries() {
+    let mut provider = provider(String::from("http://unused.test"));
+    let id = ModelId::new("summarized");
+    provider
+        .register_model(ModelConfig {
+            id: id.clone(),
+            provider_id: provider.id.clone(),
+            config: DynamicConfig::from([("native_compaction".into(), DynamicValue::Bool(false))]),
+            options: Vec::new(),
+            remove_options: Vec::new(),
+        })
+        .await
+        .unwrap();
+    assert!(!provider.supports_native_compaction(&id));
+    assert!(provider.supports_native_compaction(&ModelId::new("other")));
+}

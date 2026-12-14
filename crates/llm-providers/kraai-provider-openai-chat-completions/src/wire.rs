@@ -68,12 +68,7 @@ impl From<kraai_provider_core::ScriptToolDefinition> for FunctionTool {
             function: FunctionDefinition {
                 name: tool.name,
                 description: tool.description,
-                parameters: serde_json::json!({
-                    "type": "object",
-                    "properties": { "input": { "type": "string", "description": "Complete Nushell script." } },
-                    "required": ["input"],
-                    "additionalProperties": false,
-                }),
+                parameters: kraai_provider_core::ScriptToolDefinition::input_schema(),
             },
         }
     }
@@ -91,12 +86,6 @@ pub struct FunctionCall {
 pub struct FunctionArguments {
     pub name: String,
     pub arguments: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScriptArguments {
-    pub input: String,
 }
 
 #[derive(Debug, Serialize)]
