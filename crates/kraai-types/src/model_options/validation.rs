@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ModelOptionBinding, ModelOptionDefinition, ModelOptionError, ModelOptionKind, ModelOptionValue,
-    ModelOptionValues,
+    ModelOptionValues, REASONING_EFFORT_OPTION_ID, REASONING_TOGGLE_OPTION_ID, THINKING_OFF,
 };
 
 pub fn validate_model_options(
@@ -20,6 +20,7 @@ pub fn reconcile_model_option_values(
         .iter()
         .map(|definition| (definition.id.as_str(), definition))
         .collect();
+    migrate_thinking_toggle(&by_id, values);
     loop {
         let selected = values.clone();
         values.retain(|id, value| {
@@ -30,6 +31,31 @@ pub fn reconcile_model_option_values(
         if values.len() == selected.len() {
             break;
         }
+    }
+}
+
+fn migrate_thinking_toggle(
+    by_id: &BTreeMap<&str, &ModelOptionDefinition>,
+    values: &mut ModelOptionValues,
+) {
+    if by_id.contains_key(REASONING_TOGGLE_OPTION_ID)
+        || values.remove(REASONING_TOGGLE_OPTION_ID) != Some(ModelOptionValue::Boolean(false))
+    {
+        return;
+    }
+    let has_off = by_id
+        .get(REASONING_EFFORT_OPTION_ID)
+        .is_some_and(|effort| match &effort.kind {
+            ModelOptionKind::Choice { choices } => {
+                choices.iter().any(|choice| choice.id == THINKING_OFF)
+            }
+            ModelOptionKind::Boolean { .. } | ModelOptionKind::Integer { .. } => false,
+        });
+    if has_off {
+        values.insert(
+            REASONING_EFFORT_OPTION_ID.into(),
+            ModelOptionValue::Choice(THINKING_OFF.into()),
+        );
     }
 }
 

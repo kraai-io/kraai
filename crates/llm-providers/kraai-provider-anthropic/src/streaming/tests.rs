@@ -299,3 +299,37 @@ fn usage_json_counts_every_input_kind_in_the_total() {
     assert_eq!(usage.total_tokens, 100);
     assert!(usage_from_json(&json!({"input_tokens": 0})).is_none());
 }
+
+#[tokio::test]
+async fn compaction_usage_comes_from_its_iterations() {
+    let compaction = json!({"type":"compaction","content":"Summary.","signature":"sig"});
+    let events = ok(collect(
+        vec![
+            json!({"type":"message_start","message":{"id":"msg-1","usage":{"input_tokens":0,"output_tokens":0}}}),
+            block(0, compaction),
+            stop(0),
+            json!({"type":"message_delta","delta":{"stop_reason":"compaction"},"usage":{"input_tokens":0,"output_tokens":0,
+                "iterations":[{"type":"compaction","input_tokens":144,"cache_read_input_tokens":6,"output_tokens":276}]}}),
+            json!({"type":"message_stop"}),
+        ],
+        true,
+        true,
+    )
+    .await);
+    let usage = events.iter().find_map(|event| {
+        if let ProviderStreamEvent::Usage(usage) = event {
+            Some(usage)
+        } else {
+            None
+        }
+    });
+    assert_eq!(
+        usage.map(|usage| (
+            usage.total_tokens,
+            usage.input_tokens,
+            usage.cache_read_tokens,
+            usage.output_tokens
+        )),
+        Some((426, 144, 6, 276))
+    );
+}

@@ -10,7 +10,8 @@ fn listed() -> Vec<ModelInfo> {
             "max_tokens": 128_000,
             "capabilities": {
                 "image_input": {"supported": true},
-                "context_management": {"compact_20260112": {"supported": false}, "supported": true},
+                "context_management": {"compact_20260112": {"supported": true}, "supported": true},
+                "compaction": {"supported": true, "summarize": {"supported": false}},
                 "effort": {
                     "supported": true,
                     "low": {"supported": true}, "medium": {"supported": true},

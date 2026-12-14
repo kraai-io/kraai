@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use futures::stream::BoxStream;
-use kraai_io::http::{build_streaming_http_client, finite_request};
+use kraai_io::http::{HttpTimeouts, client_builder, finite_request};
 use kraai_provider_core::{
     ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
     FieldDefinition, FieldValueKind, Model, ModelCatalog, ModelConfig, ModelMetadataCache,
@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use crate::models::{CATALOG_PROVIDER, ModelInfo, ModelList, Resolver};
 use crate::request::{
-    API_VERSION, RejectedThinking, ensure_success_response, log_thinking_retry, prepare,
-    strip_thinking,
+    API_VERSION, BETA_HEADER, COMPACTION_BETA, RejectedThinking, ensure_success_response,
+    log_thinking_retry, prepare, remove_thinking,
 };
 use crate::streaming::adapt_messages_stream;
 
@@ -27,6 +27,7 @@ pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
 const LABEL: &str = "Anthropic";
 const MODEL_PAGE_LIMIT: &str = "1000";
 const MAX_MODEL_PAGES: usize = 20;
+const MAX_REDIRECTS: usize = 10;
 const WORKSPACE_FIELD: &str = "workspace_id";
 
 #[cfg(test)]
@@ -110,6 +111,17 @@ fn workspace_id(config: &DynamicConfig) -> Result<Option<HeaderValue>> {
     )?))
 }
 
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let origin = attempt.previous().first().map(reqwest::Url::origin);
+        if attempt.previous().len() > MAX_REDIRECTS || origin != Some(attempt.url().origin()) {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
 fn pricing_catalog(config: &DynamicConfig) -> ProviderPricingCatalog {
     ProviderPricingCatalog {
         api: Some(base_url(config, DEFAULT_BASE_URL)),
@@ -125,6 +137,7 @@ pub struct AnthropicProvider {
     workspace_id: Option<HeaderValue>,
     cached_models: ModelMetadataCache<Vec<ModelInfo>>,
     listed_compaction: RwLock<HashMap<ModelId, bool>>,
+    rejected_thinking: RwLock<HashSet<String>>,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     model_catalog: Option<Arc<ModelCatalog>>,
 }
@@ -133,12 +146,13 @@ impl AnthropicProvider {
     fn new(id: ProviderId, config: &DynamicConfig) -> Result<Self> {
         Ok(Self {
             id,
-            client: build_streaming_http_client()?,
+            client: client_builder(HttpTimeouts::STREAMING, same_origin_redirects()).build()?,
             base_url: checked_base_url(config, DEFAULT_BASE_URL)?,
             auth: ApiKeyAuth::resolve(config, ApiKeyHeader::XApiKey)?,
             workspace_id: workspace_id(config)?,
             cached_models: ModelMetadataCache::default(),
             listed_compaction: RwLock::default(),
+            rejected_thinking: RwLock::default(),
             model_configs: BTreeMap::new(),
             model_catalog: None,
         })
@@ -197,14 +211,28 @@ impl AnthropicProvider {
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let model = self.request_model(model_id).await?;
         let mut prepared = prepare(&self.id, &model, request, context, compact).await?;
+        {
+            let rejected = self
+                .rejected_thinking
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !rejected.is_empty() {
+                remove_thinking(&mut prepared.body, |signature| rejected.contains(signature));
+            }
+        }
         let response = match self
             .post_messages(&prepared.body, &prepared.headers, context)
             .await
         {
-            Err(error)
-                if error.downcast_ref::<RejectedThinking>().is_some()
-                    && strip_thinking(&mut prepared.body) =>
-            {
+            Err(error) if error.downcast_ref::<RejectedThinking>().is_some() => {
+                let removed = remove_thinking(&mut prepared.body, |_| true);
+                if removed.is_empty() {
+                    return Err(error);
+                }
+                self.rejected_thinking
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend(removed);
                 log_thinking_retry();
                 self.post_messages(&prepared.body, &prepared.headers, context)
                     .await?
@@ -279,7 +307,11 @@ impl Provider for AnthropicProvider {
                 "list models",
                 &DEFAULT_HTTP_RETRY_POLICY,
                 &ProviderRequestContext::default(),
-                || finite_request(self.api_request(self.client.get(url.clone()))).send(),
+                || {
+                    finite_request(self.api_request(self.client.get(url.clone())))
+                        .header(BETA_HEADER, COMPACTION_BETA)
+                        .send()
+                },
             )
             .await?;
             let response = ensure_success_response(LABEL, "list models", response).await?;

@@ -10,6 +10,8 @@ pub use validation::{
 pub type ModelOptionValues = BTreeMap<String, ModelOptionValue>;
 
 pub const REASONING_EFFORT_OPTION_ID: &str = "reasoning_effort";
+pub const REASONING_TOGGLE_OPTION_ID: &str = "reasoning_enabled";
+pub const THINKING_OFF: &str = "off";
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]

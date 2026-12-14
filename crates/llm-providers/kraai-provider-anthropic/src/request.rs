@@ -13,8 +13,8 @@ use tracing::{error, warn};
 use crate::messages::normalize_conversation;
 
 pub(crate) const API_VERSION: &str = "2026-10-21";
-const COMPACTION_BETA: &str = "compact-2026-09-04";
-const BETA_HEADER: &str = "anthropic-beta";
+pub(crate) const COMPACTION_BETA: &str = "compact-2026-09-04";
+pub(crate) const BETA_HEADER: &str = "anthropic-beta";
 
 pub(crate) struct Prepared {
     pub body: Value,
@@ -114,10 +114,9 @@ fn add_beta(headers: &mut BTreeMap<String, String>, beta: &str) {
     }
 }
 
-/// Removes thinking blocks so a request the API rejected for their signatures can be retried.
-/// Returns whether any were removed.
-pub(crate) fn strip_thinking(body: &mut Value) -> bool {
-    let mut removed = false;
+/// Removes the thinking blocks whose signature `drop` matches and returns those signatures.
+pub(crate) fn remove_thinking(body: &mut Value, drop: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut removed = Vec::new();
     for message in body
         .get_mut("messages")
         .and_then(Value::as_array_mut)
@@ -125,14 +124,19 @@ pub(crate) fn strip_thinking(body: &mut Value) -> bool {
         .flatten()
     {
         if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
-            let before = content.len();
             content.retain(|block| {
-                !matches!(
-                    block.get("type").and_then(Value::as_str),
-                    Some("thinking" | "redacted_thinking")
-                )
+                let field = match block.get("type").and_then(Value::as_str) {
+                    Some("thinking") => "signature",
+                    Some("redacted_thinking") => "data",
+                    _ => return true,
+                };
+                let signature = block.get(field).and_then(Value::as_str).unwrap_or_default();
+                if !drop(signature) {
+                    return true;
+                }
+                removed.push(signature.to_owned());
+                false
             });
-            removed |= content.len() != before;
         }
     }
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {

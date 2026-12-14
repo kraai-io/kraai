@@ -3,13 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use kraai_types::{
     ModelOptionChoice, ModelOptionCondition, ModelOptionDefinition, ModelOptionKind,
     ModelOptionValue, ModelOptionValues, ModelRequestPatch,
+    REASONING_TOGGLE_OPTION_ID as REASONING_TOGGLE, THINKING_OFF,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::ModelOptionsProtocol;
 
-pub const THINKING_OFF: &str = "off";
-const REASONING_TOGGLE: &str = "reasoning_enabled";
 const REASONING_BUDGET: &str = "reasoning_budget";
 
 #[cfg(test)]
@@ -97,9 +96,16 @@ impl DiscoveredModelOptions {
             options.entry(option.id.clone()).or_insert(option);
         }
         let effort_id = kraai_types::REASONING_EFFORT_OPTION_ID;
-        let levels = [REASONING_TOGGLE, effort_id]
-            .iter()
-            .all(|id| !explicit.contains(id))
+        let toggle_has_dependents = options.values().any(|definition| {
+            definition
+                .active_when
+                .as_ref()
+                .is_some_and(|condition| condition.option == REASONING_TOGGLE)
+        });
+        let mergeable = !toggle_has_dependents
+            && !explicit.contains(REASONING_TOGGLE)
+            && !explicit.contains(effort_id);
+        let levels = mergeable
             .then(|| thinking_levels(options.get(REASONING_TOGGLE)?, options.get(effort_id)?))
             .flatten();
         if let Some(levels) = levels {

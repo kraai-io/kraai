@@ -412,6 +412,27 @@ pub fn usage_from_json(usage: &Value) -> Option<TokenUsage> {
 }
 
 fn normalize_usage(usage: &Map<String, Value>) -> Option<TokenUsage> {
+    count_usage(usage).or_else(|| {
+        let iterations = usage.get("iterations")?.as_array()?;
+        iterations
+            .iter()
+            .filter_map(|iteration| count_usage(iteration.as_object()?))
+            .reduce(|total, usage| TokenUsage {
+                total_tokens: total.total_tokens.saturating_add(usage.total_tokens),
+                input_tokens: total.input_tokens.saturating_add(usage.input_tokens),
+                output_tokens: total.output_tokens.saturating_add(usage.output_tokens),
+                cache_read_tokens: total
+                    .cache_read_tokens
+                    .saturating_add(usage.cache_read_tokens),
+                cache_write_tokens: total
+                    .cache_write_tokens
+                    .saturating_add(usage.cache_write_tokens),
+                ..TokenUsage::default()
+            })
+    })
+}
+
+fn count_usage(usage: &Map<String, Value>) -> Option<TokenUsage> {
     let count = |name: &str| {
         usage
             .get(name)

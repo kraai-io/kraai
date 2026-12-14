@@ -63,7 +63,7 @@ pub fn reasoning_toggle_option(protocol: ModelOptionsProtocol) -> Option<ModelOp
         }
     };
     Some(option(
-        "reasoning_enabled",
+        kraai_types::REASONING_TOGGLE_OPTION_ID,
         "Thinking enabled",
         path,
         ModelOptionKind::Boolean { enabled, disabled },

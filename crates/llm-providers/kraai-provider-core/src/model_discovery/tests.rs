@@ -200,7 +200,7 @@ fn unsupported_protocol_controls_are_not_exposed_and_the_toggle_becomes_an_off_l
     };
     assert_eq!(body(ModelOptionValues::new()), json!({}));
     assert_eq!(
-        body(ModelOptionValues::from([level(crate::THINKING_OFF)])),
+        body(ModelOptionValues::from([level(kraai_types::THINKING_OFF)])),
         json!({"reasoning":{"enabled":false}})
     );
     assert_eq!(
@@ -214,11 +214,36 @@ fn unsupported_protocol_controls_are_not_exposed_and_the_toggle_becomes_an_off_l
     let mut off = json!({});
     crate::apply_model_options(
         &deepseek,
-        &ModelOptionValues::from([level(crate::THINKING_OFF)]),
+        &ModelOptionValues::from([level(kraai_types::THINKING_OFF)]),
         &mut off,
     )
     .unwrap();
     assert_eq!(off, json!({"thinking":{"type":"disabled"}}));
+}
+
+#[test]
+fn the_toggle_stays_separate_when_another_option_depends_on_it() {
+    let metadata: DiscoveredModelOptions = serde_json::from_value(json!({
+        "reasoning_options":[{"type":"toggle"}],
+        "options":[{"id":"reasoning_budget","label":"Budget","type":"integer","required":false,
+            "binding":{"type":"body","path":"/reasoning/max_tokens"},
+            "active_when":{"option":"reasoning_enabled","value":true}}]
+    }))
+    .unwrap();
+    let definitions = metadata.definitions(ModelOptionsProtocol::OpenRouterChatCompletions);
+    kraai_types::validate_model_option_values(&definitions, &ModelOptionValues::new(), false)
+        .unwrap();
+    let effort = definitions
+        .iter()
+        .find(|definition| definition.id == kraai_types::REASONING_EFFORT_OPTION_ID)
+        .unwrap();
+    assert_eq!(
+        effort
+            .active_when
+            .as_ref()
+            .map(|condition| &condition.option),
+        Some(&kraai_types::REASONING_TOGGLE_OPTION_ID.to_string())
+    );
 }
 
 #[test]

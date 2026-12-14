@@ -81,10 +81,10 @@ fn base_url_defaults_to_anthropic_and_bad_urls_or_workspaces_are_rejected() {
 #[tokio::test]
 async fn models_are_listed_across_pages_and_messages_use_anthropic_headers() {
     let first = json!({"data":[{"id":"claude-a","display_name":"Claude A","max_input_tokens":200_000,"max_tokens":64_000,
-        "capabilities":{"context_management":{"compact_20260112":{"supported":true}}}}],
+        "capabilities":{"compaction":{"summarize":{"supported":true}}}}],
         "has_more":true,"last_id":"claude-a"});
     let second = json!({"data":[{"id":"claude-b","max_input_tokens":200_000,"max_tokens":64_000,
-        "capabilities":{"context_management":{"compact_20260112":{"supported":false}}}}],
+        "capabilities":{"compaction":{"summarize":{"supported":false}}}}],
         "has_more":false,"last_id":"claude-b"});
     let (base_url, server) = http::scripted(
         "/v1",
@@ -147,6 +147,12 @@ async fn models_are_listed_across_pages_and_messages_use_anthropic_headers() {
     assert!(page_one.starts_with("GET /v1/models?limit=1000 HTTP/1.1\r\n"));
     assert!(page_two.starts_with("GET /v1/models?limit=1000&after_id=claude-a HTTP/1.1\r\n"));
     assert!(messages.starts_with("POST /v1/messages HTTP/1.1\r\n"));
+    for page in [page_one, page_two] {
+        assert!(
+            page.to_ascii_lowercase()
+                .contains(&format!("anthropic-beta: {COMPACTION_BETA}\r\n"))
+        );
+    }
     for request in [page_one, page_two, messages] {
         let headers = request.to_ascii_lowercase();
         assert!(headers.contains("x-api-key: fixture-key\r\n"));
@@ -158,7 +164,7 @@ async fn models_are_listed_across_pages_and_messages_use_anthropic_headers() {
 }
 
 #[tokio::test]
-async fn rejected_thinking_history_is_retried_once_without_it() {
+async fn rejected_thinking_is_retried_without_it_and_left_out_of_later_requests() {
     let rejected = json!({"type":"error","error":{"type":"invalid_request_error",
         "message":"messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation."}});
     let (base_url, server) = http::scripted(
@@ -166,6 +172,7 @@ async fn rejected_thinking_history_is_retried_once_without_it() {
         vec![
             ("400 Bad Request", rejected.to_string()),
             ("200 OK", reply("Done.")),
+            ("200 OK", reply("Done again.")),
         ],
     )
     .await
@@ -179,46 +186,86 @@ async fn rejected_thinking_history_is_retried_once_without_it() {
         ))
         .await
         .unwrap();
-    let history = vec![
-        ConversationItem::User {
-            content: "Hi".into(),
-        },
-        ConversationItem::Assistant {
-            items: vec![
-                kraai_types::AssistantItem::Reasoning {
-                    provider_id: ProviderId::new("anthropic"),
-                    payload: json!({"type":"thinking","thinking":"","signature":"stale"}),
-                },
-                kraai_types::AssistantItem::Text {
-                    phase: kraai_types::AssistantPhase::FinalAnswer,
-                    text: "Hello.".into(),
-                },
-            ],
-        },
-        ConversationItem::User {
-            content: "Again".into(),
-        },
-    ];
-    provider
-        .generate_reply_stream(
-            &ModelId::new("claude-a"),
-            request(history),
-            &ProviderRequestContext::default(),
-        )
-        .await
-        .unwrap()
-        .try_collect::<Vec<_>>()
-        .await
-        .unwrap();
+    let answer = |signature: &str, text: &str| ConversationItem::Assistant {
+        items: vec![
+            kraai_types::AssistantItem::Reasoning {
+                provider_id: ProviderId::new("anthropic"),
+                payload: json!({"type":"thinking","thinking":"","signature":signature}),
+            },
+            kraai_types::AssistantItem::Text {
+                phase: kraai_types::AssistantPhase::FinalAnswer,
+                text: text.into(),
+            },
+        ],
+    };
+    let user = |content: &str| ConversationItem::User {
+        content: content.into(),
+    };
+    let mut history = vec![user("Hi"), answer("stale", "Hello."), user("Again")];
+    for _ in 0..2 {
+        provider
+            .generate_reply_stream(
+                &ModelId::new("claude-a"),
+                request(history.clone()),
+                &ProviderRequestContext::default(),
+            )
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        history.extend([answer("fresh", "Done."), user("More")]);
+    }
     let requests = server.await.unwrap().unwrap();
-    let [first, retry] = requests.as_slice() else {
-        panic!("expected two requests, got {}", requests.len());
+    let [first, retry, later] = requests.as_slice() else {
+        panic!("expected three requests, got {}", requests.len());
     };
     assert_eq!(body(first)["messages"][1]["content"][0]["type"], "thinking");
     assert_eq!(
         body(retry)["messages"][1]["content"],
         json!([{"type":"text","text":"Hello."}])
     );
+    let later = body(later);
+    assert_eq!(
+        later["messages"][1]["content"],
+        json!([{"type":"text","text":"Hello."}])
+    );
+    assert_eq!(later["messages"][3]["content"][0]["signature"], "fresh");
+}
+
+#[tokio::test]
+async fn the_api_key_does_not_follow_a_redirect_to_another_origin() {
+    let (base_url, server) = http::scripted(
+        "/v1",
+        vec![(
+            "307 Temporary Redirect\r\nLocation: http://127.0.0.1:9/v1/messages",
+            String::new(),
+        )],
+    )
+    .await
+    .unwrap();
+    let mut provider =
+        AnthropicProvider::new(ProviderId::new("anthropic"), &config(&base_url)).unwrap();
+    provider
+        .register_model(model_config(
+            "claude-a",
+            DynamicConfig::from([("max_output".into(), DynamicValue::from(1_000))]),
+        ))
+        .await
+        .unwrap();
+    let error = provider
+        .generate_reply_stream(
+            &ModelId::new("claude-a"),
+            request(vec![ConversationItem::User {
+                content: "Hi".into(),
+            }]),
+            &ProviderRequestContext::default(),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("307"), "{error}");
+    assert_eq!(server.await.unwrap().unwrap().len(), 1);
 }
 
 #[tokio::test]

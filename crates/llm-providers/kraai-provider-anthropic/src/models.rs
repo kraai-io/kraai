@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 
 use kraai_provider_core::{
     CatalogModelMetadata, ConfiguredModelMetadata, DiscoveredModelOptions, Model, ModelCatalogView,
-    ModelOptionsProtocol, THINKING_OFF,
+    ModelOptionsProtocol,
 };
 use kraai_types::{
     ModelId, ModelOptionDefinition, ModelOptionKind, ModelRequestPatch, REASONING_EFFORT_OPTION_ID,
+    THINKING_OFF,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,7 +45,7 @@ impl ModelInfo {
     }
 
     pub fn native_compaction(&self) -> Option<bool> {
-        self.supports("/context_management/compact_20260112")
+        self.supports("/compaction/summarize")
     }
 
     fn thinking_types(&self) -> Option<ThinkingTypes> {

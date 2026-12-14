@@ -53,7 +53,7 @@ pub use http_retry::{
     DEFAULT_HTTP_RETRY_POLICY, HttpRetryPolicy, ProviderCooldown, send_with_retry,
 };
 pub use manager::ProviderManager;
-pub use model_discovery::{DiscoveredModelOptions, THINKING_OFF};
+pub use model_discovery::DiscoveredModelOptions;
 pub use model_metadata::ConfiguredModelMetadata;
 pub use model_metadata_cache::ModelMetadataCache;
 pub use model_options::{

@@ -201,33 +201,41 @@ async fn a_full_context_is_an_overflow_so_the_conversation_compacts() {
 }
 
 #[test]
-fn stripping_thinking_drops_emptied_turns() {
+fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
     let mut body = json!({"messages": [
         {"role":"user","content":[{"type":"text","text":"Hi"}]},
         {"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"}]},
         {"role":"assistant","content":[
             {"type":"redacted_thinking","data":"x"},
+            {"type":"thinking","thinking":"","signature":"kept"},
             {"type":"text","text":"Hello"}
         ]},
         {"role":"system","content":"Note"}
     ]});
-    assert!(strip_thinking(&mut body));
+    assert_eq!(
+        remove_thinking(&mut body, |signature| signature != "kept"),
+        ["sig", "x"]
+    );
     assert_eq!(
         body,
         json!({"messages": [
             {"role":"user","content":[{"type":"text","text":"Hi"}]},
-            {"role":"assistant","content":[{"type":"text","text":"Hello"}]},
+            {"role":"assistant","content":[
+                {"type":"thinking","thinking":"","signature":"kept"},
+                {"type":"text","text":"Hello"}
+            ]},
             {"role":"system","content":"Note"}
         ]})
     );
-    assert!(!strip_thinking(&mut body));
+    assert_eq!(remove_thinking(&mut body, |_| true), ["kept"]);
+    assert!(remove_thinking(&mut body, |_| true).is_empty());
 }
 
 #[tokio::test]
 async fn the_off_level_disables_thinking_without_sending_an_effort() {
     let options = ModelOptionValues::from([(
         kraai_types::REASONING_EFFORT_OPTION_ID.into(),
-        ModelOptionValue::Choice(kraai_provider_core::THINKING_OFF.into()),
+        ModelOptionValue::Choice(kraai_types::THINKING_OFF.into()),
     )]);
     let prepared = prepared(request(vec![user()], true, options), false)
         .await
