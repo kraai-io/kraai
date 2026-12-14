@@ -57,7 +57,7 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
                 },
             ]
             .into_iter()
-            .chain(ApiKeyAuth::fields())
+            .chain(ApiKeyAuth::fields("OPENAI_API_KEY"))
             .chain([
                 FieldDefinition {
                     key: String::from("only_listed_models"),

@@ -8,6 +8,7 @@ pub struct ConfiguredModelMetadata {
     pub max_context: Option<usize>,
     pub max_output: Option<usize>,
     pub supports_images: Option<bool>,
+    pub native_compaction: Option<bool>,
     pub options: Vec<kraai_types::ModelOptionDefinition>,
     pub remove_options: Vec<String>,
 }
@@ -99,6 +100,17 @@ impl ConfiguredModelMetadata {
                 default_value: None,
             },
             FieldDefinition {
+                key: String::from("native_compaction"),
+                label: String::from("Native Compaction"),
+                value_kind: FieldValueKind::Boolean,
+                required: false,
+                secret: false,
+                help_text: Some(String::from(
+                    "Whether the API compacts context for this model. Kraai summarizes the conversation itself when it does not",
+                )),
+                default_value: None,
+            },
+            FieldDefinition {
                 key: String::from("name"),
                 label: String::from("Display Name"),
                 value_kind: FieldValueKind::String,
@@ -151,13 +163,18 @@ impl ConfiguredModelMetadata {
                 message,
             });
         }
-        if let Some(value) = config.get("supports_images")
-            && value.as_bool().is_none()
-        {
-            errors.push(ValidationError {
-                field: String::from("supports_images"),
-                message: String::from("Image Input must be a boolean"),
-            });
+        for (field, label) in [
+            ("supports_images", "Image Input"),
+            ("native_compaction", "Native Compaction"),
+        ] {
+            if let Some(value) = config.get(field)
+                && value.as_bool().is_none()
+            {
+                errors.push(ValidationError {
+                    field: String::from(field),
+                    message: format!("{label} must be a boolean"),
+                });
+            }
         }
         errors
     }
@@ -176,19 +193,22 @@ impl ConfiguredModelMetadata {
                 .transpose()
                 .map_err(|error| eyre!("Invalid {field}: {error}"))
         };
-        let supports_images = config
-            .get("supports_images")
-            .map(|value| {
-                value
-                    .as_bool()
-                    .ok_or_else(|| eyre!("Image Input must be a boolean"))
-            })
-            .transpose()?;
+        let flag = |field: &str, label: &str| {
+            config
+                .get(field)
+                .map(|value| {
+                    value
+                        .as_bool()
+                        .ok_or_else(|| eyre!("{label} must be a boolean"))
+                })
+                .transpose()
+        };
         Ok(Self {
             name,
             max_context: tokens("max_context")?,
             max_output: tokens("max_output")?,
-            supports_images,
+            supports_images: flag("supports_images", "Image Input")?,
+            native_compaction: flag("native_compaction", "Native Compaction")?,
             options: Vec::new(),
             remove_options: Vec::new(),
         })

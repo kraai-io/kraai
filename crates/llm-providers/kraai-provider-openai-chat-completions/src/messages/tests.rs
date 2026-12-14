@@ -110,7 +110,7 @@ fn native_history_preserves_tool_identity_and_script() {
         serde_json::json!([
             {"role":"assistant", "content":"I will inspect it.", "tool_calls":[{
                 "id":"call-1", "type":"function", "function":{
-                    "name":"kraai_nushell", "arguments":serde_json::to_string(&crate::wire::ScriptArguments { input: "# timeout=10sec\nls".into() }).unwrap()
+                    "name":"kraai_nushell", "arguments":serde_json::to_string(&kraai_provider_core::ScriptArguments { input: "# timeout=10sec\nls".into() }).unwrap()
                 }
             }]}
         ])
@@ -168,7 +168,7 @@ fn cut_off_call_replays_as_a_json_object() {
             {"role":"assistant", "content":null, "tool_calls":[{
                 "id":"call-1", "type":"function", "function":{
                     "name":"kraai_nushell",
-                    "arguments":serde_json::to_string(&crate::wire::ScriptArguments { input: sent.into() }).unwrap()
+                    "arguments":serde_json::to_string(&kraai_provider_core::ScriptArguments { input: sent.into() }).unwrap()
                 }
             }]}
         ])

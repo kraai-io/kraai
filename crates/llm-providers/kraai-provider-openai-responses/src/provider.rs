@@ -5,23 +5,22 @@ use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_io::http::{build_streaming_http_client, finite_request};
 use kraai_provider_core::{
-    ApiKeyAuth, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue,
-    FieldDefinition, FieldValueKind, Model, ModelCatalog, ModelConfig, ModelListing,
-    ModelMetadataCache, ModelOptionsProtocol, ModelResolver, OpenAiModelEntry, OpenAiModelList,
-    Provider, ProviderDefinition, ProviderFactory, ProviderPricingCatalog, ProviderPricingPolicy,
-    ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ValidationError, send_with_retry,
+    ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
+    Model, ModelCatalog, ModelConfig, ModelListing, ModelMetadataCache, ModelOptionsProtocol,
+    ModelResolver, OpenAiModelEntry, OpenAiModelList, Provider, ProviderDefinition,
+    ProviderFactory, ProviderPricingCatalog, ProviderPricingPolicy, ProviderRequest,
+    ProviderRequestContext, ProviderStreamEvent, ValidationError, base_url, base_url_field,
+    checked_base_url, send_with_retry, validate_base_url,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::header::{ACCEPT, HeaderValue};
-use reqwest::{Client, Response, Url};
+use reqwest::{Client, Response};
 
 use crate::request::{Responses, ResponsesTransport, ensure_success_response};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const CATALOG_PROVIDER: &str = "openai";
 const LABEL: &str = "OpenAI Responses";
-const BASE_URL_ERROR: &str =
-    "Base URL must be an http or https URL with a host and without a query or a fragment";
 
 #[cfg(test)]
 mod tests;
@@ -37,20 +36,10 @@ impl ProviderFactory for OpenAiResponsesFactory {
             display_name: String::from(LABEL),
             protocol_family: String::from("openai-responses"),
             description: String::from("OpenAI API provider using the Responses API"),
-            provider_fields: [FieldDefinition {
-                key: String::from("base_url"),
-                label: String::from("Base URL"),
-                value_kind: FieldValueKind::Url,
-                required: false,
-                secret: false,
-                help_text: Some(String::from(
-                    "API base URL including version path, for example https://api.openai.com/v1",
-                )),
-                default_value: Some(DynamicValue::from(DEFAULT_BASE_URL)),
-            }]
-            .into_iter()
-            .chain(ApiKeyAuth::fields())
-            .collect(),
+            provider_fields: [base_url_field(DEFAULT_BASE_URL)]
+                .into_iter()
+                .chain(ApiKeyAuth::fields("OPENAI_API_KEY"))
+                .collect(),
             model_fields: ConfiguredModelMetadata::fields(),
             supports_model_discovery: true,
             default_provider_id_prefix: String::from("openai"),
@@ -69,19 +58,7 @@ impl ProviderFactory for OpenAiResponsesFactory {
     }
 
     fn validate_provider_config(config: &DynamicConfig) -> Vec<ValidationError> {
-        let valid = config.get("base_url").is_none_or(|value| {
-            value
-                .as_str()
-                .is_some_and(|url| url.trim().is_empty() || valid_base_url(url).is_some())
-        });
-        if valid {
-            Vec::new()
-        } else {
-            vec![ValidationError {
-                field: String::from("base_url"),
-                message: String::from(BASE_URL_ERROR),
-            }]
-        }
+        validate_base_url(config)
     }
 
     fn validate_model_config(config: &DynamicConfig) -> Vec<ValidationError> {
@@ -91,29 +68,9 @@ impl ProviderFactory for OpenAiResponsesFactory {
 
 fn pricing_catalog(config: &DynamicConfig) -> ProviderPricingCatalog {
     ProviderPricingCatalog {
-        api: Some(base_url(config)),
+        api: Some(base_url(config, DEFAULT_BASE_URL)),
         provider: Some(String::from(CATALOG_PROVIDER)),
     }
-}
-
-fn base_url(config: &DynamicConfig) -> String {
-    config
-        .get("base_url")
-        .and_then(DynamicValue::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_BASE_URL)
-        .trim_end_matches('/')
-        .to_string()
-}
-
-fn valid_base_url(value: &str) -> Option<Url> {
-    Url::parse(value.trim()).ok().filter(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && url.host_str().is_some()
-            && url.query().is_none()
-            && url.fragment().is_none()
-    })
 }
 
 pub struct OpenAiResponsesProvider {
@@ -129,16 +86,13 @@ pub struct OpenAiResponsesProvider {
 
 impl OpenAiResponsesProvider {
     fn new(id: ProviderId, config: &DynamicConfig) -> Result<Self> {
-        let base_url = base_url(config);
-        if valid_base_url(&base_url).is_none() {
-            return Err(eyre!(BASE_URL_ERROR));
-        }
+        let base_url = checked_base_url(config, DEFAULT_BASE_URL)?;
         Ok(Self {
             responses: Responses::new(id.clone()),
             id,
             client: build_streaming_http_client()?,
             base_url,
-            auth: ApiKeyAuth::resolve(config)?,
+            auth: ApiKeyAuth::resolve(config, ApiKeyHeader::Bearer)?,
             cached_models: ModelMetadataCache::default(),
             model_configs: BTreeMap::new(),
             model_catalog: None,
@@ -237,8 +191,11 @@ impl Provider for OpenAiResponsesProvider {
         Ok(())
     }
 
-    fn supports_native_compaction(&self, _model_id: &ModelId) -> bool {
-        true
+    fn supports_native_compaction(&self, model_id: &ModelId) -> bool {
+        self.model_configs
+            .get(model_id)
+            .and_then(|config| config.native_compaction)
+            .unwrap_or(true)
     }
 
     async fn compact_stream(

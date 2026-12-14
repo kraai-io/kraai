@@ -7,15 +7,32 @@ fn config(entries: &[(&str, &str)]) -> DynamicConfig {
         .collect()
 }
 
-fn authorization(config: DynamicConfig) -> Option<String> {
-    ApiKeyAuth::resolve(&config)
+fn header(config: &DynamicConfig, style: ApiKeyHeader, name: &str) -> Option<String> {
+    ApiKeyAuth::resolve(config, style)
         .unwrap()
         .apply(reqwest::Client::new().get("http://127.0.0.1/v1/models"))
         .build()
         .unwrap()
         .headers()
-        .get(reqwest::header::AUTHORIZATION)
+        .get(name)
         .map(|value| value.to_str().unwrap().to_string())
+}
+
+fn authorization(config: DynamicConfig) -> Option<String> {
+    header(&config, ApiKeyHeader::Bearer, "authorization")
+}
+
+#[test]
+fn x_api_key_style_sends_the_bare_key_instead_of_a_bearer_token() {
+    let config = config(&[("api_key", "fixture-key")]);
+    assert_eq!(
+        header(&config, ApiKeyHeader::XApiKey, "x-api-key"),
+        Some(String::from("fixture-key"))
+    );
+    assert_eq!(
+        header(&config, ApiKeyHeader::XApiKey, "authorization"),
+        None
+    );
 }
 
 #[test]
@@ -32,9 +49,12 @@ fn inline_key_wins_over_the_environment_variable() {
 #[test]
 fn environment_variable_supplies_the_key() {
     assert_eq!(
-        ApiKeyAuth::resolve(&config(&[("env_var_api_key", "PATH")]))
-            .unwrap()
-            .api_key,
+        ApiKeyAuth::resolve(
+            &config(&[("env_var_api_key", "PATH")]),
+            ApiKeyHeader::Bearer
+        )
+        .unwrap()
+        .api_key,
         Some(std::env::var("PATH").unwrap())
     );
 }
@@ -48,7 +68,9 @@ fn missing_environment_variable_fails_and_names_it() {
             ("env_var_api_key", " KRAAI_TEST_UNSET_API_KEY_VARIABLE "),
         ][..],
     ] {
-        let error = ApiKeyAuth::resolve(&config(entries)).err().unwrap();
+        let error = ApiKeyAuth::resolve(&config(entries), ApiKeyHeader::Bearer)
+            .err()
+            .unwrap();
         let message = error.to_string();
         assert!(
             message.contains("KRAAI_TEST_UNSET_API_KEY_VARIABLE"),

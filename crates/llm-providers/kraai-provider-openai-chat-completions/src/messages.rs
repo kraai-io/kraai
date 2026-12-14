@@ -50,7 +50,9 @@ pub fn normalize_chat_messages(
                             let arguments = if replays_as_sent {
                                 input
                             } else {
-                                serde_json::to_string(&crate::wire::ScriptArguments { input })?
+                                serde_json::to_string(&kraai_provider_core::ScriptArguments {
+                                    input,
+                                })?
                             };
                             tool_calls.push(crate::wire::FunctionCall {
                                 id: call_id,

@@ -1,0 +1,237 @@
+use super::*;
+use kraai_provider_core::ModelOptionsProtocol;
+use kraai_types::{
+    AssistantItem, ConversationItem, ModelId, ModelOptionValue, ModelOptionValues, ScriptCall,
+    ToolCallId,
+};
+
+fn model(max_output: Option<usize>) -> Model {
+    Model {
+        id: ModelId::new("claude-test"),
+        name: "Claude Test".into(),
+        max_context: Some(200_000),
+        max_output,
+        supports_images: false,
+        options: kraai_provider_core::DiscoveredModelOptions::default()
+            .definitions(ModelOptionsProtocol::AnthropicMessages)
+            .into_iter()
+            .chain([kraai_types::ModelOptionDefinition {
+                id: "mode:fast".into(),
+                label: "fast".into(),
+                description: None,
+                required: false,
+                active_when: None,
+                binding: None,
+                kind: kraai_types::ModelOptionKind::Boolean {
+                    enabled: kraai_types::ModelRequestPatch {
+                        body: [("speed".into(), json!("fast"))].into(),
+                        headers: [(BETA_HEADER.into(), "fast-mode-2026-02-01".into())].into(),
+                    },
+                    disabled: kraai_types::ModelRequestPatch::default(),
+                },
+            }])
+            .collect(),
+    }
+}
+
+fn request(
+    messages: Vec<ConversationItem>,
+    tool: bool,
+    options: ModelOptionValues,
+) -> ProviderRequest {
+    ProviderRequest {
+        messages,
+        script_tool: tool.then(ScriptToolDefinition::nushell),
+        options,
+        measured: None,
+    }
+}
+
+fn user() -> ConversationItem {
+    ConversationItem::User {
+        content: "Hello".into(),
+    }
+}
+
+async fn prepared(request: ProviderRequest, compact: bool) -> Result<Prepared> {
+    prepare(
+        &ProviderId::new("anthropic"),
+        &model(Some(64_000)),
+        request,
+        &ProviderRequestContext::default(),
+        compact,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn requests_stream_with_automatic_caching_and_one_tool_call_at_a_time() {
+    let prepared = prepared(
+        request(
+            vec![
+                ConversationItem::System {
+                    text: "Be brief.".into(),
+                },
+                user(),
+            ],
+            true,
+            ModelOptionValues::default(),
+        ),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        prepared.body,
+        json!({
+            "model": "claude-test",
+            "max_tokens": 64_000,
+            "system": [{"type":"text","text":"Be brief."}],
+            "messages": [{"role":"user","content":[{"type":"text","text":"Hello"}]}],
+            "stream": true,
+            "cache_control": {"type":"ephemeral"},
+            "tools": [{
+                "name": ScriptToolDefinition::NAME,
+                "description": ScriptToolDefinition::nushell().description,
+                "input_schema": ScriptToolDefinition::input_schema(),
+            }],
+            "tool_choice": {"type":"auto","disable_parallel_tool_use":true},
+        })
+    );
+    assert!(prepared.headers.is_empty());
+    assert_eq!(
+        prepared.tool_name.as_deref(),
+        Some(ScriptToolDefinition::NAME)
+    );
+}
+
+#[tokio::test]
+async fn tool_history_keeps_the_tool_declared_when_tools_are_off() {
+    let messages = vec![
+        user(),
+        ConversationItem::Assistant {
+            items: vec![AssistantItem::ScriptCall(ScriptCall {
+                call_id: ToolCallId::new("toolu_1"),
+                name: ScriptToolDefinition::NAME.into(),
+                input: "ls".into(),
+                arguments_error: None,
+                rewrite: None,
+            })],
+        },
+    ];
+    let prepared = prepared(
+        request(messages, false, ModelOptionValues::default()),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(prepared.body["tool_choice"], json!({"type":"none"}));
+    assert_eq!(
+        prepared.body["tools"][0]["name"],
+        ScriptToolDefinition::NAME
+    );
+    assert_eq!(prepared.tool_name, None);
+}
+
+#[tokio::test]
+async fn compaction_requests_add_their_beta_next_to_option_betas_and_thinking() {
+    let options = ModelOptionValues::from([
+        ("mode:fast".into(), ModelOptionValue::Boolean(true)),
+        (
+            kraai_types::REASONING_EFFORT_OPTION_ID.into(),
+            ModelOptionValue::Choice("high".into()),
+        ),
+    ]);
+    let prepared = prepared(request(vec![user()], true, options), true)
+        .await
+        .unwrap();
+    assert_eq!(prepared.body["compaction"], json!({"type":"summarize"}));
+    assert_eq!(prepared.body["speed"], json!("fast"));
+    assert_eq!(
+        prepared.body["thinking"],
+        json!({"type":"adaptive","display":"summarized"})
+    );
+    assert_eq!(prepared.body["output_config"], json!({"effort":"high"}));
+    assert_eq!(
+        prepared.headers.get(BETA_HEADER).map(String::as_str),
+        Some("fast-mode-2026-02-01,compact-2026-09-04")
+    );
+}
+
+#[tokio::test]
+async fn a_model_without_an_output_limit_needs_one_configured() {
+    let error = prepare(
+        &ProviderId::new("anthropic"),
+        &Model {
+            max_context: None,
+            ..model(None)
+        },
+        request(vec![user()], true, ModelOptionValues::default()),
+        &ProviderRequestContext::default(),
+        false,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(error.to_string().contains("max_output"), "{error}");
+    assert!(!kraai_provider_core::is_context_overflow_error(&error));
+}
+
+#[tokio::test]
+async fn a_full_context_is_an_overflow_so_the_conversation_compacts() {
+    let mut full = request(vec![user()], true, ModelOptionValues::default());
+    full.measured = Some(kraai_provider_core::MeasuredInput {
+        items: 1,
+        tokens: 200_000,
+    });
+    let error = prepare(
+        &ProviderId::new("anthropic"),
+        &model(Some(64_000)),
+        full,
+        &ProviderRequestContext::default(),
+        false,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(
+        kraai_provider_core::is_context_overflow_error(&error),
+        "{error}"
+    );
+}
+
+#[test]
+fn stripping_thinking_drops_emptied_turns() {
+    let mut body = json!({"messages": [
+        {"role":"user","content":[{"type":"text","text":"Hi"}]},
+        {"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"}]},
+        {"role":"assistant","content":[
+            {"type":"redacted_thinking","data":"x"},
+            {"type":"text","text":"Hello"}
+        ]},
+        {"role":"system","content":"Note"}
+    ]});
+    assert!(strip_thinking(&mut body));
+    assert_eq!(
+        body,
+        json!({"messages": [
+            {"role":"user","content":[{"type":"text","text":"Hi"}]},
+            {"role":"assistant","content":[{"type":"text","text":"Hello"}]},
+            {"role":"system","content":"Note"}
+        ]})
+    );
+    assert!(!strip_thinking(&mut body));
+}
+
+#[tokio::test]
+async fn the_off_level_disables_thinking_without_sending_an_effort() {
+    let options = ModelOptionValues::from([(
+        kraai_types::REASONING_EFFORT_OPTION_ID.into(),
+        ModelOptionValue::Choice(kraai_provider_core::THINKING_OFF.into()),
+    )]);
+    let prepared = prepared(request(vec![user()], true, options), false)
+        .await
+        .unwrap();
+    assert_eq!(prepared.body["thinking"], json!({"type":"disabled"}));
+    assert_eq!(prepared.body.get("output_config"), None);
+}

@@ -5,11 +5,11 @@ use std::marker::PhantomData;
 use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
-    ApiKeyAuth, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue,
-    Model, ModelConfig, ModelListing, ModelMetadataCache, ModelResolver, OpenAiModelEntry,
-    OpenAiModelList, Provider, ProviderFactory, ProviderPricingPolicy, ProviderRequest,
-    ProviderRequestContext, ProviderStreamEvent, ResolvedImages, ScriptToolDefinition,
-    send_with_retry, stream_sse_data,
+    ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
+    DynamicValue, Model, ModelConfig, ModelListing, ModelMetadataCache, ModelResolver,
+    OpenAiModelEntry, OpenAiModelList, Provider, ProviderFactory, ProviderPricingPolicy,
+    ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ResolvedImages,
+    ScriptToolDefinition, send_with_retry, stream_sse_data,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::{Client, Response};
@@ -278,7 +278,7 @@ where
     P: ChatCompletionsProfile,
 {
     let base_url = P::base_url(&config)?;
-    let auth = ApiKeyAuth::resolve(&config)?;
+    let auth = ApiKeyAuth::resolve(&config, ApiKeyHeader::Bearer)?;
     let only_listed_models = config
         .get("only_listed_models")
         .and_then(DynamicValue::as_bool)

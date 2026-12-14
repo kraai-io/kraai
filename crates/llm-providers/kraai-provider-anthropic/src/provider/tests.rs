@@ -1,0 +1,252 @@
+use super::*;
+use futures::TryStreamExt;
+use kraai_provider_core::{DynamicValue, ScriptToolDefinition, StopReason};
+use kraai_test_support::http;
+use kraai_types::ConversationItem;
+use serde_json::json;
+
+fn config(base_url: &str) -> DynamicConfig {
+    DynamicConfig::from([
+        ("base_url".into(), DynamicValue::from(base_url)),
+        ("api_key".into(), DynamicValue::from("fixture-key")),
+    ])
+}
+
+fn model_config(id: &str, config: DynamicConfig) -> ModelConfig {
+    ModelConfig {
+        id: ModelId::new(id),
+        provider_id: ProviderId::new("anthropic"),
+        options: Vec::new(),
+        remove_options: Vec::new(),
+        config,
+    }
+}
+
+fn sse(events: &[Value]) -> String {
+    events
+        .iter()
+        .map(|event| {
+            let kind = event["type"].as_str().unwrap();
+            format!("event: {kind}\ndata: {event}\n\n")
+        })
+        .collect()
+}
+
+fn reply(text: &str) -> String {
+    sse(&[
+        json!({"type":"message_start","message":{"id":"msg-1","usage":{"input_tokens":10,"output_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}),
+        json!({"type":"message_stop"}),
+    ])
+}
+
+fn request(messages: Vec<ConversationItem>) -> ProviderRequest {
+    ProviderRequest {
+        messages,
+        script_tool: Some(ScriptToolDefinition::nushell()),
+        options: Default::default(),
+        measured: None,
+    }
+}
+
+fn body(request: &str) -> Value {
+    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn base_url_defaults_to_anthropic_and_bad_urls_or_workspaces_are_rejected() {
+    let pricing = (AnthropicFactory::pricing_policy().catalog)(&DynamicConfig::new());
+    assert_eq!(pricing.api.as_deref(), Some(DEFAULT_BASE_URL));
+    assert_eq!(pricing.provider.as_deref(), Some("anthropic"));
+    assert!(AnthropicFactory::validate_provider_config(&config("http://proxy.test/v1")).is_empty());
+    assert!(
+        !AnthropicFactory::validate_provider_config(&config("https://proxy.test/v1?x=1"))
+            .is_empty()
+    );
+    assert!(AnthropicFactory::create(ProviderId::new("anthropic"), config("file:///v1")).is_err());
+    let mut numeric = config("http://proxy.test/v1");
+    numeric.insert("workspace_id".into(), DynamicValue::from(7));
+    assert_eq!(
+        AnthropicFactory::validate_provider_config(&numeric)
+            .into_iter()
+            .map(|error| error.field)
+            .collect::<Vec<_>>(),
+        ["workspace_id"]
+    );
+}
+
+#[tokio::test]
+async fn models_are_listed_across_pages_and_messages_use_anthropic_headers() {
+    let first = json!({"data":[{"id":"claude-a","display_name":"Claude A","max_input_tokens":200_000,"max_tokens":64_000,
+        "capabilities":{"context_management":{"compact_20260112":{"supported":true}}}}],
+        "has_more":true,"last_id":"claude-a"});
+    let second = json!({"data":[{"id":"claude-b","max_input_tokens":200_000,"max_tokens":64_000,
+        "capabilities":{"context_management":{"compact_20260112":{"supported":false}}}}],
+        "has_more":false,"last_id":"claude-b"});
+    let (base_url, server) = http::scripted(
+        "/v1",
+        vec![
+            ("200 OK", first.to_string()),
+            ("200 OK", second.to_string()),
+            ("200 OK", reply("Hello.")),
+        ],
+    )
+    .await
+    .unwrap();
+    let mut config = config(&base_url);
+    config.insert("workspace_id".into(), DynamicValue::from(" wrkspc_test "));
+    let mut provider = AnthropicProvider::new(ProviderId::new("anthropic"), &config).unwrap();
+    provider
+        .register_model(model_config(
+            "proxied",
+            DynamicConfig::from([("native_compaction".into(), DynamicValue::from(false))]),
+        ))
+        .await
+        .unwrap();
+    provider.refresh_model_list().await.unwrap();
+    let mut ids: Vec<_> = provider
+        .list_models()
+        .await
+        .into_iter()
+        .map(|model| model.id.to_string())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["claude-a", "claude-b", "proxied"]);
+    let support: Vec<_> = ["claude-a", "claude-b", "proxied", "unknown"]
+        .map(|id| provider.supports_native_compaction(&ModelId::new(id)))
+        .into();
+    assert_eq!(support, [true, false, false, true]);
+
+    let events = provider
+        .generate_reply_stream(
+            &ModelId::new("claude-a"),
+            request(vec![ConversationItem::User {
+                content: "Hi".into(),
+            }]),
+            &ProviderRequestContext::default(),
+        )
+        .await
+        .unwrap()
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    assert_eq!(
+        events.last(),
+        Some(&ProviderStreamEvent::Finished {
+            stop_reason: StopReason::EndTurn
+        })
+    );
+
+    let requests = server.await.unwrap().unwrap();
+    let [page_one, page_two, messages] = requests.as_slice() else {
+        panic!("expected three requests, got {}", requests.len());
+    };
+    assert!(page_one.starts_with("GET /v1/models?limit=1000 HTTP/1.1\r\n"));
+    assert!(page_two.starts_with("GET /v1/models?limit=1000&after_id=claude-a HTTP/1.1\r\n"));
+    assert!(messages.starts_with("POST /v1/messages HTTP/1.1\r\n"));
+    for request in [page_one, page_two, messages] {
+        let headers = request.to_ascii_lowercase();
+        assert!(headers.contains("x-api-key: fixture-key\r\n"));
+        assert!(headers.contains(&format!("anthropic-version: {API_VERSION}\r\n")));
+        assert!(headers.contains("anthropic-workspace-id: wrkspc_test\r\n"));
+        assert!(!headers.contains("authorization:"));
+    }
+    assert_eq!(body(messages)["max_tokens"], json!(64_000));
+}
+
+#[tokio::test]
+async fn rejected_thinking_history_is_retried_once_without_it() {
+    let rejected = json!({"type":"error","error":{"type":"invalid_request_error",
+        "message":"messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation."}});
+    let (base_url, server) = http::scripted(
+        "/v1",
+        vec![
+            ("400 Bad Request", rejected.to_string()),
+            ("200 OK", reply("Done.")),
+        ],
+    )
+    .await
+    .unwrap();
+    let mut provider =
+        AnthropicProvider::new(ProviderId::new("anthropic"), &config(&base_url)).unwrap();
+    provider
+        .register_model(model_config(
+            "claude-a",
+            DynamicConfig::from([("max_output".into(), DynamicValue::from(1_000))]),
+        ))
+        .await
+        .unwrap();
+    let history = vec![
+        ConversationItem::User {
+            content: "Hi".into(),
+        },
+        ConversationItem::Assistant {
+            items: vec![
+                kraai_types::AssistantItem::Reasoning {
+                    provider_id: ProviderId::new("anthropic"),
+                    payload: json!({"type":"thinking","thinking":"","signature":"stale"}),
+                },
+                kraai_types::AssistantItem::Text {
+                    phase: kraai_types::AssistantPhase::FinalAnswer,
+                    text: "Hello.".into(),
+                },
+            ],
+        },
+        ConversationItem::User {
+            content: "Again".into(),
+        },
+    ];
+    provider
+        .generate_reply_stream(
+            &ModelId::new("claude-a"),
+            request(history),
+            &ProviderRequestContext::default(),
+        )
+        .await
+        .unwrap()
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    let requests = server.await.unwrap().unwrap();
+    let [first, retry] = requests.as_slice() else {
+        panic!("expected two requests, got {}", requests.len());
+    };
+    assert_eq!(body(first)["messages"][1]["content"][0]["type"], "thinking");
+    assert_eq!(
+        body(retry)["messages"][1]["content"],
+        json!([{"type":"text","text":"Hello."}])
+    );
+}
+
+#[tokio::test]
+async fn an_overlong_prompt_is_a_context_overflow() {
+    let error = json!({"type":"error","error":{"type":"invalid_request_error",
+        "message":"prompt is too long: 210000 tokens > 200000 maximum"}});
+    let (base_url, _server) = http::scripted("/v1", vec![("400 Bad Request", error.to_string())])
+        .await
+        .unwrap();
+    let mut provider =
+        AnthropicProvider::new(ProviderId::new("anthropic"), &config(&base_url)).unwrap();
+    provider
+        .register_model(model_config(
+            "claude-a",
+            DynamicConfig::from([("max_output".into(), DynamicValue::from(1_000))]),
+        ))
+        .await
+        .unwrap();
+    let error = provider
+        .generate_reply_stream(
+            &ModelId::new("claude-a"),
+            request(vec![ConversationItem::User {
+                content: "Hi".into(),
+            }]),
+            &ProviderRequestContext::default(),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(kraai_provider_core::is_context_overflow_error(&error));
+}

@@ -13,6 +13,8 @@ pub enum ProviderError {
     ContextWindowExceeded(String),
     #[error("Provider stream interrupted: {0}")]
     StreamInterrupted(String),
+    #[error("Native compaction is not supported: {0}")]
+    NativeCompactionUnsupported(String),
 
     #[error("{message}{}", reset_hint(*.retry_after))]
     RateLimited {
@@ -198,6 +200,23 @@ pub fn is_context_overflow_error(report: &color_eyre::Report) -> bool {
         matches!(
             cause.downcast_ref::<ProviderError>(),
             Some(ProviderError::ContextWindowExceeded(_))
+        )
+    })
+}
+
+/// True when a native compaction request failed in a way that shows the API does not compact for
+/// this model: it answered without a compaction item, or rejected the request as invalid.
+pub fn is_native_compaction_unsupported(report: &color_eyre::Report) -> bool {
+    report.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<ProviderError>(),
+            Some(
+                ProviderError::NativeCompactionUnsupported(_)
+                    | ProviderError::Request {
+                        status: 400 | 422,
+                        ..
+                    }
+            )
         )
     })
 }

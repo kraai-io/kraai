@@ -1,12 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kraai_types::{
-    ModelOptionCondition, ModelOptionDefinition, ModelOptionKind, ModelOptionValue,
-    ModelRequestPatch,
+    ModelOptionChoice, ModelOptionCondition, ModelOptionDefinition, ModelOptionKind,
+    ModelOptionValue, ModelOptionValues, ModelRequestPatch,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::ModelOptionsProtocol;
+
+pub const THINKING_OFF: &str = "off";
+const REASONING_TOGGLE: &str = "reasoning_enabled";
+const REASONING_BUDGET: &str = "reasoning_budget";
 
 #[cfg(test)]
 mod tests;
@@ -87,18 +91,32 @@ impl DiscoveredModelOptions {
             options.insert(definition.id.clone(), definition.clone());
         }
         let discovered_toggle = options
-            .get("reasoning_enabled")
+            .get(REASONING_TOGGLE)
             .is_some_and(|definition| matches!(definition.kind, ModelOptionKind::Boolean { .. }));
         for option in crate::optional_reasoning_options(protocol) {
             options.entry(option.id.clone()).or_insert(option);
         }
-        if discovered_toggle {
-            for id in [kraai_types::REASONING_EFFORT_OPTION_ID, "reasoning_budget"] {
+        let effort_id = kraai_types::REASONING_EFFORT_OPTION_ID;
+        let levels = [REASONING_TOGGLE, effort_id]
+            .iter()
+            .all(|id| !explicit.contains(id))
+            .then(|| thinking_levels(options.get(REASONING_TOGGLE)?, options.get(effort_id)?))
+            .flatten();
+        if let Some(levels) = levels {
+            options.remove(REASONING_TOGGLE);
+            options.insert(levels.id.clone(), levels);
+            if !explicit.contains(REASONING_BUDGET)
+                && let Some(budget) = options.get_mut(REASONING_BUDGET)
+            {
+                budget.required = false;
+            }
+        } else if discovered_toggle {
+            for id in [kraai_types::REASONING_EFFORT_OPTION_ID, REASONING_BUDGET] {
                 if !explicit.contains(id)
                     && let Some(definition) = options.get_mut(id)
                 {
                     definition.active_when = Some(ModelOptionCondition {
-                        option: "reasoning_enabled".into(),
+                        option: REASONING_TOGGLE.into(),
                         value: ModelOptionValue::Boolean(true),
                     });
                 }
@@ -149,4 +167,43 @@ impl DiscoveredModelOptions {
         }
         options
     }
+}
+
+fn thinking_levels(
+    toggle: &ModelOptionDefinition,
+    effort: &ModelOptionDefinition,
+) -> Option<ModelOptionDefinition> {
+    let ModelOptionKind::Boolean { .. } = toggle.kind else {
+        return None;
+    };
+    let ModelOptionKind::Choice { choices } = &effort.kind else {
+        return None;
+    };
+    let both = [toggle.clone(), effort.clone()];
+    let patch = |thinking: bool, level: Option<&str>| {
+        let mut values =
+            ModelOptionValues::from([(toggle.id.clone(), ModelOptionValue::Boolean(thinking))]);
+        if let Some(level) = level {
+            values.insert(effort.id.clone(), ModelOptionValue::Choice(level.into()));
+        }
+        crate::model_options::effects_patch(&both, &values).ok()
+    };
+    let mut levels = vec![ModelOptionChoice {
+        id: THINKING_OFF.into(),
+        label: THINKING_OFF.into(),
+        patch: patch(false, None)?,
+    }];
+    for choice in choices.iter().filter(|choice| choice.id != THINKING_OFF) {
+        levels.push(ModelOptionChoice {
+            patch: patch(true, Some(&choice.id))?,
+            ..choice.clone()
+        });
+    }
+    Some(ModelOptionDefinition {
+        required: false,
+        active_when: None,
+        binding: None,
+        kind: ModelOptionKind::Choice { choices: levels },
+        ..effort.clone()
+    })
 }

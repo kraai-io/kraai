@@ -161,7 +161,7 @@ async fn stale_catalogs_keep_their_data_but_require_a_refresh() {
 }
 
 #[tokio::test]
-async fn native_effort_overrides_catalog_values_and_inherits_the_merged_toggle_gate() {
+async fn native_effort_overrides_catalog_values_and_the_toggle_becomes_an_off_level() {
     let catalog = catalog_from(serde_json::json!({
         "fetched_at":123,"providers":{
             "router":{"api":"https://router.test/v1","models":{"model":{
@@ -185,28 +185,7 @@ async fn native_effort_overrides_catalog_values_and_inherits_the_merged_toggle_g
     );
     let model = crate::ConfiguredModelMetadata::default()
         .resolve(kraai_types::ModelId::new("model"), Some(metadata));
-    let mut body = serde_json::json!({});
-    crate::apply_model_options(
-        &model.options,
-        &kraai_types::ModelOptionValues::from([(
-            "reasoning_enabled".into(),
-            kraai_types::ModelOptionValue::Boolean(false),
-        )]),
-        &mut body,
-    )
-    .unwrap();
-    assert_eq!(body, serde_json::json!({"reasoning":{"enabled":false}}));
-    let mut selected = kraai_types::ModelOptionValues::from([
-        (
-            "reasoning_enabled".into(),
-            kraai_types::ModelOptionValue::Boolean(true),
-        ),
-        (
-            "reasoning_budget".into(),
-            kraai_types::ModelOptionValue::Integer(4096),
-        ),
-    ]);
-    assert!(kraai_types::validate_model_options(&model.options, &selected).is_err());
+    assert!(kraai_types::validate_model_options(&model.options, &Default::default()).is_ok());
     let effort = model
         .options
         .iter()
@@ -215,15 +194,33 @@ async fn native_effort_overrides_catalog_values_and_inherits_the_merged_toggle_g
     assert!(matches!(
         &effort.kind,
         kraai_types::ModelOptionKind::Choice { choices }
-            if choices.iter().map(|choice| choice.id.as_str()).eq(["native-effort"])
+            if choices.iter().map(|choice| choice.id.as_str()).eq(["off", "native-effort"])
     ));
-    selected.insert(
-        "reasoning_effort".into(),
-        kraai_types::ModelOptionValue::Choice("native-effort".into()),
-    );
-    crate::apply_model_options(&model.options, &selected, &mut body).unwrap();
+    let body = |level: &str| {
+        let mut body = serde_json::json!({});
+        crate::apply_model_options(
+            &model.options,
+            &kraai_types::ModelOptionValues::from([
+                (
+                    "reasoning_effort".into(),
+                    kraai_types::ModelOptionValue::Choice(level.into()),
+                ),
+                (
+                    "reasoning_budget".into(),
+                    kraai_types::ModelOptionValue::Integer(4096),
+                ),
+            ]),
+            &mut body,
+        )
+        .unwrap();
+        body
+    };
     assert_eq!(
-        body,
+        body("off"),
+        serde_json::json!({"reasoning":{"enabled":false,"max_tokens":4096}})
+    );
+    assert_eq!(
+        body("native-effort"),
         serde_json::json!({"reasoning":{"enabled":true,"effort":"native-effort","max_tokens":4096}})
     );
 }

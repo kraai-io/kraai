@@ -148,7 +148,7 @@ impl ContextCompaction {
         if self.covered_through().is_none() {
             return Err(eyre!("Missing compaction boundary"));
         }
-        let native = providers.supports_native_compaction(provider_id, model_id)?;
+        let mut native = providers.supports_native_compaction(provider_id, model_id)?;
         let budget = match providers.get_provider(provider_id) {
             Some(provider) => provider
                 .get_model(model_id)
@@ -197,6 +197,17 @@ impl ContextCompaction {
                 .await
             {
                 Ok(summary) => summary,
+                Err(error)
+                    if native && kraai_provider_core::is_native_compaction_unsupported(&error) =>
+                {
+                    tracing::warn!(
+                        error = %error,
+                        "Native compaction is unavailable for this model; summarizing instead"
+                    );
+                    providers.disable_native_compaction(provider_id, model_id);
+                    native = false;
+                    continue;
+                }
                 Err(error) if !native && kraai_provider_core::is_context_overflow_error(&error) => {
                     let cut = budget.and_then(|budget| {
                         (start + 1..end).rev().find(|cut| {
