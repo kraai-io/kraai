@@ -287,9 +287,11 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
                 serde_json::json!({"index": index, "outcome": outcome_json(&outcome)}),
             )?;
             passed &= outcome.success();
-            tests = tests
-                .zip(TestCounts::from_libtest_output(&outcome.stdout))
-                .map(|(total, counts)| total + counts);
+            let complete = !outcome.timed_out && !outcome.output_limit_exceeded;
+            let counts = complete
+                .then(|| TestCounts::from_libtest_output(&outcome.stdout))
+                .flatten();
+            tests = tests.zip(counts).map(|(total, counts)| total + counts);
             graders.push(process_record(&outcome));
         }
     }
