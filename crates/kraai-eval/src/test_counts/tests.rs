@@ -33,3 +33,10 @@ fn score_is_the_passed_share() {
     assert_eq!(counts.score(), 0.75);
     assert_eq!(TestCounts::default().score(), 0.0);
 }
+
+#[test]
+fn a_truncated_summary_discards_every_count() {
+    let output = b"test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\
+test result: FAILED. 1 passed;";
+    assert_eq!(TestCounts::from_libtest_output(output), None);
+}

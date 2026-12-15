@@ -15,18 +15,25 @@ impl TestCounts {
             let Some(summary) = line.trim().strip_prefix("test result: ") else {
                 continue;
             };
-            let mut found = Self::default();
-            for part in summary.split(['.', ';']) {
-                let mut words = part.split_whitespace();
-                match (words.next().map(str::parse::<u64>), words.next()) {
-                    (Some(Ok(count)), Some("passed")) => found.passed += count,
-                    (Some(Ok(count)), Some("failed")) => found.failed += count,
-                    _ => {}
-                }
-            }
-            counts = Some(counts.unwrap_or_default() + found);
+            counts = Some(counts.unwrap_or_default() + Self::from_summary(summary)?);
         }
         counts
+    }
+
+    fn from_summary(summary: &str) -> Option<Self> {
+        let (mut passed, mut failed) = (None, None);
+        for part in summary.split(['.', ';']) {
+            let mut words = part.split_whitespace();
+            match (words.next().map(str::parse::<u64>), words.next()) {
+                (Some(Ok(count)), Some("passed")) => passed = Some(count),
+                (Some(Ok(count)), Some("failed")) => failed = Some(count),
+                _ => {}
+            }
+        }
+        Some(Self {
+            passed: passed?,
+            failed: failed?,
+        })
     }
 
     pub fn score(self) -> f64 {
