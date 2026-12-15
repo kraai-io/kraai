@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use color_eyre::eyre::{Result, eyre};
 use kraai_persistence::{
-    CompactionCheckpoint, ContextEntry, ContextStateStore, ModelLayout, RequestUsageStore,
-    SqliteCompactionStore,
+    CompactionCheckpoint, ContextEntry, ContextStateStore, RequestUsageStore, SqliteCompactionStore,
 };
 use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest};
 use kraai_types::{
@@ -50,6 +49,16 @@ pub struct CompactionOutcome {
     pub request: ProviderRequest,
     pub notification: String,
     pub requests: Vec<RequestUsage>,
+    /// What `request` was built from, or `None` when its entries could not be saved.
+    pub saved: Option<SavedContext>,
+}
+
+/// The saved file context a request was built from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedContext {
+    pub(crate) generation: u64,
+    /// The message the reply follows.
+    pub(crate) latest: MessageId,
 }
 
 pub(crate) struct Assembled {
@@ -303,12 +312,11 @@ impl ContextCompaction {
                 self.history.get(end..kept_until).unwrap_or_default(),
             );
             if last {
-                self.save_layout(&assembled.request, provider_id, model_id)
-                    .await;
                 return Ok(CompactionOutcome {
                     request: assembled.request,
                     notification: "Conversation context compacted.".into(),
                     requests,
+                    saved: self.save_entries().await,
                 });
             }
             removed = self.measured_until(end).unwrap_or_default().saturating_sub(
@@ -325,39 +333,24 @@ impl ContextCompaction {
         }
     }
 
-    async fn save_layout(
-        &self,
-        request: &ProviderRequest,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-    ) {
-        let Some(latest) = self.history.last() else {
-            return;
-        };
-        let layout = ModelLayout {
-            provider_id: provider_id.clone(),
-            model_id: model_id.clone(),
-            layout: crate::context_plan::request_layout(
-                request,
-                crate::context_plan::request_hashes(request),
-                latest.id.clone(),
-            ),
-        };
+    async fn save_entries(&self) -> Option<SavedContext> {
+        let latest = self.history.last()?.id.clone();
         match self
             .context_store
-            .save_compacted(
-                &self.session_id,
-                self.generation,
-                self.entries.clone(),
-                layout,
-            )
+            .save_compacted(&self.session_id, self.generation, self.entries.clone())
             .await
         {
-            Ok(true) => {}
-            Ok(false) => tracing::warn!(session_id = %self.session_id,
-                "File context changed during compaction; keeping the newer context"),
-            Err(error) => tracing::warn!(session_id = %self.session_id, %error,
-                "Failed to drop outdated context after compaction"),
+            Ok(Some(generation)) => Some(SavedContext { generation, latest }),
+            Ok(None) => {
+                tracing::warn!(session_id = %self.session_id,
+                    "File context changed during compaction; keeping the newer context");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(session_id = %self.session_id, %error,
+                    "Failed to drop outdated context after compaction");
+                None
+            }
         }
     }
 }

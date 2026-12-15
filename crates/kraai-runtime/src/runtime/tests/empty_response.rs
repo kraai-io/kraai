@@ -69,6 +69,11 @@ async fn an_empty_response_is_retried_with_a_notice() {
     .await;
     assert_eq!(notices(&harness), [0, 1]);
     assert_eq!(restarts(&events), ["The response was empty"]);
+    let retried = harness.provider_requests.lock().unwrap()[1].clone();
+    let sent = super::harness::sent_layout(&harness.runtime, &session_id)
+        .await
+        .unwrap();
+    assert!(super::harness::describes(&sent, &retried));
     let text = events
         .iter()
         .filter_map(|event| super::harness::streamed_text(event, &session_id))
@@ -105,5 +110,39 @@ async fn repeated_empty_responses_fail_the_turn() {
         .await
         .unwrap();
     assert!(!snapshot.session.is_running);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_request_that_fails_to_start_keeps_the_last_sent_layout() {
+    let (harness, session_id, _) = run_turn(vec![vec![ScriptedChunk::plain("done")]]).await;
+    let first = harness.provider_requests.lock().unwrap()[0].clone();
+    let sent = super::harness::sent_layout(&harness.runtime, &session_id)
+        .await
+        .unwrap();
+    assert!(super::harness::describes(&sent, &first));
+    harness
+        .handle
+        .send_message(
+            session_id.clone(),
+            "no stream is left for this one".into(),
+            "mock-model".into(),
+            "mock".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    harness
+        .events
+        .wait_for("failed start", |events| {
+            events.iter().any(|event| {
+                matches!(event, Event::StreamError { session_id: id, .. } if id == &session_id)
+            })
+        })
+        .await;
+    assert_eq!(
+        super::harness::sent_layout(&harness.runtime, &session_id).await,
+        Some(sent)
+    );
     harness.shutdown().await;
 }

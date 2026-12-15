@@ -71,16 +71,34 @@ fn texts(entries: &[ContextEntry]) -> Vec<&str> {
     entries.iter().map(|entry| entry.text.as_str()).collect()
 }
 
-fn pending(latest: &str, item: u64) -> ContextRefresh {
+fn refreshed(text: &str) -> ContextRefresh {
     ContextRefresh {
         entries: vec![file_entry(
             Path::new("/a"),
             "e",
             ContextEntryState::Current,
-            latest,
+            text,
         )],
-        pending: Some(model_layout("model", latest, item)),
         ..ContextRefresh::default()
+    }
+}
+
+fn provider() -> ProviderId {
+    ProviderId::new("provider")
+}
+
+fn model() -> ModelId {
+    ModelId::new("model")
+}
+
+fn reply(latest: &str, item: u64) -> ReplyUsage {
+    ReplyUsage {
+        layout: model_layout("model", latest, item),
+        reply: MessageId::new("reply"),
+        usage: kraai_types::TokenUsage {
+            input_tokens: 10,
+            ..kraai_types::TokenUsage::default()
+        },
     }
 }
 
@@ -100,8 +118,8 @@ async fn of_two_saves_from_one_load_only_one_commits() {
     let loaded = store.load(session).await.unwrap().generation;
     let none = HashSet::new();
     let (first, second) = tokio::join!(
-        store.save_refresh(session, loaded, pending("first", 1), &none),
-        store.save_refresh(session, loaded, pending("second", 2), &none),
+        store.save_refresh(session, loaded, refreshed("first"), &none),
+        store.save_refresh(session, loaded, refreshed("second"), &none),
     );
     let (first, second) = (first.unwrap(), second.unwrap());
     let saved = match (first, second) {
@@ -112,20 +130,7 @@ async fn of_two_saves_from_one_load_only_one_commits() {
     let stored = store.load(session).await.unwrap();
     assert_eq!(stored.entries, saved.entries);
     assert_eq!(clients.texts(), texts(&saved.entries));
-    let layouts = stored
-        .layouts(&ProviderId::new("provider"), &ModelId::new("model"))
-        .unwrap();
-    assert_eq!(
-        layouts.pending.as_ref().map(|layout| layout.generation),
-        Some(saved.generation)
-    );
-    assert_eq!(
-        layouts
-            .pending
-            .as_ref()
-            .map(|layout| layout.latest.as_str()),
-        texts(&saved.entries).first().copied()
-    );
+    assert!(stored.layouts(&provider(), &model()).is_none());
 }
 
 #[tokio::test]
@@ -135,71 +140,54 @@ async fn compaction_prepared_before_a_newer_refresh_writes_nothing() {
     let session = &clients.session;
     let none = HashSet::new();
     let prepared = store
-        .save_refresh(session, 0, pending("prepared", 1), &none)
+        .save_refresh(session, 0, refreshed("prepared"), &none)
         .await
         .unwrap()
         .unwrap();
     let newer = store
-        .save_refresh(session, prepared.generation, pending("newer", 2), &none)
+        .save_refresh(session, prepared.generation, refreshed("newer"), &none)
         .await
         .unwrap()
         .unwrap();
     assert!(
+        store
+            .save_compacted(session, prepared.generation, prepared.entries.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
         !store
-            .save_compacted(
+            .record_sent(
                 session,
                 prepared.generation,
-                prepared.entries.clone(),
-                model_layout("model", "compacted", 3),
+                model_layout("model", "prepared", 1),
             )
             .await
             .unwrap()
     );
-    store
-        .mark_submitted(
-            session,
-            &ProviderId::new("provider"),
-            &ModelId::new("model"),
-            prepared.generation,
-        )
-        .await
-        .unwrap();
     let stored = store.load(session).await.unwrap();
     assert_eq!(stored.generation, newer.generation);
     assert_eq!(stored.entries, newer.entries);
     assert_eq!(clients.texts(), ["newer"]);
-    let layouts = stored
-        .layouts(&ProviderId::new("provider"), &ModelId::new("model"))
-        .unwrap();
-    assert!(layouts.submitted.is_none());
-    assert!(
-        layouts
-            .pending
-            .as_ref()
-            .is_some_and(|layout| layout.items == [2])
-    );
+    assert!(stored.layouts(&provider(), &model()).is_none());
 
     store
         .append_runtime(session, "test", vec![open_file("/b", OpenFileScope::Host)])
         .await
         .unwrap();
-    store
-        .mark_submitted(
-            session,
-            &ProviderId::new("provider"),
-            &ModelId::new("model"),
-            newer.generation,
-        )
-        .await
-        .unwrap();
+    assert!(
+        !store
+            .record_sent(session, newer.generation, model_layout("model", "newer", 2))
+            .await
+            .unwrap()
+    );
     assert!(
         store
             .load(session)
             .await
             .unwrap()
-            .layouts(&ProviderId::new("provider"), &ModelId::new("model"))
-            .unwrap()
-            .submitted
+            .layouts(&provider(), &model())
             .is_none()
     );
 }
@@ -211,7 +199,7 @@ async fn observers_read_an_owned_session_without_writing_to_it() {
     let session = &clients.session;
     let none = HashSet::new();
     let saved = owner
-        .save_refresh(session, 0, pending("v0", 1), &none)
+        .save_refresh(session, 0, refreshed("v0"), &none)
         .await
         .unwrap()
         .unwrap();
@@ -223,29 +211,24 @@ async fn observers_read_an_owned_session_without_writing_to_it() {
 
     assert_conflict(
         observer
-            .save_refresh(session, saved.generation, pending("observer", 9), &none)
+            .save_refresh(session, saved.generation, refreshed("observer"), &none)
             .await,
     );
     assert_conflict(
         observer
-            .save_compacted(
+            .save_compacted(session, saved.generation, vec![])
+            .await,
+    );
+    assert_conflict(
+        observer
+            .record_sent(
                 session,
                 saved.generation,
-                vec![],
                 model_layout("model", "observer", 9),
             )
             .await,
     );
-    assert_conflict(
-        observer
-            .mark_submitted(
-                session,
-                &ProviderId::new("provider"),
-                &ModelId::new("model"),
-                saved.generation,
-            )
-            .await,
-    );
+    assert_conflict(observer.record_reply(session, &reply("observer", 9)).await);
     assert_conflict(
         observer
             .append_runtime(session, "test", vec![open_file("/b", OpenFileScope::Host)])
@@ -278,7 +261,7 @@ async fn observers_read_an_owned_session_without_writing_to_it() {
                         &format!("b{version}"),
                     ),
                 ],
-                ..pending("v", version)
+                ..refreshed("v")
             };
             generation = owner
                 .save_refresh(session, generation, refresh, &none)
@@ -328,32 +311,30 @@ async fn heartbeats_do_not_invalidate_a_loaded_generation() {
         .save_refresh(
             session,
             loaded,
-            pending("after-heartbeat", 1),
+            refreshed("after-heartbeat"),
             &HashSet::new(),
         )
         .await
         .unwrap()
         .unwrap();
     clients.owner.sessions().renew_turn(session).await.unwrap();
-    store
-        .mark_submitted(
-            session,
-            &ProviderId::new("provider"),
-            &ModelId::new("model"),
-            saved.generation,
-        )
-        .await
-        .unwrap();
+    assert!(
+        store
+            .record_sent(
+                session,
+                saved.generation,
+                model_layout("model", "after-heartbeat", 1),
+            )
+            .await
+            .unwrap()
+    );
     let layouts = store.load(session).await.unwrap();
-    let layouts = layouts
-        .layouts(&ProviderId::new("provider"), &ModelId::new("model"))
-        .unwrap();
-    assert!(layouts.pending.is_none());
+    let layouts = layouts.layouts(&provider(), &model()).unwrap();
     assert!(
         layouts
             .submitted
             .as_ref()
-            .is_some_and(|layout| layout.generation == saved.generation)
+            .is_some_and(|layout| layout.items == [1])
     );
 }
 
@@ -364,7 +345,7 @@ async fn an_expired_owner_cannot_commit_after_another_client_takes_over() {
     let session = &clients.session;
     let none = HashSet::new();
     let first = old
-        .save_refresh(session, 0, pending("old-owner", 1), &none)
+        .save_refresh(session, 0, refreshed("old-owner"), &none)
         .await
         .unwrap()
         .unwrap();
@@ -379,35 +360,26 @@ async fn an_expired_owner_cannot_commit_after_another_client_takes_over() {
     let loaded = new.load(session).await.unwrap();
     assert_eq!(loaded.generation, first.generation);
     let taken = new
-        .save_refresh(session, loaded.generation, pending("new-owner", 2), &none)
+        .save_refresh(session, loaded.generation, refreshed("new-owner"), &none)
         .await
         .unwrap()
         .unwrap();
 
     for generation in [first.generation, taken.generation] {
         assert_conflict(
-            old.save_refresh(session, generation, pending("stale", 3), &none)
+            old.save_refresh(session, generation, refreshed("stale"), &none)
                 .await,
         );
         assert_conflict(
-            old.save_compacted(
-                session,
-                generation,
-                first.entries.clone(),
-                model_layout("model", "stale", 3),
-            )
-            .await,
+            old.save_compacted(session, generation, first.entries.clone())
+                .await,
         );
         assert_conflict(
-            old.mark_submitted(
-                session,
-                &ProviderId::new("provider"),
-                &ModelId::new("model"),
-                generation,
-            )
-            .await,
+            old.record_sent(session, generation, model_layout("model", "stale", 3))
+                .await,
         );
     }
+    assert_conflict(old.record_reply(session, &reply("stale", 3)).await);
     assert_conflict(
         old.append_runtime(session, "test", vec![open_file("/b", OpenFileScope::Host)])
             .await,
@@ -428,33 +400,29 @@ async fn an_expired_owner_cannot_commit_after_another_client_takes_over() {
     assert_eq!(clients.texts(), ["new-owner"]);
     assert_eq!(new.load(session).await.unwrap().entries, taken.entries);
 
-    new.mark_submitted(
-        session,
-        &ProviderId::new("provider"),
-        &ModelId::new("model"),
-        taken.generation,
-    )
-    .await
-    .unwrap();
     assert!(
-        new.save_compacted(
+        new.record_sent(
             session,
             taken.generation,
-            taken.entries.clone(),
-            model_layout("model", "compacted", 4),
+            model_layout("model", "new-owner", 4),
         )
         .await
         .unwrap()
     );
+    let compacted = new
+        .save_compacted(session, taken.generation, taken.entries.clone())
+        .await
+        .unwrap();
     let after = new.load(session).await.unwrap();
+    assert_eq!(compacted, Some(after.generation));
     assert_eq!(after.entries, taken.entries);
     assert!(
         after
-            .layouts(&ProviderId::new("provider"), &ModelId::new("model"))
+            .layouts(&provider(), &model())
             .unwrap()
             .submitted
             .as_ref()
-            .is_some_and(|layout| layout.items == [4] && layout.generation == after.generation)
+            .is_some_and(|layout| layout.items == [4])
     );
     assert!(
         clients
@@ -464,4 +432,112 @@ async fn an_expired_owner_cannot_commit_after_another_client_takes_over() {
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn a_save_loaded_before_the_context_was_deleted_never_commits() {
+    let clients = Clients::new().await;
+    let store = clients.owner.context();
+    let session = &clients.session;
+    let none = HashSet::new();
+    let empty = store.load(session).await.unwrap().generation;
+    store.delete(session).await.unwrap();
+    assert!(
+        store
+            .save_refresh(session, empty, refreshed("stale-empty"), &none)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let mut generation = store.load(session).await.unwrap().generation;
+    let mut loaded = Vec::new();
+    for version in 0..3 {
+        loaded.push(generation);
+        generation = store
+            .save_refresh(
+                session,
+                generation,
+                refreshed(&format!("v{version}")),
+                &none,
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .generation;
+    }
+    loaded.push(generation);
+    assert!(
+        store
+            .record_sent(session, generation, model_layout("model", "v2", 2))
+            .await
+            .unwrap()
+    );
+    store.delete(session).await.unwrap();
+    let fresh = store.load(session).await.unwrap();
+    assert!(fresh.entries.is_empty() && fresh.events.is_empty());
+    assert!(fresh.layouts.0.is_empty());
+    assert!(clients.texts().is_empty());
+    for stale in loaded.into_iter().chain([empty]) {
+        assert!(
+            store
+                .save_refresh(session, stale, refreshed("stale"), &none)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .save_compacted(session, stale, vec![])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            !store
+                .record_sent(session, stale, model_layout("model", "stale", 9))
+                .await
+                .unwrap()
+        );
+    }
+    let saved = store
+        .save_refresh(session, fresh.generation, refreshed("fresh"), &none)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(clients.texts(), ["fresh"]);
+    assert_eq!(store.load(session).await.unwrap().entries, saved.entries);
+}
+
+#[tokio::test]
+async fn deleting_the_session_leaves_no_context_for_a_stale_save_to_reach() {
+    let clients = Clients::new().await;
+    let store = clients.owner.context();
+    let session = &clients.session;
+    let none = HashSet::new();
+    let saved = store
+        .save_refresh(session, 0, refreshed("v0"), &none)
+        .await
+        .unwrap()
+        .unwrap();
+    store.delete(session).await.unwrap();
+    clients.owner.delete_session(session).await.unwrap();
+    for generation in [0, saved.generation] {
+        assert!(
+            store
+                .save_refresh(session, generation, refreshed("stale"), &none)
+                .await
+                .is_err()
+        );
+    }
+    let rows: i64 = rusqlite::Connection::open(clients.root.join("kraai.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT (SELECT count(*) FROM records WHERE id = ?1 OR session_id = ?1)
+                  + (SELECT count(*) FROM context_texts WHERE session_id = ?1)",
+            [session.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
 }

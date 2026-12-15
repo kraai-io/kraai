@@ -1,4 +1,4 @@
-use crate::database::{Database, assert_owner, bump_revision, read_record, write_record};
+use crate::database::{Database, assert_owner, read_record, write_record};
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_execution_types::{CommandInvocationId, DomainError, ScriptExecutionId};
 use kraai_types::{
@@ -14,15 +14,18 @@ use ulid::Ulid;
 mod layout;
 mod migration;
 mod texts;
-pub use layout::{CacheObservation, ModelLayout, ModelLayouts, RequestLayout, SessionLayouts};
-pub(crate) use migration::migrate_from_v4;
+pub use layout::{
+    CacheObservation, MeasuredReply, ModelLayout, ModelLayouts, ReplyUsage, RequestLayout,
+    SessionLayouts,
+};
+pub(crate) use migration::migrate_to_v5;
 
 const DOCUMENT: &str = "context";
 
 #[derive(Debug, Default)]
 pub struct ContextStateDocument {
-    /// Advances with every change to the open files, events or entries. Recording a request layout
-    /// leaves it unchanged.
+    /// Advances with every change to the open files, events or entries, and never goes back,
+    /// even when the context is deleted. Recording a request layout leaves it unchanged.
     pub generation: u64,
     pub opened: Vec<OpenedFile>,
     pub events: Vec<ContextStateEvent>,
@@ -340,8 +343,6 @@ pub struct ContextRefresh {
     pub entries: Vec<ContextEntry>,
     pub sequence: u64,
     pub removals: Vec<ContextStateMutation>,
-    pub pending: Option<ModelLayout>,
-    pub observed: Option<ModelLayout>,
 }
 
 #[derive(Debug)]
@@ -386,26 +387,23 @@ pub trait ContextStateStore: Send + Sync {
         revertible: &HashSet<MessageId>,
     ) -> Result<Option<SavedRefresh>>;
 
-    /// Replaces the entries saved at `generation` and records `layout` as the request sent
-    /// after compaction. Returns `false` without writing anything when the document changed
-    /// since.
+    /// Replaces the entries saved at `generation`. Returns the generation it saved them at, or
+    /// `None` without writing anything when the document changed since.
     async fn save_compacted(
         &self,
         session_id: &SessionId,
         generation: u64,
         entries: Vec<ContextEntry>,
-        layout: ModelLayout,
-    ) -> Result<bool>;
+    ) -> Result<Option<u64>>;
 
-    /// Records the pending layout saved at `generation` as sent, unless the document changed
-    /// since.
-    async fn mark_submitted(
+    /// Records `layout` as the request the provider accepted, built from the document saved at
+    /// `generation`. Returns `false` without writing anything when the document changed since.
+    async fn record_sent(
         &self,
         session_id: &SessionId,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
         generation: u64,
-    ) -> Result<()>;
+        layout: ModelLayout,
+    ) -> Result<bool>;
 
     async fn cache_observation(
         &self,
@@ -413,12 +411,13 @@ pub trait ContextStateStore: Send + Sync {
         model_id: &ModelId,
     ) -> Result<Option<CacheObservation>>;
 
-    async fn save_cache_observation(
+    /// Records the usage of the reply to the sent request once. Returns the cache observation
+    /// stored for the model afterwards.
+    async fn record_reply(
         &self,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-        observation: &CacheObservation,
-    ) -> Result<()>;
+        session_id: &SessionId,
+        reply: &ReplyUsage,
+    ) -> Result<Option<CacheObservation>>;
 
     async fn revert_messages(&self, session_id: &SessionId, messages: &[MessageId]) -> Result<()>;
 
@@ -571,21 +570,6 @@ impl ContextStateStore for SqliteContextStateStore {
                     });
                 }
                 let generation = write_stored(transaction, &session, &mut document)?;
-                if refresh.observed.is_some() || refresh.pending.is_some() {
-                    let mut layouts = layout::read_layouts(transaction, &session)?;
-                    if let Some(observed) = refresh.observed {
-                        layouts.mark_observed(&observed);
-                    }
-                    if let Some(pending) = refresh.pending {
-                        layouts
-                            .for_model(&pending.provider_id, &pending.model_id)
-                            .pending = Some(RequestLayout {
-                            generation,
-                            ..pending.layout
-                        });
-                    }
-                    layout::write_layouts(transaction, &session, &layouts)?;
-                }
                 Ok(Some(SavedRefresh {
                     entries,
                     generation,
@@ -599,51 +583,43 @@ impl ContextStateStore for SqliteContextStateStore {
         session_id: &SessionId,
         generation: u64,
         entries: Vec<ContextEntry>,
-        layout: ModelLayout,
-    ) -> Result<bool> {
+    ) -> Result<Option<u64>> {
         let session = session_id.clone();
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
                 let mut document = read_stored(transaction, &session)?;
                 if document.generation != generation {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 replace_entries(transaction, &session, &mut document, entries)?;
-                let generation = write_stored(transaction, &session, &mut document)?;
-                let mut layouts = layout::read_layouts(transaction, &session)?;
-                let model = layouts.for_model(&layout.provider_id, &layout.model_id);
-                model.pending = None;
-                model.submitted = Some(RequestLayout {
-                    generation,
-                    ..layout.layout
-                });
-                layout::write_layouts(transaction, &session, &layouts)?;
-                Ok(true)
+                write_stored(transaction, &session, &mut document).map(Some)
             })
             .await
     }
 
-    async fn mark_submitted(
+    async fn record_sent(
         &self,
         session_id: &SessionId,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
         generation: u64,
-    ) -> Result<()> {
+        layout: ModelLayout,
+    ) -> Result<bool> {
         let session = session_id.clone();
-        let (provider_id, model_id) = (provider_id.clone(), model_id.clone());
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
                 if read_stored(transaction, &session)?.generation != generation {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let mut layouts = layout::read_layouts(transaction, &session)?;
-                if !layouts.submit(&provider_id, &model_id, generation) {
-                    return Ok(());
-                }
-                layout::write_layouts(transaction, &session, &layouts)
+                layouts
+                    .for_model(&layout.provider_id, &layout.model_id)
+                    .submitted = Some(RequestLayout {
+                    observed: false,
+                    ..layout.layout
+                });
+                layout::write_layouts(transaction, &session, &layouts)?;
+                Ok(true)
             })
             .await
     }
@@ -653,23 +629,25 @@ impl ContextStateStore for SqliteContextStateStore {
         provider_id: &ProviderId,
         model_id: &ModelId,
     ) -> Result<Option<CacheObservation>> {
-        let id = layout::observation_id(provider_id, model_id)?;
+        let (provider_id, model_id) = (provider_id.clone(), model_id.clone());
         self.database
-            .read(move |connection, _| read_record(connection, "cache_observation", &id))
+            .read(move |connection, _| {
+                layout::read_observation(connection, &provider_id, &model_id)
+            })
             .await
     }
 
-    async fn save_cache_observation(
+    async fn record_reply(
         &self,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-        observation: &CacheObservation,
-    ) -> Result<()> {
-        let id = layout::observation_id(provider_id, model_id)?;
-        let observation = observation.clone();
+        session_id: &SessionId,
+        reply: &ReplyUsage,
+    ) -> Result<Option<CacheObservation>> {
+        let session = session_id.clone();
+        let reply = reply.clone();
         self.database
-            .transaction(move |transaction, _| {
-                write_record(transaction, "cache_observation", &id, None, &observation)
+            .transaction(move |transaction, leases| {
+                assert_owner(transaction, leases, &session)?;
+                layout::record_reply(transaction, &session, &reply)
             })
             .await
     }
@@ -698,16 +676,55 @@ impl ContextStateStore for SqliteContextStateStore {
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
+                let generation = stored_generation(transaction, &session)?;
                 transaction.execute(
                     "DELETE FROM records WHERE kind IN ('context', 'context_layouts', ?2)
                      AND id = ?1",
                     [session.as_str(), migration::UNMIGRATED],
                 )?;
                 texts::delete_session(transaction, &session)?;
-                bump_revision(transaction, &session)
+                if !session_exists(transaction, &session)? {
+                    return Ok(());
+                }
+                let mut emptied = StoredDocument {
+                    generation,
+                    ..StoredDocument::default()
+                };
+                write_stored(transaction, &session, &mut emptied).map(drop)
             })
             .await
     }
+}
+
+/// The generation of the stored document, or 0 when there is none or it cannot be read, as
+/// nothing could have loaded it then.
+fn stored_generation(connection: &Connection, session: &SessionId) -> Result<u64> {
+    #[derive(Deserialize)]
+    struct Generation {
+        #[serde(default)]
+        generation: u64,
+    }
+    let data: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT CAST(data AS BLOB) FROM records WHERE kind = ?1 AND id = ?2",
+            [DOCUMENT, session.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(data
+        .and_then(|data| serde_json::from_slice::<Generation>(&data).ok())
+        .map_or(0, |document| document.generation))
+}
+
+fn session_exists(connection: &Connection, session: &SessionId) -> Result<bool> {
+    Ok(connection
+        .query_row(
+            "SELECT 1 FROM sessions WHERE id = ?1",
+            [session.as_str()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 #[cfg(test)]

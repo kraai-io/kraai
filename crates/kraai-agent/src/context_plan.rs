@@ -1,10 +1,14 @@
+use std::collections::{HashMap, HashSet};
+
 use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource};
 use kraai_types::{MessageId, estimate_text_tokens};
+
+use crate::context_state::Subject;
 
 mod cost;
 mod layout;
 
-pub(crate) use cost::{Economics, PriceFn, observe};
+pub(crate) use cost::{Economics, PriceFn};
 pub(crate) use layout::{request_hashes, request_layout, reusable_items};
 
 /// The append-only request, before any cleanup.
@@ -57,6 +61,7 @@ pub(crate) fn plan(
     let reusable = candidate.reusable.min(candidate.tokens.len());
     let reused = at(reusable);
     let positions = entry_positions(candidate.slots, candidate.entries.len());
+    let first_snapshots = first_snapshots(candidate.entries, &positions);
     let mut cuts: Vec<_> = candidate
         .entries
         .iter()
@@ -72,7 +77,7 @@ pub(crate) fn plan(
         .into_iter()
         .map(|cut| Cleanup {
             cut,
-            removed: removed_tokens(candidate, &positions, cut),
+            removed: removed_tokens(candidate, &positions, &first_snapshots, cut),
         })
         .collect();
     let cached = |cut: usize| economics.cached_tokens(reused.min(at(cut)));
@@ -150,7 +155,7 @@ fn projected(pressure: &Pressure, total: usize, removed: usize) -> usize {
         .max(pressure.projected.saturating_sub(removed))
 }
 
-fn entry_positions(slots: &[Option<usize>], entries: usize) -> Vec<Option<usize>> {
+pub(crate) fn entry_positions(slots: &[Option<usize>], entries: usize) -> Vec<Option<usize>> {
     let mut positions = vec![None; entries];
     for (position, entry) in slots.iter().enumerate() {
         if let Some(slot) = entry.and_then(|entry| positions.get_mut(entry)) {
@@ -160,9 +165,31 @@ fn entry_positions(slots: &[Option<usize>], entries: usize) -> Vec<Option<usize>
     positions
 }
 
+/// The position of the first snapshot the request shows of each file or section.
+fn first_snapshots<'a>(
+    entries: &'a [ContextEntry],
+    positions: &[Option<usize>],
+) -> HashMap<Subject<'a>, usize> {
+    let mut first = HashMap::new();
+    for (entry, position) in entries.iter().zip(positions) {
+        if let Some(position) = position.filter(|_| entry.state.is_snapshot()) {
+            first
+                .entry(Subject::from(&entry.source))
+                .and_modify(|first: &mut usize| *first = (*first).min(position))
+                .or_insert(position);
+        }
+    }
+    first
+}
+
 /// Outdated snapshots at or after `cut` go, and so do withdrawals once nothing before them
 /// shows the file or section they withdraw.
-fn removed_tokens(candidate: &Candidate<'_>, positions: &[Option<usize>], cut: usize) -> usize {
+fn removed_tokens(
+    candidate: &Candidate<'_>,
+    positions: &[Option<usize>],
+    first_snapshots: &HashMap<Subject<'_>, usize>,
+    cut: usize,
+) -> usize {
     let tokens = |position: usize| candidate.tokens.get(position).copied().unwrap_or(0);
     candidate
         .entries
@@ -172,17 +199,9 @@ fn removed_tokens(candidate: &Candidate<'_>, positions: &[Option<usize>], cut: u
         .filter(|(_, position)| *position >= cut)
         .filter(|(entry, _)| match entry.state {
             ContextEntryState::Superseded => true,
-            ContextEntryState::Withdrawal => {
-                !candidate
-                    .entries
-                    .iter()
-                    .zip(positions)
-                    .any(|(other, position)| {
-                        other.state.is_snapshot()
-                            && other.source.same_subject(&entry.source)
-                            && position.is_some_and(|position| position < cut)
-                    })
-            }
+            ContextEntryState::Withdrawal => first_snapshots
+                .get(&Subject::from(&entry.source))
+                .is_none_or(|first| *first >= cut),
             ContextEntryState::Current | ContextEntryState::Notice => false,
         })
         .map(|(_, position)| tokens(position))
@@ -270,9 +289,12 @@ pub(crate) fn rebuild(
 }
 
 /// What a compacted request keeps: the current version of each instruction section and file,
-/// before the conversation, in the order a full rebuild puts them.
+/// before the conversation, in the order a full rebuild puts them, then the notices the model
+/// has not seen or that follow a message compaction keeps.
 pub(crate) fn compacted(
     entries: &[ContextEntry],
+    unsent: &dyn Fn(usize) -> bool,
+    kept: &HashSet<&MessageId>,
     instruction_order: &[&str],
     sequence: u64,
 ) -> Vec<ContextEntry> {
@@ -285,7 +307,16 @@ pub(crate) fn compacted(
             ..entry.clone()
         });
     let (sections, files) = arrange(current, instruction_order, sequence);
-    sections.into_iter().chain(files).collect()
+    let notices = entries.iter().enumerate().filter_map(|(index, entry)| {
+        let anchor = entry.anchor.as_ref().filter(|anchor| kept.contains(anchor));
+        (entry.state == ContextEntryState::Notice && (anchor.is_some() || unsent(index))).then(
+            || ContextEntry {
+                anchor: anchor.cloned(),
+                ..entry.clone()
+            },
+        )
+    });
+    sections.into_iter().chain(files).chain(notices).collect()
 }
 
 /// Splits current entries into instruction sections in their precedence order and files in

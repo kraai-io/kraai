@@ -10,7 +10,7 @@ mod rereads;
 pub use request_usage::{AuxiliaryRequestUsage, AuxiliaryUsageRecorder};
 mod skills;
 
-pub use compaction::{CompactionOutcome, ContextCompaction};
+pub use compaction::{CompactionOutcome, ContextCompaction, SavedContext};
 pub use skills::discover_skill_read_roots;
 
 pub use manager::{

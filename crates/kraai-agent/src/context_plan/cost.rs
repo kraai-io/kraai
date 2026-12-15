@@ -1,4 +1,4 @@
-use kraai_persistence::{CacheObservation, RequestLayout};
+use kraai_persistence::CacheObservation;
 use kraai_types::{TokenUsage, Usd};
 
 const PERMILLE: u64 = 1000;
@@ -59,30 +59,4 @@ impl<'a> Economics<'a> {
 fn scale(tokens: usize, permille: u64) -> usize {
     usize::try_from((tokens as u128).saturating_mul(u128::from(permille)) / u128::from(PERMILLE))
         .unwrap_or(usize::MAX)
-}
-
-/// Learns from the usage reported for the request `layout` describes.
-pub(crate) fn observe(
-    observation: &mut CacheObservation,
-    layout: &RequestLayout,
-    usage: &TokenUsage,
-) {
-    let prompt = usage
-        .input_tokens
-        .saturating_add(usage.cache_read_tokens)
-        .saturating_add(usage.cache_write_tokens);
-    if layout.estimated_tokens > 0 && prompt > 0 {
-        let measured = ratio(prompt, layout.estimated_tokens);
-        observation.tokens_permille = Some(match observation.tokens_permille {
-            Some(previous) => previous / 2 + measured / 2 + (previous % 2 + measured % 2) / 2,
-            None => measured,
-        });
-    }
-    observation.writes |= usage.cache_write_tokens > 0;
-}
-
-fn ratio(numerator: usize, denominator: usize) -> u32 {
-    let value =
-        (numerator as u128).saturating_mul(u128::from(PERMILLE)) / (denominator as u128).max(1);
-    u32::try_from(value).unwrap_or(u32::MAX)
 }

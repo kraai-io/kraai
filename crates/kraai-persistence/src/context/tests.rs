@@ -256,7 +256,6 @@ fn layout(latest: &str, item: u64) -> RequestLayout {
         items: vec![item],
         estimated_tokens: 10,
         observed: false,
-        generation: 0,
     }
 }
 
@@ -268,8 +267,41 @@ fn model_layout(model: &str, latest: &str, item: u64) -> ModelLayout {
     }
 }
 
+fn reply_usage(model: &str, latest: &str, item: u64, usage: kraai_types::TokenUsage) -> ReplyUsage {
+    ReplyUsage {
+        layout: model_layout(model, latest, item),
+        reply: MessageId::new(format!("{latest}-reply")),
+        usage,
+    }
+}
+
+fn prompt(input: usize, cache_read: usize, cache_write: usize) -> kraai_types::TokenUsage {
+    kraai_types::TokenUsage {
+        input_tokens: input,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        ..kraai_types::TokenUsage::default()
+    }
+}
+
+async fn stored_layouts(root: &Path) -> String {
+    Database::new(root)
+        .read(|connection, _| {
+            Ok(connection
+                .query_row(
+                    "SELECT group_concat(data) FROM records
+                     WHERE kind IN ('context_layouts', 'cache_observation')",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )?
+                .unwrap_or_default())
+        })
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn layouts_count_as_sent_only_once_their_request_starts_and_stay_per_model() {
+async fn sent_layouts_are_recorded_per_model_while_their_context_is_unchanged() {
     let root = std::env::temp_dir().join(format!("context-layouts-{}", Ulid::generate()));
     fs::create_dir(&root).await.unwrap();
     let session = SessionId::new("session");
@@ -279,161 +311,202 @@ async fn layouts_count_as_sent_only_once_their_request_starts_and_stay_per_model
         ModelId::new("first"),
         ModelId::new("second"),
     );
-    let save_layout = |pending: ModelLayout, observed: Option<ModelLayout>| {
-        let store = &store;
-        let session = &session;
-        async move {
-            let refresh = ContextRefresh {
-                pending: Some(pending),
-                observed,
-                ..ContextRefresh::default()
-            };
-            save(store, session, refresh).await.unwrap().generation
-        }
-    };
-    let at = |latest: &str, item: u64, generation: u64| RequestLayout {
-        generation,
-        ..layout(latest, item)
-    };
-    let one = save_layout(model_layout("first", "one", 1), None).await;
-    let loaded = store.load(&session).await.unwrap();
-    let layouts = loaded.layouts(&provider, &first).unwrap();
-    assert!(layouts.submitted.is_none() && layouts.pending == Some(at("one", 1, one)));
-    store
-        .mark_submitted(&session, &provider, &first, one.saturating_add(1))
+    let one = save(&store, &session, ContextRefresh::default())
         .await
-        .unwrap();
+        .unwrap()
+        .generation;
+    assert!(store.load(&session).await.unwrap().layouts.0.is_empty());
+    let unchanged = stored_layouts(&root).await;
     assert!(
-        store
-            .load(&session)
+        !store
+            .record_sent(
+                &session,
+                one.saturating_add(1),
+                model_layout("first", "one", 1)
+            )
             .await
             .unwrap()
-            .layouts(&provider, &first)
-            .unwrap()
-            .submitted
-            .is_none()
     );
-    let entries = stored_json(&root).await;
-    store
-        .mark_submitted(&session, &provider, &first, one)
-        .await
-        .unwrap();
-    assert_eq!(stored_json(&root).await, entries);
-    let two = save_layout(model_layout("second", "two", 2), None).await;
-    let three = save_layout(
-        model_layout("first", "three", 3),
-        Some(model_layout("first", "one", 1)),
-    )
-    .await;
-    let restarted = SqliteContextStateStore::new(&root)
-        .load(&session)
-        .await
-        .unwrap();
-    let first_layouts = restarted.layouts(&provider, &first).unwrap();
-    assert!(
-        first_layouts.submitted
-            == Some(RequestLayout {
-                observed: true,
-                ..at("one", 1, one)
-            })
-    );
-    assert!(first_layouts.pending == Some(at("three", 3, three)));
-    let second_layouts = restarted.layouts(&provider, &second).unwrap();
-    assert!(
-        second_layouts.submitted.is_none() && second_layouts.pending == Some(at("two", 2, two))
-    );
+    assert_eq!(stored_layouts(&root).await, unchanged);
+    for (model, item) in [("first", 1), ("second", 2)] {
+        assert!(
+            store
+                .record_sent(&session, one, model_layout(model, "one", item))
+                .await
+                .unwrap()
+        );
+    }
     let compacted = vec![file_entry(
         Path::new("a"),
         "e",
         ContextEntryState::Current,
         "current",
     )];
+    let two = store
+        .save_compacted(&session, one, compacted.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(two > one);
+    let unchanged = stored_json(&root).await;
     assert!(
         store
-            .save_compacted(
-                &session,
-                three,
-                compacted.clone(),
-                model_layout("first", "three", 9)
-            )
+            .save_compacted(&session, one, vec![])
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(stored_json(&root).await, unchanged);
+    assert!(
+        store
+            .record_sent(&session, two, model_layout("first", "two", 3))
             .await
             .unwrap()
     );
-    store
-        .mark_submitted(&session, &provider, &first, three)
+    let restarted = SqliteContextStateStore::new(&root)
+        .load(&session)
         .await
         .unwrap();
-    let after = store.load(&session).await.unwrap();
     assert!(
-        after
+        restarted
             .entries
             .iter()
             .map(|entry| entry.text.as_str())
             .eq(["current"])
     );
-    let first_layouts = after.layouts(&provider, &first).unwrap();
-    assert!(
-        first_layouts.submitted == Some(at("three", 9, after.generation))
-            && first_layouts.pending.is_none()
+    assert_eq!(
+        restarted.layouts(&provider, &first).unwrap().submitted,
+        Some(layout("two", 3))
     );
-    let unchanged = stored_json(&root).await;
-    assert!(
-        !store
-            .save_compacted(&session, three, compacted, model_layout("first", "four", 4))
-            .await
-            .unwrap()
-    );
-    assert_eq!(stored_json(&root).await, unchanged);
-    let first_layouts = store.load(&session).await.unwrap();
-    assert!(
-        first_layouts
-            .layouts(&provider, &first)
-            .unwrap()
-            .submitted
-            .as_ref()
-            .is_some_and(|layout| layout.items == [9])
+    assert_eq!(
+        restarted.layouts(&provider, &second).unwrap().submitted,
+        Some(layout("one", 2))
     );
     fs::remove_dir_all(root).await.unwrap();
 }
 
 #[tokio::test]
-async fn cache_observations_are_kept_per_provider_and_model_across_sessions() {
+async fn a_reply_is_recorded_once_and_merged_into_the_latest_observation() {
     let root = std::env::temp_dir().join(format!("cache-observations-{}", Ulid::generate()));
     fs::create_dir(&root).await.unwrap();
     let store = SqliteContextStateStore::new(&root);
     let provider = ProviderId::new("provider");
-    let observation = CacheObservation {
-        writes: true,
-        tokens_permille: Some(1100),
-    };
+    let model = ModelId::new("model");
+    let (one, two) = (SessionId::new("one"), SessionId::new("two"));
+    for (session, item) in [(&one, 1), (&two, 2)] {
+        let generation = generation(&store, session).await;
+        assert!(
+            store
+                .record_sent(session, generation, model_layout("model", "sent", item))
+                .await
+                .unwrap()
+        );
+    }
+    let written = reply_usage("model", "sent", 1, prompt(10, 0, 10));
+    let id = layout::observation_id(&provider, &model).unwrap();
+    let unreadable = id.clone();
     store
-        .save_cache_observation(&provider, &ModelId::new("model/a"), &observation)
+        .database
+        .transaction(move |transaction, _| {
+            transaction.execute(
+                "INSERT INTO records(kind, id, data) VALUES ('cache_observation', ?1, '{')",
+                [unreadable],
+            )?;
+            Ok(())
+        })
         .await
         .unwrap();
-    let restarted = SqliteContextStateStore::new(&root);
+    assert!(store.record_reply(&one, &written).await.is_err());
+    let layouts = store.load(&one).await.unwrap();
+    let layouts = layouts.layouts(&provider, &model).unwrap();
     assert!(
-        restarted
-            .cache_observation(&provider, &ModelId::new("model/a"))
+        layouts
+            .submitted
+            .as_ref()
+            .is_some_and(|layout| !layout.observed)
+    );
+    assert!(layouts.measured.is_none());
+    store
+        .database
+        .transaction(move |transaction, _| {
+            transaction.execute(
+                "DELETE FROM records WHERE kind = 'cache_observation' AND id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let first = store.record_reply(&one, &written).await.unwrap().unwrap();
+    assert_eq!(
+        first,
+        CacheObservation {
+            writes: true,
+            tokens_permille: Some(2_000),
+        }
+    );
+    assert_eq!(
+        store.record_reply(&one, &written).await.unwrap(),
+        Some(first)
+    );
+    let layouts = store.load(&one).await.unwrap();
+    let layouts = layouts.layouts(&provider, &model).unwrap();
+    assert!(
+        layouts
+            .submitted
+            .as_ref()
+            .is_some_and(|layout| layout.observed)
+    );
+    assert_eq!(
+        layouts.measured,
+        Some(MeasuredReply {
+            reply: MessageId::new("sent-reply"),
+            estimated_tokens: 10,
+        })
+    );
+
+    let other_session = SqliteContextStateStore::new(&root);
+    let stale = reply_usage("model", "sent", 2, prompt(10, 0, 0));
+    let merged = other_session
+        .record_reply(&two, &stale)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        merged,
+        CacheObservation {
+            writes: true,
+            tokens_permille: Some(1_500),
+        }
+    );
+    assert_eq!(
+        store
+            .record_reply(&two, &reply_usage("model", "other", 2, prompt(90, 0, 0)))
             .await
-            .unwrap()
-            == Some(observation)
+            .unwrap(),
+        Some(merged.clone())
+    );
+    assert_eq!(
+        store.cache_observation(&provider, &model).await.unwrap(),
+        Some(merged)
     );
     assert!(
-        restarted
+        store
             .cache_observation(&provider, &ModelId::new("model/b"))
             .await
             .unwrap()
             .is_none()
     );
     assert!(
-        restarted
-            .cache_observation(&ProviderId::new("other"), &ModelId::new("model/a"))
+        store
+            .cache_observation(&ProviderId::new("other"), &model)
             .await
             .unwrap()
             .is_none()
     );
     let legacy = layout::observation_id(&provider, &ModelId::new("model/c")).unwrap();
-    restarted
+    store
         .database
         .transaction(move |transaction, _| {
             write_record(
@@ -447,7 +520,7 @@ async fn cache_observations_are_kept_per_provider_and_model_across_sessions() {
         .await
         .unwrap();
     assert_eq!(
-        restarted
+        store
             .cache_observation(&provider, &ModelId::new("model/c"))
             .await
             .unwrap(),

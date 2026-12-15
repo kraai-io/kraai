@@ -41,8 +41,8 @@ pub use usage::{RequestUsageStore, SqliteRequestUsageStore};
 
 pub use context::{
     CacheObservation, ContextEntry, ContextEntryState, ContextRefresh, ContextSource,
-    ContextStateDocument, ContextStateStore, ModelLayout, ModelLayouts, OpenedFile, RequestLayout,
-    SavedRefresh, SessionLayouts, SqliteContextStateStore,
+    ContextStateDocument, ContextStateStore, MeasuredReply, ModelLayout, ModelLayouts, OpenedFile,
+    ReplyUsage, RequestLayout, SavedRefresh, SessionLayouts, SqliteContextStateStore,
 };
 pub use executions::{
     NewScriptExecution, PersistedScriptOutput, ScriptExecutionCompletion, ScriptExecutionRecord,

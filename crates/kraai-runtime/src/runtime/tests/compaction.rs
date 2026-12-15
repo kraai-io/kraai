@@ -304,6 +304,7 @@ async fn summary_usage_cannot_cross_a_snapshot_barrier() {
 
 struct OverflowingProvider {
     requests: std::sync::Mutex<Vec<&'static str>>,
+    conversation: std::sync::Mutex<Vec<ProviderRequest>>,
     in_stream: bool,
     always_overflow: bool,
 }
@@ -346,6 +347,12 @@ impl Provider for OverflowingProvider {
             .lock()
             .map_err(|error| color_eyre::eyre::eyre!("{error}"))?
             .push(kind);
+        if kind != "summary" {
+            self.conversation
+                .lock()
+                .map_err(|error| color_eyre::eyre::eyre!("{error}"))?
+                .push(request);
+        }
         let delta = |text: &str| {
             Ok(ProviderStreamEvent::TextDelta {
                 item_id: String::from("answer"),
@@ -365,15 +372,17 @@ impl Provider for OverflowingProvider {
     }
 }
 
-async fn drive_overflowing(
-    in_stream: bool,
-    always_overflow: bool,
-) -> (
-    super::super::stream_driver::StreamDriveResult,
-    Vec<&'static str>,
-) {
+struct Overflowed {
+    result: super::super::stream_driver::StreamDriveResult,
+    requests: Vec<&'static str>,
+    conversation: Vec<ProviderRequest>,
+    sent: Option<kraai_persistence::RequestLayout>,
+}
+
+async fn drive_overflowing(in_stream: bool, always_overflow: bool) -> Overflowed {
     let provider = std::sync::Arc::new(OverflowingProvider {
         requests: std::sync::Mutex::default(),
+        conversation: std::sync::Mutex::default(),
         in_stream,
         always_overflow,
     });
@@ -404,18 +413,29 @@ async fn drive_overflowing(
     assert!(!request.compact_first);
     let result = super::harness::drive_stream(
         harness.runtime.clone(),
-        session_id,
+        session_id.clone(),
         agent.cloned_provider_manager(),
         request,
     )
     .await;
+    let sent = super::harness::sent_layout(&harness.runtime, &session_id).await;
     harness.shutdown().await;
     let requests = provider
         .requests
         .lock()
         .unwrap_or_else(|error| panic!("{error}"))
         .clone();
-    (result, requests)
+    let conversation = provider
+        .conversation
+        .lock()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .clone();
+    Overflowed {
+        result,
+        requests,
+        conversation,
+        sent,
+    }
 }
 
 struct SharedProvider(std::sync::Arc<OverflowingProvider>);
@@ -449,7 +469,12 @@ impl Provider for SharedProvider {
 #[tokio::test]
 async fn context_overflow_compacts_once_and_retries_the_request() {
     for in_stream in [false, true] {
-        let (result, requests) = drive_overflowing(in_stream, false).await;
+        let Overflowed {
+            result,
+            requests,
+            conversation,
+            sent,
+        } = drive_overflowing(in_stream, false).await;
         assert!(
             matches!(
                 result,
@@ -458,9 +483,21 @@ async fn context_overflow_compacts_once_and_retries_the_request() {
             "{result:?}"
         );
         assert_eq!(requests, ["original", "summary", "compacted"]);
+        let compacted = conversation.last().unwrap();
+        assert!(super::harness::describes(&sent.unwrap(), compacted));
     }
     for in_stream in [false, true] {
-        let (result, requests) = drive_overflowing(in_stream, true).await;
+        let Overflowed {
+            result,
+            requests,
+            conversation,
+            sent,
+        } = drive_overflowing(in_stream, true).await;
+        if in_stream {
+            assert!(super::harness::describes(&sent.unwrap(), &conversation[1]));
+        } else {
+            assert_eq!(sent, None);
+        }
         let (super::super::stream_driver::StreamDriveResult::FailedToStart { error }
         | super::super::stream_driver::StreamDriveResult::FailedDuringStream { error }) = result
         else {

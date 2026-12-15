@@ -3,7 +3,8 @@ use super::common::{cleanup_dir, test_manager};
 use super::file_context::{Build, build_with, file_contexts, say};
 use kraai_execution_types::{CommandInvocationId, ScriptExecutionId};
 use kraai_persistence::{
-    CacheObservation, ContextEntry, ContextRefresh, ContextStateDocument, ModelLayout, SavedRefresh,
+    CacheObservation, ContextEntry, ContextRefresh, ContextStateDocument, ModelLayout, ReplyUsage,
+    SavedRefresh,
 };
 use kraai_types::{ContextStateEvent, ContextStateMutation, OpenFileScope};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -89,23 +90,19 @@ impl ContextStateStore for PinsDuringRefresh {
         session_id: &SessionId,
         generation: u64,
         entries: Vec<ContextEntry>,
-        layout: ModelLayout,
-    ) -> Result<bool> {
+    ) -> Result<Option<u64>> {
         self.inner
-            .save_compacted(session_id, generation, entries, layout)
+            .save_compacted(session_id, generation, entries)
             .await
     }
 
-    async fn mark_submitted(
+    async fn record_sent(
         &self,
         session_id: &SessionId,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
         generation: u64,
-    ) -> Result<()> {
-        self.inner
-            .mark_submitted(session_id, provider_id, model_id, generation)
-            .await
+        layout: ModelLayout,
+    ) -> Result<bool> {
+        self.inner.record_sent(session_id, generation, layout).await
     }
 
     async fn cache_observation(
@@ -116,15 +113,12 @@ impl ContextStateStore for PinsDuringRefresh {
         self.inner.cache_observation(provider_id, model_id).await
     }
 
-    async fn save_cache_observation(
+    async fn record_reply(
         &self,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-        observation: &CacheObservation,
-    ) -> Result<()> {
-        self.inner
-            .save_cache_observation(provider_id, model_id, observation)
-            .await
+        session_id: &SessionId,
+        reply: &ReplyUsage,
+    ) -> Result<Option<CacheObservation>> {
+        self.inner.record_reply(session_id, reply).await
     }
 
     async fn revert_messages(&self, session_id: &SessionId, messages: &[MessageId]) -> Result<()> {
@@ -158,7 +152,7 @@ async fn a_refresh_that_lost_a_race_reloads_and_shows_the_new_open_file() {
     assert_eq!(shown.len(), 1);
     assert!(shown[0].contains("1|late contents"));
     let stored = manager.context_state_store.load(&session).await.unwrap();
-    assert_eq!(stored.generation, built.generation);
+    assert_eq!(stored.generation, built.saved.generation);
     assert!(stored.open_files().iter().any(|file| file.path == path));
     assert_eq!(stored.entries.len(), 1);
     cleanup_dir(root).await;

@@ -1,5 +1,5 @@
 use color_eyre::eyre::Result;
-use kraai_types::{MessageId, ModelId, ProviderId, SessionId};
+use kraai_types::{MessageId, ModelId, ProviderId, SessionId, TokenUsage};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,9 @@ use crate::database::{read_record, write_record};
 
 use super::ContextStateDocument;
 
-/// Item hashes of a request built for `latest`, the message the reply follows.
+const PERMILLE: u64 = 1000;
+
+/// Item hashes of a request sent for `latest`, the message the reply follows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestLayout {
     pub latest: MessageId,
@@ -15,9 +17,6 @@ pub struct RequestLayout {
     pub estimated_tokens: usize,
     #[serde(default)]
     pub observed: bool,
-    /// The document generation the layout was saved with. The store sets it.
-    #[serde(default)]
-    pub generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,14 +26,23 @@ pub struct ModelLayout {
     pub layout: RequestLayout,
 }
 
+/// The latest reply whose reported usage was recorded, with the estimated size of the request
+/// it answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasuredReply {
+    pub reply: MessageId,
+    pub estimated_tokens: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelLayouts {
     pub provider_id: ProviderId,
     pub model_id: ModelId,
+    /// The last request the provider accepted.
     #[serde(default)]
     pub submitted: Option<RequestLayout>,
     #[serde(default)]
-    pub pending: Option<RequestLayout>,
+    pub measured: Option<MeasuredReply>,
 }
 
 /// What reported usage showed about prompt caching for one provider and model.
@@ -46,6 +54,39 @@ pub struct CacheObservation {
     pub tokens_permille: Option<u32>,
 }
 
+impl CacheObservation {
+    /// Learns from the usage reported for the request `layout` describes. A miss never unlearns
+    /// cache writes: it can follow an expired or evicted entry.
+    pub fn record(&mut self, layout: &RequestLayout, usage: &TokenUsage) {
+        let prompt = usage
+            .input_tokens
+            .saturating_add(usage.cache_read_tokens)
+            .saturating_add(usage.cache_write_tokens);
+        if layout.estimated_tokens > 0 && prompt > 0 {
+            let measured = ratio(prompt, layout.estimated_tokens);
+            self.tokens_permille = Some(match self.tokens_permille {
+                Some(previous) => previous / 2 + measured / 2 + (previous % 2 + measured % 2) / 2,
+                None => measured,
+            });
+        }
+        self.writes |= usage.cache_write_tokens > 0;
+    }
+}
+
+fn ratio(numerator: usize, denominator: usize) -> u32 {
+    let value =
+        (numerator as u128).saturating_mul(u128::from(PERMILLE)) / (denominator as u128).max(1);
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// The usage a reply reported for the request `layout` describes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyUsage {
+    pub layout: ModelLayout,
+    pub reply: MessageId,
+    pub usage: TokenUsage,
+}
+
 /// Request layouts of one session, kept apart from its entries so recording a request as sent
 /// does not rewrite every snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +94,7 @@ pub struct CacheObservation {
 pub struct SessionLayouts(pub Vec<ModelLayouts>);
 
 const LAYOUTS: &str = "context_layouts";
+const OBSERVATIONS: &str = "cache_observation";
 
 pub(super) fn read_layouts(connection: &Connection, session: &SessionId) -> Result<SessionLayouts> {
     Ok(read_record(connection, LAYOUTS, session.as_str())?.unwrap_or_default())
@@ -74,6 +116,58 @@ pub(super) fn write_layouts(
 
 pub(super) fn observation_id(provider_id: &ProviderId, model_id: &ModelId) -> Result<String> {
     Ok(serde_json::to_string(&(provider_id, model_id))?)
+}
+
+pub(super) fn read_observation(
+    connection: &Connection,
+    provider_id: &ProviderId,
+    model_id: &ModelId,
+) -> Result<Option<CacheObservation>> {
+    read_record(
+        connection,
+        OBSERVATIONS,
+        &observation_id(provider_id, model_id)?,
+    )
+}
+
+/// Marks the sent request `reply` answered as observed and merges what its usage showed into
+/// the latest stored observation, both or neither. Returns the stored observation.
+pub(super) fn record_reply(
+    connection: &Connection,
+    session: &SessionId,
+    reply: &ReplyUsage,
+) -> Result<Option<CacheObservation>> {
+    let ModelLayout {
+        provider_id,
+        model_id,
+        layout,
+    } = &reply.layout;
+    let stored = read_observation(connection, provider_id, model_id)?;
+    let mut layouts = read_layouts(connection, session)?;
+    let model = layouts.for_model(provider_id, model_id);
+    let Some(submitted) = model
+        .submitted
+        .as_mut()
+        .filter(|submitted| !submitted.observed && *submitted == layout)
+    else {
+        return Ok(stored);
+    };
+    submitted.observed = true;
+    model.measured = Some(MeasuredReply {
+        reply: reply.reply.clone(),
+        estimated_tokens: layout.estimated_tokens,
+    });
+    let mut observation = stored.unwrap_or_default();
+    observation.record(layout, &reply.usage);
+    write_record(
+        connection,
+        OBSERVATIONS,
+        &observation_id(provider_id, model_id)?,
+        None,
+        &observation,
+    )?;
+    write_layouts(connection, session, &layouts)?;
+    Ok(Some(observation))
 }
 
 impl ContextStateDocument {
@@ -99,40 +193,11 @@ impl SessionLayouts {
                 provider_id: provider_id.clone(),
                 model_id: model_id.clone(),
                 submitted: None,
-                pending: None,
+                measured: None,
             });
             self.0.len().saturating_sub(1)
         });
         let layouts = self.0.get_mut(index);
         layouts.unwrap_or_else(|| unreachable!("layouts were just found or added"))
-    }
-
-    pub(super) fn submit(
-        &mut self,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-        generation: u64,
-    ) -> bool {
-        let layouts = self.for_model(provider_id, model_id);
-        if layouts
-            .pending
-            .as_ref()
-            .is_none_or(|pending| pending.generation != generation)
-        {
-            return false;
-        }
-        layouts.submitted = layouts.pending.take();
-        true
-    }
-
-    pub(super) fn mark_observed(&mut self, observed: &ModelLayout) {
-        if let Some(submitted) = self
-            .for_model(&observed.provider_id, &observed.model_id)
-            .submitted
-            .as_mut()
-            .filter(|submitted| submitted.latest == observed.layout.latest)
-        {
-            submitted.observed = true;
-        }
     }
 }

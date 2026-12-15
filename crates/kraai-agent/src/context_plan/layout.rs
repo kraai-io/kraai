@@ -77,7 +77,6 @@ pub(crate) fn request_layout(
             .map(ConversationItem::estimated_tokens)
             .fold(0, usize::saturating_add),
         observed: false,
-        generation: 0,
     }
 }
 

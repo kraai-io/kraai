@@ -1,5 +1,5 @@
 use super::super::*;
-use super::common::{cleanup_dir, open_persistence, test_manager};
+use super::common::{cleanup_dir, open_persistence, record_sent, test_manager};
 use kraai_execution_types::{EscalationPolicy, SandboxCapability, SandboxPermissionSet};
 
 const PROFILES: &str = r#"
@@ -45,6 +45,7 @@ async fn turn(manager: &AgentManager, session: &SessionId, model: &str, text: &s
         .record_request_started(&pending.message_id)
         .await
         .unwrap();
+    record_sent(manager, session, &pending).await;
     manager
         .append_text_chunk(
             &pending.message_id,

@@ -94,17 +94,22 @@ pub(super) async fn build_with(
         .unwrap()
 }
 
-async fn submit(manager: &AgentManager, session: &SessionId, model: &str, generation: u64) {
+/// Records the built request as sent, as the stream driver does once the provider accepts it.
+pub(super) async fn submit(
+    manager: &AgentManager,
+    session: &SessionId,
+    model: &str,
+    built: &model_context::ModelContext,
+) {
     manager
-        .context_state_store
-        .mark_submitted(
+        .record_request_sent(
             session,
             &ProviderId::new("mock"),
             &ModelId::new(model),
-            generation,
+            &built.saved,
+            &built.request,
         )
-        .await
-        .unwrap();
+        .await;
 }
 
 /// Builds the request and records it as sent, as starting the provider request does.
@@ -115,7 +120,7 @@ pub(super) async fn send_with(
 ) -> ProviderRequest {
     let model = build.model.to_string();
     let built = build_with(manager, session, build).await;
-    submit(manager, session, &model, built.generation).await;
+    submit(manager, session, &model, &built).await;
     built.request
 }
 
@@ -296,10 +301,10 @@ async fn only_requests_that_were_sent_count_as_cached() {
     build_with(&manager, &session, Build::default()).await;
     tokio::fs::write(&a, "v2\n").await.unwrap();
     let built = build_with(&manager, &session, Build::default()).await;
-    let unsent = built.request;
+    let unsent = built.request.clone();
     assert_eq!(file_contexts(&unsent).len(), 1);
     assert!(file_contexts(&unsent)[0].contains("1|v2"));
-    submit(&manager, &session, "mock-model", built.generation).await;
+    submit(&manager, &session, "mock-model", &built).await;
     tokio::fs::write(&a, "v3\n").await.unwrap();
     let sent = request(&manager, &session).await;
     assert_extends(&sent, &unsent);
@@ -498,7 +503,7 @@ async fn under_pressure_a_viable_cleanup_beats_compaction_without_known_prices()
     let contexts = file_contexts(&context.request);
     assert_eq!(contexts.len(), 1);
     assert!(contexts[0].contains("1|new") && !contexts[0].contains(FILE_REPLACED));
-    submit(&manager, &session, "mock-model", context.generation).await;
+    submit(&manager, &session, "mock-model", &context).await;
     say(&manager, &session, ChatRole::Assistant, "work").await;
     say(&manager, &session, ChatRole::User, "next").await;
     let full = build_with(&manager, &session, pressured(8_000)).await;
@@ -634,7 +639,7 @@ async fn unreadable_files_get_a_replacement_and_recovery_refreshes_them() {
             .unwrap()
             .contains("was automatically closed because it no longer exists")
     );
-    submit(&manager, &session, "mock-model", removed.generation).await;
+    submit(&manager, &session, "mock-model", &removed).await;
     tokio::fs::write(&path, "replacement\n").await.unwrap();
     assert!(
         !texts(&request(&manager, &session).await)

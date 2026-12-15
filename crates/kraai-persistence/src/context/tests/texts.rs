@@ -230,10 +230,10 @@ async fn compaction_reversion_and_deletion_remove_the_texts_they_drop() {
                 &fixture.session,
                 generation(&fixture.store, &fixture.session).await,
                 compacted.clone(),
-                model_layout("model", "first", 1),
             )
             .await
             .unwrap()
+            .is_some()
     );
     assert_eq!(fixture.changes(), (deleted(&[0]), vec![1]));
     assert_eq!(

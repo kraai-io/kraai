@@ -41,25 +41,44 @@ impl AgentManager {
         let state = streaming.get(message_id).ok_or_else(missing)?;
         let session_id = state.session_id.clone();
         let request = Self::request_usage(state, None);
-        let layout_generation = state.layout_generation;
         drop(streaming);
         if let Some(request) = &request {
             self.usage_store.save(&session_id, request).await?;
-            if let Some(generation) = layout_generation
-                && let Err(error) = self
-                    .context_state_store
-                    .mark_submitted(
-                        &session_id,
-                        &request.provider_id,
-                        &request.model_id,
-                        generation,
-                    )
-                    .await
-            {
+        }
+        Ok(request)
+    }
+
+    /// Records `request` as the one the provider accepted, so the next request can count what
+    /// it repeats as cached. Call it only once the provider accepted that exact request.
+    pub async fn record_request_sent(
+        &self,
+        session_id: &SessionId,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+        saved: &crate::SavedContext,
+        request: &ProviderRequest,
+    ) {
+        let layout = kraai_persistence::ModelLayout {
+            provider_id: provider_id.clone(),
+            model_id: model_id.clone(),
+            layout: crate::context_plan::request_layout(
+                request,
+                crate::context_plan::request_hashes(request),
+                saved.latest.clone(),
+            ),
+        };
+        match self
+            .context_state_store
+            .record_sent(session_id, saved.generation, layout)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => tracing::debug!(%session_id,
+                "File context changed after the request was built; keeping the earlier sent layout"),
+            Err(error) => {
                 tracing::warn!(%session_id, %error, "Failed to record the sent request layout");
             }
         }
-        Ok(request)
     }
 
     pub async fn record_request_attempt(

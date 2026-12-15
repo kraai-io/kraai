@@ -1105,8 +1105,23 @@ async fn compaction_reads_images_but_retains_only_reopenable_references() {
     }
 }
 
+fn file_contexts(request: &ProviderRequest) -> Vec<&str> {
+    request
+        .messages
+        .iter()
+        .filter_map(|item| match item {
+            ConversationItem::FileContext { text } => Some(text.as_str()),
+            ConversationItem::User { .. }
+            | ConversationItem::Assistant { .. }
+            | ConversationItem::Compaction { .. }
+            | ConversationItem::System { .. }
+            | ConversationItem::ScriptResult { .. } => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn compaction_keeps_only_current_entries_and_records_the_request_it_sends() {
+async fn compaction_keeps_only_current_entries_and_returns_what_it_saved() {
     let (mut context, providers, _, root) = fixture(
         true,
         vec![ProviderStreamEvent::Compaction {
@@ -1132,6 +1147,8 @@ async fn compaction_keeps_only_current_entries_and_records_the_request_it_sends(
             ),
             file("open files", ContextEntryState::Current),
         ],
+        &|_| false,
+        &HashSet::new(),
         &[],
         0,
     );
@@ -1139,20 +1156,7 @@ async fn compaction_keeps_only_current_entries_and_records_the_request_it_sends(
         .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
         .await
         .unwrap();
-    let shown: Vec<_> = outcome
-        .request
-        .messages
-        .iter()
-        .filter_map(|item| match item {
-            ConversationItem::FileContext { text } => Some(text.as_str()),
-            ConversationItem::User { .. }
-            | ConversationItem::Assistant { .. }
-            | ConversationItem::Compaction { .. }
-            | ConversationItem::System { .. }
-            | ConversationItem::ScriptResult { .. } => None,
-        })
-        .collect();
-    assert_eq!(shown, ["open files"]);
+    assert_eq!(file_contexts(&outcome.request), ["open files"]);
     let stored = SqliteContextStateStore::new(&root)
         .load(&SessionId::new("session"))
         .await
@@ -1165,14 +1169,98 @@ async fn compaction_keeps_only_current_entries_and_records_the_request_it_sends(
             ..file("open files", ContextEntryState::Current)
         }]
     );
-    let layouts = stored
-        .layouts(&ProviderId::new("test"), &ModelId::new("model"))
-        .unwrap();
-    assert!(layouts.pending.is_none());
     assert_eq!(
-        layouts.submitted.as_ref().map(|layout| &layout.items),
-        Some(&crate::context_plan::request_hashes(&outcome.request))
+        outcome.saved,
+        Some(SavedContext {
+            generation: stored.generation,
+            latest: MessageId::new("result"),
+        })
     );
+    assert!(stored.layouts.0.is_empty());
+    tokio::fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn compaction_that_could_not_save_its_entries_returns_nothing_to_record() {
+    let (mut context, providers, _, root) = fixture(
+        true,
+        vec![ProviderStreamEvent::Compaction {
+            payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
+        }],
+        false,
+    );
+    context.generation = 7;
+    let outcome = context
+        .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+        .await
+        .unwrap();
+    assert_eq!(file_contexts(&outcome.request), ["open files"]);
+    assert_eq!(outcome.saved, None);
+    let stored = SqliteContextStateStore::new(&root)
+        .load(&SessionId::new("session"))
+        .await
+        .unwrap();
+    assert_eq!(stored.generation, 0);
+    assert!(stored.entries.is_empty());
+    tokio::fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn file_removal_notifications_survive_compaction_without_becoming_retained_users() {
+    let (mut context, providers, _, root) = fixture(
+        true,
+        vec![ProviderStreamEvent::Compaction {
+            payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
+        }],
+        false,
+    );
+    let notice = |text: &str| ContextEntry {
+        source: ContextSource::File {
+            path: "removed.txt".into(),
+            opened_event: "open".into(),
+        },
+        ..file(text, ContextEntryState::Notice)
+    };
+    let shown = "seen.txt was automatically closed because it no longer exists.";
+    let unseen = "removed.txt was automatically closed because it no longer exists.";
+    context.entries = crate::context_plan::compacted(
+        &[
+            notice(shown),
+            file("open files", ContextEntryState::Current),
+            notice(unseen),
+        ],
+        &|index| index == 2,
+        &HashSet::new(),
+        &[],
+        0,
+    );
+    let outcome = context
+        .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+        .await
+        .unwrap();
+    assert_eq!(file_contexts(&outcome.request), ["open files", unseen]);
+    let checkpoint = context
+        .store
+        .get(&MessageId::new("result"))
+        .await
+        .unwrap()
+        .expect("missing checkpoint");
+    assert!(
+        !checkpoint
+            .replacement
+            .iter()
+            .any(|item| item.display_text().contains("removed.txt"))
+    );
+    let stored = SqliteContextStateStore::new(&root)
+        .load(&SessionId::new("session"))
+        .await
+        .unwrap();
+    let texts: Vec<_> = stored
+        .entries
+        .iter()
+        .map(|entry| (entry.anchor.clone(), entry.text.as_str()))
+        .collect();
+    assert_eq!(texts, [(None, "open files"), (None, unseen)]);
     tokio::fs::remove_dir_all(root).await.unwrap();
 }
 

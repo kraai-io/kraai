@@ -118,6 +118,19 @@ async fn compaction_and_a_cold_rebuild_order_managed_context_the_same_way() {
         )
         .await
         .unwrap();
+    let saved = outcome
+        .saved
+        .as_ref()
+        .expect("compaction saved its entries");
+    manager
+        .record_request_sent(
+            &compacted_session,
+            &ProviderId::new("mock"),
+            &ModelId::new("mock-model"),
+            saved,
+            &outcome.request,
+        )
+        .await;
     let rebuilt = send_with(
         &manager,
         &rebuilt_session,
@@ -180,5 +193,74 @@ async fn compaction_and_a_cold_rebuild_order_managed_context_the_same_way() {
     say(&manager, &compacted_session, ChatRole::User, "again").await;
     let next = send_with(&manager, &compacted_session, final_build()).await;
     assert_extends(&next, &replayed);
+    cleanup_dir(root).await;
+}
+
+#[tokio::test]
+async fn compaction_keeps_unseen_close_notices_and_drops_withdrawals_of_what_it_removed() {
+    let (manager, root) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    let (shown, never_shown) = (root.join("shown.txt"), root.join("never-shown.txt"));
+    tokio::fs::write(&shown, "shown contents\n").await.unwrap();
+    say(&manager, &session, ChatRole::User, "first").await;
+    open(&manager, &session, &shown).await;
+    send_with(&manager, &session, Build::default()).await;
+    super::measured_input::reply(&manager, &session).await;
+    say(&manager, &session, ChatRole::User, "next").await;
+    tokio::fs::remove_file(&shown).await.unwrap();
+    open(&manager, &session, &never_shown).await;
+    let prepared = build_with(
+        &manager,
+        &session,
+        Build {
+            max_context: Some(1),
+            ..Build::default()
+        },
+    )
+    .await;
+    assert!(prepared.compact_first);
+    let notice = file_contexts(&prepared.request)
+        .into_iter()
+        .find(|text| {
+            text.ends_with("never-shown.txt was automatically closed because it no longer exists.")
+        })
+        .expect("the request tells the model the file was closed");
+    let notice = notice.as_str();
+    let providers = manager.cloned_provider_manager();
+    let outcome = prepared
+        .compaction
+        .expect("a conversation can be compacted")
+        .run(
+            &prepared.request,
+            &providers,
+            &ProviderId::new("mock"),
+            &ModelId::new("mock-model"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(file_contexts(&outcome.request), [notice]);
+    assert!(matches!(
+        outcome.request.messages.last(),
+        Some(ConversationItem::FileContext { text }) if text == notice
+    ));
+    manager
+        .record_request_sent(
+            &session,
+            &ProviderId::new("mock"),
+            &ModelId::new("mock-model"),
+            outcome
+                .saved
+                .as_ref()
+                .expect("compaction saved its entries"),
+            &outcome.request,
+        )
+        .await;
+    let replayed = send_with(&manager, &session, Build::default()).await;
+    assert_eq!(replayed.messages, outcome.request.messages);
+    say(&manager, &session, ChatRole::Assistant, "work").await;
+    say(&manager, &session, ChatRole::User, "again").await;
+    let next = send_with(&manager, &session, Build::default()).await;
+    assert_extends(&next, &replayed);
+    assert_eq!(file_contexts(&next), [notice]);
     cleanup_dir(root).await;
 }

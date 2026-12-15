@@ -7,6 +7,7 @@ mod file_context;
 mod history;
 mod intercepted;
 mod managed_order;
+mod measured_input;
 mod model_context;
 mod model_options;
 mod profile_sections;
@@ -16,5 +17,6 @@ mod sessions;
 mod snapshot;
 mod snapshot_publication;
 mod streaming;
+mod undone_withdrawals;
 
 mod usage;

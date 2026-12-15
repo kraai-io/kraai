@@ -270,8 +270,15 @@ fn withdrawals_go_with_the_last_snapshot_they_withdraw() {
         reusable: 6,
     };
     let positions = entry_positions(&case.slots, case.entries.len());
-    assert_eq!(removed_tokens(&case.candidate(), &positions, 3), 1_000);
-    assert_eq!(removed_tokens(&case.candidate(), &positions, 1), 2_010);
+    let first = first_snapshots(&case.entries, &positions);
+    assert_eq!(
+        removed_tokens(&case.candidate(), &positions, &first, 3),
+        1_000
+    );
+    assert_eq!(
+        removed_tokens(&case.candidate(), &positions, &first, 1),
+        2_010
+    );
 }
 
 fn rebuild_with(
@@ -498,7 +505,6 @@ fn layout(estimated_tokens: usize) -> RequestLayout {
         items: Vec::new(),
         estimated_tokens,
         observed: false,
-        generation: 0,
     }
 }
 
@@ -525,11 +531,11 @@ fn misses_and_missing_reports_never_stop_the_sent_prefix_from_counting_as_cached
     };
     let mut observation = CacheObservation::default();
     for _ in 0..5 {
-        observe(&mut observation, &layout(12_000), &usage(12_000, 0, 0));
-        observe(&mut observation, &layout(12_000), &TokenUsage::default());
+        observation.record(&layout(12_000), &usage(12_000, 0, 0));
+        observation.record(&layout(12_000), &TokenUsage::default());
         assert_eq!(cut(&observation), (5, 5));
     }
-    observe(&mut observation, &layout(12_000), &usage(2_000, 10_000, 0));
+    observation.record(&layout(12_000), &usage(2_000, 10_000, 0));
     assert_eq!(cut(&observation), (5, 5));
     assert_eq!(
         observation,
@@ -543,11 +549,7 @@ fn misses_and_missing_reports_never_stop_the_sent_prefix_from_counting_as_cached
 #[test]
 fn observations_learn_cache_writes_and_the_token_ratio() {
     let mut observation = CacheObservation::default();
-    observe(
-        &mut observation,
-        &layout(10_000),
-        &usage(5_000, 5_000, 4_000),
-    );
+    observation.record(&layout(10_000), &usage(5_000, 5_000, 4_000));
     assert_eq!(observation.tokens_permille, Some(1_400));
     assert!(observation.writes);
 }

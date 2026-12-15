@@ -2,7 +2,7 @@ use super::*;
 
 use color_eyre::Result;
 use kraai_persistence::{
-    CacheObservation, ContextEntry, ContextRefresh, ContextStateDocument, ModelLayout,
+    CacheObservation, ContextEntry, ContextRefresh, ContextStateDocument, ModelLayout, ReplyUsage,
     SavedRefresh, SqliteContextStateStore,
 };
 use kraai_test_support::hang_guard;
@@ -72,23 +72,19 @@ impl ContextStateStore for PausedContextStore {
         session_id: &SessionId,
         generation: u64,
         entries: Vec<ContextEntry>,
-        layout: ModelLayout,
-    ) -> Result<bool> {
+    ) -> Result<Option<u64>> {
         self.inner
-            .save_compacted(session_id, generation, entries, layout)
+            .save_compacted(session_id, generation, entries)
             .await
     }
 
-    async fn mark_submitted(
+    async fn record_sent(
         &self,
         session_id: &SessionId,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
         generation: u64,
-    ) -> Result<()> {
-        self.inner
-            .mark_submitted(session_id, provider_id, model_id, generation)
-            .await
+        layout: ModelLayout,
+    ) -> Result<bool> {
+        self.inner.record_sent(session_id, generation, layout).await
     }
 
     async fn cache_observation(
@@ -99,15 +95,12 @@ impl ContextStateStore for PausedContextStore {
         self.inner.cache_observation(provider_id, model_id).await
     }
 
-    async fn save_cache_observation(
+    async fn record_reply(
         &self,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-        observation: &CacheObservation,
-    ) -> Result<()> {
-        self.inner
-            .save_cache_observation(provider_id, model_id, observation)
-            .await
+        session_id: &SessionId,
+        reply: &ReplyUsage,
+    ) -> Result<Option<CacheObservation>> {
+        self.inner.record_reply(session_id, reply).await
     }
 
     async fn revert_messages(

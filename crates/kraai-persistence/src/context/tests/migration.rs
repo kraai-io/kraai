@@ -301,12 +301,7 @@ async fn unreadable_documents_are_kept_aside_while_other_sessions_migrate(versio
                     .await
                     .is_err()
             );
-            assert!(
-                store
-                    .save_compacted(&id, 0, vec![], model_layout("model", "m1", 1))
-                    .await
-                    .is_err()
-            );
+            assert!(store.save_compacted(&id, 0, vec![]).await.is_err());
             assert!(
                 store
                     .revert_messages(&id, &[MessageId::new("m1")])
@@ -392,6 +387,110 @@ async fn a_failed_write_fails_the_whole_migration_and_a_later_open_retries_it() 
             .map(|entry| entry.text.as_str())
             .eq(["good contents"])
     );
+    assert_eq!(schema_version(&root), crate::database::SCHEMA_VERSION);
+    fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn version_3_documents_kept_aside_keep_their_bytes_even_where_version_4_renamed_them() {
+    use rusqlite::types::Value;
+    let root = std::env::temp_dir().join(format!("context-migration-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let truncated = Value::Text(
+        r#"{"pinned":[{"path":"/c","scope":{"kind":"host"},"opened_event":"e0"}],"events":[{"id":"e1","mutations":[{"kind":"pin-file","path":"/a"},{"kind":"unpin-file""#
+            .into(),
+    );
+    legacy_database_with(
+        &root,
+        3,
+        &[
+            ("good", Value::Text(entries_document(3).to_string())),
+            ("truncated", truncated.clone()),
+        ],
+    );
+    let store = SqliteContextStateStore::new(&root);
+    let good = store.load(&SessionId::new("good")).await.unwrap();
+    assert_eq!(good.open_files().len(), 1);
+    assert!(store.load(&SessionId::new("truncated")).await.is_err());
+    assert_eq!(
+        stored_rows(&root, "truncated"),
+        [(crate::context::migration::UNMIGRATED.to_string(), truncated)]
+    );
+    fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn version_3_documents_with_unreadable_ids_are_kept_aside_row_by_row() {
+    malformed_ids_are_kept_aside_row_by_row(3).await;
+}
+
+#[tokio::test]
+async fn version_4_documents_with_unreadable_ids_are_kept_aside_row_by_row() {
+    malformed_ids_are_kept_aside_row_by_row(4).await;
+}
+
+async fn malformed_ids_are_kept_aside_row_by_row(version: i64) {
+    use rusqlite::types::Value;
+    let root = std::env::temp_dir().join(format!("context-migration-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let document = entries_document(version).to_string();
+    legacy_database_with(&root, version, &[("good", Value::Text(document.clone()))]);
+    rusqlite::Connection::open(root.join("kraai.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO records(kind, id, data) VALUES
+                 ('context', CAST(?1 AS BLOB), ?2),
+                 ('context', CAST(x'ff676f6f64' AS TEXT), ?2)",
+            rusqlite::params!["good", document],
+        )
+        .unwrap();
+    let rows = || {
+        rusqlite::Connection::open(root.join("kraai.sqlite3"))
+            .unwrap()
+            .prepare(
+                "SELECT kind, typeof(id), CAST(id AS BLOB), data FROM records
+                 WHERE kind IN ('context', ?1) ORDER BY rowid",
+            )
+            .unwrap()
+            .query_map([crate::context::migration::UNMIGRATED], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, Value>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let before = rows();
+    let store = SqliteContextStateStore::new(&root);
+    let good = store.load(&SessionId::new("good")).await.unwrap();
+    assert!(
+        good.entries
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .eq(["good contents"])
+    );
+    let after = rows();
+    let unmigrated = crate::context::migration::UNMIGRATED.to_string();
+    assert_eq!(
+        after.iter().skip(1).cloned().collect::<Vec<_>>(),
+        before
+            .iter()
+            .skip(1)
+            .map(|(_, kind, id, data)| (unmigrated.clone(), kind.clone(), id.clone(), data.clone()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        after
+            .first()
+            .is_some_and(|(kind, id_type, id, _)| kind == "context"
+                && id_type == "text"
+                && id == b"good")
+    );
+    assert_eq!(text_sessions(&root), ["good"]);
     assert_eq!(schema_version(&root), crate::database::SCHEMA_VERSION);
     fs::remove_dir_all(root).await.unwrap();
 }

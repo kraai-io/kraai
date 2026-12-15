@@ -9,7 +9,9 @@ use futures::stream::{self, BoxStream};
 use kraai_agent::AgentManager;
 use kraai_persistence::SqliteMessageStore;
 use kraai_provider_core::{ModelConfig, ProviderManager, ProviderRequest};
-use kraai_types::{AssistantPhase, ModelId, ProviderId, ScriptCall, SessionId, TokenUsage};
+use kraai_types::{
+    AssistantPhase, ConversationItem, ModelId, ProviderId, ScriptCall, SessionId, TokenUsage,
+};
 use tokio::sync::{broadcast, mpsc};
 
 use super::super::core::{RuntimeConfig, RuntimeCore};
@@ -800,4 +802,31 @@ impl FullHistory for RuntimeHandle {
             }
         }
     }
+}
+
+/// The layout recorded as the last request the provider accepted for the mock model.
+pub(super) async fn sent_layout(
+    runtime: &RuntimeCore,
+    session: &SessionId,
+) -> Option<kraai_persistence::RequestLayout> {
+    runtime
+        .context_state_store
+        .load(session)
+        .await
+        .unwrap()
+        .layouts(&ProviderId::new("mock"), &ModelId::new("mock-model"))
+        .and_then(|layouts| layouts.submitted.clone())
+}
+
+pub(super) fn describes(
+    layout: &kraai_persistence::RequestLayout,
+    request: &ProviderRequest,
+) -> bool {
+    layout.items.len() == request.messages.len() + 1
+        && layout.estimated_tokens
+            == request
+                .messages
+                .iter()
+                .map(ConversationItem::estimated_tokens)
+                .sum::<usize>()
 }

@@ -94,11 +94,8 @@ impl Database {
             self.path.display()
         );
         transaction.execute_batch(include_str!("schema.sql"))?;
-        if version == 3 {
-            transaction.execute_batch(include_str!("migrations/4.sql"))?;
-        }
         if version == 3 || version == 4 {
-            crate::context::migrate_from_v4(&transaction)?;
+            crate::context::migrate_to_v5(&transaction, version == 3)?;
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;

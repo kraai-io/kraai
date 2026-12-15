@@ -129,7 +129,6 @@ impl AgentManager {
         stream_id: StreamId,
         agent_profile_id: Option<String>,
         generation: Option<MessageGeneration>,
-        layout_generation: Option<u64>,
     ) -> AgentResult<MessageId> {
         self.require_session(session_id).await?;
 
@@ -180,7 +179,6 @@ impl AgentManager {
             StreamingMessageState {
                 session_id: session_id.clone(),
                 previous_tip: stream_tip,
-                layout_generation,
                 previous_title: if started_users {
                     appended.title
                 } else {

@@ -114,3 +114,20 @@ pub(super) fn streamed_text(streamed: Option<StreamedItem>) -> Option<String> {
         StreamedItem::Started { .. } => None,
     }
 }
+
+/// Records the prepared request as sent, as the stream driver does once the provider accepts it.
+pub(super) async fn record_sent(
+    manager: &AgentManager,
+    session: &SessionId,
+    pending: &PendingStreamRequest,
+) {
+    manager
+        .record_request_sent(
+            session,
+            &pending.provider_id,
+            &pending.model_id,
+            &pending.saved_context,
+            &pending.provider_request,
+        )
+        .await;
+}

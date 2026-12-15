@@ -166,10 +166,7 @@ pub(crate) fn update_entries(
             entry.state = ContextEntryState::Superseded;
             appended.push(new_entry(
                 entry.source.clone(),
-                format!(
-                    "{} was closed; {FILE_WITHDRAWN}",
-                    display_path(path, workspace)
-                ),
+                withdrawn(&entry.source, workspace),
                 0,
                 ContextEntryState::Withdrawal,
             ));
@@ -192,7 +189,7 @@ pub(crate) fn update_entries(
                 .push(SectionChange::removed(key.clone(), label.clone()));
             appended.push(new_entry(
                 entry.source.clone(),
-                format!("{label} was removed; its instructions no longer apply."),
+                withdrawn(&entry.source, workspace),
                 0,
                 ContextEntryState::Withdrawal,
             ));
@@ -227,7 +224,32 @@ pub(crate) fn update_entries(
             ..new_entry(source, section.text, changes, ContextEntryState::Current)
         });
     }
+    let mut newest = HashMap::new();
+    for (index, entry) in entries.iter().chain(&appended).enumerate() {
+        if entry.state != ContextEntryState::Notice {
+            newest.insert(Subject::from(&entry.source), index);
+        }
+    }
+    // Undoing the message a withdrawal was shown after can leave the snapshot it withdrew as
+    // the newest thing shown of a file or section that is gone.
+    let orphaned: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(index, entry)| {
+            entry.state == ContextEntryState::Superseded
+                && newest.get(&Subject::from(&entry.source)) == Some(index)
+        })
+        .map(|(_, entry)| {
+            new_entry(
+                entry.source.clone(),
+                withdrawn(&entry.source, workspace),
+                0,
+                ContextEntryState::Withdrawal,
+            )
+        })
+        .collect();
     entries.extend(appended);
+    entries.extend(orphaned);
     entries.sort_by_key(|entry| {
         entry
             .anchor
@@ -241,6 +263,34 @@ pub(crate) fn update_entries(
 }
 
 const FILE_WITHDRAWN: &str = "earlier snapshots of it are outdated.";
+
+fn withdrawn(source: &ContextSource, workspace: &Path) -> String {
+    match source {
+        ContextSource::File { path, .. } => format!(
+            "{} was closed; {FILE_WITHDRAWN}",
+            display_path(path, workspace)
+        ),
+        ContextSource::Instruction { label, .. } => {
+            format!("{label} was removed; its instructions no longer apply.")
+        }
+    }
+}
+
+/// What [`ContextSource::same_subject`] compares.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum Subject<'a> {
+    File(&'a Path),
+    Instruction(&'a str),
+}
+
+impl<'a> From<&'a ContextSource> for Subject<'a> {
+    fn from(source: &'a ContextSource) -> Self {
+        match source {
+            ContextSource::File { path, .. } => Self::File(path),
+            ContextSource::Instruction { key, .. } => Self::Instruction(key),
+        }
+    }
+}
 
 fn display_path(path: &Path, workspace: &Path) -> String {
     let path = without_verbatim_prefix(path);
