@@ -188,10 +188,12 @@ pub(super) fn format_suite_summary(
     cache_dir: &std::path::Path,
     costs: &AttemptCosts,
 ) -> String {
-    let success_rate = result.success_rate.map_or_else(
-        || String::from("n/a"),
-        |rate| format!("{:.1}%", rate * 100.0),
-    );
+    let percent = |value: Option<f64>| {
+        value.map_or_else(
+            || String::from("n/a"),
+            |value| format!("{:.1}%", value * 100.0),
+        )
+    };
     let token_mean = result
         .total_tokens
         .distribution
@@ -208,14 +210,15 @@ pub(super) fn format_suite_summary(
         |cost| format!("~{cost} at the model's saved price"),
     );
     let mut output = format!(
-        "Attempts: {} total, {} evaluated\nResults: {} passed, {} failed, {} controller failures, {} launch failures\nSuccess rate: {}\nElapsed: {}\nTokens: {} total, {} mean per measured run\nEstimated cost: {}\nResults folder: {}",
+        "Attempts: {} total, {} evaluated\nResults: {} passed, {} failed, {} controller failures, {} launch failures\nSuccess rate: {}\nTest score: {}\nElapsed: {}\nTokens: {} total, {} mean per measured run\nEstimated cost: {}\nResults folder: {}",
         result.requested_runs,
         result.evaluated_runs,
         result.passed_runs,
         result.failed_runs,
         result.controller_failures,
         result.launch_failures,
-        success_rate,
+        percent(result.success_rate),
+        percent(result.mean_score),
         format_duration_ms(result.duration_ms),
         result.total_tokens.total,
         token_mean,

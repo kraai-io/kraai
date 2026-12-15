@@ -1,0 +1,694 @@
+diff --git a/src/ast.rs b/src/ast.rs
+index a2a864a..71d1b91 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -12,6 +12,12 @@ pub enum Stmt {
+         target: Expr,
+         value: Expr,
+     },
++    CompoundAssign {
++        target: Expr,
++        op: BinaryOp,
++        value: Expr,
++        pos: Pos,
++    },
+     Fn(Rc<FnDecl>),
+     If {
+         condition: Expr,
+@@ -24,6 +30,14 @@ pub enum Stmt {
+         body: Vec<Stmt>,
+         pos: Pos,
+     },
++    For {
++        name: String,
++        iterable: Expr,
++        body: Vec<Stmt>,
++        pos: Pos,
++    },
++    Break,
++    Continue,
+     Return {
+         value: Option<Expr>,
+     },
+@@ -37,6 +51,16 @@ pub struct FnDecl {
+     pub body: Vec<Stmt>,
+ }
+ 
++impl FnDecl {
++    pub fn display_name(&self) -> &str {
++        if self.name.is_empty() {
++            "<fn>"
++        } else {
++            &self.name
++        }
++    }
++}
++
+ #[derive(Debug)]
+ pub struct Expr {
+     pub kind: ExprKind,
+@@ -51,6 +75,8 @@ pub enum ExprKind {
+     Nil,
+     Var(String),
+     List(Vec<Expr>),
++    Map(Vec<(Expr, Expr)>),
++    Function(Rc<FnDecl>),
+     Unary {
+         op: UnaryOp,
+         operand: Box<Expr>,
+diff --git a/src/builtins.rs b/src/builtins.rs
+index 3b5fcc4..13562b3 100644
+--- a/src/builtins.rs
++++ b/src/builtins.rs
+@@ -109,6 +109,11 @@ pub static BUILTINS: &[Builtin] = &[
+         arity: Arity::Exact(2),
+         run: contains,
+     },
++    Builtin {
++        name: "keys",
++        arity: Arity::Exact(1),
++        run: keys,
++    },
+     Builtin {
+         name: "sort",
+         arity: Arity::Exact(1),
+@@ -158,7 +163,8 @@ fn len(_: &mut String, args: &[Value], pos: Pos) -> Result<Value, Error> {
+     let length = match &args[0] {
+         Value::List(items) => items.borrow().len(),
+         Value::Str(text) => text.chars().count(),
+-        other => return Err(type_error("len", "a list or str", other, pos)),
++        Value::Map(entries) => entries.borrow().len(),
++        other => return Err(type_error("len", "a list, str, or map", other, pos)),
+     };
+     Ok(Value::Int(length as i64))
+ }
+@@ -259,11 +265,28 @@ fn contains(_: &mut String, args: &[Value], pos: Pos) -> Result<Value, Error> {
+             items.borrow().iter().any(|item| item.equals(needle)),
+         )),
+         (Value::Str(text), Value::Str(needle)) => Ok(Value::Bool(text.contains(needle.as_ref()))),
++        (Value::Map(entries), Value::Str(key)) => {
++            Ok(Value::Bool(entries.borrow().contains_key(key.as_ref())))
++        }
++        (Value::Map(_), _) => Ok(Value::Bool(false)),
+         (Value::Str(_), other) => Err(type_error("contains", "a str to search for", other, pos)),
+-        (other, _) => Err(type_error("contains", "a list or str", other, pos)),
++        (other, _) => Err(type_error("contains", "a list, str, or map", other, pos)),
+     }
+ }
+ 
++fn keys(_: &mut String, args: &[Value], pos: Pos) -> Result<Value, Error> {
++    let Value::Map(entries) = &args[0] else {
++        return Err(type_error("keys", "a map", &args[0], pos));
++    };
++    Ok(Value::list(
++        entries
++            .borrow()
++            .keys()
++            .map(|key| Value::str(key.as_str()))
++            .collect(),
++    ))
++}
++
+ fn sort(_: &mut String, args: &[Value], pos: Pos) -> Result<Value, Error> {
+     let Value::List(items) = &args[0] else {
+         return Err(type_error("sort", "a list", &args[0], pos));
+diff --git a/src/interpreter.rs b/src/interpreter.rs
+index aae435c..c9e5f52 100644
+--- a/src/interpreter.rs
++++ b/src/interpreter.rs
+@@ -1,6 +1,7 @@
++use std::collections::BTreeMap;
+ use std::rc::Rc;
+ 
+-use crate::ast::{Expr, ExprKind, LogicalOp, Stmt};
++use crate::ast::{BinaryOp, Expr, ExprKind, FnDecl, LogicalOp, Stmt};
+ use crate::builtins::{BUILTINS, plural};
+ use crate::env::{self, Env};
+ use crate::error::{Error, Pos};
+@@ -17,6 +18,8 @@ pub struct Interpreter {
+ 
+ enum Flow {
+     Normal,
++    Break,
++    Continue,
+     Return(Value),
+ }
+ 
+@@ -65,12 +68,13 @@ impl Interpreter {
+                 env::define(env, name, value);
+             }
+             Stmt::Assign { target, value } => self.assign(target, value, env)?,
+-            Stmt::Fn(decl) => {
+-                let function = Function {
+-                    decl: Rc::clone(decl),
+-                };
+-                env::define(env, &decl.name, Value::Function(Rc::new(function)));
+-            }
++            Stmt::CompoundAssign {
++                target,
++                op,
++                value,
++                pos,
++            } => self.compound_assign(target, *op, value, *pos, env)?,
++            Stmt::Fn(decl) => env::define(env, &decl.name, closure(decl, env)),
+             Stmt::If {
+                 condition,
+                 then_branch,
+@@ -91,11 +95,31 @@ impl Interpreter {
+             } => {
+                 while self.condition(condition, *pos, env)? {
+                     match self.execute_block(body, env)? {
+-                        Flow::Normal => {}
++                        Flow::Normal | Flow::Continue => {}
++                        Flow::Break => break,
++                        flow => return Ok(flow),
++                    }
++                }
++            }
++            Stmt::For {
++                name,
++                iterable,
++                body,
++                pos,
++            } => {
++                let iterable = self.evaluate(iterable, env)?;
++                for item in items(&iterable, *pos)? {
++                    let scope = env::new_env(Some(Rc::clone(env)));
++                    env::define(&scope, name, item);
++                    match self.execute_in(body, &scope)? {
++                        Flow::Normal | Flow::Continue => {}
++                        Flow::Break => break,
+                         flow => return Ok(flow),
+                     }
+                 }
+             }
++            Stmt::Break => return Ok(Flow::Break),
++            Stmt::Continue => return Ok(Flow::Continue),
+             Stmt::Return { value } => {
+                 let value = match value {
+                     Some(value) => self.evaluate(value, env)?,
+@@ -154,6 +178,17 @@ impl Interpreter {
+             ExprKind::Var(name) => env::get(env, name)
+                 .ok_or_else(|| Error::runtime(expr.pos, format!("undefined variable `{name}`")))?,
+             ExprKind::List(items) => Value::list(self.evaluate_all(items, env)?),
++            ExprKind::Map(entries) => {
++                let mut map = BTreeMap::new();
++                for (key, value) in entries {
++                    let key_value = self.evaluate(key, env)?;
++                    let key = ops::map_key(&key_value, key.pos)?.to_owned();
++                    let value = self.evaluate(value, env)?;
++                    map.insert(key, value);
++                }
++                Value::map(map)
++            }
++            ExprKind::Function(decl) => closure(decl, env),
+             ExprKind::Unary { op, operand } => {
+                 let operand = self.evaluate(operand, env)?;
+                 ops::unary(*op, &operand, expr.pos)?
+@@ -238,7 +273,7 @@ impl Interpreter {
+                 pos,
+                 format!(
+                     "`{}` expects {}, got {}",
+-                    decl.name,
++                    decl.display_name(),
+                     plural(decl.params.len(), "argument"),
+                     args.len()
+                 ),
+@@ -247,7 +282,7 @@ impl Interpreter {
+         if self.depth == MAX_CALL_DEPTH {
+             return Err(Error::runtime(pos, "stack overflow"));
+         }
+-        let scope = env::new_env(Some(Rc::clone(&self.globals)));
++        let scope = env::new_env(Some(Rc::clone(&function.closure)));
+         for (param, arg) in decl.params.iter().zip(args) {
+             env::define(&scope, param, arg);
+         }
+@@ -256,7 +291,65 @@ impl Interpreter {
+         self.depth -= 1;
+         match flow? {
+             Flow::Return(value) => Ok(value),
+-            Flow::Normal => Ok(Value::Nil),
++            Flow::Normal | Flow::Break | Flow::Continue => Ok(Value::Nil),
++        }
++    }
++
++    fn compound_assign(
++        &mut self,
++        target: &Expr,
++        op: BinaryOp,
++        value: &Expr,
++        pos: Pos,
++        env: &Env,
++    ) -> Result<(), Error> {
++        match &target.kind {
++            ExprKind::Var(name) => {
++                let undefined =
++                    || Error::runtime(target.pos, format!("undefined variable `{name}`"));
++                let current = env::get(env, name).ok_or_else(undefined)?;
++                let operand = self.evaluate(value, env)?;
++                let result = ops::binary(op, &current, &operand, pos)?;
++                if !env::assign(env, name, result) {
++                    return Err(undefined());
++                }
++            }
++            ExprKind::Index {
++                target: container,
++                index,
++            } => {
++                let container = self.evaluate(container, env)?;
++                let index = self.evaluate(index, env)?;
++                let current = ops::get_index(&container, &index, target.pos)?;
++                let operand = self.evaluate(value, env)?;
++                let result = ops::binary(op, &current, &operand, pos)?;
++                ops::set_index(&container, &index, result, target.pos)?;
++            }
++            _ => unreachable!("the parser only accepts variables and indexes as targets"),
+         }
++        Ok(())
++    }
++}
++
++fn closure(decl: &Rc<FnDecl>, env: &Env) -> Value {
++    Value::Function(Rc::new(Function {
++        decl: Rc::clone(decl),
++        closure: Rc::clone(env),
++    }))
++}
++
++fn items(iterable: &Value, pos: Pos) -> Result<Vec<Value>, Error> {
++    match iterable {
++        Value::List(items) => Ok(items.borrow().clone()),
++        Value::Str(text) => Ok(text.chars().map(|c| Value::str(c.to_string())).collect()),
++        Value::Map(entries) => Ok(entries
++            .borrow()
++            .keys()
++            .map(|key| Value::str(key.as_str()))
++            .collect()),
++        other => Err(Error::runtime(
++            pos,
++            format!("cannot iterate over {}", other.type_name()),
++        )),
+     }
+ }
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 0a44b86..e10fc34 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -44,11 +44,12 @@ impl Lexer {
+                 ']' => TokenKind::RightBracket,
+                 ',' => TokenKind::Comma,
+                 ';' => TokenKind::Semicolon,
+-                '+' => TokenKind::Plus,
+-                '-' => TokenKind::Minus,
+-                '*' => TokenKind::Star,
+-                '/' => TokenKind::Slash,
+-                '%' => TokenKind::Percent,
++                ':' => TokenKind::Colon,
++                '+' => self.either('=', TokenKind::PlusAssign, TokenKind::Plus),
++                '-' => self.either('=', TokenKind::MinusAssign, TokenKind::Minus),
++                '*' => self.either('=', TokenKind::StarAssign, TokenKind::Star),
++                '/' => self.either('=', TokenKind::SlashAssign, TokenKind::Slash),
++                '%' => self.either('=', TokenKind::PercentAssign, TokenKind::Percent),
+                 '!' => self.either('=', TokenKind::NotEqual, TokenKind::Bang),
+                 '=' => self.either('=', TokenKind::Equal, TokenKind::Assign),
+                 '<' => self.either('=', TokenKind::LessEqual, TokenKind::Less),
+diff --git a/src/ops.rs b/src/ops.rs
+index 3c465ec..24e4c99 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -98,6 +98,14 @@ pub fn get_index(target: &Value, index: &Value, pos: Pos) -> Result<Value, Error
+             let slot = list_slot(index, items.len(), pos)?;
+             Ok(items[slot].clone())
+         }
++        Value::Map(entries) => {
++            let key = map_key(index, pos)?;
++            entries
++                .borrow()
++                .get(key)
++                .cloned()
++                .ok_or_else(|| Error::runtime(pos, format!("key {key:?} not found")))
++        }
+         Value::Str(text) => {
+             let length = text.chars().count();
+             let slot = list_slot(index, length, pos)?;
+@@ -119,6 +127,11 @@ pub fn set_index(target: &Value, index: &Value, value: Value, pos: Pos) -> Resul
+             items[slot] = value;
+             Ok(())
+         }
++        Value::Map(entries) => {
++            let key = map_key(index, pos)?;
++            entries.borrow_mut().insert(key.to_owned(), value);
++            Ok(())
++        }
+         other => Err(Error::runtime(
+             pos,
+             format!("cannot assign to an index of {}", other.type_name()),
+@@ -126,6 +139,16 @@ pub fn set_index(target: &Value, index: &Value, value: Value, pos: Pos) -> Resul
+     }
+ }
+ 
++pub fn map_key(key: &Value, pos: Pos) -> Result<&str, Error> {
++    match key {
++        Value::Str(key) => Ok(key),
++        other => Err(Error::runtime(
++            pos,
++            format!("map keys must be strs, found {}", other.type_name()),
++        )),
++    }
++}
++
+ fn list_slot(index: &Value, length: usize, pos: Pos) -> Result<usize, Error> {
+     let Value::Int(index) = index else {
+         return Err(Error::runtime(
+diff --git a/src/parser.rs b/src/parser.rs
+index 36c7a60..e47f1f7 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -11,6 +11,7 @@ pub fn parse(tokens: Vec<Token>) -> Result<Vec<Stmt>, Error> {
+         tokens,
+         index: 0,
+         function_depth: 0,
++        loop_depth: 0,
+         nesting: 0,
+     };
+     let mut program = Vec::new();
+@@ -24,6 +25,7 @@ struct Parser {
+     tokens: Vec<Token>,
+     index: usize,
+     function_depth: usize,
++    loop_depth: usize,
+     nesting: usize,
+ }
+ 
+@@ -100,14 +102,57 @@ impl Parser {
+     fn statement(&mut self) -> Result<Stmt, Error> {
+         match self.peek_kind() {
+             TokenKind::Let => self.let_statement(),
+-            TokenKind::Fn => self.function_declaration(),
++            TokenKind::Fn
++                if matches!(
++                    self.tokens.get(self.index + 1).map(|token| &token.kind),
++                    Some(TokenKind::Ident(_))
++                ) =>
++            {
++                self.function_declaration()
++            }
+             TokenKind::If => self.if_statement(),
+             TokenKind::While => self.while_statement(),
++            TokenKind::For => self.for_statement(),
++            TokenKind::Break | TokenKind::Continue => self.loop_control(),
+             TokenKind::Return => self.return_statement(),
+             _ => self.expression_statement(),
+         }
+     }
+ 
++    fn loop_body(&mut self) -> Result<Vec<Stmt>, Error> {
++        self.loop_depth += 1;
++        let body = self.block();
++        self.loop_depth -= 1;
++        body
++    }
++
++    fn for_statement(&mut self) -> Result<Stmt, Error> {
++        let pos = self.advance().pos;
++        let (name, _) = self.identifier("loop variable")?;
++        self.expect(TokenKind::In)?;
++        let iterable = self.expression()?;
++        let body = self.loop_body()?;
++        Ok(Stmt::For {
++            name,
++            iterable,
++            body,
++            pos,
++        })
++    }
++
++    fn loop_control(&mut self) -> Result<Stmt, Error> {
++        let token = self.advance();
++        let (statement, keyword) = match token.kind {
++            TokenKind::Break => (Stmt::Break, "break"),
++            _ => (Stmt::Continue, "continue"),
++        };
++        if self.loop_depth == 0 {
++            return Err(Error::syntax(token.pos, format!("{keyword} outside loop")));
++        }
++        self.expect(TokenKind::Semicolon)?;
++        Ok(statement)
++    }
++
+     fn let_statement(&mut self) -> Result<Stmt, Error> {
+         self.advance();
+         let (name, _) = self.identifier("variable name")?;
+@@ -143,9 +188,11 @@ impl Parser {
+     }
+ 
+     fn function_body(&mut self) -> Result<Vec<Stmt>, Error> {
++        let loop_depth = std::mem::take(&mut self.loop_depth);
+         self.function_depth += 1;
+         let body = self.block();
+         self.function_depth -= 1;
++        self.loop_depth = loop_depth;
+         body
+     }
+ 
+@@ -185,7 +232,7 @@ impl Parser {
+     fn while_statement(&mut self) -> Result<Stmt, Error> {
+         let pos = self.advance().pos;
+         let condition = self.expression()?;
+-        let body = self.block()?;
++        let body = self.loop_body()?;
+         Ok(Stmt::While {
+             condition,
+             body,
+@@ -221,6 +268,28 @@ impl Parser {
+                 value,
+             });
+         }
++        let compound = match self.peek_kind() {
++            TokenKind::PlusAssign => Some(BinaryOp::Add),
++            TokenKind::MinusAssign => Some(BinaryOp::Subtract),
++            TokenKind::StarAssign => Some(BinaryOp::Multiply),
++            TokenKind::SlashAssign => Some(BinaryOp::Divide),
++            TokenKind::PercentAssign => Some(BinaryOp::Remainder),
++            _ => None,
++        };
++        if let Some(op) = compound {
++            let pos = self.advance().pos;
++            if !matches!(expr.kind, ExprKind::Var(_) | ExprKind::Index { .. }) {
++                return Err(Error::syntax(pos, "invalid assignment target"));
++            }
++            let value = self.expression()?;
++            self.expect(TokenKind::Semicolon)?;
++            return Ok(Stmt::CompoundAssign {
++                target: expr,
++                op,
++                value,
++                pos,
++            });
++        }
+         self.expect(TokenKind::Semicolon)?;
+         Ok(Stmt::Expr(expr))
+     }
+@@ -392,6 +461,21 @@ impl Parser {
+         Ok(items)
+     }
+ 
++    fn map_entries(&mut self) -> Result<Vec<(Expr, Expr)>, Error> {
++        let mut entries = Vec::new();
++        while !self.check(&TokenKind::RightBrace) {
++            let key = self.expression()?;
++            self.expect(TokenKind::Colon)?;
++            let value = self.expression()?;
++            entries.push((key, value));
++            if !self.eat(&TokenKind::Comma) {
++                break;
++            }
++        }
++        self.expect(TokenKind::RightBrace)?;
++        Ok(entries)
++    }
++
+     fn primary(&mut self) -> Result<Expr, Error> {
+         let token = self.advance();
+         let kind = match token.kind {
+@@ -407,6 +491,16 @@ impl Parser {
+                 return Ok(expr);
+             }
+             TokenKind::LeftBracket => ExprKind::List(self.items(TokenKind::RightBracket)?),
++            TokenKind::LeftBrace => ExprKind::Map(self.map_entries()?),
++            TokenKind::Fn => {
++                let params = self.parameters()?;
++                let body = self.function_body()?;
++                ExprKind::Function(Rc::new(FnDecl {
++                    name: String::new(),
++                    params,
++                    body,
++                }))
++            }
+             found => {
+                 return Err(Error::syntax(
+                     token.pos,
+diff --git a/src/token.rs b/src/token.rs
+index b808f3c..da3f6bb 100644
+--- a/src/token.rs
++++ b/src/token.rs
+@@ -14,6 +14,10 @@ pub enum TokenKind {
+     Else,
+     While,
+     Return,
++    For,
++    In,
++    Break,
++    Continue,
+     True,
+     False,
+     Nil,
+@@ -26,6 +30,7 @@ pub enum TokenKind {
+     RightBracket,
+     Comma,
+     Semicolon,
++    Colon,
+ 
+     Plus,
+     Minus,
+@@ -34,6 +39,11 @@ pub enum TokenKind {
+     Percent,
+     Bang,
+     Assign,
++    PlusAssign,
++    MinusAssign,
++    StarAssign,
++    SlashAssign,
++    PercentAssign,
+     Equal,
+     NotEqual,
+     Less,
+@@ -55,6 +65,10 @@ impl TokenKind {
+             "else" => Self::Else,
+             "while" => Self::While,
+             "return" => Self::Return,
++            "for" => Self::For,
++            "in" => Self::In,
++            "break" => Self::Break,
++            "continue" => Self::Continue,
+             "true" => Self::True,
+             "false" => Self::False,
+             "nil" => Self::Nil,
+@@ -70,6 +84,10 @@ impl TokenKind {
+             Self::Else => "else",
+             Self::While => "while",
+             Self::Return => "return",
++            Self::For => "for",
++            Self::In => "in",
++            Self::Break => "break",
++            Self::Continue => "continue",
+             Self::True => "true",
+             Self::False => "false",
+             Self::Nil => "nil",
+@@ -81,6 +99,7 @@ impl TokenKind {
+             Self::RightBracket => "]",
+             Self::Comma => ",",
+             Self::Semicolon => ";",
++            Self::Colon => ":",
+             Self::Plus => "+",
+             Self::Minus => "-",
+             Self::Star => "*",
+@@ -88,6 +107,11 @@ impl TokenKind {
+             Self::Percent => "%",
+             Self::Bang => "!",
+             Self::Assign => "=",
++            Self::PlusAssign => "+=",
++            Self::MinusAssign => "-=",
++            Self::StarAssign => "*=",
++            Self::SlashAssign => "/=",
++            Self::PercentAssign => "%=",
+             Self::Equal => "==",
+             Self::NotEqual => "!=",
+             Self::Less => "<",
+diff --git a/src/value.rs b/src/value.rs
+index 7aeec55..e1737a7 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -1,9 +1,11 @@
+ use std::cell::RefCell;
++use std::collections::BTreeMap;
+ use std::fmt::{self, Write as _};
+ use std::rc::Rc;
+ 
+ use crate::ast::FnDecl;
+ use crate::builtins::Builtin;
++use crate::env::Env;
+ 
+ #[derive(Clone)]
+ pub enum Value {
+@@ -12,12 +14,14 @@ pub enum Value {
+     Int(i64),
+     Str(Rc<str>),
+     List(Rc<RefCell<Vec<Value>>>),
++    Map(Rc<RefCell<BTreeMap<String, Value>>>),
+     Function(Rc<Function>),
+     Builtin(&'static Builtin),
+ }
+ 
+ pub struct Function {
+     pub decl: Rc<FnDecl>,
++    pub closure: Env,
+ }
+ 
+ impl Value {
+@@ -29,6 +33,10 @@ impl Value {
+         Self::List(Rc::new(RefCell::new(items)))
+     }
+ 
++    pub fn map(entries: BTreeMap<String, Value>) -> Self {
++        Self::Map(Rc::new(RefCell::new(entries)))
++    }
++
+     pub fn type_name(&self) -> &'static str {
+         match self {
+             Self::Nil => "nil",
+@@ -36,6 +44,7 @@ impl Value {
+             Self::Int(_) => "int",
+             Self::Str(_) => "str",
+             Self::List(_) => "list",
++            Self::Map(_) => "map",
+             Self::Function(_) | Self::Builtin(_) => "fn",
+         }
+     }
+@@ -53,6 +62,16 @@ impl Value {
+                 let (a, b) = (a.borrow(), b.borrow());
+                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.equals(b))
+             }
++            (Self::Map(a), Self::Map(b)) => {
++                if Rc::ptr_eq(a, b) {
++                    return true;
++                }
++                let (a, b) = (a.borrow(), b.borrow());
++                a.len() == b.len()
++                    && a.iter()
++                        .zip(b.iter())
++                        .all(|((ka, va), (kb, vb))| ka == kb && va.equals(vb))
++            }
+             (Self::Function(a), Self::Function(b)) => Rc::ptr_eq(a, b),
+             (Self::Builtin(a), Self::Builtin(b)) => a.name == b.name,
+             _ => false,
+@@ -98,6 +117,19 @@ impl fmt::Display for Value {
+                 }
+                 f.write_char(']')
+             }
++            Self::Map(entries) => {
++                f.write_char('{')?;
++                for (index, (key, value)) in entries.borrow().iter().enumerate() {
++                    if index > 0 {
++                        f.write_str(", ")?;
++                    }
++                    write_quoted(f, key)?;
++                    f.write_str(": ")?;
++                    value.write_nested(f)?;
++                }
++                f.write_char('}')
++            }
++            Self::Function(function) if function.decl.name.is_empty() => f.write_str("<fn>"),
+             Self::Function(function) => write!(f, "<fn {}>", function.decl.name),
+             Self::Builtin(builtin) => write!(f, "<builtin {}>", builtin.name),
+         }

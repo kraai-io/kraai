@@ -1,0 +1,15 @@
+diff --git a/src/interpreter.rs b/src/interpreter.rs
+index c9e5f52..e49169e 100644
+--- a/src/interpreter.rs
++++ b/src/interpreter.rs
+@@ -95,8 +95,8 @@ impl Interpreter {
+             } => {
+                 while self.condition(condition, *pos, env)? {
+                     match self.execute_block(body, env)? {
+-                        Flow::Normal | Flow::Continue => {}
+-                        Flow::Break => break,
++                        Flow::Normal => {}
++                        Flow::Break | Flow::Continue => break,
+                         flow => return Ok(flow),
+                     }
+                 }

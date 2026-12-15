@@ -13,6 +13,8 @@ pub struct TaskManifest {
     pub schema_version: u32,
     pub id: String,
     pub prompt: String,
+    #[serde(default)]
+    pub order: u32,
     pub source: SourceSpec,
     #[serde(default)]
     pub runner: RunnerPolicy,
@@ -238,6 +240,7 @@ impl TaskManifest {
 
     pub fn public_digest(&self, task_dir: &Path) -> Result<String> {
         let mut public = self.clone();
+        public.order = 0;
         match &mut public.source {
             SourceSpec::Git(source) => source.repository = PathBuf::new(),
             SourceSpec::Directory(source) => source.directory = PathBuf::new(),

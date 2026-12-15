@@ -1,0 +1,14 @@
+diff --git a/src/interpreter.rs b/src/interpreter.rs
+index c9e5f52..125fde0 100644
+--- a/src/interpreter.rs
++++ b/src/interpreter.rs
+@@ -108,8 +108,8 @@ impl Interpreter {
+                 pos,
+             } => {
+                 let iterable = self.evaluate(iterable, env)?;
++                let scope = env::new_env(Some(Rc::clone(env)));
+                 for item in items(&iterable, *pos)? {
+-                    let scope = env::new_env(Some(Rc::clone(env)));
+                     env::define(&scope, name, item);
+                     match self.execute_in(body, &scope)? {
+                         Flow::Normal | Flow::Continue => {}

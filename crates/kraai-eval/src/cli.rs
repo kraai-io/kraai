@@ -114,7 +114,7 @@ struct RunArgs {
     #[arg(
         long,
         value_parser = clap::value_parser!(u64).range(1..),
-        help = "Number of tasks, taken in a fixed order; in-house and testing default to every task, terminal-bench requires it"
+        help = "Number of tasks, cheapest first; in-house and testing default to every task, terminal-bench requires it"
     )]
     tasks: Option<u64>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]

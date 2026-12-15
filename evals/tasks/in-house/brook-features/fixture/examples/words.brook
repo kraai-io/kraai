@@ -1,0 +1,14 @@
+let text = "the quick brown fox jumps over the lazy dog the end";
+let words = split(text, " ");
+sort(words);
+
+let unique = [];
+let i = 0;
+while i < len(words) {
+    if !contains(unique, words[i]) {
+        push(unique, words[i]);
+    }
+    i = i + 1;
+}
+print(len(words), "words,", len(unique), "unique");
+print(join(unique, ", "));

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{EvaluationMetrics, NetworkPolicy};
+use crate::{EvaluationMetrics, NetworkPolicy, TestCounts};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunResult {
@@ -21,6 +21,8 @@ pub struct RunResult {
     pub status: RunStatus,
     pub runner: Option<ProcessRecord>,
     pub graders: Vec<ProcessRecord>,
+    #[serde(default)]
+    pub tests: Option<TestCounts>,
     pub submission_sha256: Option<String>,
     pub started_at_ms: u128,
     pub completed_at_ms: u128,
@@ -30,6 +32,18 @@ pub struct RunResult {
     pub controller_failure: Option<ControllerFailure>,
     pub provider_config_sha256: Option<String>,
     pub rust_environment_programs: Option<Vec<String>>,
+}
+
+impl RunResult {
+    pub fn score(&self) -> Option<f64> {
+        match self.status {
+            RunStatus::ControllerFailed => None,
+            RunStatus::Passed => Some(1.0),
+            RunStatus::Failed | RunStatus::RunnerFailed => {
+                Some(self.tests.map_or(0.0, TestCounts::score))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -32,6 +32,8 @@ pub struct SuiteResult {
     pub controller_failures: u64,
     pub launch_failures: u64,
     pub success_rate: Option<f64>,
+    #[serde(default)]
+    pub mean_score: Option<f64>,
     pub wall_time_ms: Distribution,
     pub total_tokens: TokenSummary,
     pub used_context_tokens: TokenSummary,
@@ -71,6 +73,8 @@ pub struct SuiteRunResult {
     pub usage: Option<UsageMetrics>,
     #[serde(default)]
     pub accounting: Option<crate::AccountingSummary>,
+    #[serde(default)]
+    pub score: Option<f64>,
     pub error: Option<String>,
 }
 
@@ -133,6 +137,7 @@ pub fn run_suite(request: &SuiteRequest) -> Result<SuiteOutcome> {
                 duration_ms: None,
                 usage: None,
                 accounting: None,
+                score: None,
                 error: Some(format!("{error:#}")),
             });
         }
@@ -151,6 +156,7 @@ pub fn run_suite(request: &SuiteRequest) -> Result<SuiteOutcome> {
                 duration_ms: None,
                 usage: None,
                 accounting: None,
+                score: None,
                 error: Some(attempt.error),
             }),
     );
@@ -170,6 +176,7 @@ pub fn run_suite(request: &SuiteRequest) -> Result<SuiteOutcome> {
                 .as_ref()
                 .and_then(|proxy| proxy.accounting.as_ref())
                 .map(crate::RequestAccounting::summary),
+            score: result.score(),
             error: result
                 .controller_failure
                 .as_ref()
@@ -212,7 +219,7 @@ pub fn run_suite(request: &SuiteRequest) -> Result<SuiteOutcome> {
             .collect(),
     );
     let summary = SuiteResult {
-        schema_version: 2,
+        schema_version: 3,
         artifact_path: request.harness_dir.clone(),
         harness_name,
         runner_version,
@@ -227,6 +234,7 @@ pub fn run_suite(request: &SuiteRequest) -> Result<SuiteOutcome> {
         controller_failures,
         launch_failures,
         success_rate: (evaluated_runs != 0).then(|| passed_runs as f64 / evaluated_runs as f64),
+        mean_score: mean(runs.iter().filter_map(|run| run.score)),
         wall_time_ms: distribution(wall_times),
         total_tokens,
         used_context_tokens,
@@ -287,6 +295,13 @@ fn count_statuses(runs: &[SuiteRunResult], predicate: impl Fn(&RunStatus) -> boo
         .filter_map(|run| run.status.as_ref())
         .filter(|status| predicate(status))
         .count() as u64
+}
+
+fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let (count, total) = values.fold((0_u32, 0.0), |(count, total), value| {
+        (count + 1, total + value)
+    });
+    (count != 0).then(|| total / f64::from(count))
 }
 
 fn token_summary(values: Vec<u128>) -> TokenSummary {

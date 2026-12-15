@@ -1,0 +1,21 @@
+diff --git a/src/interpreter.rs b/src/interpreter.rs
+index c9e5f52..7c0ee9b 100644
+--- a/src/interpreter.rs
++++ b/src/interpreter.rs
+@@ -316,13 +316,14 @@ impl Interpreter {
+             }
+             ExprKind::Index {
+                 target: container,
+-                index,
++                index: index_expr,
+             } => {
+                 let container = self.evaluate(container, env)?;
+-                let index = self.evaluate(index, env)?;
++                let index = self.evaluate(index_expr, env)?;
+                 let current = ops::get_index(&container, &index, target.pos)?;
+                 let operand = self.evaluate(value, env)?;
+                 let result = ops::binary(op, &current, &operand, pos)?;
++                let index = self.evaluate(index_expr, env)?;
+                 ops::set_index(&container, &index, result, target.pos)?;
+             }
+             _ => unreachable!("the parser only accepts variables and indexes as targets"),

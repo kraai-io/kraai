@@ -197,7 +197,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
                 serde_json::json!({"phase": phase, "error": error}),
             )?;
             RunResult {
-                schema_version: 6,
+                schema_version: 7,
                 experiment_id,
                 artifact_path: store.relative_dir().to_path_buf(),
                 task_id: task.id.clone(),
@@ -219,6 +219,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
                 status: RunStatus::ControllerFailed,
                 runner: None,
                 graders: Vec::new(),
+                tests: None,
                 submission_sha256: None,
                 started_at_ms,
                 completed_at_ms: unix_timestamp_ms()?,

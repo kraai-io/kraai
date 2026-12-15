@@ -1,0 +1,13 @@
+diff --git a/src/interpreter.rs b/src/interpreter.rs
+index c9e5f52..ba86420 100644
+--- a/src/interpreter.rs
++++ b/src/interpreter.rs
+@@ -184,7 +184,7 @@ impl Interpreter {
+                     let key_value = self.evaluate(key, env)?;
+                     let key = ops::map_key(&key_value, key.pos)?.to_owned();
+                     let value = self.evaluate(value, env)?;
+-                    map.insert(key, value);
++                    map.entry(key).or_insert(value);
+                 }
+                 Value::map(map)
+             }

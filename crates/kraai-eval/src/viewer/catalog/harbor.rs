@@ -80,11 +80,12 @@ impl Catalog {
                 || trial_lock
                     .pointer("/agent/kwargs/spec_path")
                     .is_some_and(Value::is_string);
-            let metrics = self.harbor_metrics(&trial, &result, adapter);
+            let mut metrics = self.harbor_metrics(&trial, &result, adapter);
             let exception = string(&result, "/exception_info/exception_type");
             let reward = result
                 .pointer("/verifier_result/rewards/reward")
                 .and_then(Value::as_f64);
+            metrics.score = reward;
             let status = match (
                 result
                     .get("finished_at")

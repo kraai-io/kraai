@@ -1,0 +1,16 @@
+diff --git a/src/parser.rs b/src/parser.rs
+index e47f1f7..65e3ac9 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -188,11 +188,9 @@ impl Parser {
+     }
+ 
+     fn function_body(&mut self) -> Result<Vec<Stmt>, Error> {
+-        let loop_depth = std::mem::take(&mut self.loop_depth);
+         self.function_depth += 1;
+         let body = self.block();
+         self.function_depth -= 1;
+-        self.loop_depth = loop_depth;
+         body
+     }
+ 
