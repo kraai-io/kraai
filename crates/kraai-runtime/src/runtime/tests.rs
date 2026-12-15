@@ -15,6 +15,7 @@ mod queue;
 mod rereads;
 mod script_recovery;
 mod scripts;
+mod usage_attribution;
 mod usage_cancellation;
 
 mod images;

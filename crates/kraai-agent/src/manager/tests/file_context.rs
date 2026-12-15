@@ -100,16 +100,16 @@ pub(super) async fn submit(
     session: &SessionId,
     model: &str,
     built: &model_context::ModelContext,
-) {
+) -> u64 {
     manager
         .record_request_sent(
             session,
             &ProviderId::new("mock"),
             &ModelId::new(model),
-            &built.saved,
+            Some(&built.saved),
             &built.request,
         )
-        .await;
+        .await
 }
 
 /// Builds the request and records it as sent, as starting the provider request does.

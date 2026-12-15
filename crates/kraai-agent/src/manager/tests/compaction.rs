@@ -1,5 +1,5 @@
 use super::super::*;
-use super::common::{cleanup_dir, open_persistence, test_manager};
+use super::common::{answered, cleanup_dir, open_persistence, test_manager};
 use kraai_persistence::{CompactionCheckpoint, SqliteCompactionStore};
 
 fn prompt(prefix: &str) -> prompts::TurnSystemPrompt {
@@ -49,6 +49,35 @@ async fn context(manager: &AgentManager, session: &SessionId) -> Vec<Message> {
         )
         .await
         .unwrap()
+}
+
+/// The digest `reply` carries when it answered exactly the items before it in the request
+/// built now.
+async fn answered_now(
+    manager: &AgentManager,
+    session: &SessionId,
+    system: &prompts::TurnSystemPrompt,
+    tool: Option<ScriptToolDefinition>,
+    reply: &str,
+) -> Option<u64> {
+    let built = manager
+        .build_model_context(
+            session,
+            context(manager, session).await,
+            system,
+            tool,
+            None,
+            &kraai_types::ModelSelection {
+                provider_id: ProviderId::new("mock"),
+                model_id: ModelId::new("mock-model"),
+                options: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+    let digest = answered(&built.request, reply);
+    assert!(digest.is_some(), "{reply} is not in the request");
+    digest
 }
 
 #[tokio::test]
@@ -289,6 +318,7 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
         name: "tool".into(),
         description: "tool instructions".into(),
     };
+    let digest = answered_now(&manager, &session, &system, Some(tool.clone()), "answer").await;
     for (input, expected) in [(6793, false), (6794, true), (8800, true), (3200, false)] {
         let mut message = manager
             .message_store
@@ -309,6 +339,7 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
                 reasoning_tokens: 100,
                 ..Default::default()
             }),
+            request_digest: digest,
         });
         manager.message_store.save(&message).await.unwrap();
         let displayed = manager
@@ -373,6 +404,7 @@ async fn usage_reported_by_another_model_is_not_reused_as_a_measurement() {
         .add_message(&session, ChatRole::User, "next".into(), None)
         .await
         .unwrap();
+    let digest = answered_now(&manager, &session, &prompt("system"), None, "answer").await;
     let mut message = manager
         .message_store
         .get(&assistant)
@@ -388,6 +420,7 @@ async fn usage_reported_by_another_model_is_not_reused_as_a_measurement() {
             input_tokens: 100,
             ..Default::default()
         }),
+        request_digest: digest,
     });
     manager.message_store.save(&message).await.unwrap();
     for (model, measured) in [("mock-model", true), ("other-model", false)] {
@@ -443,6 +476,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
         .unwrap()
         .due_compaction();
     assert!(pending.is_none());
+    let digest = answered_now(&manager, &session, &system, None, "answer").await;
     let mut message = manager
         .message_store
         .get(&assistant)
@@ -458,6 +492,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             input_tokens: 8000,
             ..Default::default()
         }),
+        request_digest: digest,
     });
     manager.message_store.save(&message).await.unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
@@ -518,8 +553,12 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
         .add_message(&session, ChatRole::Assistant, "new answer".into(), None)
         .await
         .unwrap();
+    let digest = answered_now(&manager, &session, &system, None, "new answer").await;
     let mut next_message = manager.message_store.get(&next).await.unwrap().unwrap();
     next_message.generation = message.generation;
+    if let Some(generation) = &mut next_message.generation {
+        generation.request_digest = digest;
+    }
     manager.message_store.save(&next_message).await.unwrap();
     let pending = manager
         .build_model_context(
@@ -682,6 +721,7 @@ async fn compaction_triggers_on_the_projected_size_of_content_without_reported_u
         .add_message(&reported, ChatRole::Assistant, "answer".into(), None)
         .await
         .unwrap();
+    let digest = answered_now(&manager, &reported, &prompt("instructions"), None, "answer").await;
     let mut message = manager
         .message_store
         .get(&assistant)
@@ -697,6 +737,7 @@ async fn compaction_triggers_on_the_projected_size_of_content_without_reported_u
             input_tokens: 4_000,
             ..Default::default()
         }),
+        request_digest: digest,
     });
     manager.message_store.save(&message).await.unwrap();
     manager

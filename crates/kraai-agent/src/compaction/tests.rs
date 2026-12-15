@@ -685,8 +685,17 @@ async fn an_overflowing_compaction_summarizes_the_older_part_first() {
     }
 }
 
+async fn checkpointed(context: &Prepared, id: &str) -> bool {
+    context
+        .store
+        .get(&MessageId::new(id))
+        .await
+        .unwrap()
+        .is_some()
+}
+
 #[tokio::test]
-async fn an_overflowing_compaction_with_no_measured_split_fails_without_dropping_history() {
+async fn an_overflowing_compaction_without_measurements_splits_at_an_estimated_turn() {
     let root = data_dir();
     let context = prepare(
         &root,
@@ -701,23 +710,87 @@ async fn an_overflowing_compaction_with_no_measured_split_fails_without_dropping
         vec![None; 5],
     );
     let (providers, requests) = summarizing(Some(Overflow::Rejected));
+    let outcome = context
+        .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+        .await
+        .unwrap();
+    let sent: Vec<_> = requests.lock().unwrap().iter().map(text).collect();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[1].contains(&"a".repeat(600)) && !sent[1].contains(&"b".repeat(600)));
+    assert!(sent[2].contains("continue investigation") && sent[2].contains(&"b".repeat(600)));
+    assert!(checkpointed(&context, "a-result").await);
+    assert!(checkpointed(&context, "b-result").await);
+    assert!(!text(&outcome.request).contains(&"b".repeat(600)));
+    tokio::fs::remove_dir_all(root).await.unwrap();
+}
+
+/// Estimates that keep missing the context window halve the next split instead of stepping
+/// back one turn at a time.
+#[tokio::test]
+async fn repeated_overflow_halves_the_estimated_split() {
+    let output = |text: &str| text.repeat(400);
+    let mut history = vec![user("Preserve the filesystem")];
+    for turn in ["a", "b", "c", "d", "e"] {
+        history.push(call(turn));
+        history.push(result(&format!("{turn}-result"), turn, &output(turn)));
+    }
+    let root = data_dir();
+    let context = prepare(&root, history, 9, vec![None; 11]);
+    let (providers, requests) = summarizing(Some(Overflow::Rejected));
+    let outcome = context
+        .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+        .await
+        .unwrap();
+    let sent: Vec<_> = requests.lock().unwrap().iter().map(text).collect();
+    let shows = |request: &str| {
+        ["a", "b", "c", "d", "e"]
+            .into_iter()
+            .filter(|turn| request.contains(&output(turn)))
+            .collect::<Vec<_>>()
+    };
+    let shown: Vec<_> = sent.iter().map(|request| shows(request)).collect();
+    assert_eq!(
+        shown,
+        [
+            vec!["a", "b", "c", "d"],
+            vec!["a", "b", "c"],
+            vec!["a"],
+            vec!["b", "c", "d"],
+            vec!["b"],
+            vec!["c", "d"],
+        ]
+    );
+    assert_eq!(shows(&text(&outcome.request)), ["e"]);
+    tokio::fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_overflowing_compaction_with_no_turn_to_split_at_explains_why() {
+    let root = data_dir();
+    let context = prepare(
+        &root,
+        vec![
+            user("Preserve the filesystem"),
+            call("a"),
+            result("a-result", "a", &"a".repeat(1_200)),
+        ],
+        3,
+        vec![None; 3],
+    );
+    let (providers, requests) = summarizing(Some(Overflow::Rejected));
     let error = context
         .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
         .await
         .err()
         .expect("an unsplittable overflow should fail");
     assert!(kraai_provider_core::is_context_overflow_error(&error));
-    assert_eq!(requests.lock().unwrap().len(), 1);
-    for id in ["a-result", "b-result"] {
-        assert!(
-            context
-                .store
-                .get(&MessageId::new(id))
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
+    assert!(
+        format!("{error:#}").starts_with("No earlier turn splits the compaction input"),
+        "{error:#}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 3);
+    assert!(checkpointed(&context, "user").await);
+    assert!(!checkpointed(&context, "a-result").await);
     tokio::fs::remove_dir_all(root).await.unwrap();
 }
 

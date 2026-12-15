@@ -187,7 +187,7 @@ impl ContextCompaction {
             return Err(eyre!("Missing compaction boundary"));
         }
         let mut native = providers.supports_native_compaction(provider_id, model_id)?;
-        let budget = match providers.get_provider(provider_id) {
+        let mut limit = match providers.get_provider(provider_id) {
             Some(provider) => provider
                 .get_model(model_id)
                 .await
@@ -247,14 +247,37 @@ impl ContextCompaction {
                     continue;
                 }
                 Err(error) if !native && kraai_provider_core::is_context_overflow_error(&error) => {
-                    let cut = budget.and_then(|budget| {
+                    let size = |end: usize| {
+                        self.measured_until(end)
+                            .map(|tokens| tokens.saturating_sub(removed))
+                            .or_else(|| {
+                                let items = *indices.get(end - start)?;
+                                Some(
+                                    source
+                                        .messages
+                                        .iter()
+                                        .take(items)
+                                        .map(ConversationItem::estimated_tokens)
+                                        .fold(0, usize::saturating_add),
+                                )
+                            })
+                    };
+                    if end < self.tail_start
+                        && let Some(tokens) = size(end)
+                    {
+                        limit = limit.map(|limit| limit.min(tokens / 2));
+                    }
+                    let cut = limit.and_then(|limit| {
                         (start + 1..end).rev().find(|cut| {
-                            self.measured_until(*cut)
-                                .is_some_and(|tokens| tokens.saturating_sub(removed) <= budget)
+                            self.history.get(*cut).is_some_and(|message| {
+                                matches!(message.content, ConversationItem::Assistant { .. })
+                            }) && size(*cut).is_some_and(|tokens| tokens <= limit)
                         })
                     });
                     let Some(cut) = cut else {
-                        return Err(error);
+                        return Err(error.wrap_err(
+                            "No earlier turn splits the compaction input to fit the context window",
+                        ));
                     };
                     tracing::warn!(
                         "Compaction input exceeded the context window; compacting the older part first"

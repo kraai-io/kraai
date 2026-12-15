@@ -22,7 +22,7 @@ async fn turn(
         .record_request_started(&pending.message_id)
         .await
         .unwrap();
-    record_sent(manager, session, &pending).await;
+    let digest = record_sent(manager, session, &pending).await;
     manager
         .append_text_chunk(
             &pending.message_id,
@@ -33,7 +33,7 @@ async fn turn(
         .await;
     if let Some(usage) = usage {
         manager
-            .set_streaming_message_usage(&pending.message_id, usage)
+            .set_streaming_message_usage(&pending.message_id, usage, digest)
             .await
             .unwrap();
     }

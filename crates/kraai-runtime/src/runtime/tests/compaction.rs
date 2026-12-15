@@ -45,6 +45,15 @@ async fn failed_compaction_preserves_the_underlying_provider_error() {
             )
             .await
             .unwrap();
+        let digest = agent
+            .record_request_sent(
+                &session_id,
+                &previous.provider_id,
+                &previous.model_id,
+                Some(&previous.saved_context),
+                &previous.provider_request,
+            )
+            .await;
         agent
             .set_streaming_message_usage(
                 &previous.message_id,
@@ -52,6 +61,7 @@ async fn failed_compaction_preserves_the_underlying_provider_error() {
                     input_tokens: 32768,
                     ..Default::default()
                 },
+                digest,
             )
             .await
             .unwrap();
@@ -161,6 +171,15 @@ async fn stalled_compaction_allows_other_sessions_and_cancels_without_losing_his
             )
             .await
             .unwrap();
+        let digest = agent
+            .record_request_sent(
+                &session_id,
+                &request.provider_id,
+                &request.model_id,
+                Some(&request.saved_context),
+                &request.provider_request,
+            )
+            .await;
         agent
             .set_streaming_message_usage(
                 &request.message_id,
@@ -168,6 +187,7 @@ async fn stalled_compaction_allows_other_sessions_and_cancels_without_losing_his
                     input_tokens: 27000,
                     ..Default::default()
                 },
+                digest,
             )
             .await
             .unwrap();
@@ -248,6 +268,15 @@ async fn summary_usage_cannot_cross_a_snapshot_barrier() {
             )
             .await
             .unwrap();
+        let digest = agent
+            .record_request_sent(
+                &session_id,
+                &previous.provider_id,
+                &previous.model_id,
+                Some(&previous.saved_context),
+                &previous.provider_request,
+            )
+            .await;
         agent
             .set_streaming_message_usage(
                 &previous.message_id,
@@ -255,6 +284,7 @@ async fn summary_usage_cannot_cross_a_snapshot_barrier() {
                     input_tokens: 32768,
                     ..Default::default()
                 },
+                digest,
             )
             .await
             .unwrap();

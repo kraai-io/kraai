@@ -127,7 +127,7 @@ async fn compaction_and_a_cold_rebuild_order_managed_context_the_same_way() {
             &compacted_session,
             &ProviderId::new("mock"),
             &ModelId::new("mock-model"),
-            saved,
+            Some(saved),
             &outcome.request,
         )
         .await;
@@ -204,8 +204,8 @@ async fn compaction_keeps_unseen_close_notices_and_drops_withdrawals_of_what_it_
     tokio::fs::write(&shown, "shown contents\n").await.unwrap();
     say(&manager, &session, ChatRole::User, "first").await;
     open(&manager, &session, &shown).await;
-    send_with(&manager, &session, Build::default()).await;
-    super::measured_input::reply(&manager, &session).await;
+    let sent = send_with(&manager, &session, Build::default()).await;
+    super::measured_input::reply(&manager, &session, &sent).await;
     say(&manager, &session, ChatRole::User, "next").await;
     tokio::fs::remove_file(&shown).await.unwrap();
     open(&manager, &session, &never_shown).await;
@@ -248,10 +248,12 @@ async fn compaction_keeps_unseen_close_notices_and_drops_withdrawals_of_what_it_
             &session,
             &ProviderId::new("mock"),
             &ModelId::new("mock-model"),
-            outcome
-                .saved
-                .as_ref()
-                .expect("compaction saved its entries"),
+            Some(
+                outcome
+                    .saved
+                    .as_ref()
+                    .expect("compaction saved its entries"),
+            ),
             &outcome.request,
         )
         .await;

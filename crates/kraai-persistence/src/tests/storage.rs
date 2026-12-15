@@ -285,6 +285,7 @@ async fn last_used_model_survives_reopening_and_messages_without_generation() {
             )]),
             max_context: None,
             usage: None,
+            request_digest: None,
         });
         persistence
             .conversations()
@@ -518,6 +519,14 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
     streaming.status = MessageStatus::Streaming {
         stream_id: StreamId::new("stream"),
     };
+    streaming.generation = Some(kraai_types::MessageGeneration {
+        provider_id: kraai_types::ProviderId::new("provider"),
+        model_id: kraai_types::ModelId::new("model"),
+        options: Default::default(),
+        max_context: None,
+        usage: None,
+        request_digest: None,
+    });
     let mut message = persistence
         .conversations()
         .append_message(streaming)
@@ -534,6 +543,13 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
             index: 0,
             phase: AssistantPhase::FinalAnswer,
             text: " world".into(),
+        },
+        StreamDelta::Usage {
+            usage: kraai_types::TokenUsage {
+                input_tokens: 10,
+                ..Default::default()
+            },
+            request_digest: Some(7),
         },
     ];
     for delta in &deltas {
@@ -556,6 +572,9 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
         .unwrap()
         .expect("missing streamed message");
     assert!(replayed.content == message.content && replayed.status == message.status);
+    let generation = replayed.generation.expect("replayed generation");
+    assert_eq!(generation.usage.map(|usage| usage.input_tokens), Some(10));
+    assert_eq!(generation.request_digest, Some(7));
 
     message.content = ConversationItem::Assistant {
         items: vec![AssistantItem::Text {

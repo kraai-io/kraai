@@ -27,7 +27,10 @@ pub(crate) enum StreamEvent {
         item_id: String,
         delta: String,
     },
-    Usage(TokenUsage),
+    Usage {
+        usage: TokenUsage,
+        request_digest: u64,
+    },
     Restart {
         reason: String,
     },
@@ -361,19 +364,23 @@ pub(in crate::runtime) async fn apply_stream_event(
             });
             None
         }
-        StreamEvent::Usage(usage) => {
-            match agent.set_streaming_message_usage(message_id, usage).await {
-                Ok(Some(request)) => {
-                    runtime.send_event(Event::RequestUsageUpdated {
-                        session_id: session_id.clone(),
-                        request: Box::new(request),
-                    });
-                    None
-                }
-                Ok(None) => None,
-                Err(error) => Some(format!("{error:#}")),
+        StreamEvent::Usage {
+            usage,
+            request_digest,
+        } => match agent
+            .set_streaming_message_usage(message_id, usage, request_digest)
+            .await
+        {
+            Ok(Some(request)) => {
+                runtime.send_event(Event::RequestUsageUpdated {
+                    session_id: session_id.clone(),
+                    request: Box::new(request),
+                });
+                None
             }
-        }
+            Ok(None) => None,
+            Err(error) => Some(format!("{error:#}")),
+        },
         StreamEvent::Restart { reason } => match agent.reset_streaming_message(message_id).await {
             Ok(reset) => {
                 if let Some(Some(request)) = reset {

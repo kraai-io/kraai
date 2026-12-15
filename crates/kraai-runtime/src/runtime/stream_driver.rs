@@ -243,7 +243,7 @@ impl StreamReader {
         let could_compact = compacted || compaction.is_some();
         loop {
             let started = Instant::now();
-            let stream = match self
+            let (stream, request_digest) = match self
                 .providers
                 .generate_reply_stream(
                     provider_id.clone(),
@@ -254,18 +254,17 @@ impl StreamReader {
                 .await
             {
                 Ok(stream) => {
-                    if let Some(saved) = &outgoing.saved {
-                        self.agent_manager
-                            .record_request_sent(
-                                &self.session_id,
-                                &provider_id,
-                                &model_id,
-                                saved,
-                                &outgoing.request,
-                            )
-                            .await;
-                    }
-                    stream
+                    let digest = self
+                        .agent_manager
+                        .record_request_sent(
+                            &self.session_id,
+                            &provider_id,
+                            &model_id,
+                            outgoing.saved.as_ref(),
+                            &outgoing.request,
+                        )
+                        .await;
+                    (stream, digest)
                 }
                 Err(error) => {
                     if kraai_provider_core::is_context_overflow_error(&error)
@@ -306,7 +305,7 @@ impl StreamReader {
                 }
             };
             let end = self
-                .read_response(stream, &provider_id, &mut response)
+                .read_response(stream, &provider_id, request_digest, &mut response)
                 .await;
             if matches!(end, ResponseEnd::Finished | ResponseEnd::Interrupted { .. }) {
                 self.settle_calls(&mut response).await;
@@ -562,6 +561,7 @@ impl StreamReader {
         &self,
         mut stream: BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
         provider_id: &ProviderId,
+        request_digest: u64,
         response: &mut ResponseState,
     ) -> ResponseEnd {
         let mut drained_events = 0_usize;
@@ -641,7 +641,10 @@ impl StreamReader {
                     true
                 }
                 Ok(ProviderStreamEvent::Usage(usage)) => {
-                    if !self.forward(StreamEvent::Usage(usage)) {
+                    if !self.forward(StreamEvent::Usage {
+                        usage,
+                        request_digest,
+                    }) {
                         return ResponseEnd::Stopped;
                     }
                     if draining {

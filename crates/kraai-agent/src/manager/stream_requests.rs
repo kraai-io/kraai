@@ -161,6 +161,7 @@ impl AgentManager {
             options,
             max_context,
             usage: None,
+            request_digest: None,
         });
         let assistant_msg_id = self
             .start_streaming_message(

@@ -63,6 +63,30 @@ fn unmatched_unless(serialized: bool, hash: u64) -> u64 {
     }
 }
 
+/// Messages carry digests to clients that read them as JavaScript numbers.
+const SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// The digest at `n` identifies what precedes the messages and the first `n` messages, so it
+/// matches the [`request_digest`] of a request that ended there.
+pub(crate) fn prefix_digests(hashes: &[u64]) -> Vec<u64> {
+    let mut digest = Fnv::new();
+    hashes
+        .iter()
+        .map(|hash| {
+            digest.bytes(&hash.to_le_bytes());
+            digest.0 & SAFE_INTEGER
+        })
+        .collect()
+}
+
+pub(crate) fn request_digest(hashes: &[u64]) -> u64 {
+    let mut digest = Fnv::new();
+    for hash in hashes {
+        digest.bytes(&hash.to_le_bytes());
+    }
+    digest.0 & SAFE_INTEGER
+}
+
 pub(crate) fn request_layout(
     request: &ProviderRequest,
     items: Vec<u64>,

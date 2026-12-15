@@ -553,3 +553,13 @@ fn observations_learn_cache_writes_and_the_token_ratio() {
     assert_eq!(observation.tokens_permille, Some(1_400));
     assert!(observation.writes);
 }
+
+#[test]
+fn a_request_digest_matches_the_prefix_digest_where_the_request_ended_and_fits_javascript() {
+    let hashes = [u64::MAX, 1, u64::MAX - 1, 3];
+    let prefixes = prefix_digests(&hashes);
+    assert_eq!(prefixes.last(), Some(&request_digest(&hashes)));
+    assert_eq!(prefixes.get(1), Some(&request_digest(&hashes[..2])));
+    assert_ne!(prefixes.get(1), prefixes.get(2));
+    assert!(prefixes.iter().all(|digest| *digest < 1 << 53));
+}

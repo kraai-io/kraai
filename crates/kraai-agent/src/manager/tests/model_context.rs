@@ -1,5 +1,5 @@
 use super::super::*;
-use super::common::{cleanup_dir, open_persistence, test_manager};
+use super::common::{cleanup_dir, open_persistence, record_sent, test_manager};
 use futures::stream::BoxStream;
 use kraai_provider_core::{Provider, ProviderRequestContext, ProviderStreamEvent};
 use kraai_types::ModelSelection;
@@ -119,6 +119,7 @@ async fn model_switches_use_current_context_limits_after_restarting() {
         assert_eq!(generation.provider_id, selection.provider_id);
         assert_eq!(generation.model_id, selection.model_id);
         assert_eq!(generation.max_context, max_context);
+        let digest = record_sent(&manager, &session, &request).await;
         manager
             .set_streaming_message_usage(
                 &request.message_id,
@@ -127,6 +128,7 @@ async fn model_switches_use_current_context_limits_after_restarting() {
                     total_tokens: 8_000,
                     ..Default::default()
                 },
+                digest,
             )
             .await
             .unwrap();

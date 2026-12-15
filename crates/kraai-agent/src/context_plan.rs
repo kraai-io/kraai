@@ -9,7 +9,9 @@ mod cost;
 mod layout;
 
 pub(crate) use cost::{Economics, PriceFn};
-pub(crate) use layout::{request_hashes, request_layout, reusable_items};
+pub(crate) use layout::{
+    prefix_digests, request_digest, request_hashes, request_layout, reusable_items,
+};
 
 /// The append-only request, before any cleanup.
 pub(crate) struct Candidate<'a> {

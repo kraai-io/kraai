@@ -241,10 +241,16 @@ impl AgentManager {
             options: &selection.options,
         };
         let mut candidate = assemble(&base, &update.entries, history);
-        let measurements =
-            Measurements::new(history, previous, selection, layouts.as_ref(), &candidate);
-        candidate.request.measured = measurements.measured(&candidate.request, &candidate.indices);
         let hashes = context_plan::request_hashes(&candidate.request);
+        let candidate_digests = context_plan::prefix_digests(&hashes);
+        let measurements = Measurements::new(
+            history,
+            previous,
+            selection,
+            layouts.as_ref(),
+            (&candidate, &candidate_digests),
+        );
+        candidate.request.measured = measurements.measured(&candidate.request, &candidate.indices);
         let reusable = context_plan::reusable_items(&hashes, submitted);
         let tokens: Vec<_> = candidate
             .request
@@ -313,20 +319,28 @@ impl AgentManager {
                 instruction_order: &instruction_order,
             },
         );
-        let (mut request, items, indices, slots) = if entries == update.entries {
+        let (mut request, items, digests, indices, slots) = if entries == update.entries {
             (
                 candidate.request,
                 hashes,
+                candidate_digests,
                 candidate.indices,
                 candidate.slots,
             )
         } else {
             let assembled = assemble(&base, &entries, history);
             let items = context_plan::request_hashes(&assembled.request);
-            (assembled.request, items, assembled.indices, assembled.slots)
+            let digests = context_plan::prefix_digests(&items);
+            (
+                assembled.request,
+                items,
+                digests,
+                assembled.indices,
+                assembled.slots,
+            )
         };
         request.measured = measurements.measured(&request, &indices);
-        let measured_through = measurements.measured_through(&request, &indices, plan.cut);
+        let measured_through = measurements.measured_through(&request, &indices, &digests);
         let Some(saved) = context_store
             .save_refresh(
                 session_id,
@@ -439,15 +453,17 @@ fn unrecorded_reply(
     selection: &kraai_types::ModelSelection,
 ) -> Option<ReplyUsage> {
     let layout = submitted.filter(|layout| !layout.observed)?;
+    let digest = context_plan::request_digest(&layout.items);
     let (reply, usage) = history.iter().find_map(|message| {
         let generation = message.generation.as_ref()?;
         (message.parent_id.as_ref() == Some(&layout.latest)
             && generation.provider_id == selection.provider_id
-            && generation.model_id == selection.model_id)
-            .then_some((
-                message.id.clone(),
-                snapshot::message_context_usage(message)?.usage,
-            ))
+            && generation.model_id == selection.model_id
+            && generation.request_digest == Some(digest))
+        .then_some((
+            message.id.clone(),
+            snapshot::message_context_usage(message)?.usage,
+        ))
     })?;
     Some(ReplyUsage {
         layout: ModelLayout {
@@ -464,12 +480,28 @@ fn unrecorded_reply(
 struct Measurements {
     reported: Option<Reported>,
     /// The size of a request that ends with each history message, from the reply after it.
-    measured_through: Vec<Option<usize>>,
+    measured_through: Vec<Option<Sample>>,
     /// Compaction keeps the history from here on verbatim.
     tail_start: usize,
 }
 
-/// The latest reported usage.
+#[derive(Clone, Copy)]
+struct Sample {
+    tokens: usize,
+    /// The digest of the request the reply answered.
+    digest: Option<u64>,
+}
+
+impl Sample {
+    /// Whether the reply answered the items of a request before `item`, given the
+    /// [`context_plan::prefix_digests`] of that request.
+    fn answered(self, digests: &[u64], item: usize) -> bool {
+        self.digest
+            .is_some_and(|digest| digests.get(item) == Some(&digest))
+    }
+}
+
+/// The latest reported usage whose request is known.
 struct Reported {
     /// The history index of the reply that carries it.
     reply: usize,
@@ -479,14 +511,13 @@ struct Reported {
 }
 
 impl Measurements {
-    /// Takes `candidate` as the request the latest reported usage measured when no sent layout
-    /// says otherwise, as nothing has rearranged the entries since then.
+    /// `candidate` is the request being built, with the prefix digests of its items.
     fn new(
         history: &[Message],
         previous: Option<&kraai_persistence::CompactionCheckpoint>,
         selection: &kraai_types::ModelSelection,
         layouts: Option<&ModelLayouts>,
-        candidate: &crate::compaction::Assembled,
+        (candidate, digests): (&crate::compaction::Assembled, &[u64]),
     ) -> Self {
         let superseded_usage: HashSet<_> = previous
             .iter()
@@ -500,45 +531,57 @@ impl Measurements {
                     context.provider_id == selection.provider_id
                         && context.model_id == selection.model_id
                 })
-                .map(|context| context.usage)
+                .map(|context| {
+                    let digest = message
+                        .generation
+                        .as_ref()
+                        .and_then(|generation| generation.request_digest);
+                    (context.usage, digest)
+                })
         };
+        let measured = layouts.and_then(|layouts| layouts.measured.as_ref());
+        let submitted = layouts
+            .and_then(|layouts| layouts.submitted.as_ref())
+            .map(|layout| (layout, context_plan::request_digest(&layout.items)));
         let reported = history
             .iter()
             .enumerate()
             .rev()
-            .find_map(|(index, message)| usage(message).map(|usage| (index, message, usage)))
-            .and_then(|(reply, message, usage)| {
-                let request_tokens = match layouts {
-                    Some(ModelLayouts {
-                        measured: Some(measured),
-                        ..
-                    }) if measured.reply == message.id => measured.estimated_tokens,
-                    Some(ModelLayouts {
-                        submitted: Some(submitted),
-                        ..
-                    }) if message.parent_id.as_ref() == Some(&submitted.latest) => {
-                        submitted.estimated_tokens
-                    }
-                    Some(ModelLayouts {
-                        submitted: None,
-                        measured: None,
-                        ..
-                    })
-                    | None => {
-                        prefix_tokens(&candidate.request, candidate.indices.get(reply).copied()?)
-                    }
-                    Some(_) => return None,
+            .filter_map(|(index, message)| Some((index, message, usage(message)?)))
+            .find_map(|(reply, message, (usage, digest))| {
+                let item = candidate.indices.get(reply).copied()?;
+                let sample = Sample {
+                    tokens: usage.used_context_tokens(),
+                    digest,
+                };
+                let request_tokens = if sample.answered(digests, item) {
+                    prefix_tokens(&candidate.request, item)
+                } else if let Some(measured) =
+                    measured.filter(|measured| measured.reply == message.id)
+                {
+                    measured.estimated_tokens
+                } else if let Some((submitted, _)) =
+                    submitted.filter(|(_, submitted)| digest == Some(*submitted))
+                {
+                    submitted.estimated_tokens
+                } else {
+                    return None;
                 };
                 Some(Reported {
                     reply,
-                    tokens: usage.used_context_tokens(),
+                    tokens: sample.tokens,
                     request_tokens,
                 })
             });
         let measured_through = history
             .iter()
             .skip(1)
-            .map(|message| usage(message).map(|usage| usage.prompt_tokens()))
+            .map(|message| {
+                usage(message).map(|(usage, digest)| Sample {
+                    tokens: usage.prompt_tokens(),
+                    digest,
+                })
+            })
             .chain([None])
             .collect();
         let tail_start = history
@@ -569,26 +612,27 @@ impl Measurements {
         })
     }
 
-    /// The reported size of the request that ends with each history message of `request`.
-    /// Sizes that cover items at or after `cut`, which this request rewrote, are dropped,
-    /// except the latest one, which is corrected the way [`Self::measured`] is.
+    /// The reported size of the request that ends with each history message of `request`, given
+    /// the [`context_plan::prefix_digests`] of `request`. The latest known one is corrected the
+    /// way [`Self::measured`] is; the others count only where `request` repeats the exact items
+    /// they measured.
     fn measured_through(
         &self,
         request: &ProviderRequest,
         indices: &[usize],
-        cut: usize,
+        digests: &[u64],
     ) -> Vec<Option<usize>> {
         self.measured_through
             .iter()
             .zip(indices.iter().skip(1))
             .enumerate()
-            .map(|(index, (tokens, item))| {
-                let tokens = (*tokens)?;
+            .map(|(index, (sample, item))| {
+                let sample = (*sample)?;
                 match &self.reported {
                     Some(reported) if reported.reply == index + 1 => {
-                        Some(reported.corrected(tokens, request, *item))
+                        Some(reported.corrected(sample.tokens, request, *item))
                     }
-                    _ => (*item <= cut).then_some(tokens),
+                    _ => sample.answered(digests, *item).then_some(sample.tokens),
                 }
             })
             .chain([None])
