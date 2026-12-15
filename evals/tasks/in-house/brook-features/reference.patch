@@ -57,7 +57,7 @@ index a2a864a..71d1b91 100644
          op: UnaryOp,
          operand: Box<Expr>,
 diff --git a/src/builtins.rs b/src/builtins.rs
-index 26e056a..40cfb39 100644
+index 3b5fcc4..13562b3 100644
 --- a/src/builtins.rs
 +++ b/src/builtins.rs
 @@ -109,6 +109,11 @@ pub static BUILTINS: &[Builtin] = &[
@@ -291,7 +291,7 @@ index aae435c..c9e5f52 100644
      }
  }
 diff --git a/src/lexer.rs b/src/lexer.rs
-index a26b799..acf50b5 100644
+index 0a44b86..e10fc34 100644
 --- a/src/lexer.rs
 +++ b/src/lexer.rs
 @@ -44,11 +44,12 @@ impl Lexer {

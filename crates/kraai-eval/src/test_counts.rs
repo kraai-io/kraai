@@ -1,4 +1,4 @@
-use std::ops::AddAssign;
+use std::ops::Add;
 
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ impl TestCounts {
                     _ => {}
                 }
             }
-            *counts.get_or_insert_with(Self::default) += found;
+            counts = Some(counts.unwrap_or_default() + found);
         }
         counts
     }
@@ -39,10 +39,14 @@ impl TestCounts {
     }
 }
 
-impl AddAssign for TestCounts {
-    fn add_assign(&mut self, other: Self) {
-        self.passed += other.passed;
-        self.failed += other.failed;
+impl Add for TestCounts {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            passed: self.passed + other.passed,
+            failed: self.failed + other.failed,
+        }
     }
 }
 

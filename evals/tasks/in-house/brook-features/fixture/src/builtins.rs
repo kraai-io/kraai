@@ -269,22 +269,31 @@ fn sort(_: &mut String, args: &[Value], pos: Pos) -> Result<Value, Error> {
         return Err(type_error("sort", "a list", &args[0], pos));
     };
     let mut items = items.borrow_mut();
-    let mut failure = None;
+    if let [first, rest @ ..] = items.as_slice()
+        && let Some(other) = rest.iter().find(|item| !comparable(first, item))
+    {
+        return Err(Error::runtime(
+            pos,
+            format!(
+                "`sort` cannot compare {} and {}",
+                first.type_name(),
+                other.type_name()
+            ),
+        ));
+    }
     items.sort_by(|a, b| match (a, b) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
-        _ => {
-            failure.get_or_insert_with(|| (a.type_name(), b.type_name()));
-            Ordering::Equal
-        }
+        _ => unreachable!("sort checks that every pair is comparable"),
     });
-    match failure {
-        None => Ok(Value::Nil),
-        Some((a, b)) => Err(Error::runtime(
-            pos,
-            format!("`sort` cannot compare {a} and {b}"),
-        )),
-    }
+    Ok(Value::Nil)
+}
+
+fn comparable(a: &Value, b: &Value) -> bool {
+    matches!(
+        (a, b),
+        (Value::Int(_), Value::Int(_)) | (Value::Str(_), Value::Str(_))
+    )
 }
 
 fn abs(_: &mut String, args: &[Value], pos: Pos) -> Result<Value, Error> {

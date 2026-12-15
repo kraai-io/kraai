@@ -249,6 +249,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         }
 
         passed = true;
+        tests = Some(TestCounts::default());
         for (index, command) in task.grader.commands.iter().enumerate() {
             set_progress(
                 request,
@@ -286,9 +287,9 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
                 serde_json::json!({"index": index, "outcome": outcome_json(&outcome)}),
             )?;
             passed &= outcome.success();
-            if let Some(counts) = TestCounts::from_libtest_output(&outcome.stdout) {
-                *tests.get_or_insert_with(TestCounts::default) += counts;
-            }
+            tests = tests
+                .zip(TestCounts::from_libtest_output(&outcome.stdout))
+                .map(|(total, counts)| total + counts);
             graders.push(process_record(&outcome));
         }
     }
