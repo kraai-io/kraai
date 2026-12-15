@@ -467,6 +467,7 @@ async fn deleting_session_aborts_stream_and_removes_transient_state() {
             StreamId::new("call-1"),
             None,
             None,
+            None,
         )
         .await
         .unwrap();

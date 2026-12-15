@@ -41,9 +41,23 @@ impl AgentManager {
         let state = streaming.get(message_id).ok_or_else(missing)?;
         let session_id = state.session_id.clone();
         let request = Self::request_usage(state, None);
+        let layout_generation = state.layout_generation;
         drop(streaming);
         if let Some(request) = &request {
             self.usage_store.save(&session_id, request).await?;
+            if let Some(generation) = layout_generation
+                && let Err(error) = self
+                    .context_state_store
+                    .mark_submitted(
+                        &session_id,
+                        &request.provider_id,
+                        &request.model_id,
+                        generation,
+                    )
+                    .await
+            {
+                tracing::warn!(%session_id, %error, "Failed to record the sent request layout");
+            }
         }
         Ok(request)
     }

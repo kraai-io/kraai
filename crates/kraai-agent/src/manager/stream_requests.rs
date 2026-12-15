@@ -142,6 +142,7 @@ impl AgentManager {
             compaction: context_compaction,
             compact_first,
             notifications,
+            generation: layout_generation,
         } = self
             .build_model_context(
                 session_id,
@@ -168,6 +169,7 @@ impl AgentManager {
                 stream_id,
                 Some(profile.id.clone()),
                 generation,
+                Some(layout_generation),
             )
             .await?;
 

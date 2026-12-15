@@ -119,7 +119,7 @@ async fn an_open_database_upgraded_by_a_newer_build_rejects_reads_and_writes() {
 #[tokio::test]
 async fn other_schema_versions_are_rejected_without_changing_the_database() {
     let current = database::SCHEMA_VERSION;
-    for other in [current - 2, current + 1] {
+    for other in [1, 2, current + 1] {
         let directory = tempfile::tempdir().unwrap();
         let connection =
             rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();

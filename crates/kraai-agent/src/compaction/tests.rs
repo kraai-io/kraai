@@ -1,7 +1,7 @@
 use super::*;
 use color_eyre::eyre::ensure;
 use futures::stream::{self, BoxStream};
-use kraai_persistence::FileContextSnapshot;
+use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource, SqliteContextStateStore};
 use kraai_provider_core::{
     Model, ModelConfig, Provider, ProviderRequestContext, ProviderStreamEvent,
 };
@@ -143,15 +143,39 @@ impl Summarizer {
     }
 }
 
-fn files(text: &str) -> RefreshedContextState {
-    RefreshedContextState {
-        snapshots: vec![FileContextSnapshot {
+fn file(text: &str, state: ContextEntryState) -> ContextEntry {
+    ContextEntry {
+        id: None,
+        anchor: Some(MessageId::new("result")),
+        source: ContextSource::File {
             path: "file.rs".into(),
             opened_event: "open".into(),
-            anchor: MessageId::new("result"),
-            text: text.into(),
-        }],
-        ..Default::default()
+        },
+        state,
+        text: text.into(),
+        changes: 0,
+        changed_at: 0,
+        added: false,
+    }
+}
+
+fn files(text: &str) -> Vec<ContextEntry> {
+    vec![file(text, ContextEntryState::Current)]
+}
+
+fn base<'a>(
+    prefix: &'a str,
+    previous: Option<&'a CompactionCheckpoint>,
+    tool: Option<&'a kraai_provider_core::ScriptToolDefinition>,
+) -> AssemblyBase<'a> {
+    static OPTIONS: std::sync::LazyLock<kraai_types::ModelOptionValues> =
+        std::sync::LazyLock::new(Default::default);
+    AssemblyBase {
+        prefix,
+        previous,
+        pinned_user: None,
+        tool,
+        options: &OPTIONS,
     }
 }
 
@@ -246,23 +270,23 @@ fn prepare(
     measured_through: Vec<Option<usize>>,
 ) -> Prepared {
     let history: Arc<[Message]> = history.into();
-    let (original, message_indices) = assemble(
-        "instructions",
+    let tool = kraai_provider_core::ScriptToolDefinition::nushell();
+    let assembled = assemble(
+        &base("instructions", None, Some(&tool)),
         &files("open files"),
-        None,
         &history,
-        Some(kraai_provider_core::ScriptToolDefinition::nushell()),
-        &Default::default(),
     );
     Prepared {
         compaction: ContextCompaction {
             store: SqliteCompactionStore::new(root),
             usage_store: Arc::new(kraai_persistence::SqliteRequestUsageStore::new(root)),
+            context_store: Arc::new(SqliteContextStateStore::new(root)),
             session_id: SessionId::new("session"),
             prefix: "instructions".into(),
-            context: files("open files"),
+            entries: files("open files"),
+            generation: 0,
             history,
-            message_indices,
+            message_indices: assembled.indices,
             measured_through,
             tail_start,
             previous_boundary: None,
@@ -270,7 +294,7 @@ fn prepare(
             usage_barrier: None,
             image_resolver: None,
         },
-        original,
+        original: assembled.request,
     }
 }
 
@@ -373,14 +397,16 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
     assert!(saved.compatible_with(&ProviderId::new("test"), &ModelId::new("model")));
     assert!(!saved.compatible_with(&ProviderId::new("other"), &ModelId::new("model")));
     assert!(!saved.compatible_with(&ProviderId::new("test"), &ModelId::new("other")));
-    let (replay, _) = assemble(
-        "new instructions",
+    let replay = assemble(
+        &base(
+            "new instructions",
+            Some(&saved),
+            context.original.script_tool.as_ref(),
+        ),
         &files("updated files"),
-        Some(&saved),
         &[],
-        context.original.script_tool.clone(),
-        &Default::default(),
-    );
+    )
+    .request;
     assert!(replay.messages.get(1..3) == Some(saved.replacement.as_slice()));
     assert!(
         matches!(outcome.request.messages.last(), Some(ConversationItem::FileContext { text }) if text == "open files")
@@ -1080,7 +1106,7 @@ async fn compaction_reads_images_but_retains_only_reopenable_references() {
 }
 
 #[tokio::test]
-async fn file_removal_notifications_survive_compaction_without_becoming_retained_users() {
+async fn compaction_keeps_only_current_entries_and_records_the_request_it_sends() {
     let (mut context, providers, _, root) = fixture(
         true,
         vec![ProviderStreamEvent::Compaction {
@@ -1088,34 +1114,64 @@ async fn file_removal_notifications_survive_compaction_without_becoming_retained
         }],
         false,
     );
-    context.context.notifications =
-        vec!["removed.txt was automatically closed because it no longer exists.".into()];
-    crate::context_state::append_notifications(
-        &mut context.original,
-        &context.compaction.context.notifications,
+    let other = |text: &str, state| ContextEntry {
+        source: ContextSource::File {
+            path: "closed.rs".into(),
+            opened_event: "open".into(),
+        },
+        ..file(text, state)
+    };
+    context.entries = crate::context_plan::compacted(
+        &[
+            file("old contents", ContextEntryState::Superseded),
+            other("closed contents", ContextEntryState::Superseded),
+            other("closed.rs was closed", ContextEntryState::Withdrawal),
+            other(
+                "gone.rs was automatically closed",
+                ContextEntryState::Notice,
+            ),
+            file("open files", ContextEntryState::Current),
+        ],
+        &[],
+        0,
     );
     let outcome = context
         .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
         .await
         .unwrap();
-    assert!(
-        outcome
-            .request
-            .messages
-            .last()
-            .is_some_and(|item| item.display_text().contains("removed.txt"))
-    );
-    let checkpoint = context
-        .store
-        .get(&MessageId::new("result"))
+    let shown: Vec<_> = outcome
+        .request
+        .messages
+        .iter()
+        .filter_map(|item| match item {
+            ConversationItem::FileContext { text } => Some(text.as_str()),
+            ConversationItem::User { .. }
+            | ConversationItem::Assistant { .. }
+            | ConversationItem::Compaction { .. }
+            | ConversationItem::System { .. }
+            | ConversationItem::ScriptResult { .. } => None,
+        })
+        .collect();
+    assert_eq!(shown, ["open files"]);
+    let stored = SqliteContextStateStore::new(&root)
+        .load(&SessionId::new("session"))
         .await
-        .unwrap()
-        .expect("missing checkpoint");
-    assert!(
-        !checkpoint
-            .replacement
-            .iter()
-            .any(|item| item.display_text().contains("removed.txt"))
+        .unwrap();
+    assert_eq!(
+        stored.entries,
+        [ContextEntry {
+            id: Some(0),
+            anchor: None,
+            ..file("open files", ContextEntryState::Current)
+        }]
+    );
+    let layouts = stored
+        .layouts(&ProviderId::new("test"), &ModelId::new("model"))
+        .unwrap();
+    assert!(layouts.pending.is_none());
+    assert_eq!(
+        layouts.submitted.as_ref().map(|layout| &layout.items),
+        Some(&crate::context_plan::request_hashes(&outcome.request))
     );
     tokio::fs::remove_dir_all(root).await.unwrap();
 }

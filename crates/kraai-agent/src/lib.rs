@@ -1,6 +1,7 @@
 mod compaction;
 mod error;
 pub use error::{AgentError, AgentResult};
+mod context_plan;
 mod context_state;
 mod manager;
 mod profiles;

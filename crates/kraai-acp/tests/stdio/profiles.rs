@@ -83,20 +83,20 @@ async fn workspace_profile_configuration_persists_and_controls_the_model_prompt(
     );
     let payloads = harness.provider_payloads.lock().await.clone();
     assert_eq!(payloads.len(), 1);
-    assert!(
-        payloads
-            .first()
-            .and_then(|value| value.get("messages"))
-            .and_then(Value::as_array)
-            .is_some_and(|messages| {
-                messages.iter().any(|message| {
-                    message.get("role") == Some(&json!("system"))
-                        && message
-                            .get("content")
-                            .is_some_and(|content| content.to_string().contains(PROFILE_PROMPT))
-                })
-            })
-    );
+    let roles: Vec<_> = payloads
+        .first()
+        .and_then(|value| value.get("messages"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|message| {
+            message
+                .get("content")
+                .is_some_and(|content| content.to_string().contains(PROFILE_PROMPT))
+        })
+        .filter_map(|message| message.get("role"))
+        .collect();
+    assert_eq!(roles, [&json!("user")]);
     harness.stop().await
 }
 

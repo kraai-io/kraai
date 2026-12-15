@@ -1,18 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use color_eyre::eyre::Result;
 use kraai_io::fs::{ScopedReadError, read_regular_text_file, read_scoped_text_file};
-use kraai_persistence::{ContextStateStore, FileContextSnapshot, InstructionSnapshot, OpenedFile};
-use kraai_types::{ContextStateMutation, MessageId, OpenFileScope, SessionId};
+use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource, OpenedFile};
+use kraai_types::{ContextStateMutation, OpenFileScope};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct RefreshedContextState {
-    pub(crate) snapshots: Vec<FileContextSnapshot>,
-    pub(crate) instructions: Vec<InstructionSnapshot>,
-    pub(crate) notifications: Vec<String>,
-}
+mod notices;
+pub(crate) mod render;
+pub(crate) use notices::{ProfileTurn, SectionChange, notifications};
+pub(crate) use render::render_entries;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstructionSection {
@@ -21,174 +18,229 @@ pub(crate) struct InstructionSection {
     pub(crate) text: String,
 }
 
-pub(crate) fn append_notifications(
-    request: &mut kraai_provider_core::ProviderRequest,
-    notifications: &[String],
-) {
-    if !notifications.is_empty() {
-        request
-            .messages
-            .push(kraai_types::ConversationItem::FileContext {
-                text: notifications.join("\n"),
-            });
-    }
+pub(crate) struct FileRead {
+    opened: OpenedFile,
+    shown: String,
+    result: Result<String, String>,
 }
 
-pub(crate) async fn refresh_context_state(
-    store: &dyn ContextStateStore,
-    session_id: &SessionId,
-    latest: &MessageId,
-    history: &[kraai_types::Message],
-    compacted: Option<&MessageId>,
+pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<FileRead> {
+    opened
+        .into_iter()
+        .map(|opened| {
+            let shown = display_path(&opened.path, workspace);
+            let result = match read_open_file(&opened) {
+                Ok(contents) => Ok(render_file(&shown, &contents)),
+                Err(OpenReadFailure::Remove(reason)) => Err(reason),
+                Err(OpenReadFailure::Unavailable(error)) => Ok(format!(
+                    "Opened file: {shown}\n[temporarily unavailable: {error}]"
+                )),
+            };
+            FileRead {
+                opened,
+                shown,
+                result,
+            }
+        })
+        .collect()
+}
+
+pub(crate) struct EntryUpdate {
+    pub(crate) entries: Vec<ContextEntry>,
+    pub(crate) removals: Vec<ContextStateMutation>,
+    pub(crate) file_notifications: Vec<String>,
+    pub(crate) sections: Vec<SectionChange>,
+}
+
+/// Appends a new snapshot for every changed file or instruction section and leaves the earlier
+/// one in place as superseded, so the request only grows at its end.
+pub(crate) fn update_entries(
+    previous: Vec<ContextEntry>,
+    files: Vec<FileRead>,
     instructions: Vec<InstructionSection>,
+    history: &[kraai_types::Message],
+    compacted: bool,
+    sequence: u64,
     workspace: &Path,
-) -> Result<RefreshedContextState> {
-    let document = store.load(session_id).await?;
-    let opened = document.open_files();
-    let revision = document.revision;
-    let previous = document.snapshots;
-    let previous_instructions = document.instructions;
-    let anchor = latest.clone();
-    let workspace = workspace.to_path_buf();
-    let (mut refreshed, removals) =
-        tokio::task::spawn_blocking(move || refresh_open_files(opened, &anchor, &workspace))
-            .await?;
-    let previous: HashMap<_, _> = previous
+) -> EntryUpdate {
+    let ranks: HashMap<_, _> = history
         .iter()
         .enumerate()
-        .map(|(position, snapshot)| (&snapshot.path, (position, snapshot)))
+        .map(|(index, message)| (&message.id, index.saturating_add(1)))
         .collect();
-    let unchanged = |snapshot: &FileContextSnapshot| {
-        previous.get(&snapshot.path).filter(|(_, old)| {
-            old.opened_event == snapshot.opened_event && old.text == snapshot.text
+    let latest = history.last().map(|message| message.id.clone());
+    let mut entries: Vec<_> = previous
+        .into_iter()
+        .filter_map(|mut entry| {
+            let retained = entry
+                .anchor
+                .as_ref()
+                .is_none_or(|anchor| ranks.contains_key(anchor));
+            if retained {
+                return Some(entry);
+            }
+            if entry.state != ContextEntryState::Current {
+                return None;
+            }
+            entry.anchor = if compacted { None } else { latest.clone() };
+            entry.added = false;
+            Some(entry)
+        })
+        .collect();
+    let mut update = EntryUpdate {
+        entries: Vec::new(),
+        removals: Vec::new(),
+        file_notifications: Vec::new(),
+        sections: Vec::new(),
+    };
+    let new_entry = |source, text, changes, state| ContextEntry {
+        id: None,
+        anchor: latest.clone(),
+        source,
+        state,
+        text,
+        changes,
+        changed_at: sequence,
+        added: false,
+    };
+    let current = |entries: &[ContextEntry], source: &ContextSource| {
+        entries.iter().position(|entry| {
+            entry.state == ContextEntryState::Current && entry.source.same_subject(source)
         })
     };
-    let retained: HashSet<_> = history.iter().map(|message| &message.id).collect();
-    for snapshot in &mut refreshed.snapshots {
-        snapshot.anchor = match unchanged(snapshot) {
-            Some((_, old)) if retained.contains(&old.anchor) => old.anchor.clone(),
-            Some(_) => compacted.unwrap_or(latest).clone(),
-            _ => latest.clone(),
+    let mut appended = Vec::new();
+    let open_paths: Vec<_> = files.iter().map(|file| file.opened.path.clone()).collect();
+    for read in files {
+        let source = ContextSource::File {
+            path: read.opened.path.clone(),
+            opened_event: read.opened.opened_event.clone(),
         };
+        let existing = current(&entries, &source);
+        match read.result {
+            Ok(text) => {
+                let changes = match existing.and_then(|index| entries.get_mut(index)) {
+                    Some(entry) if entry.text == text => continue,
+                    Some(entry) => {
+                        entry.state = ContextEntryState::Superseded;
+                        entry.changes.saturating_add(1)
+                    }
+                    None => 0,
+                };
+                appended.push(new_entry(source, text, changes, ContextEntryState::Current));
+            }
+            Err(reason) => {
+                update.file_notifications.push(format!(
+                    "{} was automatically closed because {reason}.",
+                    read.shown
+                ));
+                let closed = format!("{} was automatically closed because {reason}", read.shown);
+                match existing.and_then(|index| entries.get_mut(index)) {
+                    Some(entry) => {
+                        entry.state = ContextEntryState::Superseded;
+                        appended.push(new_entry(
+                            source,
+                            format!("{closed}; {FILE_WITHDRAWN}"),
+                            0,
+                            ContextEntryState::Withdrawal,
+                        ));
+                    }
+                    None => appended.push(new_entry(
+                        source,
+                        format!("{closed}."),
+                        0,
+                        ContextEntryState::Notice,
+                    )),
+                }
+                update.removals.push(ContextStateMutation::CloseFile {
+                    path: read.opened.path,
+                    reason: Some(reason),
+                });
+            }
+        }
     }
-    refreshed
-        .snapshots
-        .sort_by_key(|snapshot| unchanged(snapshot).map_or(usize::MAX, |(position, _)| *position));
-    store
-        .save_snapshots(
-            session_id,
-            revision.as_deref(),
-            refreshed.snapshots.clone(),
-            removals,
-            &history.iter().map(|message| message.id.clone()).collect(),
-        )
-        .await?;
-    refreshed.instructions = refresh_instructions(
-        &previous_instructions,
-        instructions,
-        latest,
-        &retained,
-        history,
-        &mut refreshed.notifications,
-    );
-    if refreshed.instructions != previous_instructions {
-        store
-            .save_instructions(session_id, refreshed.instructions.clone())
-            .await?;
+    for entry in &mut entries {
+        if let ContextSource::File { path, .. } = &entry.source
+            && entry.state == ContextEntryState::Current
+            && !open_paths.contains(path)
+        {
+            entry.state = ContextEntryState::Superseded;
+            appended.push(new_entry(
+                entry.source.clone(),
+                format!(
+                    "{} was closed; {FILE_WITHDRAWN}",
+                    display_path(path, workspace)
+                ),
+                0,
+                ContextEntryState::Withdrawal,
+            ));
+        }
     }
-    Ok(refreshed)
-}
-
-/// Changed or added sections go after `latest` so the earlier conversation stays untouched.
-fn refresh_instructions(
-    previous: &[InstructionSnapshot],
-    current: Vec<InstructionSection>,
-    latest: &MessageId,
-    retained: &HashSet<&MessageId>,
-    history: &[kraai_types::Message],
-    notifications: &mut Vec<String>,
-) -> Vec<InstructionSnapshot> {
     let first_request = !history.iter().any(|message| {
         matches!(
             message.content,
             kraai_types::ConversationItem::Assistant { .. }
         )
     });
-    for removed in previous
-        .iter()
-        .filter(|old| !current.iter().any(|section| section.key == old.key))
-    {
-        notifications.push(format!(
-            "{} was removed; its instructions no longer apply.",
-            removed.label
-        ));
+    for entry in &mut entries {
+        if let ContextSource::Instruction { key, label } = &entry.source
+            && entry.state == ContextEntryState::Current
+            && !instructions.iter().any(|section| section.key == key)
+        {
+            entry.state = ContextEntryState::Superseded;
+            update
+                .sections
+                .push(SectionChange::removed(key.clone(), label.clone()));
+            appended.push(new_entry(
+                entry.source.clone(),
+                format!("{label} was removed; its instructions no longer apply."),
+                0,
+                ContextEntryState::Withdrawal,
+            ));
+        }
     }
-    current
-        .into_iter()
-        .map(|section| {
-            let old = previous.iter().find(|old| old.key == section.key);
-            let anchor = match old {
-                Some(old) if old.text == section.text => old
-                    .anchor
-                    .clone()
-                    .filter(|anchor| retained.contains(anchor)),
-                Some(_) => {
-                    notifications.push(format!(
-                        "{} changed; the version below replaces the earlier one.",
-                        section.label
-                    ));
-                    Some(latest.clone())
+    for section in instructions {
+        let source = ContextSource::Instruction {
+            key: section.key.into(),
+            label: section.label.clone(),
+        };
+        let (changes, added) =
+            match current(&entries, &source).and_then(|index| entries.get_mut(index)) {
+                Some(entry) if entry.text == section.text => continue,
+                Some(entry) => {
+                    entry.state = ContextEntryState::Superseded;
+                    update
+                        .sections
+                        .push(SectionChange::changed(section.key, &section.label));
+                    (entry.changes.saturating_add(1), false)
                 }
-                None if first_request => None,
                 None => {
-                    notifications.push(format!("{} was added.", section.label));
-                    Some(latest.clone())
+                    if !first_request {
+                        update
+                            .sections
+                            .push(SectionChange::added(section.key, &section.label));
+                    }
+                    (0, !first_request)
                 }
             };
-            InstructionSnapshot {
-                key: section.key.into(),
-                label: section.label,
-                anchor,
-                text: section.text,
-            }
-        })
-        .collect()
-}
-
-fn refresh_open_files(
-    open_files: Vec<OpenedFile>,
-    anchor: &MessageId,
-    workspace: &Path,
-) -> (RefreshedContextState, Vec<ContextStateMutation>) {
-    let mut refreshed = RefreshedContextState::default();
-    let mut removals = Vec::new();
-    for opened in open_files {
-        let shown = display_path(&opened.path, workspace);
-        let text = match read_open_file(&opened) {
-            Ok(contents) => render_file(&shown, &contents),
-            Err(OpenReadFailure::Remove(reason)) => {
-                refreshed.notifications.push(format!(
-                    "{shown} was automatically closed because {reason}."
-                ));
-                removals.push(ContextStateMutation::CloseFile {
-                    path: opened.path,
-                    reason: Some(reason),
-                });
-                continue;
-            }
-            Err(OpenReadFailure::Unavailable(error)) => {
-                format!("Opened file: {shown}\n[temporarily unavailable: {error}]")
-            }
-        };
-        refreshed.snapshots.push(FileContextSnapshot {
-            path: opened.path,
-            opened_event: opened.opened_event,
-            anchor: anchor.clone(),
-            text,
+        appended.push(ContextEntry {
+            added,
+            ..new_entry(source, section.text, changes, ContextEntryState::Current)
         });
     }
-    (refreshed, removals)
+    entries.extend(appended);
+    entries.sort_by_key(|entry| {
+        entry
+            .anchor
+            .as_ref()
+            .and_then(|anchor| ranks.get(anchor))
+            .copied()
+            .unwrap_or(0)
+    });
+    update.entries = entries;
+    update
 }
+
+const FILE_WITHDRAWN: &str = "earlier snapshots of it are outdated.";
 
 fn display_path(path: &Path, workspace: &Path) -> String {
     let path = without_verbatim_prefix(path);

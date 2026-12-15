@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use color_eyre::eyre::{Result, eyre};
-use kraai_persistence::{CompactionCheckpoint, RequestUsageStore, SqliteCompactionStore};
+use kraai_persistence::{
+    CompactionCheckpoint, ContextEntry, ContextStateStore, ModelLayout, RequestUsageStore,
+    SqliteCompactionStore,
+};
 use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest};
 use kraai_types::{
     ConversationItem, Message, MessageId, ModelId, ProviderId, RequestUsage, SessionId,
 };
-
-use crate::context_state::RefreshedContextState;
 
 mod summary;
 #[cfg(test)]
@@ -18,9 +19,13 @@ mod tests;
 pub struct ContextCompaction {
     pub(crate) store: SqliteCompactionStore,
     pub(crate) usage_store: Arc<dyn RequestUsageStore>,
+    pub(crate) context_store: Arc<dyn ContextStateStore>,
     pub(crate) session_id: SessionId,
     pub(crate) prefix: String,
-    pub(crate) context: RefreshedContextState,
+    /// The entries the compacted request keeps, from [`crate::context_plan::compacted`].
+    pub(crate) entries: Vec<ContextEntry>,
+    /// The context generation `entries` were saved at.
+    pub(crate) generation: u64,
     pub(crate) history: Arc<[Message]>,
     pub(crate) message_indices: Vec<usize>,
     /// The provider-reported size of a request that ends with each history message, taken from
@@ -47,61 +52,85 @@ pub struct CompactionOutcome {
     pub requests: Vec<RequestUsage>,
 }
 
+pub(crate) struct Assembled {
+    pub(crate) request: ProviderRequest,
+    /// The context entry behind each request item.
+    pub(crate) slots: Vec<Option<usize>>,
+    /// Items before the first context entry or conversation message.
+    pub(crate) leading: usize,
+    /// The request item of each history message.
+    pub(crate) indices: Vec<usize>,
+}
+
+pub(crate) struct AssemblyBase<'a> {
+    pub(crate) prefix: &'a str,
+    pub(crate) previous: Option<&'a CompactionCheckpoint>,
+    pub(crate) pinned_user: Option<&'a ConversationItem>,
+    pub(crate) tool: Option<&'a kraai_provider_core::ScriptToolDefinition>,
+    pub(crate) options: &'a kraai_types::ModelOptionValues,
+}
+
+/// `entries` must be in request order: unanchored ones first, then by anchor position.
 pub(crate) fn assemble(
-    prefix: &str,
-    context: &RefreshedContextState,
-    previous: Option<&CompactionCheckpoint>,
+    base: &AssemblyBase<'_>,
+    entries: &[ContextEntry],
     history: &[Message],
-    tool: Option<kraai_provider_core::ScriptToolDefinition>,
-    options: &kraai_types::ModelOptionValues,
-) -> (ProviderRequest, Vec<usize>) {
+) -> Assembled {
     let mut messages = vec![ConversationItem::System {
-        text: prefix.to_string(),
+        text: base.prefix.to_string(),
     }];
-    if let Some(checkpoint) = previous {
+    messages.extend(base.pinned_user.cloned());
+    if let Some(checkpoint) = base.previous {
         messages.extend(checkpoint.replacement.clone());
     }
+    let leading = messages.len();
+    let mut slots = vec![None; leading];
     let retained: HashSet<_> = history.iter().map(|message| &message.id).collect();
     let mut anchored: HashMap<_, Vec<_>> = HashMap::new();
-    for instruction in &context.instructions {
-        let item = ConversationItem::FileContext {
-            text: instruction.text.clone(),
+    let rendered = crate::context_state::render_entries(entries);
+    for (index, (entry, text)) in entries.iter().zip(rendered).enumerate() {
+        let Some(text) = text else {
+            continue;
         };
-        match instruction
+        match entry
             .anchor
             .as_ref()
             .filter(|anchor| retained.contains(anchor))
         {
-            Some(anchor) => anchored.entry(anchor).or_default().push(item),
-            None => messages.push(item),
+            Some(anchor) => anchored
+                .entry(anchor.clone())
+                .or_default()
+                .push((index, text)),
+            None => {
+                messages.push(ConversationItem::FileContext { text });
+                slots.push(Some(index));
+            }
         }
     }
-    for snapshot in &context.snapshots {
-        let item = ConversationItem::FileContext {
-            text: snapshot.text.clone(),
-        };
-        if retained.contains(&snapshot.anchor) {
-            anchored.entry(&snapshot.anchor).or_default().push(item);
-        } else {
-            messages.push(item);
-        }
-    }
+    messages.reserve(history.len());
     let mut indices = Vec::with_capacity(history.len());
     for message in history {
         indices.push(messages.len());
         messages.push(crate::rereads::model_item(&message.content, &retained));
-        if let Some(files) = anchored.remove(&message.id) {
-            messages.extend(files);
+        slots.push(None);
+        for (index, text) in anchored.remove(&message.id).into_iter().flatten() {
+            messages.push(ConversationItem::FileContext { text });
+            slots.push(Some(index));
         }
     }
     let mut request = ProviderRequest {
         messages,
-        script_tool: tool,
-        options: options.clone(),
+        script_tool: base.tool.cloned(),
+        options: base.options.clone(),
         measured: None,
     };
     limit_request_images(&mut request);
-    (request, indices)
+    Assembled {
+        request,
+        slots,
+        leading,
+        indices,
+    }
 }
 
 impl ContextCompaction {
@@ -262,21 +291,22 @@ impl ContextCompaction {
             } else {
                 self.tail_start
             };
-            let (mut request, indices) = assemble(
-                &self.prefix,
-                &self.context,
-                Some(&checkpoint),
+            let assembled = assemble(
+                &AssemblyBase {
+                    prefix: &self.prefix,
+                    previous: Some(&checkpoint),
+                    pinned_user: None,
+                    tool: original.script_tool.as_ref(),
+                    options: &original.options,
+                },
+                &self.entries,
                 self.history.get(end..kept_until).unwrap_or_default(),
-                original.script_tool.clone(),
-                &original.options,
             );
             if last {
-                crate::context_state::append_notifications(
-                    &mut request,
-                    &self.context.notifications,
-                );
+                self.save_layout(&assembled.request, provider_id, model_id)
+                    .await;
                 return Ok(CompactionOutcome {
-                    request,
+                    request: assembled.request,
                     notification: "Conversation context compacted.".into(),
                     requests,
                 });
@@ -289,9 +319,45 @@ impl ContextCompaction {
                     .sum(),
             );
             previous_boundary = Some(checkpoint.covered_through);
-            rebuilt = Some((request, indices));
+            rebuilt = Some((assembled.request, assembled.indices));
             start = end;
             end = self.tail_start;
+        }
+    }
+
+    async fn save_layout(
+        &self,
+        request: &ProviderRequest,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) {
+        let Some(latest) = self.history.last() else {
+            return;
+        };
+        let layout = ModelLayout {
+            provider_id: provider_id.clone(),
+            model_id: model_id.clone(),
+            layout: crate::context_plan::request_layout(
+                request,
+                crate::context_plan::request_hashes(request),
+                latest.id.clone(),
+            ),
+        };
+        match self
+            .context_store
+            .save_compacted(
+                &self.session_id,
+                self.generation,
+                self.entries.clone(),
+                layout,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!(session_id = %self.session_id,
+                "File context changed during compaction; keeping the newer context"),
+            Err(error) => tracing::warn!(session_id = %self.session_id, %error,
+                "Failed to drop outdated context after compaction"),
         }
     }
 }

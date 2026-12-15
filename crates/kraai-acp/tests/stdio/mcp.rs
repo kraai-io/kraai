@@ -104,8 +104,9 @@ async fn http_attachments_call_tools_with_headers_and_remain_session_scoped() {
         .into_iter()
         .flatten()
         .map(Value::to_string)
-        .filter(|message| message.contains("Available MCP"))
-        .collect::<String>();
+        .rfind(|message| message.contains("Available MCP"))
+        .expect("missing MCP instructions");
+    assert!(mcp_instructions.contains("replaces the earlier one"));
     assert!(mcp_instructions.contains("ACP replacement HTTP echo"));
     assert!(!mcp_instructions.contains("ACP first HTTP echo"));
     load(&mut harness, &attached, json!([])).await;

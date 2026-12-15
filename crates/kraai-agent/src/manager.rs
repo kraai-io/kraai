@@ -164,6 +164,8 @@ impl SessionRuntimeState {
 struct StreamingMessageState {
     session_id: SessionId,
     previous_tip: Option<MessageId>,
+    /// The context generation the request's layout was saved at.
+    layout_generation: Option<u64>,
     previous_title: Option<String>,
     message: Message,
     text_item_ids: HashMap<String, usize>,

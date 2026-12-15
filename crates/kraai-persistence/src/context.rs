@@ -1,26 +1,185 @@
 use crate::database::{Database, assert_owner, bump_revision, read_record, write_record};
 use color_eyre::eyre::{Result, ensure, eyre};
-use kraai_execution_types::{CommandInvocationId, ScriptExecutionId};
+use kraai_execution_types::{CommandInvocationId, DomainError, ScriptExecutionId};
 use kraai_types::{
-    ContextStateEvent, ContextStateEventSource, ContextStateMutation, MessageId, OpenFileScope,
-    SessionId,
+    ContextStateEvent, ContextStateEventSource, ContextStateMutation, MessageId, ModelId,
+    OpenFileScope, ProviderId, SessionId,
 };
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use ulid::Ulid;
-#[derive(Debug, Default, Serialize, Deserialize)]
+
+mod layout;
+mod migration;
+mod texts;
+pub use layout::{CacheObservation, ModelLayout, ModelLayouts, RequestLayout, SessionLayouts};
+pub(crate) use migration::migrate_from_v4;
+
+const DOCUMENT: &str = "context";
+
+#[derive(Debug, Default)]
 pub struct ContextStateDocument {
-    #[serde(default)]
-    pub revision: Option<String>,
-    #[serde(default)]
+    /// Advances with every change to the open files, events or entries. Recording a request layout
+    /// leaves it unchanged.
+    pub generation: u64,
     pub opened: Vec<OpenedFile>,
     pub events: Vec<ContextStateEvent>,
-    #[serde(default)]
-    pub snapshots: Vec<FileContextSnapshot>,
-    #[serde(default)]
-    pub instructions: Vec<InstructionSnapshot>,
+    /// Entries with the same anchor render in this order.
+    pub entries: Vec<ContextEntry>,
+    pub sequence: u64,
+    pub layouts: SessionLayouts,
+}
+
+impl ContextStateDocument {
+    pub fn open_files(&self) -> Vec<OpenedFile> {
+        open_files(&self.opened, &self.events)
+    }
+}
+
+/// What the `context` record holds. Entry texts live in `context_texts`, written once when the
+/// entry is created, so moving or retiring an entry rewrites only this small record.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct StoredDocument {
+    generation: u64,
+    opened: Vec<OpenedFile>,
+    events: Vec<ContextStateEvent>,
+    entries: Vec<StoredEntry>,
+    sequence: u64,
+    next_entry: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredEntry {
+    id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<MessageId>,
+    source: ContextSource,
+    state: ContextEntryState,
+    changes: u32,
+    changed_at: u64,
+    added: bool,
+}
+
+impl StoredEntry {
+    fn new(id: u64, entry: &ContextEntry) -> Self {
+        Self {
+            id,
+            anchor: entry.anchor.clone(),
+            source: entry.source.clone(),
+            state: entry.state,
+            changes: entry.changes,
+            changed_at: entry.changed_at,
+            added: entry.added,
+        }
+    }
+
+    fn with_text(self, text: String) -> ContextEntry {
+        ContextEntry {
+            id: Some(self.id),
+            anchor: self.anchor,
+            source: self.source,
+            state: self.state,
+            text,
+            changes: self.changes,
+            changed_at: self.changed_at,
+            added: self.added,
+        }
+    }
+}
+
+fn read_existing(connection: &Connection, session: &SessionId) -> Result<Option<StoredDocument>> {
+    let document = read_record(connection, DOCUMENT, session.as_str())?;
+    if document.is_none() {
+        migration::ensure_migrated(connection, session)?;
+    }
+    Ok(document)
+}
+
+fn read_stored(connection: &Connection, session: &SessionId) -> Result<StoredDocument> {
+    Ok(read_existing(connection, session)?.unwrap_or_default())
+}
+
+/// Returns the generation the write advanced the document to.
+fn write_stored(
+    connection: &Connection,
+    session: &SessionId,
+    document: &mut StoredDocument,
+) -> Result<u64> {
+    document.generation = document.generation.saturating_add(1);
+    write_record(
+        connection,
+        DOCUMENT,
+        session.as_str(),
+        Some(session),
+        document,
+    )?;
+    Ok(document.generation)
+}
+
+fn read_document(connection: &Connection, session: &SessionId) -> Result<ContextStateDocument> {
+    let stored = read_stored(connection, session)?;
+    let mut texts = if stored.entries.is_empty() {
+        Default::default()
+    } else {
+        texts::read(connection, session)?
+    };
+    let entries = stored
+        .entries
+        .into_iter()
+        .map(|entry| {
+            let text = texts
+                .remove(&entry.id)
+                .ok_or_else(|| eyre!("Context entry {} of {session} has no text", entry.id))?;
+            Ok(entry.with_text(text))
+        })
+        .collect::<Result<_>>()?;
+    Ok(ContextStateDocument {
+        generation: stored.generation,
+        opened: stored.opened,
+        events: stored.events,
+        entries,
+        sequence: stored.sequence,
+        layouts: layout::read_layouts(connection, session)?,
+    })
+}
+
+/// Stores the text of each entry without an id under a new one and deletes the texts of
+/// entries that are no longer listed. An entry with an id must still be stored; its text is
+/// not written again.
+fn replace_entries(
+    connection: &Connection,
+    session: &SessionId,
+    document: &mut StoredDocument,
+    mut entries: Vec<ContextEntry>,
+) -> Result<Vec<ContextEntry>> {
+    let mut discarded: HashSet<_> = document.entries.iter().map(|entry| entry.id).collect();
+    let mut stored = Vec::with_capacity(entries.len());
+    for entry in &mut entries {
+        let id = match entry.id {
+            Some(id) => {
+                ensure!(
+                    discarded.remove(&id),
+                    DomainError::conflict(format!(
+                        "File context of {session} changed while it was being updated"
+                    ))
+                );
+                id
+            }
+            None => {
+                let id = document.next_entry;
+                document.next_entry = id.saturating_add(1);
+                texts::insert(connection, session, id, &entry.text)?;
+                entry.id = Some(id);
+                id
+            }
+        };
+        stored.push(StoredEntry::new(id, entry));
+    }
+    texts::delete(connection, session, discarded)?;
+    document.entries = stored;
+    Ok(entries)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,27 +191,16 @@ pub struct OpenedFile {
     pub message_id: Option<MessageId>,
 }
 
-impl ContextStateDocument {
-    pub fn open_files(&self) -> Vec<OpenedFile> {
-        let mut opened = self.opened.clone();
-        for event in &self.events {
-            apply(&mut opened, event);
-        }
-        opened
+fn open_files(opened: &[OpenedFile], events: &[ContextStateEvent]) -> Vec<OpenedFile> {
+    let mut opened = opened.to_vec();
+    for event in events {
+        apply(&mut opened, event);
     }
+    opened
+}
 
+impl StoredDocument {
     fn push_event(&mut self, event: ContextStateEvent) {
-        let closed: HashSet<_> = event
-            .mutations
-            .iter()
-            .filter_map(|mutation| match mutation {
-                ContextStateMutation::CloseFile { path, .. } => Some(path),
-                ContextStateMutation::OpenFile { .. } => None,
-            })
-            .collect();
-        self.snapshots
-            .retain(|snapshot| !closed.contains(&snapshot.path));
-        self.revision = Some(event.id.clone());
         self.events.push(event);
     }
 
@@ -75,28 +223,43 @@ impl ContextStateDocument {
         folded > 0
     }
 
-    fn revert(&mut self, messages: &HashSet<MessageId>) -> bool {
-        let kept = |message: &Option<MessageId>| {
+    /// Entries shown after a reverted message, or taken from a file opened by one, go with it.
+    /// Returns the ids of the removed entries, or `None` when nothing changed.
+    fn revert(&mut self, messages: &HashSet<MessageId>) -> Option<Vec<u64>> {
+        let reverted = |message: &Option<MessageId>| {
             message
                 .as_ref()
-                .is_none_or(|message| !messages.contains(message))
+                .is_some_and(|message| messages.contains(message))
         };
-        let before = (self.events.len(), self.opened.len());
-        self.events.retain(|event| kept(&event.message_id));
-        self.opened.retain(|file| kept(&file.message_id));
-        if (self.events.len(), self.opened.len()) == before {
-            return false;
-        }
         let opened: HashSet<_> = self
-            .open_files()
-            .into_iter()
-            .map(|file| (file.path, file.opened_event))
+            .events
+            .iter()
+            .filter(|event| reverted(&event.message_id))
+            .map(|event| event.id.clone())
+            .chain(
+                self.opened
+                    .iter()
+                    .filter(|file| reverted(&file.message_id))
+                    .map(|file| file.opened_event.clone()),
+            )
             .collect();
-        self.snapshots.retain(|snapshot| {
-            opened.contains(&(snapshot.path.clone(), snapshot.opened_event.clone()))
+        let before = (self.events.len(), self.opened.len());
+        self.events.retain(|event| !reverted(&event.message_id));
+        self.opened.retain(|file| !reverted(&file.message_id));
+        let mut removed = Vec::new();
+        self.entries.retain(|entry| {
+            let kept = !reverted(&entry.anchor)
+                && !matches!(&entry.source, ContextSource::File { opened_event, .. }
+                    if opened.contains(opened_event));
+            if !kept {
+                removed.push(entry.id);
+            }
+            kept
         });
-        self.revision = Some(Ulid::generate().to_string());
-        true
+        if removed.is_empty() && (self.events.len(), self.opened.len()) == before {
+            return None;
+        }
+        Some(removed)
     }
 }
 
@@ -122,20 +285,70 @@ fn apply(opened: &mut Vec<OpenedFile>, event: &ContextStateEvent) {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileContextSnapshot {
-    pub path: PathBuf,
-    pub opened_event: String,
-    pub anchor: MessageId,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextEntry {
+    /// Set once the entry is stored. A stored entry keeps the text it was stored with; a
+    /// changed text is a new entry.
+    pub id: Option<u64>,
+    pub anchor: Option<MessageId>,
+    pub source: ContextSource,
+    pub state: ContextEntryState,
     pub text: String,
+    pub changes: u32,
+    pub changed_at: u64,
+    /// Renders as newly added while it stays where it was added.
+    pub added: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstructionSnapshot {
-    pub key: String,
-    pub label: String,
-    pub anchor: Option<MessageId>,
-    pub text: String,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ContextSource {
+    File { path: PathBuf, opened_event: String },
+    Instruction { key: String, label: String },
+}
+
+impl ContextSource {
+    pub fn same_subject(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File { path, .. }, Self::File { path: other, .. }) => path == other,
+            (Self::Instruction { key, .. }, Self::Instruction { key: other, .. }) => key == other,
+            (Self::File { .. }, Self::Instruction { .. })
+            | (Self::Instruction { .. }, Self::File { .. }) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextEntryState {
+    Current,
+    Superseded,
+    /// Says earlier snapshots of its file or section are outdated.
+    Withdrawal,
+    /// Says something happened to a file that was never shown.
+    Notice,
+}
+
+impl ContextEntryState {
+    pub fn is_snapshot(self) -> bool {
+        matches!(self, Self::Current | Self::Superseded)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ContextRefresh {
+    pub entries: Vec<ContextEntry>,
+    pub sequence: u64,
+    pub removals: Vec<ContextStateMutation>,
+    pub pending: Option<ModelLayout>,
+    pub observed: Option<ModelLayout>,
+}
+
+#[derive(Debug)]
+pub struct SavedRefresh {
+    /// Each with its id.
+    pub entries: Vec<ContextEntry>,
+    pub generation: u64,
 }
 
 #[async_trait::async_trait]
@@ -163,23 +376,48 @@ pub trait ContextStateStore: Send + Sync {
         mutations: Vec<ContextStateMutation>,
     ) -> Result<ContextStateEvent>;
 
-    async fn snapshots(&self, session_id: &SessionId) -> Result<Vec<FileContextSnapshot>> {
-        Ok(self.load(session_id).await?.snapshots)
-    }
-
-    async fn save_snapshots(
+    /// Saves a refresh of the document loaded at `generation`. Returns `None` without writing
+    /// anything when the document changed since.
+    async fn save_refresh(
         &self,
         session_id: &SessionId,
-        revision: Option<&str>,
-        snapshots: Vec<FileContextSnapshot>,
-        removals: Vec<ContextStateMutation>,
+        generation: u64,
+        refresh: ContextRefresh,
         revertible: &HashSet<MessageId>,
+    ) -> Result<Option<SavedRefresh>>;
+
+    /// Replaces the entries saved at `generation` and records `layout` as the request sent
+    /// after compaction. Returns `false` without writing anything when the document changed
+    /// since.
+    async fn save_compacted(
+        &self,
+        session_id: &SessionId,
+        generation: u64,
+        entries: Vec<ContextEntry>,
+        layout: ModelLayout,
+    ) -> Result<bool>;
+
+    /// Records the pending layout saved at `generation` as sent, unless the document changed
+    /// since.
+    async fn mark_submitted(
+        &self,
+        session_id: &SessionId,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+        generation: u64,
     ) -> Result<()>;
 
-    async fn save_instructions(
+    async fn cache_observation(
         &self,
-        session_id: &SessionId,
-        instructions: Vec<InstructionSnapshot>,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) -> Result<Option<CacheObservation>>;
+
+    async fn save_cache_observation(
+        &self,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+        observation: &CacheObservation,
     ) -> Result<()>;
 
     async fn revert_messages(&self, session_id: &SessionId, messages: &[MessageId]) -> Result<()>;
@@ -212,7 +450,7 @@ impl SqliteContextStateStore {
         let session = session_id.clone();
         self.database.transaction(move |transaction, leases| {
             assert_owner(transaction, leases, &session)?;
-            let mut document = read_record::<ContextStateDocument>(transaction, "context", session.as_str())?.unwrap_or_default();
+            let mut document = read_stored(transaction, &session)?;
             if let ContextStateEventSource::Command { execution_id, sequence, invocation_id, .. } = &source {
                 ensure!(!document.events.iter().any(|event| matches!(&event.source,
                     ContextStateEventSource::Command { execution_id: other_execution, sequence: other_sequence, invocation_id: other_invocation, .. }
@@ -225,14 +463,14 @@ impl SqliteContextStateStore {
             };
             let event = ContextStateEvent { id: Ulid::generate().to_string(), source, mutations, message_id };
             document.push_event(event.clone());
-            write_record(transaction, "context", session.as_str(), Some(&session), &document)?;
+            write_stored(transaction, &session, &mut document)?;
             Ok(event)
         }).await
     }
 }
 
 fn execution_source(
-    connection: &rusqlite::Connection,
+    connection: &Connection,
     execution_id: &ScriptExecutionId,
 ) -> Result<Option<MessageId>> {
     connection
@@ -253,9 +491,14 @@ impl ContextStateStore for SqliteContextStateStore {
     async fn load(&self, session_id: &SessionId) -> Result<ContextStateDocument> {
         let session = session_id.clone();
         self.database
-            .read(move |connection, _| {
-                Ok(read_record(connection, "context", session.as_str())?.unwrap_or_default())
-            })
+            .read(move |connection, _| read_document(connection, &session))
+            .await
+    }
+
+    async fn list(&self, session_id: &SessionId) -> Result<Vec<ContextStateEvent>> {
+        let session = session_id.clone();
+        self.database
+            .read(move |connection, _| Ok(read_stored(connection, &session)?.events))
             .await
     }
 
@@ -297,79 +540,136 @@ impl ContextStateStore for SqliteContextStateStore {
         .await
     }
 
-    async fn save_snapshots(
+    async fn save_refresh(
         &self,
         session_id: &SessionId,
-        revision: Option<&str>,
-        snapshots: Vec<FileContextSnapshot>,
-        removals: Vec<ContextStateMutation>,
+        generation: u64,
+        refresh: ContextRefresh,
         revertible: &HashSet<MessageId>,
-    ) -> Result<()> {
+    ) -> Result<Option<SavedRefresh>> {
         let session = session_id.clone();
-        let revision = revision.map(str::to_string);
         let revertible = revertible.clone();
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
-                let mut document =
-                    read_record::<ContextStateDocument>(transaction, "context", session.as_str())?
-                        .unwrap_or_default();
-                ensure!(
-                    document.revision == revision,
-                    "File context changed while snapshots were being refreshed"
-                );
-                let folded = document.fold(&revertible);
-                if !folded && document.snapshots == snapshots && removals.is_empty() {
-                    return Ok(());
+                let mut document = read_stored(transaction, &session)?;
+                if document.generation != generation {
+                    return Ok(None);
                 }
-                for snapshot in &snapshots {
-                    MessageId::try_new(snapshot.anchor.as_str()).map_err(|error| eyre!(error))?;
-                }
-                document.snapshots = snapshots;
-                if !removals.is_empty() {
+                document.fold(&revertible);
+                let entries =
+                    replace_entries(transaction, &session, &mut document, refresh.entries)?;
+                document.sequence = refresh.sequence;
+                if !refresh.removals.is_empty() {
                     document.push_event(ContextStateEvent {
                         id: Ulid::generate().to_string(),
                         source: ContextStateEventSource::Runtime {
                             component: "file-context-refresh".into(),
                         },
-                        mutations: removals,
+                        mutations: refresh.removals,
                         message_id: None,
                     });
                 }
-                write_record(
-                    transaction,
-                    "context",
-                    session.as_str(),
-                    Some(&session),
-                    &document,
-                )
+                let generation = write_stored(transaction, &session, &mut document)?;
+                if refresh.observed.is_some() || refresh.pending.is_some() {
+                    let mut layouts = layout::read_layouts(transaction, &session)?;
+                    if let Some(observed) = refresh.observed {
+                        layouts.mark_observed(&observed);
+                    }
+                    if let Some(pending) = refresh.pending {
+                        layouts
+                            .for_model(&pending.provider_id, &pending.model_id)
+                            .pending = Some(RequestLayout {
+                            generation,
+                            ..pending.layout
+                        });
+                    }
+                    layout::write_layouts(transaction, &session, &layouts)?;
+                }
+                Ok(Some(SavedRefresh {
+                    entries,
+                    generation,
+                }))
             })
             .await
     }
 
-    async fn save_instructions(
+    async fn save_compacted(
         &self,
         session_id: &SessionId,
-        instructions: Vec<InstructionSnapshot>,
-    ) -> Result<()> {
+        generation: u64,
+        entries: Vec<ContextEntry>,
+        layout: ModelLayout,
+    ) -> Result<bool> {
         let session = session_id.clone();
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
-                let mut document =
-                    read_record::<ContextStateDocument>(transaction, "context", session.as_str())?
-                        .unwrap_or_default();
-                if document.instructions == instructions {
+                let mut document = read_stored(transaction, &session)?;
+                if document.generation != generation {
+                    return Ok(false);
+                }
+                replace_entries(transaction, &session, &mut document, entries)?;
+                let generation = write_stored(transaction, &session, &mut document)?;
+                let mut layouts = layout::read_layouts(transaction, &session)?;
+                let model = layouts.for_model(&layout.provider_id, &layout.model_id);
+                model.pending = None;
+                model.submitted = Some(RequestLayout {
+                    generation,
+                    ..layout.layout
+                });
+                layout::write_layouts(transaction, &session, &layouts)?;
+                Ok(true)
+            })
+            .await
+    }
+
+    async fn mark_submitted(
+        &self,
+        session_id: &SessionId,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+        generation: u64,
+    ) -> Result<()> {
+        let session = session_id.clone();
+        let (provider_id, model_id) = (provider_id.clone(), model_id.clone());
+        self.database
+            .transaction(move |transaction, leases| {
+                assert_owner(transaction, leases, &session)?;
+                if read_stored(transaction, &session)?.generation != generation {
                     return Ok(());
                 }
-                document.instructions = instructions;
-                write_record(
-                    transaction,
-                    "context",
-                    session.as_str(),
-                    Some(&session),
-                    &document,
-                )
+                let mut layouts = layout::read_layouts(transaction, &session)?;
+                if !layouts.submit(&provider_id, &model_id, generation) {
+                    return Ok(());
+                }
+                layout::write_layouts(transaction, &session, &layouts)
+            })
+            .await
+    }
+
+    async fn cache_observation(
+        &self,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) -> Result<Option<CacheObservation>> {
+        let id = layout::observation_id(provider_id, model_id)?;
+        self.database
+            .read(move |connection, _| read_record(connection, "cache_observation", &id))
+            .await
+    }
+
+    async fn save_cache_observation(
+        &self,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+        observation: &CacheObservation,
+    ) -> Result<()> {
+        let id = layout::observation_id(provider_id, model_id)?;
+        let observation = observation.clone();
+        self.database
+            .transaction(move |transaction, _| {
+                write_record(transaction, "cache_observation", &id, None, &observation)
             })
             .await
     }
@@ -380,21 +680,15 @@ impl ContextStateStore for SqliteContextStateStore {
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
-                let Some(mut document) =
-                    read_record::<ContextStateDocument>(transaction, "context", session.as_str())?
-                else {
+                let Some(mut document) = read_existing(transaction, &session)? else {
                     return Ok(());
                 };
-                if !document.revert(&messages) {
+                let Some(removed) = document.revert(&messages) else {
                     return Ok(());
-                }
-                write_record(
-                    transaction,
-                    "context",
-                    session.as_str(),
-                    Some(&session),
-                    &document,
-                )
+                };
+                texts::delete(transaction, &session, removed)?;
+                write_stored(transaction, &session, &mut document)?;
+                Ok(())
             })
             .await
     }
@@ -405,9 +699,11 @@ impl ContextStateStore for SqliteContextStateStore {
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
                 transaction.execute(
-                    "DELETE FROM records WHERE kind = 'context' AND id = ?1",
-                    [session.as_str()],
+                    "DELETE FROM records WHERE kind IN ('context', 'context_layouts', ?2)
+                     AND id = ?1",
+                    [session.as_str(), migration::UNMIGRATED],
                 )?;
+                texts::delete_session(transaction, &session)?;
                 bump_revision(transaction, &session)
             })
             .await

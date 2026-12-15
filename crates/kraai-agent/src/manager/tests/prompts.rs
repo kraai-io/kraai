@@ -90,6 +90,14 @@ fn request_prefix(request: &PendingStreamRequest) -> &str {
         .expect("request should start with its instruction prefix")
 }
 
+fn section<'a>(prompt: &'a prompts::TurnSystemPrompt, key: &str) -> Option<&'a str> {
+    prompt
+        .instructions
+        .iter()
+        .find(|section| section.key == key)
+        .map(|section| section.text.as_str())
+}
+
 fn request_instructions(request: &PendingStreamRequest) -> String {
     format!(
         "{}\n{}",
@@ -144,7 +152,7 @@ async fn active_profile_survives_refresh_and_rollback_without_skipping_revalidat
         )
         .await
         .unwrap();
-    assert!(request_prefix(&first).contains("ORIGINAL TURN PROMPT"));
+    assert!(request_file_context(&first).contains("ORIGINAL TURN PROMPT"));
     manager.complete_message(&first.message_id).await.unwrap();
     let original = manager.script_turn_context(&session).unwrap();
     let mut detached = manager.script_turn_context(&session).unwrap();
@@ -177,8 +185,8 @@ async fn active_profile_survives_refresh_and_rollback_without_skipping_revalidat
         .await
         .unwrap()
         .expect("continuation after rollback");
-    assert!(request_prefix(&continuation).contains("ORIGINAL TURN PROMPT"));
-    assert!(!request_prefix(&continuation).contains("REFRESHED TURN PROMPT"));
+    assert!(request_file_context(&continuation).contains("ORIGINAL TURN PROMPT"));
+    assert!(!request_file_context(&continuation).contains("REFRESHED TURN PROMPT"));
     manager
         .complete_message(&continuation.message_id)
         .await
@@ -209,8 +217,8 @@ async fn active_profile_survives_refresh_and_rollback_without_skipping_revalidat
         )
         .await
         .unwrap();
-    assert!(request_prefix(&next).contains("REFRESHED TURN PROMPT"));
-    assert!(!request_prefix(&next).contains("ORIGINAL TURN PROMPT"));
+    assert!(request_file_context(&next).contains("REFRESHED TURN PROMPT"));
+    assert!(!request_file_context(&next).contains("ORIGINAL TURN PROMPT"));
     cleanup_dir(data_dir).await;
 }
 
@@ -278,8 +286,8 @@ async fn prepare_start_stream_injects_latest_open_file() {
             .contains("Opened file: notes.txt\n```text\n1|new contents\n2|second line\n```")
     );
     assert!(!system_prompt.contains(file_path_str.as_str()));
-    assert!(!system_prompt.contains("# Kraai Commands"));
-    assert!(request_prefix(&request).contains("# Kraai Commands"));
+    assert!(system_prompt.contains("# Kraai Commands"));
+    assert!(!request_prefix(&request).contains("# Kraai Commands"));
     assert!(!request_prefix(&request).contains("1|new contents"));
 
     let _ = tokio::fs::remove_dir_all(&workspace_dir).await;
@@ -328,28 +336,20 @@ async fn missing_open_file_is_durably_closed_and_reported_once() {
         1,
     );
     let system_prompt = request_file_context(&request);
-    assert!(system_prompt.contains("automatically closed"));
-    assert!(system_prompt.contains("removed.txt"));
+    assert!(
+        system_prompt.contains("removed.txt was automatically closed because it no longer exists.")
+    );
     assert!(!system_prompt.contains("[temporarily unavailable:"));
 
-    let next_refresh = crate::context_state::refresh_context_state(
-        manager.context_state_store.as_ref(),
-        &session_id,
-        &request.message_id,
-        &[],
-        None,
-        Vec::new(),
-        &workspace_dir,
-    )
-    .await
-    .unwrap();
+    let document = manager.context_state_store.load(&session_id).await.unwrap();
+    assert!(document.open_files().is_empty());
     assert!(
-        !next_refresh
-            .notifications
+        document
+            .entries
             .iter()
-            .any(|notification| notification.contains("automatically closed"))
+            .filter(|entry| matches!(entry.source, kraai_persistence::ContextSource::File { .. }))
+            .all(|entry| entry.state == kraai_persistence::ContextEntryState::Notice)
     );
-    assert!(next_refresh.snapshots.is_empty());
 
     let _ = tokio::fs::remove_dir_all(&workspace_dir).await;
     cleanup_dir(data_dir).await;
@@ -390,7 +390,8 @@ async fn prepare_start_stream_omits_agents_md_when_workspace_file_is_missing() {
         panic!("missing static prefix");
     };
     assert!(prefix.contains("# Script Execution"));
-    assert!(prefix.contains("# Kraai Commands"));
+    assert!(!prefix.contains("# Kraai Commands"));
+    assert!(request_file_context(&request).contains("# Kraai Commands"));
     assert!(matches!(
         request
             .provider_request
@@ -466,7 +467,11 @@ async fn mcp_command_is_offered_only_with_configured_servers() {
             .build_turn_system_prompt(&session_id, &profile, &session.workspace_dir)
             .await
             .unwrap();
-        assert_eq!(prompt.prefix.contains(mcp.description), configured);
+        assert!(!prompt.prefix.contains(mcp.description));
+        assert_eq!(
+            section(&prompt, "commands").is_some_and(|text| text.contains(mcp.description)),
+            configured
+        );
         assert_eq!(
             manager
                 .available_commands(&session_id, &profile.commands)
@@ -499,7 +504,8 @@ async fn coding_prefix_includes_edit_command_guidance_without_a_profile_prompt()
         .await
         .unwrap();
 
-    let system_prompt = request_prefix(&request);
+    let system_prompt = request_file_context(&request);
+    assert!(!request_prefix(&request).contains(kraai_commands::edit_file::METADATA.description));
 
     let session = manager.require_session(&session_id).await.unwrap();
     assert!(
@@ -509,7 +515,7 @@ async fn coding_prefix_includes_edit_command_guidance_without_a_profile_prompt()
             .system_prompt
             .is_empty()
     );
-    assert!(system_prompt.contains("Scripts time out after 30sec."));
+    assert!(request_prefix(&request).contains("Scripts time out after 30sec."));
     let edit_command = kraai_commands::edit_file::METADATA;
     assert!(system_prompt.contains(edit_command.description));
     assert!(system_prompt.contains(edit_command.signature_help));
@@ -546,9 +552,9 @@ async fn execution_context_reports_selected_profile_grants_and_policy() {
             .build_turn_system_prompt(&session_id, &profile, &session.workspace_dir)
             .await
             .unwrap();
-        let context = prompt
-            .prefix
-            .split_once("# Execution Context\n")
+        assert!(!prompt.prefix.contains("# Execution Context"));
+        let context = section(&prompt, "execution-context")
+            .and_then(|text| text.split_once("# Execution Context\n"))
             .and_then(|(_, tail)| tail.lines().next())
             .expect("missing execution context");
         let context: serde_json::Value = serde_json::from_str(context).unwrap();
@@ -867,7 +873,7 @@ async fn user_agents_md_is_layered_and_refreshed_on_continuation() {
     );
     assert_eq!(
         prompt
-            .matches("Explicit user requests override AGENTS.md")
+            .matches("Explicit user requests override the profile prompt and AGENTS.md")
             .count(),
         1
     );

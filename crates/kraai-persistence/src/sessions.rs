@@ -303,6 +303,7 @@ impl SessionStore for SqliteSessionStore {
             for message in message_ids { delete_message_records(transaction, leases, &message)?; }
             transaction.execute("DELETE FROM execution_output WHERE execution_id IN (SELECT id FROM records WHERE kind = 'execution' AND session_id = ?1)", [id])?;
             transaction.execute("DELETE FROM execution_sources WHERE execution_id IN (SELECT id FROM records WHERE kind = 'execution' AND session_id = ?1)", [id])?;
+            transaction.execute("DELETE FROM context_texts WHERE session_id = ?1", [id])?;
             transaction.execute("DELETE FROM records WHERE session_id = ?1 AND kind NOT IN ('message', 'compaction')", [id])?;
             Ok(())
         }).await

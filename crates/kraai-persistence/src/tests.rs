@@ -14,7 +14,7 @@ async fn open_persistence(data_dir: &Path) -> Result<Persistence> {
     Persistence::open_with_turn_lease(data_dir, kraai_test_support::OUTLIVES_ANY_TEST).await
 }
 
-fn session(id: &str) -> SessionMeta {
+pub(crate) fn session(id: &str) -> SessionMeta {
     SessionMeta {
         revision: 0,
         id: SessionId::new(id),

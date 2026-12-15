@@ -40,8 +40,9 @@ pub use stream_deltas::StreamDelta;
 pub use usage::{RequestUsageStore, SqliteRequestUsageStore};
 
 pub use context::{
-    ContextStateDocument, ContextStateStore, FileContextSnapshot, InstructionSnapshot, OpenedFile,
-    SqliteContextStateStore,
+    CacheObservation, ContextEntry, ContextEntryState, ContextRefresh, ContextSource,
+    ContextStateDocument, ContextStateStore, ModelLayout, ModelLayouts, OpenedFile, RequestLayout,
+    SavedRefresh, SessionLayouts, SqliteContextStateStore,
 };
 pub use executions::{
     NewScriptExecution, PersistedScriptOutput, ScriptExecutionCompletion, ScriptExecutionRecord,
