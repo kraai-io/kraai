@@ -47,17 +47,24 @@ struct Cleanup {
     removed: usize,
 }
 
+pub(crate) fn token_prefixes(tokens: impl ExactSizeIterator<Item = usize>) -> Vec<usize> {
+    let mut prefixes = Vec::with_capacity(tokens.len().saturating_add(1));
+    let mut total = 0_usize;
+    prefixes.push(total);
+    for count in tokens {
+        total = total.saturating_add(count);
+        prefixes.push(total);
+    }
+    prefixes
+}
+
 pub(crate) fn plan(
     candidate: &Candidate<'_>,
     economics: &Economics<'_>,
     pressure: Option<&Pressure>,
     compaction: Option<&CompactionEstimate>,
 ) -> Plan {
-    let mut before = Vec::with_capacity(candidate.tokens.len().saturating_add(1));
-    before.push(0_usize);
-    for tokens in candidate.tokens {
-        before.push(before.last().copied().unwrap_or(0).saturating_add(*tokens));
-    }
+    let before = token_prefixes(candidate.tokens.iter().copied());
     let at = |index: usize| before.get(index).copied().unwrap_or(0);
     let total = before.last().copied().unwrap_or(0);
     let reusable = candidate.reusable.min(candidate.tokens.len());

@@ -200,6 +200,7 @@ impl ContextCompaction {
         let mut start = 0;
         let mut end = self.tail_start;
         let mut removed = 0;
+        let mut estimates = None;
         loop {
             let (source, indices) = rebuilt
                 .as_ref()
@@ -247,19 +248,20 @@ impl ContextCompaction {
                     continue;
                 }
                 Err(error) if !native && kraai_provider_core::is_context_overflow_error(&error) => {
-                    let size = |end: usize| {
+                    let mut size = |end: usize| {
                         self.measured_until(end)
                             .map(|tokens| tokens.saturating_sub(removed))
                             .or_else(|| {
                                 let items = *indices.get(end - start)?;
-                                Some(
-                                    source
-                                        .messages
-                                        .iter()
-                                        .take(items)
-                                        .map(ConversationItem::estimated_tokens)
-                                        .fold(0, usize::saturating_add),
-                                )
+                                let prefixes = estimates.get_or_insert_with(|| {
+                                    crate::context_plan::token_prefixes(
+                                        source
+                                            .messages
+                                            .iter()
+                                            .map(ConversationItem::estimated_tokens),
+                                    )
+                                });
+                                prefixes.get(items).copied()
                             })
                     };
                     if end < self.tail_start
@@ -351,6 +353,7 @@ impl ContextCompaction {
             );
             previous_boundary = Some(checkpoint.covered_through);
             rebuilt = Some((assembled.request, assembled.indices));
+            estimates = None;
             start = end;
             end = self.tail_start;
         }
