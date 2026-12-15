@@ -69,7 +69,7 @@ for (const { codex, symlinked } of fileContextCases) {
       script('kraai-open-files sample.txt'),
       script('42'),
       script('kraai-edit-file sample.txt [{start_line: 1, end_line: 1, old_text: "original\\r\\n", new_text: "updated\\r\\n"}]'),
-      script('kraai-close-files sample.txt'),
+      script('kraai-close-files sample.txt; "reopened\\r\\nsecond line\\n" | save --force sample.txt'),
       script('kraai-open-files sample.txt'),
       'Finished probe',
     ], { codex });
@@ -98,17 +98,28 @@ for (const { codex, symlinked } of fileContextCases) {
     const messages = provider.requests.map(request => request.input ?? request.messages);
     const text = message => typeof message.content === 'string' ? message.content
       : (message.content ?? []).map(part => part.text ?? '').join('');
-    const files = request => request.filter(message => text(message).startsWith('Opened file:'));
-    assert.equal(files(messages[0]).length, 0);
-    assert.equal(files(messages[1]).length, 1);
-    assert.match(text(files(messages[1])[0]), /1\|original\r\n2\|second line\n/);
-    assert.deepEqual(messages[2].slice(0, messages[1].length), messages[1]);
-    assert.equal(files(messages[3]).length, 1);
-    assert.match(text(messages[3].at(-1)), /1\|updated\r\n2\|second line\n/);
-    assert.ok(!text(files(messages[3])[0]).includes('1|original'));
-    assert.equal(files(messages[4]).length, 0);
-    assert.equal(files(messages[5]).length, 1);
-    assert.match(text(messages[5].at(-1)), /1\|updated\r\n/);
+    const contexts = request => request.map(text)
+      .filter(content => content.startsWith('Opened file:') || content.startsWith('sample.txt was closed'));
+    const snapshot = contents => `Opened file: sample.txt\n\`\`\`text\n${contents}\`\`\``;
+    const outdated = '\nEarlier snapshots of this file are outdated.';
+    const original = snapshot('1|original\r\n2|second line\n');
+    const updated = snapshot('1|updated\r\n2|second line\n') + outdated;
+    const closed = 'sample.txt was closed; earlier snapshots of it are outdated.';
+    const reopened = snapshot('1|reopened\r\n2|second line\n') + outdated;
+    assert.deepEqual(messages.map(contexts), [
+      [],
+      [original],
+      [original],
+      [original, updated],
+      [original, updated, closed],
+      [original, updated, closed, reopened],
+    ]);
+    for (let index = 1; index < messages.length; index++) {
+      assert.deepEqual(messages[index].slice(0, messages[index - 1].length), messages[index - 1]);
+    }
+    for (const [index, newest] of [[1, original], [3, updated], [4, closed], [5, reopened]]) {
+      assert.equal(text(messages[index].at(-1)), newest);
+    }
     const history = unwrap(await runtime.getHistoryPage(session, null, 200)).messages;
     assert.ok(!Object.values(history).some(message => message.content.type === 'file_context'));
     unwrap(await runtime.shutdown());

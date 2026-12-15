@@ -2,13 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use color_eyre::eyre::{Result, eyre};
-use kraai_persistence::{CompactionCheckpoint, RequestUsageStore, SqliteCompactionStore};
+use kraai_persistence::{
+    CompactionCheckpoint, ContextEntry, ContextStateStore, RequestUsageStore, SqliteCompactionStore,
+};
 use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest};
 use kraai_types::{
     ConversationItem, Message, MessageId, ModelId, ProviderId, RequestUsage, SessionId,
 };
-
-use crate::context_state::RefreshedContextState;
 
 mod summary;
 #[cfg(test)]
@@ -18,9 +18,13 @@ mod tests;
 pub struct ContextCompaction {
     pub(crate) store: SqliteCompactionStore,
     pub(crate) usage_store: Arc<dyn RequestUsageStore>,
+    pub(crate) context_store: Arc<dyn ContextStateStore>,
     pub(crate) session_id: SessionId,
     pub(crate) prefix: String,
-    pub(crate) context: RefreshedContextState,
+    /// The entries the compacted request keeps, from [`crate::context_plan::compacted`].
+    pub(crate) entries: Vec<ContextEntry>,
+    /// The context generation `entries` were saved at.
+    pub(crate) generation: u64,
     pub(crate) history: Arc<[Message]>,
     pub(crate) message_indices: Vec<usize>,
     /// The provider-reported size of a request that ends with each history message, taken from
@@ -45,63 +49,97 @@ pub struct CompactionOutcome {
     pub request: ProviderRequest,
     pub notification: String,
     pub requests: Vec<RequestUsage>,
+    /// What `request` was built from, or `None` when its entries could not be saved.
+    pub saved: Option<SavedContext>,
 }
 
+/// The saved file context a request was built from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedContext {
+    pub(crate) generation: u64,
+    /// The message the reply follows.
+    pub(crate) latest: MessageId,
+}
+
+pub(crate) struct Assembled {
+    pub(crate) request: ProviderRequest,
+    /// The context entry behind each request item.
+    pub(crate) slots: Vec<Option<usize>>,
+    /// Items before the first context entry or conversation message.
+    pub(crate) leading: usize,
+    /// The request item of each history message.
+    pub(crate) indices: Vec<usize>,
+}
+
+pub(crate) struct AssemblyBase<'a> {
+    pub(crate) prefix: &'a str,
+    pub(crate) previous: Option<&'a CompactionCheckpoint>,
+    pub(crate) pinned_user: Option<&'a ConversationItem>,
+    pub(crate) tool: Option<&'a kraai_provider_core::ScriptToolDefinition>,
+    pub(crate) options: &'a kraai_types::ModelOptionValues,
+}
+
+/// `entries` must be in request order: unanchored ones first, then by anchor position.
 pub(crate) fn assemble(
-    prefix: &str,
-    context: &RefreshedContextState,
-    previous: Option<&CompactionCheckpoint>,
+    base: &AssemblyBase<'_>,
+    entries: &[ContextEntry],
     history: &[Message],
-    tool: Option<kraai_provider_core::ScriptToolDefinition>,
-    options: &kraai_types::ModelOptionValues,
-) -> (ProviderRequest, Vec<usize>) {
+) -> Assembled {
     let mut messages = vec![ConversationItem::System {
-        text: prefix.to_string(),
+        text: base.prefix.to_string(),
     }];
-    if let Some(checkpoint) = previous {
+    messages.extend(base.pinned_user.cloned());
+    if let Some(checkpoint) = base.previous {
         messages.extend(checkpoint.replacement.clone());
     }
+    let leading = messages.len();
+    let mut slots = vec![None; leading];
     let retained: HashSet<_> = history.iter().map(|message| &message.id).collect();
     let mut anchored: HashMap<_, Vec<_>> = HashMap::new();
-    for instruction in &context.instructions {
-        let item = ConversationItem::FileContext {
-            text: instruction.text.clone(),
+    let rendered = crate::context_state::render_entries(entries);
+    for (index, (entry, text)) in entries.iter().zip(rendered).enumerate() {
+        let Some(text) = text else {
+            continue;
         };
-        match instruction
+        match entry
             .anchor
             .as_ref()
             .filter(|anchor| retained.contains(anchor))
         {
-            Some(anchor) => anchored.entry(anchor).or_default().push(item),
-            None => messages.push(item),
+            Some(anchor) => anchored
+                .entry(anchor.clone())
+                .or_default()
+                .push((index, text)),
+            None => {
+                messages.push(ConversationItem::FileContext { text });
+                slots.push(Some(index));
+            }
         }
     }
-    for snapshot in &context.snapshots {
-        let item = ConversationItem::FileContext {
-            text: snapshot.text.clone(),
-        };
-        if retained.contains(&snapshot.anchor) {
-            anchored.entry(&snapshot.anchor).or_default().push(item);
-        } else {
-            messages.push(item);
-        }
-    }
+    messages.reserve(history.len());
     let mut indices = Vec::with_capacity(history.len());
     for message in history {
         indices.push(messages.len());
         messages.push(crate::rereads::model_item(&message.content, &retained));
-        if let Some(files) = anchored.remove(&message.id) {
-            messages.extend(files);
+        slots.push(None);
+        for (index, text) in anchored.remove(&message.id).into_iter().flatten() {
+            messages.push(ConversationItem::FileContext { text });
+            slots.push(Some(index));
         }
     }
     let mut request = ProviderRequest {
         messages,
-        script_tool: tool,
-        options: options.clone(),
+        script_tool: base.tool.cloned(),
+        options: base.options.clone(),
         measured: None,
     };
     limit_request_images(&mut request);
-    (request, indices)
+    Assembled {
+        request,
+        slots,
+        leading,
+        indices,
+    }
 }
 
 impl ContextCompaction {
@@ -149,7 +187,7 @@ impl ContextCompaction {
             return Err(eyre!("Missing compaction boundary"));
         }
         let mut native = providers.supports_native_compaction(provider_id, model_id)?;
-        let budget = match providers.get_provider(provider_id) {
+        let mut limit = match providers.get_provider(provider_id) {
             Some(provider) => provider
                 .get_model(model_id)
                 .await
@@ -162,6 +200,7 @@ impl ContextCompaction {
         let mut start = 0;
         let mut end = self.tail_start;
         let mut removed = 0;
+        let mut estimates = None;
         loop {
             let (source, indices) = rebuilt
                 .as_ref()
@@ -209,14 +248,38 @@ impl ContextCompaction {
                     continue;
                 }
                 Err(error) if !native && kraai_provider_core::is_context_overflow_error(&error) => {
-                    let cut = budget.and_then(|budget| {
+                    let mut size = |end: usize| {
+                        self.measured_until(end)
+                            .map(|tokens| tokens.saturating_sub(removed))
+                            .or_else(|| {
+                                let items = *indices.get(end - start)?;
+                                let prefixes = estimates.get_or_insert_with(|| {
+                                    crate::context_plan::token_prefixes(
+                                        source
+                                            .messages
+                                            .iter()
+                                            .map(ConversationItem::estimated_tokens),
+                                    )
+                                });
+                                prefixes.get(items).copied()
+                            })
+                    };
+                    if end < self.tail_start
+                        && let Some(tokens) = size(end)
+                    {
+                        limit = limit.map(|limit| limit.min(tokens / 2));
+                    }
+                    let cut = limit.and_then(|limit| {
                         (start + 1..end).rev().find(|cut| {
-                            self.measured_until(*cut)
-                                .is_some_and(|tokens| tokens.saturating_sub(removed) <= budget)
+                            self.history.get(*cut).is_some_and(|message| {
+                                matches!(message.content, ConversationItem::Assistant { .. })
+                            }) && size(*cut).is_some_and(|tokens| tokens <= limit)
                         })
                     });
                     let Some(cut) = cut else {
-                        return Err(error);
+                        return Err(error.wrap_err(
+                            "No earlier turn splits the compaction input to fit the context window",
+                        ));
                     };
                     tracing::warn!(
                         "Compaction input exceeded the context window; compacting the older part first"
@@ -262,23 +325,23 @@ impl ContextCompaction {
             } else {
                 self.tail_start
             };
-            let (mut request, indices) = assemble(
-                &self.prefix,
-                &self.context,
-                Some(&checkpoint),
+            let assembled = assemble(
+                &AssemblyBase {
+                    prefix: &self.prefix,
+                    previous: Some(&checkpoint),
+                    pinned_user: None,
+                    tool: original.script_tool.as_ref(),
+                    options: &original.options,
+                },
+                &self.entries,
                 self.history.get(end..kept_until).unwrap_or_default(),
-                original.script_tool.clone(),
-                &original.options,
             );
             if last {
-                crate::context_state::append_notifications(
-                    &mut request,
-                    &self.context.notifications,
-                );
                 return Ok(CompactionOutcome {
-                    request,
+                    request: assembled.request,
                     notification: "Conversation context compacted.".into(),
                     requests,
+                    saved: self.save_entries().await,
                 });
             }
             removed = self.measured_until(end).unwrap_or_default().saturating_sub(
@@ -289,9 +352,31 @@ impl ContextCompaction {
                     .sum(),
             );
             previous_boundary = Some(checkpoint.covered_through);
-            rebuilt = Some((request, indices));
+            rebuilt = Some((assembled.request, assembled.indices));
+            estimates = None;
             start = end;
             end = self.tail_start;
+        }
+    }
+
+    async fn save_entries(&self) -> Option<SavedContext> {
+        let latest = self.history.last()?.id.clone();
+        match self
+            .context_store
+            .save_compacted(&self.session_id, self.generation, self.entries.clone())
+            .await
+        {
+            Ok(Some(generation)) => Some(SavedContext { generation, latest }),
+            Ok(None) => {
+                tracing::warn!(session_id = %self.session_id,
+                    "File context changed during compaction; keeping the newer context");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(session_id = %self.session_id, %error,
+                    "Failed to drop outdated context after compaction");
+                None
+            }
         }
     }
 }

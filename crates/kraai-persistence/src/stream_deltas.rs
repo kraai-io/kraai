@@ -20,15 +20,22 @@ pub enum StreamDelta {
     },
     Usage {
         usage: TokenUsage,
+        #[serde(default)]
+        request_digest: Option<u64>,
     },
     Reset,
 }
 
 impl StreamDelta {
     pub fn apply(&self, message: &mut Message) -> Result<()> {
-        if let Self::Usage { usage } = self {
+        if let Self::Usage {
+            usage,
+            request_digest,
+        } = self
+        {
             if let Some(generation) = message.generation.as_mut() {
                 generation.usage = Some(usage.clone());
+                generation.request_digest = *request_digest;
             }
             return Ok(());
         }

@@ -1,9 +1,13 @@
 use super::*;
 
 use color_eyre::Result;
-use kraai_persistence::{ContextStateDocument, FileContextSnapshot, SqliteContextStateStore};
+use kraai_persistence::{
+    CacheObservation, ContextEntry, ContextRefresh, ContextStateDocument, ModelLayout, ReplyUsage,
+    SavedRefresh, SqliteContextStateStore,
+};
 use kraai_test_support::hang_guard;
 use kraai_types::ContextStateEvent;
+use kraai_types::{ModelId, ProviderId};
 
 struct PausedContextStore {
     inner: SqliteContextStateStore,
@@ -51,17 +55,52 @@ impl ContextStateStore for PausedContextStore {
             .await
     }
 
-    async fn save_snapshots(
+    async fn save_refresh(
         &self,
         session_id: &SessionId,
-        revision: Option<&str>,
-        snapshots: Vec<FileContextSnapshot>,
-        removals: Vec<ContextStateMutation>,
+        generation: u64,
+        refresh: ContextRefresh,
         revertible: &std::collections::HashSet<kraai_types::MessageId>,
-    ) -> Result<()> {
+    ) -> Result<Option<SavedRefresh>> {
         self.inner
-            .save_snapshots(session_id, revision, snapshots, removals, revertible)
+            .save_refresh(session_id, generation, refresh, revertible)
             .await
+    }
+
+    async fn save_compacted(
+        &self,
+        session_id: &SessionId,
+        generation: u64,
+        entries: Vec<ContextEntry>,
+    ) -> Result<Option<u64>> {
+        self.inner
+            .save_compacted(session_id, generation, entries)
+            .await
+    }
+
+    async fn record_sent(
+        &self,
+        session_id: &SessionId,
+        generation: u64,
+        layout: ModelLayout,
+    ) -> Result<bool> {
+        self.inner.record_sent(session_id, generation, layout).await
+    }
+
+    async fn cache_observation(
+        &self,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) -> Result<Option<CacheObservation>> {
+        self.inner.cache_observation(provider_id, model_id).await
+    }
+
+    async fn record_reply(
+        &self,
+        session_id: &SessionId,
+        reply: &ReplyUsage,
+    ) -> Result<Option<CacheObservation>> {
+        self.inner.record_reply(session_id, reply).await
     }
 
     async fn revert_messages(
@@ -70,14 +109,6 @@ impl ContextStateStore for PausedContextStore {
         messages: &[kraai_types::MessageId],
     ) -> Result<()> {
         self.inner.revert_messages(session_id, messages).await
-    }
-
-    async fn save_instructions(
-        &self,
-        session_id: &SessionId,
-        instructions: Vec<kraai_persistence::InstructionSnapshot>,
-    ) -> Result<()> {
-        self.inner.save_instructions(session_id, instructions).await
     }
 
     async fn delete(&self, session_id: &SessionId) -> Result<()> {

@@ -199,6 +199,14 @@ impl ProviderManager {
         .collect()
     }
 
+    pub async fn quote(
+        &self,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) -> Option<crate::PriceQuote> {
+        self.pricing.quote(provider_id, model_id).await
+    }
+
     pub fn supports_native_compaction(
         &self,
         provider_id: &ProviderId,

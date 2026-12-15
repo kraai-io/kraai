@@ -1,6 +1,7 @@
 mod compaction;
 mod error;
 pub use error::{AgentError, AgentResult};
+mod context_plan;
 mod context_state;
 mod manager;
 mod profiles;
@@ -9,7 +10,7 @@ mod rereads;
 pub use request_usage::{AuxiliaryRequestUsage, AuxiliaryUsageRecorder};
 mod skills;
 
-pub use compaction::{CompactionOutcome, ContextCompaction};
+pub use compaction::{CompactionOutcome, ContextCompaction, SavedContext};
 pub use skills::discover_skill_read_roots;
 
 pub use manager::{

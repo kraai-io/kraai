@@ -54,3 +54,9 @@ CREATE TABLE IF NOT EXISTS model_lists (
     data TEXT,
     claimed_until INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS context_texts (
+    session_id TEXT NOT NULL,
+    id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (session_id, id)
+);

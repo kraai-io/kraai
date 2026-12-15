@@ -1,11 +1,32 @@
 use super::*;
-use crate::compaction::{ContextCompaction, assemble};
+use crate::compaction::{AssemblyBase, ContextCompaction, SavedContext, assemble};
+use crate::context_plan::{self, CompactionEstimate, Economics, Pressure, Rebuild};
+use kraai_persistence::{
+    CacheObservation, ContextRefresh, ModelLayout, ModelLayouts, ReplyUsage, RequestLayout,
+};
+
+const REFRESH_ATTEMPTS: usize = 3;
 
 pub(super) struct ModelContext {
     pub(super) request: ProviderRequest,
     pub(super) compaction: Option<ContextCompaction>,
     pub(super) compact_first: bool,
     pub(super) notifications: Vec<String>,
+    pub(super) saved: SavedContext,
+}
+
+#[derive(Clone, Copy)]
+struct RefreshInput<'a> {
+    session_id: &'a SessionId,
+    history: &'a Arc<[Message]>,
+    previous: Option<&'a kraai_persistence::CompactionCheckpoint>,
+    pinned_user: Option<&'a ConversationItem>,
+    latest: &'a MessageId,
+    prompt: &'a prompts::TurnSystemPrompt,
+    script_tool: Option<&'a ScriptToolDefinition>,
+    compaction_point: Option<usize>,
+    selection: &'a kraai_types::ModelSelection,
+    profile: crate::context_state::ProfileTurn<'a>,
 }
 
 impl ModelContext {
@@ -87,12 +108,13 @@ impl AgentManager {
         compaction_point: Option<usize>,
         selection: &kraai_types::ModelSelection,
     ) -> AgentResult<ModelContext> {
+        let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
         let store = self.persistence.compactions().clone();
         let mut checkpoints = store
             .compatible_checkpoints(
                 history.iter().map(|message| &message.id),
-                &selection.provider_id,
-                &selection.model_id,
+                provider_id,
+                model_id,
             )
             .await?;
         let (start, previous) = history
@@ -112,6 +134,14 @@ impl AgentManager {
             .find(|(_, message)| matches!(message.content, ConversationItem::User { .. }));
         let pinned_user = latest_user
             .filter(|(index, _)| *index < start)
+            .filter(|_| {
+                !previous.as_ref().is_some_and(|checkpoint| {
+                    checkpoint
+                        .replacement
+                        .iter()
+                        .any(|item| matches!(item, ConversationItem::User { .. }))
+                })
+            })
             .map(|(_, message)| match &message.content {
                 ConversationItem::User { content } => ConversationItem::User {
                     content: content.without_images(),
@@ -126,19 +156,369 @@ impl AgentManager {
             .last()
             .map(|message| message.id.clone())
             .ok_or_else(|| eyre!("Cannot prepare file context without a conversation message"))?;
-        let history: Vec<_> = history.into_iter().skip(start).collect();
-        let files = crate::context_state::refresh_context_state(
-            self.context_state_store.as_ref(),
+        let previous_profile = history
+            .iter()
+            .rev()
+            .filter(|message| !matches!(message.content, ConversationItem::User { .. }))
+            .find_map(|message| message.agent_profile_id.as_deref());
+        let profile = crate::context_state::ProfileTurn {
+            name: &prompt.profile_name,
+            switched: previous_profile.is_some_and(|previous| previous != prompt.profile_id),
+        };
+        let history: Arc<[Message]> = history.into_iter().skip(start).collect();
+        let input = RefreshInput {
             session_id,
-            &latest,
-            &history,
-            previous
-                .as_ref()
-                .map(|checkpoint| &checkpoint.covered_through),
-            prompt.instructions.clone(),
-            &prompt.workspace_dir,
-        )
+            history: &history,
+            previous: previous.as_ref(),
+            pinned_user: pinned_user.as_ref(),
+            latest: &latest,
+            prompt,
+            script_tool: script_tool.as_ref(),
+            compaction_point,
+            selection,
+            profile,
+        };
+        for _ in 0..REFRESH_ATTEMPTS {
+            if let Some(context) = self.refresh_model_context(&input).await? {
+                return Ok(context);
+            }
+        }
+        Err(AgentError::conflict(
+            "File context kept changing while the request was being prepared",
+        ))
+    }
+
+    /// Returns `None` when the file context changed before the refresh could be saved.
+    async fn refresh_model_context(
+        &self,
+        input: &RefreshInput<'_>,
+    ) -> AgentResult<Option<ModelContext>> {
+        let RefreshInput {
+            session_id,
+            history,
+            previous,
+            pinned_user,
+            latest,
+            prompt,
+            script_tool,
+            compaction_point,
+            selection,
+            profile,
+        } = *input;
+        let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
+        let context_store = self.context_state_store.as_ref();
+        let document = context_store.load(session_id).await?;
+        let sequence = document.sequence.saturating_add(1);
+        let layouts = document.layouts(provider_id, model_id).cloned();
+        let submitted = layouts
+            .as_ref()
+            .and_then(|layouts| layouts.submitted.as_ref());
+        let workspace = prompt.workspace_dir.clone();
+        let opened = document.open_files();
+        let files = tokio::task::spawn_blocking(move || {
+            crate::context_state::read_open_files(opened, &workspace)
+        })
         .await?;
+        let update = crate::context_state::update_entries(
+            document.entries,
+            files,
+            prompt.instructions.clone(),
+            history,
+            previous.is_some(),
+            sequence,
+            &prompt.workspace_dir,
+        );
+
+        let observation = self
+            .cache_observation(session_id, history, submitted, selection)
+            .await;
+
+        let base = AssemblyBase {
+            prefix: &prompt.prefix,
+            previous,
+            pinned_user,
+            tool: script_tool,
+            options: &selection.options,
+        };
+        let mut candidate = assemble(&base, &update.entries, history);
+        let hashes = context_plan::request_hashes(&candidate.request);
+        let candidate_digests = context_plan::prefix_digests(&hashes);
+        let measurements = Measurements::new(
+            history,
+            previous,
+            selection,
+            layouts.as_ref(),
+            (&candidate, &candidate_digests),
+        );
+        candidate.request.measured = measurements.measured(&candidate.request, &candidate.indices);
+        let reusable = context_plan::reusable_items(&hashes, submitted);
+        let tokens: Vec<_> = candidate
+            .request
+            .messages
+            .iter()
+            .map(ConversationItem::estimated_tokens)
+            .collect();
+        let pressure = compaction_point.map(|compaction_point| Pressure {
+            compaction_point,
+            projected: candidate.request.input_tokens(),
+        });
+        let output_tokens = last_output_tokens(history, selection);
+        let providers = self.cloned_provider_manager();
+        let compaction_estimate = (!history.is_empty()).then(|| {
+            let native = providers
+                .supports_native_compaction(provider_id, model_id)
+                .unwrap_or(false);
+            compaction_estimate(
+                &candidate,
+                &tokens,
+                &update.entries,
+                previous,
+                output_tokens,
+                measurements.tail_start,
+                native,
+            )
+        });
+        let quote = providers.quote(provider_id, model_id).await;
+        let has_price = quote.is_some();
+        let price = move |usage: &kraai_types::TokenUsage| {
+            quote
+                .as_ref()
+                .and_then(|quote| quote.estimate(usage))
+                .map(|cost| cost.amount)
+        };
+        let economics = Economics::new(
+            has_price.then_some(&price as context_plan::PriceFn<'_>),
+            observation.as_ref(),
+            output_tokens,
+        );
+        let plan = context_plan::plan(
+            &context_plan::Candidate {
+                tokens: &tokens,
+                slots: &candidate.slots,
+                entries: &update.entries,
+                reusable,
+            },
+            &economics,
+            pressure.as_ref(),
+            compaction_estimate.as_ref(),
+        );
+        let instruction_order: Vec<_> = prompt
+            .instructions
+            .iter()
+            .map(|section| section.key)
+            .collect();
+        let entries = context_plan::rebuild(
+            update.entries.clone(),
+            plan.cut,
+            &Rebuild {
+                slots: &candidate.slots,
+                leading: candidate.leading,
+                reusable,
+                latest: history.last().map(|message| &message.id),
+                sequence,
+                instruction_order: &instruction_order,
+            },
+        );
+        let (mut request, items, digests, indices, slots) = if entries == update.entries {
+            (
+                candidate.request,
+                hashes,
+                candidate_digests,
+                candidate.indices,
+                candidate.slots,
+            )
+        } else {
+            let assembled = assemble(&base, &entries, history);
+            let items = context_plan::request_hashes(&assembled.request);
+            let digests = context_plan::prefix_digests(&items);
+            (
+                assembled.request,
+                items,
+                digests,
+                assembled.indices,
+                assembled.slots,
+            )
+        };
+        request.measured = measurements.measured(&request, &indices);
+        let measured_through = measurements.measured_through(&request, &indices, &digests);
+        let Some(saved) = context_store
+            .save_refresh(
+                session_id,
+                document.generation,
+                ContextRefresh {
+                    entries,
+                    sequence,
+                    removals: update.removals,
+                },
+                &history.iter().map(|message| message.id.clone()).collect(),
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let sent = context_plan::reusable_items(&items, submitted);
+        let positions = context_plan::entry_positions(&slots, saved.entries.len());
+        let unsent = |index: usize| {
+            positions
+                .get(index)
+                .copied()
+                .flatten()
+                .is_some_and(|position| position >= sent)
+        };
+        let kept: HashSet<_> = history
+            .get(measurements.tail_start..)
+            .unwrap_or_default()
+            .iter()
+            .map(|message| &message.id)
+            .collect();
+        let compaction = (!history.is_empty()).then(|| ContextCompaction {
+            store: self.persistence.compactions().clone(),
+            usage_store: self.usage_store.clone(),
+            context_store: self.context_state_store.clone(),
+            session_id: session_id.clone(),
+            prefix: prompt.prefix.clone(),
+            entries: context_plan::compacted(
+                &saved.entries,
+                &unsent,
+                &kept,
+                &instruction_order,
+                sequence,
+            ),
+            generation: saved.generation,
+            history: Arc::clone(history),
+            message_indices: indices,
+            measured_through,
+            tail_start: measurements.tail_start,
+            previous_boundary: previous.map(|checkpoint| checkpoint.covered_through.clone()),
+            on_usage: None,
+            usage_barrier: None,
+            image_resolver: None,
+        });
+        Ok(Some(ModelContext {
+            request,
+            compaction,
+            compact_first: plan.compact,
+            notifications: crate::context_state::notifications(
+                update.file_notifications,
+                &update.sections,
+                &profile,
+            ),
+            saved: SavedContext {
+                generation: saved.generation,
+                latest: latest.clone(),
+            },
+        }))
+    }
+
+    /// Records the usage reported for the last sent request, if not yet recorded, and returns
+    /// what the model's reported usage showed about prompt caching. Failing to record it only
+    /// leaves it for a later request to record.
+    async fn cache_observation(
+        &self,
+        session_id: &SessionId,
+        history: &[Message],
+        submitted: Option<&RequestLayout>,
+        selection: &kraai_types::ModelSelection,
+    ) -> Option<CacheObservation> {
+        let store = self.context_state_store.as_ref();
+        let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
+        let reply = unrecorded_reply(history, submitted, selection);
+        let recorded = match &reply {
+            Some(reply) => store.record_reply(session_id, reply).await,
+            None => store.cache_observation(provider_id, model_id).await,
+        };
+        let error = match recorded {
+            Ok(observation) => return observation,
+            Err(error) => error,
+        };
+        tracing::warn!(%error, "Failed to record prompt cache observations");
+        let mut observation = store
+            .cache_observation(provider_id, model_id)
+            .await
+            .ok()
+            .flatten();
+        if let Some(reply) = reply {
+            observation
+                .get_or_insert_with(CacheObservation::default)
+                .record(&reply.layout.layout, &reply.usage);
+        }
+        observation
+    }
+}
+
+/// The usage reported for the last sent request, unless it was already recorded.
+fn unrecorded_reply(
+    history: &[Message],
+    submitted: Option<&RequestLayout>,
+    selection: &kraai_types::ModelSelection,
+) -> Option<ReplyUsage> {
+    let layout = submitted.filter(|layout| !layout.observed)?;
+    let digest = context_plan::request_digest(&layout.items);
+    let (reply, usage) = history.iter().find_map(|message| {
+        let generation = message.generation.as_ref()?;
+        (message.parent_id.as_ref() == Some(&layout.latest)
+            && generation.provider_id == selection.provider_id
+            && generation.model_id == selection.model_id
+            && generation.request_digest == Some(digest))
+        .then_some((
+            message.id.clone(),
+            snapshot::message_context_usage(message)?.usage,
+        ))
+    })?;
+    Some(ReplyUsage {
+        layout: ModelLayout {
+            provider_id: selection.provider_id.clone(),
+            model_id: selection.model_id.clone(),
+            layout: layout.clone(),
+        },
+        reply,
+        usage,
+    })
+}
+
+/// Provider-reported request sizes from the replies in the history.
+struct Measurements {
+    reported: Option<Reported>,
+    /// The size of a request that ends with each history message, from the reply after it.
+    measured_through: Vec<Option<Sample>>,
+    /// Compaction keeps the history from here on verbatim.
+    tail_start: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Sample {
+    tokens: usize,
+    /// The digest of the request the reply answered.
+    digest: Option<u64>,
+}
+
+impl Sample {
+    /// Whether the reply answered the items of a request before `item`, given the
+    /// [`context_plan::prefix_digests`] of that request.
+    fn answered(self, digests: &[u64], item: usize) -> bool {
+        self.digest
+            .is_some_and(|digest| digests.get(item) == Some(&digest))
+    }
+}
+
+/// The latest reported usage whose request is known.
+struct Reported {
+    /// The history index of the reply that carries it.
+    reply: usize,
+    tokens: usize,
+    /// The estimated size of the request the reply answered.
+    request_tokens: usize,
+}
+
+impl Measurements {
+    /// `candidate` is the request being built, with the prefix digests of its items.
+    fn new(
+        history: &[Message],
+        previous: Option<&kraai_persistence::CompactionCheckpoint>,
+        selection: &kraai_types::ModelSelection,
+        layouts: Option<&ModelLayouts>,
+        (candidate, digests): (&crate::compaction::Assembled, &[u64]),
+    ) -> Self {
         let superseded_usage: HashSet<_> = previous
             .iter()
             .flat_map(|checkpoint| &checkpoint.superseded_usage)
@@ -151,17 +531,57 @@ impl AgentManager {
                     context.provider_id == selection.provider_id
                         && context.model_id == selection.model_id
                 })
-                .map(|context| context.usage)
+                .map(|context| {
+                    let digest = message
+                        .generation
+                        .as_ref()
+                        .and_then(|generation| generation.request_digest);
+                    (context.usage, digest)
+                })
         };
+        let measured = layouts.and_then(|layouts| layouts.measured.as_ref());
+        let submitted = layouts
+            .and_then(|layouts| layouts.submitted.as_ref())
+            .map(|layout| (layout, context_plan::request_digest(&layout.items)));
         let reported = history
             .iter()
             .enumerate()
             .rev()
-            .find_map(|(index, message)| usage(message).map(|usage| (index, usage)));
-        let measured_through: Vec<_> = history
+            .filter_map(|(index, message)| Some((index, message, usage(message)?)))
+            .find_map(|(reply, message, (usage, digest))| {
+                let item = candidate.indices.get(reply).copied()?;
+                let sample = Sample {
+                    tokens: usage.used_context_tokens(),
+                    digest,
+                };
+                let request_tokens = if sample.answered(digests, item) {
+                    prefix_tokens(&candidate.request, item)
+                } else if let Some(measured) =
+                    measured.filter(|measured| measured.reply == message.id)
+                {
+                    measured.estimated_tokens
+                } else if let Some((submitted, _)) =
+                    submitted.filter(|(_, submitted)| digest == Some(*submitted))
+                {
+                    submitted.estimated_tokens
+                } else {
+                    return None;
+                };
+                Some(Reported {
+                    reply,
+                    tokens: sample.tokens,
+                    request_tokens,
+                })
+            });
+        let measured_through = history
             .iter()
             .skip(1)
-            .map(|message| usage(message).map(|usage| usage.prompt_tokens()))
+            .map(|message| {
+                usage(message).map(|(usage, digest)| Sample {
+                    tokens: usage.prompt_tokens(),
+                    digest,
+                })
+            })
             .chain([None])
             .collect();
         let tail_start = history
@@ -169,56 +589,145 @@ impl AgentManager {
             .rposition(|message| snapshot::message_context_usage(message).is_some())
             .filter(|index| *index > 0)
             .unwrap_or(history.len());
-        let history: Arc<[Message]> = history.into();
-        let (mut request, mut message_indices) = assemble(
-            &prompt.prefix,
-            &files,
-            previous.as_ref(),
-            &history,
-            script_tool,
-            &selection.options,
-        );
-        if let Some(user) = &pinned_user
-            && !previous.as_ref().is_some_and(|p| {
-                p.replacement
-                    .iter()
-                    .any(|item| matches!(item, ConversationItem::User { .. }))
-            })
-        {
-            request.messages.insert(1, user.clone());
-            message_indices.iter_mut().for_each(|index| *index += 1);
-        }
-        crate::context_state::append_notifications(&mut request, &files.notifications);
-        request.measured = reported.and_then(|(index, usage)| {
-            message_indices
-                .get(index)
-                .map(|item| kraai_provider_core::MeasuredInput {
-                    items: item + 1,
-                    tokens: usage.used_context_tokens(),
-                })
-        });
-        let compact_first = compaction_point.is_some_and(|point| request.input_tokens() >= point);
-        let notifications = files.notifications.clone();
-        let compaction = (!history.is_empty()).then(|| ContextCompaction {
-            store,
-            usage_store: self.usage_store.clone(),
-            session_id: session_id.clone(),
-            prefix: prompt.prefix.clone(),
-            context: files,
-            history,
-            message_indices,
+        Self {
+            reported,
             measured_through,
             tail_start,
-            previous_boundary: previous.map(|checkpoint| checkpoint.covered_through),
-            on_usage: None,
-            usage_barrier: None,
-            image_resolver: None,
-        });
-        Ok(ModelContext {
-            request,
-            compaction,
-            compact_first,
-            notifications,
+        }
+    }
+
+    /// The reported size of `request` up to and including the reply, with the items before the
+    /// reply that differ from the measured request counted at their estimate. `indices` holds
+    /// the request item of each history message.
+    fn measured(
+        &self,
+        request: &ProviderRequest,
+        indices: &[usize],
+    ) -> Option<kraai_provider_core::MeasuredInput> {
+        let reported = self.reported.as_ref()?;
+        let item = *indices.get(reported.reply)?;
+        Some(kraai_provider_core::MeasuredInput {
+            items: item + 1,
+            tokens: reported.corrected(reported.tokens, request, item),
         })
+    }
+
+    /// The reported size of the request that ends with each history message of `request`, given
+    /// the [`context_plan::prefix_digests`] of `request`. The latest known one is corrected the
+    /// way [`Self::measured`] is; the others count only where `request` repeats the exact items
+    /// they measured.
+    fn measured_through(
+        &self,
+        request: &ProviderRequest,
+        indices: &[usize],
+        digests: &[u64],
+    ) -> Vec<Option<usize>> {
+        self.measured_through
+            .iter()
+            .zip(indices.iter().skip(1))
+            .enumerate()
+            .map(|(index, (sample, item))| {
+                let sample = (*sample)?;
+                match &self.reported {
+                    Some(reported) if reported.reply == index + 1 => {
+                        Some(reported.corrected(sample.tokens, request, *item))
+                    }
+                    _ => sample.answered(digests, *item).then_some(sample.tokens),
+                }
+            })
+            .chain([None])
+            .collect()
+    }
+}
+
+impl Reported {
+    /// `tokens` reported for the items before `item` of the measured request, with the items
+    /// before `item` of `request` counted instead at their estimate where they differ.
+    fn corrected(&self, tokens: usize, request: &ProviderRequest, item: usize) -> usize {
+        tokens
+            .saturating_add(prefix_tokens(request, item))
+            .saturating_sub(self.request_tokens)
+    }
+}
+
+fn prefix_tokens(request: &ProviderRequest, items: usize) -> usize {
+    request
+        .messages
+        .iter()
+        .take(items)
+        .map(ConversationItem::estimated_tokens)
+        .fold(0, usize::saturating_add)
+}
+
+fn last_output_tokens(history: &[Message], selection: &kraai_types::ModelSelection) -> usize {
+    history
+        .iter()
+        .rev()
+        .find_map(|message| {
+            let context = snapshot::message_context_usage(message)?;
+            (context.provider_id == selection.provider_id && context.model_id == selection.model_id)
+                .then(|| {
+                    context
+                        .usage
+                        .output_tokens
+                        .saturating_add(context.usage.reasoning_tokens)
+                })
+        })
+        .unwrap_or(0)
+}
+
+/// The compacted request keeps the system prompt, recent user messages, the summary, the
+/// current context entries and the history from `tail_start` on.
+fn compaction_estimate(
+    candidate: &crate::compaction::Assembled,
+    tokens: &[usize],
+    entries: &[kraai_persistence::ContextEntry],
+    previous: Option<&kraai_persistence::CompactionCheckpoint>,
+    output_tokens: usize,
+    tail_start: usize,
+    native: bool,
+) -> CompactionEstimate {
+    let kept_tokens = tokens.first().copied().unwrap_or(0);
+    let summary_tokens = previous
+        .and_then(|checkpoint| checkpoint.usage.as_ref())
+        .map_or(output_tokens, |usage| {
+            usage.output_tokens.saturating_add(usage.reasoning_tokens)
+        });
+    let tail_item = candidate
+        .indices
+        .get(tail_start)
+        .copied()
+        .unwrap_or(tokens.len());
+    let user_budget = if native { 64_000 } else { 20_000 };
+    let user_tokens = candidate
+        .request
+        .messages
+        .iter()
+        .zip(tokens)
+        .take(tail_item)
+        .filter(|(item, _)| matches!(item, ConversationItem::User { .. }))
+        .map(|(_, tokens)| *tokens)
+        .fold(0, usize::saturating_add)
+        .min(user_budget);
+    let tail_tokens = tokens
+        .iter()
+        .zip(&candidate.slots)
+        .skip(tail_item)
+        .filter(|(_, slot)| slot.is_none())
+        .map(|(tokens, _)| *tokens)
+        .fold(0, usize::saturating_add);
+    let current_tokens = entries
+        .iter()
+        .filter(|entry| entry.state == kraai_persistence::ContextEntryState::Current)
+        .map(|entry| kraai_types::estimate_text_tokens(&entry.text))
+        .fold(0, usize::saturating_add);
+    CompactionEstimate {
+        kept_tokens,
+        summary_tokens,
+        result_tokens: kept_tokens
+            .saturating_add(user_tokens)
+            .saturating_add(summary_tokens)
+            .saturating_add(current_tokens)
+            .saturating_add(tail_tokens),
     }
 }

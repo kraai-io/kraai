@@ -225,7 +225,7 @@ async fn usage_only_updates_reach_observers_and_reopened_storage() {
         ..Default::default()
     };
     manager
-        .set_streaming_message_usage(&request.message_id, usage.clone())
+        .set_streaming_message_usage(&request.message_id, usage.clone(), 0)
         .await
         .unwrap();
     let before = observer

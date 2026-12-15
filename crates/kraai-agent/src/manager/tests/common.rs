@@ -114,3 +114,31 @@ pub(super) fn streamed_text(streamed: Option<StreamedItem>) -> Option<String> {
         StreamedItem::Started { .. } => None,
     }
 }
+
+/// Records the prepared request as sent, as the stream driver does once the provider accepts it.
+pub(super) async fn record_sent(
+    manager: &AgentManager,
+    session: &SessionId,
+    pending: &PendingStreamRequest,
+) -> u64 {
+    manager
+        .record_request_sent(
+            session,
+            &pending.provider_id,
+            &pending.model_id,
+            Some(&pending.saved_context),
+            &pending.provider_request,
+        )
+        .await
+}
+
+/// The digest a reply carries when it answered exactly the items before the assistant item
+/// `reply` in `request`.
+pub(super) fn answered(request: &ProviderRequest, reply: &str) -> Option<u64> {
+    let item = request.messages.iter().position(|item| {
+        matches!(item, ConversationItem::Assistant { .. }) && item.display_text() == reply
+    })?;
+    crate::context_plan::prefix_digests(&crate::context_plan::request_hashes(request))
+        .get(item)
+        .copied()
+}

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use kraai_agent::{ContextCompaction, PendingStreamRequest};
+use kraai_agent::{ContextCompaction, PendingStreamRequest, SavedContext};
 use kraai_execution_types::{SandboxCapabilities, ScriptRewrites};
 use kraai_provider_core::{
     DEFAULT_HTTP_RETRY_POLICY, ProviderManager, ProviderRequest, ProviderRequestContext,
@@ -85,7 +85,7 @@ struct ResponseRequest {
     message_id: MessageId,
     provider_id: ProviderId,
     model_id: ModelId,
-    provider_request: ProviderRequest,
+    outgoing: Outgoing,
     context: ProviderRequestContext,
     compaction: Option<ContextCompaction>,
     compacted: bool,
@@ -101,6 +101,7 @@ impl StreamReader {
             context_notifications: _,
             context_compaction,
             compact_first,
+            saved_context,
         } = request;
         let on_auxiliary_usage = auxiliary_usage_observer(
             self.event_tx.clone(),
@@ -113,19 +114,18 @@ impl StreamReader {
                 .with_image_resolver(self.image_resolver())
         });
         let compacted = compact_first && compaction.is_some();
-        let provider_request = match compaction.take_if(|_| compact_first) {
-            Some(compaction) => {
-                match self
-                    .compact(&compaction, &provider_request, &provider_id, &model_id)
-                    .await
-                {
-                    Ok(request) => request,
-                    Err(error) => return StreamDriveResult::FailedToStart { error },
-                }
-            }
-            None => provider_request,
+        let mut outgoing = Outgoing {
+            request: provider_request,
+            saved: Some(saved_context),
         };
-        log_file_contexts(&self.session_id, &message_id, &provider_request);
+        if let Some(compaction) = compaction.take_if(|_| compact_first)
+            && let Err(error) = self
+                .compact(&compaction, &mut outgoing, &provider_id, &model_id)
+                .await
+        {
+            return StreamDriveResult::FailedToStart { error };
+        }
+        log_file_contexts(&self.session_id, &message_id, &outgoing.request);
         if let Err(error) = self.record_request_started(&message_id).await {
             return StreamDriveResult::FailedToStart { error };
         }
@@ -146,7 +146,7 @@ impl StreamReader {
             message_id,
             provider_id,
             model_id,
-            provider_request,
+            outgoing,
             context,
             compaction,
             compacted,
@@ -182,18 +182,22 @@ impl StreamReader {
     async fn compact(
         &self,
         compaction: &ContextCompaction,
-        original: &ProviderRequest,
+        outgoing: &mut Outgoing,
         provider_id: &ProviderId,
         model_id: &ModelId,
-    ) -> Result<ProviderRequest, String> {
+    ) -> Result<(), String> {
         self.notify(String::from("Compacting conversation context."));
         match compaction
-            .run(original, &self.providers, provider_id, model_id)
+            .run(&outgoing.request, &self.providers, provider_id, model_id)
             .await
         {
             Ok(outcome) => {
                 self.notify(outcome.notification);
-                Ok(outcome.request)
+                *outgoing = Outgoing {
+                    request: outcome.request,
+                    saved: outcome.saved,
+                };
+                Ok(())
             }
             Err(error) => {
                 self.notify(String::from("Conversation context compaction failed."));
@@ -225,7 +229,7 @@ impl StreamReader {
             message_id,
             provider_id,
             model_id,
-            mut provider_request,
+            mut outgoing,
             context,
             mut compaction,
             compacted,
@@ -239,17 +243,29 @@ impl StreamReader {
         let could_compact = compacted || compaction.is_some();
         loop {
             let started = Instant::now();
-            let stream = match self
+            let (stream, request_digest) = match self
                 .providers
                 .generate_reply_stream(
                     provider_id.clone(),
                     &model_id,
-                    provider_request.clone(),
+                    outgoing.request.clone(),
                     context.clone(),
                 )
                 .await
             {
-                Ok(stream) => stream,
+                Ok(stream) => {
+                    let digest = self
+                        .agent_manager
+                        .record_request_sent(
+                            &self.session_id,
+                            &provider_id,
+                            &model_id,
+                            outgoing.saved.as_ref(),
+                            &outgoing.request,
+                        )
+                        .await;
+                    (stream, digest)
+                }
                 Err(error) => {
                     if kraai_provider_core::is_context_overflow_error(&error)
                         && let Some(compaction) = compaction.take()
@@ -258,7 +274,7 @@ impl StreamReader {
                             .restart(
                                 None,
                                 Some(&compaction),
-                                &mut provider_request,
+                                &mut outgoing,
                                 &provider_id,
                                 &model_id,
                             )
@@ -289,7 +305,7 @@ impl StreamReader {
                 }
             };
             let end = self
-                .read_response(stream, &provider_id, &mut response)
+                .read_response(stream, &provider_id, request_digest, &mut response)
                 .await;
             if matches!(end, ResponseEnd::Finished | ResponseEnd::Interrupted { .. }) {
                 self.settle_calls(&mut response).await;
@@ -308,16 +324,17 @@ impl StreamReader {
                         None => None,
                     };
                     let context_bound = model.as_ref().is_some_and(|model| {
-                        model.output_limited_by_context(provider_request.input_tokens())
+                        model.output_limited_by_context(outgoing.request.input_tokens())
                     });
                     let compaction = match compaction.take_if(|_| context_bound) {
                         Some(compaction) => Some(compaction),
                         None if !warned_about_output_limit && response.is_empty() => {
                             warned_about_output_limit = true;
                             let limit = model.and_then(|model| {
-                                model.output_limit(provider_request.input_tokens())
+                                model.output_limit(outgoing.request.input_tokens())
                             });
-                            provider_request
+                            outgoing
+                                .request
                                 .messages
                                 .push(ConversationItem::FileContext {
                                     text: output_limit_notice(limit),
@@ -328,7 +345,7 @@ impl StreamReader {
                             if let Some(result) = self
                                 .retry_empty_response(
                                     &mut empty_retries,
-                                    &mut provider_request,
+                                    &mut outgoing,
                                     &provider_id,
                                     &model_id,
                                 )
@@ -345,7 +362,7 @@ impl StreamReader {
                         .restart(
                             Some(String::from("The response reached the output token limit")),
                             compaction.as_ref(),
-                            &mut provider_request,
+                            &mut outgoing,
                             &provider_id,
                             &model_id,
                         )
@@ -366,7 +383,7 @@ impl StreamReader {
                     if let Some(result) = self
                         .retry_empty_response(
                             &mut empty_retries,
-                            &mut provider_request,
+                            &mut outgoing,
                             &provider_id,
                             &model_id,
                         )
@@ -437,7 +454,7 @@ impl StreamReader {
                         .restart(
                             Some(error),
                             compaction.as_ref(),
-                            &mut provider_request,
+                            &mut outgoing,
                             &provider_id,
                             &model_id,
                         )
@@ -454,7 +471,7 @@ impl StreamReader {
     async fn retry_empty_response(
         &self,
         retries: &mut u32,
-        provider_request: &mut ProviderRequest,
+        outgoing: &mut Outgoing,
         provider_id: &ProviderId,
         model_id: &ModelId,
     ) -> Option<StreamDriveResult> {
@@ -467,7 +484,8 @@ impl StreamReader {
             });
         }
         if *retries == 0 {
-            provider_request
+            outgoing
+                .request
                 .messages
                 .push(ConversationItem::FileContext {
                     text: String::from(EMPTY_RESPONSE_NOTICE),
@@ -477,7 +495,7 @@ impl StreamReader {
         self.restart(
             Some(String::from("The response was empty")),
             None,
-            provider_request,
+            outgoing,
             provider_id,
             model_id,
         )
@@ -490,7 +508,7 @@ impl StreamReader {
         &self,
         reason: Option<String>,
         compaction: Option<&ContextCompaction>,
-        provider_request: &mut ProviderRequest,
+        outgoing: &mut Outgoing,
         provider_id: &ProviderId,
         model_id: &ModelId,
     ) -> Result<(), RestartFailure> {
@@ -498,8 +516,7 @@ impl StreamReader {
             .await
             .map_err(RestartFailure::Ownership)?;
         if let Some(compaction) = compaction {
-            *provider_request = self
-                .compact(compaction, provider_request, provider_id, model_id)
+            self.compact(compaction, outgoing, provider_id, model_id)
                 .await
                 .map_err(RestartFailure::Compaction)?;
         }
@@ -544,6 +561,7 @@ impl StreamReader {
         &self,
         mut stream: BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
         provider_id: &ProviderId,
+        request_digest: u64,
         response: &mut ResponseState,
     ) -> ResponseEnd {
         let mut drained_events = 0_usize;
@@ -623,7 +641,10 @@ impl StreamReader {
                     true
                 }
                 Ok(ProviderStreamEvent::Usage(usage)) => {
-                    if !self.forward(StreamEvent::Usage(usage)) {
+                    if !self.forward(StreamEvent::Usage {
+                        usage,
+                        request_digest,
+                    }) {
                         return ResponseEnd::Stopped;
                     }
                     if draining {
@@ -641,6 +662,13 @@ impl StreamReader {
             }
         }
     }
+}
+
+/// The request to send, and the saved context it was built from when its layout can be recorded
+/// once it is sent.
+struct Outgoing {
+    request: ProviderRequest,
+    saved: Option<SavedContext>,
 }
 
 #[derive(Default)]

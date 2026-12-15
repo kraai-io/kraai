@@ -1,9 +1,44 @@
 use super::*;
 
+fn entry(
+    anchor: Option<&str>,
+    source: ContextSource,
+    state: ContextEntryState,
+    text: &str,
+) -> ContextEntry {
+    ContextEntry {
+        id: None,
+        anchor: anchor.map(MessageId::new),
+        source,
+        state,
+        text: text.into(),
+        changes: 0,
+        changed_at: 0,
+        added: false,
+    }
+}
+
+fn path(path: &str) -> ContextSource {
+    ContextSource::File {
+        path: path.into(),
+        opened_event: "opened".into(),
+    }
+}
+
+fn section(key: &str) -> ContextSource {
+    ContextSource::Instruction {
+        key: key.into(),
+        label: format!("{key} label"),
+    }
+}
+
 #[test]
-fn assembly_preserves_history_and_context_section_order() {
+fn assembly_places_entries_after_their_anchors_with_notices_for_what_they_replace() {
     let user = ConversationItem::User {
         content: "request".into(),
+    };
+    let pinned_user = ConversationItem::User {
+        content: "pinned".into(),
     };
     let reply = ConversationItem::Assistant {
         items: vec![AssistantItem::Text {
@@ -27,69 +62,81 @@ fn assembly_preserves_history_and_context_section_order() {
         prompt_version: 1,
         usage: None,
     };
-    let snapshots: Vec<_> = [
-        ("reply", "reply file"),
-        ("old", "first unanchored file"),
-        ("user", "first user file"),
-        ("missing", "second unanchored file"),
-        ("user", "second user file"),
-    ]
-    .into_iter()
-    .map(|(anchor, text)| FileContextSnapshot {
-        path: text.into(),
-        opened_event: "opened".into(),
-        anchor: MessageId::new(anchor),
-        text: text.into(),
-    })
-    .collect();
-    let file = |text: &str| ConversationItem::FileContext { text: text.into() };
-    let (request, indices) = assemble(
-        "instructions",
-        &RefreshedContextState {
-            snapshots,
-            instructions: [
-                (None, "top instructions"),
-                (Some("old"), "compacted instructions"),
-                (Some("user"), "changed instructions"),
-            ]
-            .into_iter()
-            .map(|(anchor, text)| kraai_persistence::InstructionSnapshot {
-                key: text.into(),
-                label: text.into(),
-                anchor: anchor.map(MessageId::new),
-                text: text.into(),
-            })
-            .collect(),
-            ..Default::default()
+    use ContextEntryState::{Current, Notice, Superseded, Withdrawal};
+    let entries = [
+        entry(None, section("agents"), Superseded, "top rules"),
+        entry(None, path("a.rs"), Superseded, "a v1"),
+        entry(Some("user"), path("a.rs"), Current, "a v2"),
+        entry(Some("user"), section("agents"), Current, "new rules"),
+        ContextEntry {
+            added: true,
+            ..entry(Some("user"), section("skills"), Current, "skills")
         },
-        Some(&previous),
+        entry(Some("user"), path("b.rs"), Withdrawal, "b.rs was closed"),
+        entry(
+            Some("reply"),
+            path("c.rs"),
+            Notice,
+            "c.rs was automatically closed",
+        ),
+        entry(Some("reply"), path("a.rs"), Withdrawal, "a.rs was closed"),
+    ];
+    let file = |text: &str| ConversationItem::FileContext { text: text.into() };
+    let assembled = assemble(
+        &AssemblyBase {
+            prefix: "instructions",
+            previous: Some(&previous),
+            pinned_user: Some(&pinned_user),
+            tool: None,
+            options: &Default::default(),
+        },
+        &entries,
         &[
             message("user", user.clone()),
             message("reply", reply.clone()),
         ],
-        None,
-        &Default::default(),
     );
     assert_eq!(
-        request.messages,
+        assembled.request.messages,
         vec![
             ConversationItem::System {
                 text: "instructions".into(),
             },
+            pinned_user,
             replacement,
-            file("top instructions"),
-            file("compacted instructions"),
-            file("first unanchored file"),
-            file("second unanchored file"),
+            file("top rules"),
+            file("a v1"),
             user,
-            file("changed instructions"),
-            file("first user file"),
-            file("second user file"),
+            file(&format!(
+                "a v2\n{}",
+                crate::context_state::render::FILE_REPLACED
+            )),
+            file("agents label changed; this version replaces the earlier one.\n\nnew rules"),
+            file("skills label was added.\n\nskills"),
             reply,
-            file("reply file"),
+            file("c.rs was automatically closed"),
+            file("a.rs was closed"),
         ],
     );
-    assert_eq!(indices, vec![6, 10]);
+    assert_eq!(assembled.leading, 3);
+    assert_eq!(assembled.indices, [5, 9]);
+    assert_eq!(
+        assembled.slots,
+        [
+            None,
+            None,
+            None,
+            Some(0),
+            Some(1),
+            None,
+            Some(2),
+            Some(3),
+            Some(4),
+            None,
+            Some(6),
+            Some(7)
+        ]
+    );
 }
 
 #[tokio::test]

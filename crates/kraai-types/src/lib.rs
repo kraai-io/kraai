@@ -123,6 +123,9 @@ pub struct MessageGeneration {
     pub max_context: Option<usize>,
     #[serde(default)]
     pub usage: Option<TokenUsage>,
+    /// Identifies the exact request `usage` was reported for.
+    #[serde(default)]
+    pub request_digest: Option<u64>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

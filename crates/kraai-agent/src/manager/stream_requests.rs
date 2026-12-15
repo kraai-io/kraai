@@ -142,6 +142,7 @@ impl AgentManager {
             compaction: context_compaction,
             compact_first,
             notifications,
+            saved: saved_context,
         } = self
             .build_model_context(
                 session_id,
@@ -160,6 +161,7 @@ impl AgentManager {
             options,
             max_context,
             usage: None,
+            request_digest: None,
         });
         let assistant_msg_id = self
             .start_streaming_message(
@@ -187,6 +189,7 @@ impl AgentManager {
             context_compaction,
             compact_first,
             context_notifications,
+            saved_context,
         }))
     }
 }

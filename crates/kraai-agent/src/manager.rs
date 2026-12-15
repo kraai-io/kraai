@@ -89,6 +89,7 @@ pub struct PendingStreamRequest {
     pub context_notifications: Vec<String>,
     pub context_compaction: Option<crate::ContextCompaction>,
     pub compact_first: bool,
+    pub saved_context: crate::SavedContext,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

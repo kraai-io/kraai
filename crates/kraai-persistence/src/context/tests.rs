@@ -1,17 +1,80 @@
 use super::*;
 use tokio::fs;
 
+fn file_entry(
+    path: &Path,
+    opened_event: &str,
+    state: ContextEntryState,
+    text: &str,
+) -> ContextEntry {
+    ContextEntry {
+        id: None,
+        anchor: Some(MessageId::new("message")),
+        source: ContextSource::File {
+            path: path.to_path_buf(),
+            opened_event: opened_event.into(),
+        },
+        state,
+        text: text.into(),
+        changes: 0,
+        changed_at: 0,
+        added: false,
+    }
+}
+
+fn refresh(entries: Vec<ContextEntry>, removals: Vec<ContextStateMutation>) -> ContextRefresh {
+    ContextRefresh {
+        entries,
+        removals,
+        ..ContextRefresh::default()
+    }
+}
+
+async fn generation(store: &SqliteContextStateStore, session: &SessionId) -> u64 {
+    store.load(session).await.unwrap().generation
+}
+
+async fn save(
+    store: &SqliteContextStateStore,
+    session: &SessionId,
+    refresh: ContextRefresh,
+) -> Option<SavedRefresh> {
+    let generation = generation(store, session).await;
+    store
+        .save_refresh(session, generation, refresh, &HashSet::new())
+        .await
+        .unwrap()
+}
+
+async fn stored_json(root: &Path) -> String {
+    let database = Database::new(root);
+    database
+        .read(|connection, _| {
+            Ok(connection
+                .query_row(
+                    "SELECT group_concat(data) FROM (SELECT data FROM records WHERE kind = 'context'
+                     UNION ALL SELECT text FROM context_texts)",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )?
+                .unwrap_or_default())
+        })
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn close_commits_remove_only_closed_snapshots_without_a_refresh() {
+async fn closing_keeps_entries_until_a_refresh_drops_them_and_dropping_erases_them() {
     for source in ["command", "runtime", "refresh"] {
         let root = std::env::temp_dir().join(format!("file-context-close-{}", Ulid::generate()));
         fs::create_dir(&root).await.unwrap();
+        let session = SessionId::new("session");
         let store = SqliteContextStateStore::new(&root);
         let closed = root.join("closed.txt");
         let retained = root.join("retained.txt");
         let event = store
             .append_runtime(
-                &SessionId::new("session"),
+                &session,
                 "test",
                 vec![
                     ContextStateMutation::OpenFile {
@@ -26,30 +89,25 @@ async fn close_commits_remove_only_closed_snapshots_without_a_refresh() {
             )
             .await
             .unwrap();
-        let snapshots = vec![
-            FileContextSnapshot {
-                path: closed.clone(),
-                opened_event: event.id.clone(),
-                anchor: MessageId::new("message"),
-                text: "closed-file-sensitive-contents".into(),
-            },
-            FileContextSnapshot {
-                path: retained,
-                opened_event: event.id.clone(),
-                anchor: MessageId::new("message"),
-                text: "retained-file-contents".into(),
-            },
+        let entries = vec![
+            file_entry(
+                &closed,
+                &event.id,
+                ContextEntryState::Current,
+                "closed-file-sensitive-contents",
+            ),
+            file_entry(
+                &retained,
+                &event.id,
+                ContextEntryState::Current,
+                "retained-file-contents",
+            ),
         ];
-        store
-            .save_snapshots(
-                &SessionId::new("session"),
-                Some(&event.id),
-                snapshots.clone(),
-                vec![],
-                &HashSet::new(),
-            )
+        let entries = save(&store, &session, refresh(entries, vec![]))
             .await
-            .unwrap();
+            .unwrap()
+            .entries;
+        let before = generation(&store, &session).await;
         let mutations = vec![ContextStateMutation::CloseFile {
             path: closed.clone(),
             reason: None,
@@ -58,7 +116,7 @@ async fn close_commits_remove_only_closed_snapshots_without_a_refresh() {
             "command" => {
                 store
                     .append_command(
-                        &SessionId::new("session"),
+                        &session,
                         &ScriptExecutionId::new("execution"),
                         0,
                         &CommandInvocationId::new("invocation"),
@@ -70,70 +128,68 @@ async fn close_commits_remove_only_closed_snapshots_without_a_refresh() {
             }
             "runtime" => {
                 store
-                    .append_runtime(&SessionId::new("session"), "test", mutations)
+                    .append_runtime(&session, "test", mutations)
                     .await
                     .unwrap();
             }
             _ => {
-                store
-                    .save_snapshots(
-                        &SessionId::new("session"),
-                        Some(&event.id),
-                        snapshots.clone(),
-                        mutations,
-                        &HashSet::new(),
-                    )
+                save(&store, &session, refresh(entries.clone(), mutations))
                     .await
                     .unwrap();
             }
         }
         let restarted = SqliteContextStateStore::new(&root);
-        let saved = restarted.load(&SessionId::new("session")).await.unwrap();
-        assert!(saved.snapshots == snapshots.get(1..).unwrap_or_default());
+        let saved = restarted.load(&session).await.unwrap();
+        assert!(saved.entries == entries);
         assert!(
             saved
                 .open_files()
                 .iter()
                 .map(|file| &file.path)
-                .eq(snapshots.get(1).map(|snapshot| &snapshot.path))
+                .eq([&retained])
         );
+        assert!(saved.generation > before);
         assert!(
             store
-                .save_snapshots(
-                    &SessionId::new("session"),
-                    Some(&event.id),
-                    snapshots.clone(),
-                    vec![],
+                .save_refresh(
+                    &session,
+                    before,
+                    refresh(entries.clone(), vec![]),
                     &HashSet::new()
                 )
                 .await
-                .is_err()
+                .unwrap()
+                .is_none()
         );
+        let cleaned = entries.get(1..).unwrap_or_default().to_vec();
         store
-            .append_runtime(
-                &SessionId::new("session"),
-                "test",
-                vec![ContextStateMutation::OpenFile {
-                    path: closed,
-                    scope: OpenFileScope::Host,
-                }],
+            .save_refresh(
+                &session,
+                saved.generation,
+                refresh(cleaned.clone(), vec![]),
+                &HashSet::new(),
             )
             .await
+            .unwrap()
             .unwrap();
-        assert!(store.snapshots(&SessionId::new("session")).await.unwrap() == saved.snapshots);
+        assert!(store.load(&session).await.unwrap().entries == cleaned);
+        let json = stored_json(&root).await;
+        assert!(json.contains("retained-file-contents"));
+        assert!(!json.contains("closed-file-sensitive-contents"));
         fs::remove_dir_all(root).await.unwrap();
     }
 }
 
 #[tokio::test]
-async fn snapshot_commit_checks_event_revision_and_atomically_applies_removals() {
+async fn refresh_commit_checks_the_generation_and_atomically_applies_removals() {
     let root = std::env::temp_dir().join(format!("file-context-{}", Ulid::generate()));
     fs::create_dir(&root).await.unwrap();
+    let session = SessionId::new("session");
     let store = SqliteContextStateStore::new(&root);
     let path = root.join("file.txt");
     let event = store
         .append_runtime(
-            &SessionId::new("session"),
+            &session,
             "test",
             vec![ContextStateMutation::OpenFile {
                 path: path.clone(),
@@ -142,33 +198,16 @@ async fn snapshot_commit_checks_event_revision_and_atomically_applies_removals()
         )
         .await
         .unwrap();
-    let snapshot = FileContextSnapshot {
-        path: path.clone(),
-        opened_event: event.id.clone(),
-        anchor: MessageId::new("message"),
-        text: "original\r\n".into(),
-    };
-    store
-        .save_snapshots(
-            &SessionId::new("session"),
-            Some(&event.id),
-            vec![snapshot.clone()],
-            vec![],
-            &HashSet::new(),
-        )
+    let entry = file_entry(&path, &event.id, ContextEntryState::Current, "original\r\n");
+    let stored = save(&store, &session, refresh(vec![entry], vec![]))
         .await
         .unwrap();
+    let entry = stored.entries.first().cloned().unwrap();
     let reopened = SqliteContextStateStore::new(&root);
-    assert!(
-        reopened
-            .snapshots(&SessionId::new("session"))
-            .await
-            .unwrap()
-            == vec![snapshot.clone()]
-    );
-    let later = store
+    assert!(reopened.load(&session).await.unwrap().entries == vec![entry.clone()]);
+    store
         .append_runtime(
-            &SessionId::new("session"),
+            &session,
             "test",
             vec![ContextStateMutation::OpenFile {
                 path: path.clone(),
@@ -183,55 +222,309 @@ async fn snapshot_commit_checks_event_revision_and_atomically_applies_removals()
     }];
     assert!(
         store
-            .save_snapshots(
-                &SessionId::new("session"),
-                Some(&event.id),
-                vec![],
-                removals.clone(),
+            .save_refresh(
+                &session,
+                stored.generation,
+                refresh(vec![], removals.clone()),
                 &HashSet::new()
             )
             .await
-            .is_err()
+            .unwrap()
+            .is_none()
     );
-    assert!(store.snapshots(&SessionId::new("session")).await.unwrap() == vec![snapshot.clone()]);
-    assert!(store.list(&SessionId::new("session")).await.unwrap().len() == 1);
-    store
-        .save_snapshots(
-            &SessionId::new("session"),
-            Some(&later.id),
-            vec![],
-            removals.clone(),
-            &HashSet::new(),
-        )
+    assert!(store.load(&session).await.unwrap().entries == vec![entry.clone()]);
+    assert!(store.list(&session).await.unwrap().len() == 1);
+    save(&store, &session, refresh(vec![], removals.clone()))
         .await
         .unwrap();
-    assert!(
-        store
-            .snapshots(&SessionId::new("session"))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let events = store.list(&SessionId::new("session")).await.unwrap();
+    assert!(store.load(&session).await.unwrap().entries.is_empty());
+    let events = store.list(&session).await.unwrap();
     assert!(
         events
             .last()
             .is_some_and(|event| event.mutations == removals)
     );
-    store.delete(&SessionId::new("session")).await.unwrap();
+    store.delete(&session).await.unwrap();
+    assert!(store.list(&session).await.unwrap().is_empty());
+    assert!(store.load(&session).await.unwrap().entries.is_empty());
+    fs::remove_dir_all(root).await.unwrap();
+}
+
+fn layout(latest: &str, item: u64) -> RequestLayout {
+    RequestLayout {
+        latest: MessageId::new(latest),
+        items: vec![item],
+        estimated_tokens: 10,
+        observed: false,
+    }
+}
+
+fn model_layout(model: &str, latest: &str, item: u64) -> ModelLayout {
+    ModelLayout {
+        provider_id: ProviderId::new("provider"),
+        model_id: ModelId::new(model),
+        layout: layout(latest, item),
+    }
+}
+
+fn reply_usage(model: &str, latest: &str, item: u64, usage: kraai_types::TokenUsage) -> ReplyUsage {
+    ReplyUsage {
+        layout: model_layout(model, latest, item),
+        reply: MessageId::new(format!("{latest}-reply")),
+        usage,
+    }
+}
+
+fn prompt(input: usize, cache_read: usize, cache_write: usize) -> kraai_types::TokenUsage {
+    kraai_types::TokenUsage {
+        input_tokens: input,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        ..kraai_types::TokenUsage::default()
+    }
+}
+
+async fn stored_layouts(root: &Path) -> String {
+    Database::new(root)
+        .read(|connection, _| {
+            Ok(connection
+                .query_row(
+                    "SELECT group_concat(data) FROM records
+                     WHERE kind IN ('context_layouts', 'cache_observation')",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )?
+                .unwrap_or_default())
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sent_layouts_are_recorded_per_model_while_their_context_is_unchanged() {
+    let root = std::env::temp_dir().join(format!("context-layouts-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let session = SessionId::new("session");
+    let store = SqliteContextStateStore::new(&root);
+    let (provider, first, second) = (
+        ProviderId::new("provider"),
+        ModelId::new("first"),
+        ModelId::new("second"),
+    );
+    let one = save(&store, &session, ContextRefresh::default())
+        .await
+        .unwrap()
+        .generation;
+    assert!(store.load(&session).await.unwrap().layouts.0.is_empty());
+    let unchanged = stored_layouts(&root).await;
     assert!(
-        store
-            .list(&SessionId::new("session"))
+        !store
+            .record_sent(
+                &session,
+                one.saturating_add(1),
+                model_layout("first", "one", 1)
+            )
             .await
             .unwrap()
-            .is_empty()
+    );
+    assert_eq!(stored_layouts(&root).await, unchanged);
+    for (model, item) in [("first", 1), ("second", 2)] {
+        assert!(
+            store
+                .record_sent(&session, one, model_layout(model, "one", item))
+                .await
+                .unwrap()
+        );
+    }
+    let compacted = vec![file_entry(
+        Path::new("a"),
+        "e",
+        ContextEntryState::Current,
+        "current",
+    )];
+    let two = store
+        .save_compacted(&session, one, compacted.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(two > one);
+    let unchanged = stored_json(&root).await;
+    assert!(
+        store
+            .save_compacted(&session, one, vec![])
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(stored_json(&root).await, unchanged);
+    assert!(
+        store
+            .record_sent(&session, two, model_layout("first", "two", 3))
+            .await
+            .unwrap()
+    );
+    let restarted = SqliteContextStateStore::new(&root)
+        .load(&session)
+        .await
+        .unwrap();
+    assert!(
+        restarted
+            .entries
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .eq(["current"])
+    );
+    assert_eq!(
+        restarted.layouts(&provider, &first).unwrap().submitted,
+        Some(layout("two", 3))
+    );
+    assert_eq!(
+        restarted.layouts(&provider, &second).unwrap().submitted,
+        Some(layout("one", 2))
+    );
+    fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_is_recorded_once_and_merged_into_the_latest_observation() {
+    let root = std::env::temp_dir().join(format!("cache-observations-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let store = SqliteContextStateStore::new(&root);
+    let provider = ProviderId::new("provider");
+    let model = ModelId::new("model");
+    let (one, two) = (SessionId::new("one"), SessionId::new("two"));
+    for (session, item) in [(&one, 1), (&two, 2)] {
+        let generation = generation(&store, session).await;
+        assert!(
+            store
+                .record_sent(session, generation, model_layout("model", "sent", item))
+                .await
+                .unwrap()
+        );
+    }
+    let written = reply_usage("model", "sent", 1, prompt(10, 0, 10));
+    let id = layout::observation_id(&provider, &model).unwrap();
+    let unreadable = id.clone();
+    store
+        .database
+        .transaction(move |transaction, _| {
+            transaction.execute(
+                "INSERT INTO records(kind, id, data) VALUES ('cache_observation', ?1, '{')",
+                [unreadable],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(store.record_reply(&one, &written).await.is_err());
+    let layouts = store.load(&one).await.unwrap();
+    let layouts = layouts.layouts(&provider, &model).unwrap();
+    assert!(
+        layouts
+            .submitted
+            .as_ref()
+            .is_some_and(|layout| !layout.observed)
+    );
+    assert!(layouts.measured.is_none());
+    store
+        .database
+        .transaction(move |transaction, _| {
+            transaction.execute(
+                "DELETE FROM records WHERE kind = 'cache_observation' AND id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let first = store.record_reply(&one, &written).await.unwrap().unwrap();
+    assert_eq!(
+        first,
+        CacheObservation {
+            writes: true,
+            tokens_permille: Some(2_000),
+        }
+    );
+    assert_eq!(
+        store.record_reply(&one, &written).await.unwrap(),
+        Some(first)
+    );
+    let layouts = store.load(&one).await.unwrap();
+    let layouts = layouts.layouts(&provider, &model).unwrap();
+    assert!(
+        layouts
+            .submitted
+            .as_ref()
+            .is_some_and(|layout| layout.observed)
+    );
+    assert_eq!(
+        layouts.measured,
+        Some(MeasuredReply {
+            reply: MessageId::new("sent-reply"),
+            estimated_tokens: 10,
+        })
+    );
+
+    let other_session = SqliteContextStateStore::new(&root);
+    let stale = reply_usage("model", "sent", 2, prompt(10, 0, 0));
+    let merged = other_session
+        .record_reply(&two, &stale)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        merged,
+        CacheObservation {
+            writes: true,
+            tokens_permille: Some(1_500),
+        }
+    );
+    assert_eq!(
+        store
+            .record_reply(&two, &reply_usage("model", "other", 2, prompt(90, 0, 0)))
+            .await
+            .unwrap(),
+        Some(merged.clone())
+    );
+    assert_eq!(
+        store.cache_observation(&provider, &model).await.unwrap(),
+        Some(merged)
     );
     assert!(
         store
-            .snapshots(&SessionId::new("session"))
+            .cache_observation(&provider, &ModelId::new("model/b"))
             .await
             .unwrap()
-            .is_empty()
+            .is_none()
+    );
+    assert!(
+        store
+            .cache_observation(&ProviderId::new("other"), &model)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let legacy = layout::observation_id(&provider, &ModelId::new("model/c")).unwrap();
+    store
+        .database
+        .transaction(move |transaction, _| {
+            write_record(
+                transaction,
+                "cache_observation",
+                &legacy,
+                None,
+                &serde_json::json!({"reads": 0, "misses": 9, "hit_permille": 0, "writes": false}),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .cache_observation(&provider, &ModelId::new("model/c"))
+            .await
+            .unwrap(),
+        Some(CacheObservation::default())
     );
     fs::remove_dir_all(root).await.unwrap();
 }
@@ -261,9 +554,8 @@ fn close_file(path: &str) -> ContextStateMutation {
     }
 }
 
-fn opened(document: &ContextStateDocument) -> Vec<(String, OpenFileScope, String)> {
-    document
-        .open_files()
+fn opened(document: &StoredDocument) -> Vec<(String, OpenFileScope, String)> {
+    open_files(&document.opened, &document.events)
         .into_iter()
         .map(|file| {
             (
@@ -277,7 +569,7 @@ fn opened(document: &ContextStateDocument) -> Vec<(String, OpenFileScope, String
 
 #[test]
 fn open_files_keep_their_first_event_take_the_latest_scope_and_close_in_order() {
-    let mut document = ContextStateDocument::default();
+    let mut document = StoredDocument::default();
     let workspace = OpenFileScope::Workspace {
         root: PathBuf::from("/workspace"),
     };
@@ -300,7 +592,7 @@ fn open_files_keep_their_first_event_take_the_latest_scope_and_close_in_order() 
 
 #[test]
 fn folding_keeps_the_state_and_the_revertible_tail() {
-    let mut document = ContextStateDocument::default();
+    let mut document = StoredDocument::default();
     document.push_event(event(
         "e1",
         Some("old"),
@@ -332,8 +624,8 @@ fn folding_keeps_the_state_and_the_revertible_tail() {
 }
 
 #[test]
-fn reverting_messages_restores_earlier_open_files_and_keeps_only_their_snapshots() {
-    let mut document = ContextStateDocument::default();
+fn reverting_messages_restores_earlier_open_files_and_drops_entries_from_the_reverted_turn() {
+    let mut document = StoredDocument::default();
     document.push_event(event(
         "e1",
         Some("first"),
@@ -345,36 +637,56 @@ fn reverting_messages_restores_earlier_open_files_and_keeps_only_their_snapshots
         Some("second"),
         open_file("b", OpenFileScope::Host),
     ));
-    document.snapshots = ["a", "b"]
-        .into_iter()
-        .zip(["e1", "e3"])
-        .map(|(path, opened)| FileContextSnapshot {
-            path: path.into(),
-            opened_event: opened.into(),
-            anchor: MessageId::new("second"),
-            text: String::new(),
-        })
-        .collect();
-    let revision = document.revision.clone();
-    assert!(!document.revert(&HashSet::from([MessageId::new("other")])));
-    assert!(document.revert(&HashSet::from([MessageId::new("second")])));
-    assert_ne!(document.revision, revision);
+    let entry = |id: u64, path: &str, opened: &str, anchor: Option<&str>| {
+        StoredEntry::new(
+            id,
+            &ContextEntry {
+                anchor: anchor.map(MessageId::new),
+                ..file_entry(Path::new(path), opened, ContextEntryState::Current, path)
+            },
+        )
+    };
+    let instruction = StoredEntry::new(
+        0,
+        &ContextEntry {
+            id: None,
+            anchor: None,
+            source: ContextSource::Instruction {
+                key: "agents".into(),
+                label: "AGENTS.md".into(),
+            },
+            state: ContextEntryState::Current,
+            text: "rules".into(),
+            changes: 0,
+            changed_at: 0,
+            added: false,
+        },
+    );
+    document.entries = vec![
+        instruction,
+        entry(1, "a", "e1", Some("first")),
+        entry(2, "a", "e1", Some("second")),
+        entry(3, "b", "e3", Some("first")),
+    ];
+    assert!(
+        document
+            .revert(&HashSet::from([MessageId::new("other")]))
+            .is_none()
+    );
+    assert_eq!(
+        document.revert(&HashSet::from([MessageId::new("second")])),
+        Some(vec![2, 3])
+    );
     assert_eq!(
         opened(&document),
         vec![("a".into(), OpenFileScope::Host, "e1".into())]
     );
-    assert!(
-        document
-            .snapshots
-            .iter()
-            .map(|snapshot| snapshot.path.as_path())
-            .eq([Path::new("a")])
-    );
+    assert!(document.entries.iter().map(|entry| entry.id).eq([0, 1]));
 }
 
 #[test]
 fn reverting_messages_drops_folded_open_files_they_opened() {
-    let mut document = ContextStateDocument::default();
+    let mut document = StoredDocument::default();
     document.push_event(event(
         "e1",
         Some("first"),
@@ -388,9 +700,11 @@ fn reverting_messages_drops_folded_open_files_they_opened() {
     ));
     assert!(document.fold(&HashSet::new()));
     assert!(document.events.is_empty());
-    let revision = document.revision.clone();
-    assert!(document.revert(&HashSet::from([MessageId::new("second")])));
-    assert_ne!(document.revision, revision);
+    assert!(
+        document
+            .revert(&HashSet::from([MessageId::new("second")]))
+            .is_some()
+    );
     assert_eq!(
         opened(&document),
         vec![
@@ -398,10 +712,22 @@ fn reverting_messages_drops_folded_open_files_they_opened() {
             ("b".into(), OpenFileScope::Host, "e2".into()),
         ]
     );
-    assert!(document.revert(&HashSet::from([MessageId::new("first")])));
+    assert!(
+        document
+            .revert(&HashSet::from([MessageId::new("first")]))
+            .is_some()
+    );
     assert_eq!(
         opened(&document),
         vec![("b".into(), OpenFileScope::Host, "e2".into())]
     );
-    assert!(!document.revert(&HashSet::from([MessageId::new("first")])));
+    assert!(
+        document
+            .revert(&HashSet::from([MessageId::new("first")]))
+            .is_none()
+    );
 }
+
+mod migration;
+mod ownership;
+mod texts;

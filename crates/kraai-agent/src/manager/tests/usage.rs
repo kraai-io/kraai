@@ -71,7 +71,7 @@ async fn rejected_usage_writes_leave_stream_state_unchanged_and_can_be_retried()
     );
     assert!(
         manager
-            .set_streaming_message_usage(&pending.message_id, usage.clone())
+            .set_streaming_message_usage(&pending.message_id, usage.clone(), 0)
             .await
             .is_err()
     );
@@ -98,7 +98,7 @@ async fn rejected_usage_writes_leave_stream_state_unchanged_and_can_be_retried()
         .await
         .unwrap();
     manager
-        .set_streaming_message_usage(&pending.message_id, usage.clone())
+        .set_streaming_message_usage(&pending.message_id, usage.clone(), 0)
         .await
         .unwrap();
     let requests = manager
@@ -164,7 +164,7 @@ async fn request_cost_survives_empty_response_cancellation_and_store_reload() {
     };
     assert!(
         manager
-            .set_streaming_message_usage(&pending.message_id, usage.clone())
+            .set_streaming_message_usage(&pending.message_id, usage.clone(), 0)
             .await
             .unwrap()
             .is_some()

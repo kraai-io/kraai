@@ -1,4 +1,5 @@
 use super::*;
+use kraai_types::MessageId;
 
 #[test]
 fn line_numbering_preserves_blank_lines_line_endings_and_unicode() {
@@ -66,76 +67,307 @@ fn section(key: &'static str, text: &str) -> InstructionSection {
     }
 }
 
-fn snapshot(key: &str, anchor: Option<&str>, text: &str) -> InstructionSnapshot {
-    InstructionSnapshot {
-        key: key.into(),
-        label: format!("{key} label"),
-        anchor: anchor.map(MessageId::new),
-        text: text.into(),
+fn user(id: &str) -> kraai_types::Message {
+    message(
+        id,
+        kraai_types::ConversationItem::User {
+            content: "request".into(),
+        },
+    )
+}
+
+fn reply(id: &str) -> kraai_types::Message {
+    message(
+        id,
+        kraai_types::ConversationItem::Assistant { items: Vec::new() },
+    )
+}
+
+fn file_source(path: &str, opened: &str) -> ContextSource {
+    ContextSource::File {
+        path: path.into(),
+        opened_event: opened.into(),
     }
 }
 
-#[test]
-fn instructions_stay_in_place_until_they_change_and_report_every_change() {
-    let user = || kraai_types::ConversationItem::User {
-        content: "request".into(),
-    };
-    let first_turn = [message("user", user())];
-    let mut notifications = Vec::new();
-    let refreshed = refresh_instructions(
-        &[],
-        vec![section("agents", "rules")],
-        &MessageId::new("user"),
-        &first_turn.iter().map(|message| &message.id).collect(),
-        &first_turn,
-        &mut notifications,
-    );
-    assert_eq!(refreshed, [snapshot("agents", None, "rules")]);
-    assert!(notifications.is_empty());
+fn instruction_source(key: &str) -> ContextSource {
+    ContextSource::Instruction {
+        key: key.into(),
+        label: format!("{key} label"),
+    }
+}
 
-    let history = [
-        message("user", user()),
-        message(
-            "reply",
-            kraai_types::ConversationItem::Assistant { items: Vec::new() },
-        ),
-        message("next", user()),
+fn entry(
+    anchor: Option<&str>,
+    source: ContextSource,
+    state: ContextEntryState,
+    text: &str,
+) -> ContextEntry {
+    ContextEntry {
+        id: None,
+        anchor: anchor.map(MessageId::new),
+        source,
+        state,
+        text: text.into(),
+        changes: 0,
+        changed_at: 0,
+        added: false,
+    }
+}
+
+fn read(path: &str, opened: &str, result: Result<&str, &str>) -> FileRead {
+    FileRead {
+        opened: OpenedFile {
+            path: path.into(),
+            scope: OpenFileScope::Host,
+            opened_event: opened.into(),
+            message_id: None,
+        },
+        shown: path.into(),
+        result: result.map(str::to_string).map_err(str::to_string),
+    }
+}
+
+fn update(
+    previous: Vec<ContextEntry>,
+    files: Vec<FileRead>,
+    instructions: Vec<InstructionSection>,
+    history: &[kraai_types::Message],
+    compacted: bool,
+) -> EntryUpdate {
+    update_entries(
+        previous,
+        files,
+        instructions,
+        history,
+        compacted,
+        7,
+        Path::new("workspace"),
+    )
+}
+
+use ContextEntryState::{Current, Notice, Superseded, Withdrawal};
+
+#[test]
+fn a_changed_file_appends_a_full_snapshot_and_leaves_the_old_one_in_place() {
+    let history = [user("first"), reply("reply"), user("next")];
+    let previous = vec![
+        entry(Some("first"), file_source("a", "e1"), Current, "a v1"),
+        entry(Some("first"), file_source("b", "e1"), Current, "b"),
     ];
-    let retained = history.iter().map(|message| &message.id).collect();
-    let previous = [
-        snapshot("kept", Some("reply"), "same"),
-        snapshot("compacted", Some("gone"), "same"),
-        snapshot("changed", Some("user"), "old"),
-        snapshot("removed", None, "old"),
-    ];
-    let refreshed = refresh_instructions(
-        &previous,
-        vec![
-            section("kept", "same"),
-            section("compacted", "same"),
-            section("changed", "new"),
-            section("added", "new"),
-        ],
-        &MessageId::new("next"),
-        &retained,
+    let updated = update(
+        previous,
+        vec![read("a", "e1", Ok("a v2")), read("b", "e1", Ok("b"))],
+        Vec::new(),
         &history,
-        &mut notifications,
+        false,
     );
     assert_eq!(
-        refreshed,
+        updated.entries,
         [
-            snapshot("kept", Some("reply"), "same"),
-            snapshot("compacted", None, "same"),
-            snapshot("changed", Some("next"), "new"),
-            snapshot("added", Some("next"), "new"),
+            entry(Some("first"), file_source("a", "e1"), Superseded, "a v1"),
+            entry(Some("first"), file_source("b", "e1"), Current, "b"),
+            ContextEntry {
+                changes: 1,
+                changed_at: 7,
+                ..entry(Some("next"), file_source("a", "e1"), Current, "a v2")
+            },
         ]
     );
+    assert!(
+        updated.removals.is_empty()
+            && updated.file_notifications.is_empty()
+            && updated.sections.is_empty()
+    );
+}
+
+#[test]
+fn reopening_unchanged_contents_keeps_the_shown_snapshot() {
+    let history = [user("first")];
+    let previous = vec![entry(Some("first"), file_source("a", "e1"), Current, "a")];
+    let updated = update(
+        previous.clone(),
+        vec![read("a", "e2", Ok("a"))],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(updated.entries, previous);
+}
+
+#[test]
+fn closing_supersedes_the_snapshot_and_withdraws_it_once() {
+    let history = [user("first"), reply("reply"), user("next")];
+    let previous = vec![
+        entry(
+            Some("first"),
+            file_source("closed", "e1"),
+            Current,
+            "closed",
+        ),
+        entry(
+            Some("first"),
+            file_source("deleted", "e1"),
+            Current,
+            "deleted",
+        ),
+        entry(Some("first"), file_source("kept", "e1"), Current, "kept"),
+    ];
+    let updated = update(
+        previous,
+        vec![
+            read("deleted", "e1", Err("it no longer exists")),
+            read("never shown", "e2", Err("it no longer exists")),
+            read("kept", "e1", Ok("kept")),
+        ],
+        Vec::new(),
+        &history,
+        false,
+    );
     assert_eq!(
-        notifications,
+        updated.entries,
+        [
+            entry(
+                Some("first"),
+                file_source("closed", "e1"),
+                Superseded,
+                "closed"
+            ),
+            entry(
+                Some("first"),
+                file_source("deleted", "e1"),
+                Superseded,
+                "deleted"
+            ),
+            entry(Some("first"), file_source("kept", "e1"), Current, "kept"),
+            ContextEntry {
+                changed_at: 7,
+                ..entry(
+                    Some("next"),
+                    file_source("deleted", "e1"),
+                    Withdrawal,
+                    "deleted was automatically closed because it no longer exists; earlier snapshots of it are outdated."
+                )
+            },
+            ContextEntry {
+                changed_at: 7,
+                ..entry(
+                    Some("next"),
+                    file_source("never shown", "e2"),
+                    Notice,
+                    "never shown was automatically closed because it no longer exists."
+                )
+            },
+            ContextEntry {
+                changed_at: 7,
+                ..entry(
+                    Some("next"),
+                    file_source("closed", "e1"),
+                    Withdrawal,
+                    "closed was closed; earlier snapshots of it are outdated."
+                )
+            },
+        ]
+    );
+    assert_eq!(updated.removals.len(), 2);
+    assert_eq!(
+        updated.file_notifications,
+        [
+            "deleted was automatically closed because it no longer exists.",
+            "never shown was automatically closed because it no longer exists.",
+        ]
+    );
+    let again = update(
+        updated.entries.clone(),
+        vec![read("kept", "e1", Ok("kept"))],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(again.entries, updated.entries);
+}
+
+#[test]
+fn instruction_changes_supersede_withdraw_and_add_sections() {
+    let history = [user("first"), reply("reply"), user("next")];
+    let previous = vec![
+        entry(None, instruction_source("kept"), Current, "same"),
+        entry(None, instruction_source("changed"), Current, "old"),
+        entry(None, instruction_source("removed"), Current, "gone"),
+    ];
+    let updated = update(
+        previous,
+        Vec::new(),
+        vec![
+            section("kept", "same"),
+            section("changed", "new"),
+            section("added", "added"),
+        ],
+        &history,
+        false,
+    );
+    let at_next = |source, state, text: &str, changes| ContextEntry {
+        changes,
+        changed_at: 7,
+        ..entry(Some("next"), source, state, text)
+    };
+    assert_eq!(
+        updated.entries,
+        [
+            entry(None, instruction_source("kept"), Current, "same"),
+            entry(None, instruction_source("changed"), Superseded, "old"),
+            entry(None, instruction_source("removed"), Superseded, "gone"),
+            at_next(
+                instruction_source("removed"),
+                Withdrawal,
+                "removed label was removed; its instructions no longer apply.",
+                0
+            ),
+            at_next(instruction_source("changed"), Current, "new", 1),
+            ContextEntry {
+                added: true,
+                ..at_next(instruction_source("added"), Current, "added", 0)
+            },
+        ]
+    );
+    let profile = ProfileTurn {
+        name: "Coding",
+        switched: false,
+    };
+    assert_eq!(
+        notifications(Vec::new(), &updated.sections, &profile),
         [
             "removed label was removed; its instructions no longer apply.",
             "changed label changed; the version below replaces the earlier one.",
             "added label was added.",
+        ]
+    );
+}
+
+#[test]
+fn entries_behind_a_compaction_or_undo_leave_or_move_to_the_retained_history() {
+    let history = [user("next")];
+    let previous = vec![
+        entry(Some("gone"), file_source("a", "e1"), Superseded, "a v1"),
+        entry(Some("gone"), file_source("a", "e1"), Current, "a v2"),
+        entry(Some("gone"), instruction_source("rules"), Current, "rules"),
+    ];
+    let files = || vec![read("a", "e1", Ok("a v2"))];
+    let sections = || vec![section("rules", "rules")];
+    let compacted = update(previous.clone(), files(), sections(), &history, true);
+    assert_eq!(
+        compacted.entries,
+        [
+            entry(None, file_source("a", "e1"), Current, "a v2"),
+            entry(None, instruction_source("rules"), Current, "rules"),
+        ]
+    );
+    let undone = update(previous, files(), sections(), &history, false);
+    assert_eq!(
+        undone.entries,
+        [
+            entry(Some("next"), file_source("a", "e1"), Current, "a v2"),
+            entry(Some("next"), instruction_source("rules"), Current, "rules"),
         ]
     );
 }
