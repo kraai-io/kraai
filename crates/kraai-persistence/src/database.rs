@@ -12,7 +12,7 @@ use rusqlite::{
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
-pub(crate) const SCHEMA_VERSION: i64 = 5;
+pub(crate) const SCHEMA_VERSION: i64 = 6;
 const READER_CONNECTIONS: usize = 4;
 
 #[derive(Default)]
@@ -88,7 +88,7 @@ impl Database {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
         ensure!(
-            matches!(version, 0 | 3 | 4 | SCHEMA_VERSION),
+            matches!(version, 0 | 3 | 4 | 5 | SCHEMA_VERSION),
             "Database {} has schema version {version}, but this build needs version \
              {SCHEMA_VERSION}. Delete the database to recreate it",
             self.path.display()
@@ -96,6 +96,9 @@ impl Database {
         transaction.execute_batch(include_str!("schema.sql"))?;
         if version == 3 || version == 4 {
             crate::context::migrate_to_v5(&transaction, version == 3)?;
+        }
+        if version == 5 {
+            crate::context::migrate_to_v6(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;

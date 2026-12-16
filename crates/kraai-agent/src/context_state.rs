@@ -8,7 +8,7 @@ use kraai_types::{ContextStateMutation, OpenFileScope};
 
 mod notices;
 pub(crate) mod render;
-pub(crate) use notices::{ProfileTurn, SectionChange, notifications};
+pub(crate) use notices::{SectionChange, notifications};
 pub(crate) use render::render_entries;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

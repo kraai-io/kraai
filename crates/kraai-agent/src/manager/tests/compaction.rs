@@ -8,8 +8,6 @@ fn prompt(prefix: &str) -> prompts::TurnSystemPrompt {
         instructions: Vec::new(),
         discovery_warnings: Vec::new(),
         workspace_dir: PathBuf::new(),
-        profile_id: String::new(),
-        profile_name: String::new(),
     }
 }
 

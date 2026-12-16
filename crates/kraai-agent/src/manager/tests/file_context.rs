@@ -79,8 +79,6 @@ pub(super) async fn build_with(
                 instructions: build.instructions,
                 discovery_warnings: vec![],
                 workspace_dir: PathBuf::new(),
-                profile_id: String::new(),
-                profile_name: String::new(),
             },
             None,
             build.max_context,

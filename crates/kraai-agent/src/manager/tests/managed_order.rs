@@ -14,15 +14,15 @@ fn section(key: &'static str, text: &str) -> InstructionSection {
 }
 
 /// Sections in their fixed precedence order.
-fn sections(context: &str, commands: &str, rules: &str) -> Vec<InstructionSection> {
+fn sections(mcp: &str, skills: &str, rules: &str) -> Vec<InstructionSection> {
     vec![
-        section("execution-context", context),
-        section("commands", commands),
+        section("mcp", mcp),
+        section("skills", skills),
         section("workspace-agents-md", rules),
     ]
 }
 
-/// Leaves the current sections in the order commands, rules, context, with superseded
+/// Leaves the current sections in the order skills, rules, mcp, with superseded
 /// versions, withdrawals and file updates between them.
 async fn scrambled_history(manager: &AgentManager, session: &SessionId, root: &Path) {
     let (busy, stable, closed) = (
@@ -53,8 +53,8 @@ async fn scrambled_history(manager: &AgentManager, session: &SessionId, root: &P
     open(manager, session, &closed).await;
     send(vec![section("workspace-agents-md", "rules v1")]).await;
     for (version, instructions) in [
-        (1, sections("context v1", "commands v1", "rules v2")),
-        (2, sections("context v2", "commands v1", "rules v2")),
+        (1, sections("mcp v1", "skills v1", "rules v2")),
+        (2, sections("mcp v2", "skills v1", "rules v2")),
     ] {
         say(manager, session, ChatRole::Assistant, "work").await;
         say(manager, session, ChatRole::User, "next").await;
@@ -74,7 +74,7 @@ async fn scrambled_history(manager: &AgentManager, session: &SessionId, root: &P
 
 fn final_build() -> Build<'static> {
     Build {
-        instructions: sections("context v2", "commands v1", "rules v2"),
+        instructions: sections("mcp v2", "skills v1", "rules v2"),
         ..Build::default()
     }
 }
@@ -103,7 +103,7 @@ async fn compaction_and_a_cold_rebuild_order_managed_context_the_same_way() {
         })
         .map(|entry| entry.text.as_str())
         .collect();
-    assert_eq!(current, ["commands v1", "rules v2", "context v2"]);
+    assert_eq!(current, ["skills v1", "rules v2", "mcp v2"]);
 
     let prepared = build_with(&manager, &compacted_session, final_build()).await;
     let providers = manager.cloned_provider_manager();
@@ -146,7 +146,7 @@ async fn compaction_and_a_cold_rebuild_order_managed_context_the_same_way() {
         assert_eq!(
             shown.get(..3),
             Some(
-                ["context v2", "commands v1", "rules v2"]
+                ["mcp v2", "skills v1", "rules v2"]
                     .map(String::from)
                     .as_slice()
             )

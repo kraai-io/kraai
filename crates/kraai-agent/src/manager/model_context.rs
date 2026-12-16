@@ -26,7 +26,6 @@ struct RefreshInput<'a> {
     script_tool: Option<&'a ScriptToolDefinition>,
     compaction_point: Option<usize>,
     selection: &'a kraai_types::ModelSelection,
-    profile: crate::context_state::ProfileTurn<'a>,
 }
 
 impl ModelContext {
@@ -156,15 +155,6 @@ impl AgentManager {
             .last()
             .map(|message| message.id.clone())
             .ok_or_else(|| eyre!("Cannot prepare file context without a conversation message"))?;
-        let previous_profile = history
-            .iter()
-            .rev()
-            .filter(|message| !matches!(message.content, ConversationItem::User { .. }))
-            .find_map(|message| message.agent_profile_id.as_deref());
-        let profile = crate::context_state::ProfileTurn {
-            name: &prompt.profile_name,
-            switched: previous_profile.is_some_and(|previous| previous != prompt.profile_id),
-        };
         let history: Arc<[Message]> = history.into_iter().skip(start).collect();
         let input = RefreshInput {
             session_id,
@@ -176,7 +166,6 @@ impl AgentManager {
             script_tool: script_tool.as_ref(),
             compaction_point,
             selection,
-            profile,
         };
         for _ in 0..REFRESH_ATTEMPTS {
             if let Some(context) = self.refresh_model_context(&input).await? {
@@ -203,7 +192,6 @@ impl AgentManager {
             script_tool,
             compaction_point,
             selection,
-            profile,
         } = *input;
         let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
         let context_store = self.context_state_store.as_ref();
@@ -401,7 +389,6 @@ impl AgentManager {
             notifications: crate::context_state::notifications(
                 update.file_notifications,
                 &update.sections,
-                &profile,
             ),
             saved: SavedContext {
                 generation: saved.generation,

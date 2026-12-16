@@ -330,12 +330,8 @@ fn instruction_changes_supersede_withdraw_and_add_sections() {
             },
         ]
     );
-    let profile = ProfileTurn {
-        name: "Coding",
-        switched: false,
-    };
     assert_eq!(
-        notifications(Vec::new(), &updated.sections, &profile),
+        notifications(Vec::new(), &updated.sections),
         [
             "removed label was removed; its instructions no longer apply.",
             "changed label changed; the version below replaces the earlier one.",

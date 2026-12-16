@@ -494,3 +494,68 @@ async fn malformed_ids_are_kept_aside_row_by_row(version: i64) {
     assert_eq!(schema_version(&root), crate::database::SCHEMA_VERSION);
     fs::remove_dir_all(root).await.unwrap();
 }
+
+fn section_entry(key: &str, state: ContextEntryState, text: &str) -> ContextEntry {
+    ContextEntry {
+        id: None,
+        anchor: None,
+        source: ContextSource::Instruction {
+            key: key.into(),
+            label: format!("The {key} section"),
+        },
+        state,
+        text: text.into(),
+        changes: 0,
+        changed_at: 0,
+        added: false,
+    }
+}
+
+#[tokio::test]
+async fn version_5_documents_drop_the_sections_the_system_prompt_holds_again() {
+    let root = std::env::temp_dir().join(format!("context-migration-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let session = SessionId::new("session");
+    let entries = vec![
+        section_entry(
+            "execution-context",
+            ContextEntryState::Superseded,
+            "context v1",
+        ),
+        section_entry("commands", ContextEntryState::Current, "commands"),
+        section_entry("profile", ContextEntryState::Withdrawal, "profile removed"),
+        section_entry(
+            "execution-context",
+            ContextEntryState::Current,
+            "context v2",
+        ),
+        section_entry("skills", ContextEntryState::Current, "skills"),
+        file_entry(Path::new("/a"), "e1", ContextEntryState::Current, "a"),
+    ];
+    SqliteContextStateStore::new(&root)
+        .save_refresh(&session, 0, refresh(entries, vec![]), &HashSet::new())
+        .await
+        .unwrap()
+        .unwrap();
+    rusqlite::Connection::open(root.join("kraai.sqlite3"))
+        .unwrap()
+        .pragma_update(None, "user_version", 5)
+        .unwrap();
+
+    let migrated = SqliteContextStateStore::new(&root)
+        .load(&session)
+        .await
+        .unwrap();
+    assert_eq!(schema_version(&root), crate::database::SCHEMA_VERSION);
+    assert_eq!(
+        migrated
+            .entries
+            .iter()
+            .map(|entry| (entry.id, entry.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(Some(4), "skills"), (Some(5), "a")]
+    );
+    assert_eq!(migrated.generation, 2);
+    assert_eq!(text_sessions(&root), ["session", "session"]);
+    fs::remove_dir_all(root).await.unwrap();
+}

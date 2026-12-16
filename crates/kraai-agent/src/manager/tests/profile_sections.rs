@@ -63,9 +63,10 @@ async fn turn(manager: &AgentManager, session: &SessionId, model: &str, text: &s
     }
 }
 
-fn file_texts<'a>(items: impl IntoIterator<Item = &'a ConversationItem>) -> Vec<&'a str> {
-    items
-        .into_iter()
+fn contexts(request: &ProviderRequest) -> Vec<&str> {
+    request
+        .messages
+        .iter()
         .filter_map(|item| match item {
             ConversationItem::FileContext { text } => Some(text.as_str()),
             ConversationItem::User { .. }
@@ -84,26 +85,24 @@ fn prefix(request: &ProviderRequest) -> &str {
     }
 }
 
-fn extends(longer: &ProviderRequest, shorter: &ProviderRequest) {
-    assert!(longer.messages.starts_with(&shorter.messages));
+fn has_no_profile_sections(request: &ProviderRequest) {
+    for heading in [
+        "# Execution Context",
+        "# Kraai Commands",
+        "# Profile Prompt",
+    ] {
+        assert!(contexts(request).iter().all(|text| !text.contains(heading)));
+    }
 }
 
-fn contexts(request: &ProviderRequest) -> Vec<&str> {
-    file_texts(&request.messages)
-}
-
-/// Context entries shown after the latest user message.
-fn appended(request: &ProviderRequest) -> Vec<&str> {
-    let latest = request
-        .messages
-        .iter()
-        .rposition(|item| matches!(item, ConversationItem::User { .. }))
-        .unwrap();
-    file_texts(request.messages.iter().skip(latest))
+fn position(prefix: &str, heading: &str) -> usize {
+    prefix
+        .find(heading)
+        .unwrap_or_else(|| panic!("system prompt should contain {heading}"))
 }
 
 #[tokio::test]
-async fn profile_switches_replace_managed_sections_without_touching_the_prefix() {
+async fn profile_switches_rewrite_the_system_prompt_without_notices() {
     let (manager, data_dir) = test_manager().await;
     let workspace = data_dir.join("workspace");
     tokio::fs::create_dir_all(workspace.join(".kraai"))
@@ -118,23 +117,13 @@ async fn profile_switches_replace_managed_sections_without_touching_the_prefix()
         .unwrap();
 
     let first = turn(&manager, &session, "mock-model", "first").await;
-    let shown = contexts(&first.request);
-    assert!(shown.first().unwrap().starts_with("# Execution Context\n"));
+    let alpha = prefix(&first.request);
     assert!(
-        shown
-            .first()
-            .unwrap()
-            .contains(r#""granted_capabilities":["workspace-read"]"#)
+        position(alpha, "# Execution Context\n") < position(alpha, "# Profile Prompt\nALPHA RULES")
     );
-    assert!(shown.get(1).unwrap().starts_with("# Kraai Commands\n"));
-    assert_eq!(shown.get(2).copied(), Some("# Profile Prompt\nALPHA RULES"));
-    for moved in ["# Execution Context", "# Kraai Commands", "ALPHA RULES"] {
-        assert!(!prefix(&first.request).contains(moved));
-    }
-    assert!(prefix(&first.request).contains(
-        "Explicit user requests override the profile prompt and AGENTS.md, the profile \
-         prompt overrides AGENTS.md"
-    ));
+    assert!(position(alpha, "# Profile Prompt\n") < position(alpha, "# Kraai Commands\n"));
+    assert!(alpha.contains(r#""granted_capabilities":["workspace-read"]"#));
+    has_no_profile_sections(&first.request);
     assert_eq!(first.context.profile.id, "alpha");
 
     manager
@@ -142,34 +131,13 @@ async fn profile_switches_replace_managed_sections_without_touching_the_prefix()
         .await
         .unwrap();
     let second = turn(&manager, &session, "mock-model", "second").await;
-    assert_eq!(prefix(&second.request), prefix(&first.request));
-    assert_eq!(second.request.script_tool, first.request.script_tool);
-    extends(&second.request, &first.request);
-    let added = appended(&second.request);
-    assert_eq!(added.len(), 3);
-    assert!(added.get(2).unwrap().starts_with(
-        "The execution context changed; this version replaces the earlier one.\n\n# Execution Context\n"
-    ));
-    assert!(added.get(2).unwrap().contains(
+    let beta = prefix(&second.request);
+    assert!(beta.contains(
         r#""granted_capabilities":["workspace-read","network"],"default_escalation_policy":"deny""#
     ));
-    assert_eq!(
-        added.get(..2),
-        Some(
-            [
-                "The Kraai commands list was removed; its instructions no longer apply.",
-                "The profile prompt was removed; its instructions no longer apply.",
-            ]
-            .as_slice()
-        )
-    );
-    assert_eq!(
-        second.notifications,
-        [
-            "Switched to the Beta profile, which changes the execution context, commands and \
-             profile prompt."
-        ]
-    );
+    assert!(!beta.contains("# Profile Prompt") && !beta.contains("# Kraai Commands"));
+    has_no_profile_sections(&second.request);
+    assert!(second.notifications.is_empty());
     assert_eq!(second.context.profile.id, "beta");
     assert!(second.context.profile.commands.is_empty());
     assert_eq!(
@@ -186,29 +154,11 @@ async fn profile_switches_replace_managed_sections_without_touching_the_prefix()
         .await
         .unwrap();
     let third = turn(&manager, &session, "mock-model", "third").await;
-    extends(&third.request, &second.request);
-    let added = appended(&third.request);
-    assert_eq!(added.len(), 3);
-    assert!(added.get(1).unwrap().starts_with(
-        "The Kraai commands list changed; this version replaces the earlier one.\n\n# Kraai Commands\n"
-    ));
-    assert_eq!(
-        added.get(2).copied(),
-        Some(
-            "The profile prompt changed; this version replaces the earlier one.\n\n\
-             # Profile Prompt\nALPHA RULES"
-        )
-    );
+    assert_eq!(prefix(&third.request), alpha);
+    assert!(third.notifications.is_empty());
     assert_eq!(
         third.context.profile.commands,
         first.context.profile.commands
-    );
-    assert_eq!(
-        third.notifications,
-        [
-            "Switched to the Alpha profile, which changes the execution context, commands and \
-             profile prompt."
-        ]
     );
 
     let providers = manager.cloned_provider_manager();
@@ -220,32 +170,18 @@ async fn profile_switches_replace_managed_sections_without_touching_the_prefix()
         data_dir.clone(),
     );
     let restarted = turn(&manager, &session, "mock-model", "restarted").await;
-    extends(&restarted.request, &third.request);
-    assert!(appended(&restarted.request).is_empty());
-    assert!(restarted.notifications.is_empty());
-
-    let rebuilt = turn(&manager, &session, "new-model", "rebuilt").await;
-    let shown = contexts(&rebuilt.request);
-    assert!(shown.iter().all(|text| {
-        !text.contains("no longer apply") && !text.contains("replaces the earlier one")
-    }));
     assert!(
-        shown
-            .first()
-            .unwrap()
-            .contains(r#""granted_capabilities":["workspace-read"]"#)
+        restarted
+            .request
+            .messages
+            .starts_with(&third.request.messages)
     );
-    assert!(shown.get(1).unwrap().starts_with("# Kraai Commands\n"));
-    assert_eq!(shown.get(2).copied(), Some("# Profile Prompt\nALPHA RULES"));
-    assert!(matches!(
-        rebuilt.request.messages.get(shown.len().saturating_add(1)),
-        Some(ConversationItem::User { .. })
-    ));
+    assert!(restarted.notifications.is_empty());
     cleanup_dir(data_dir).await;
 }
 
 #[tokio::test]
-async fn a_workspace_change_is_not_reported_as_a_profile_switch() {
+async fn a_workspace_change_updates_the_system_prompt_without_a_notice() {
     let (manager, data_dir) = test_manager().await;
     let (first_workspace, second_workspace) = (data_dir.join("first"), data_dir.join("second"));
     for workspace in [&first_workspace, &second_workspace] {
@@ -257,15 +193,11 @@ async fn a_workspace_change_is_not_reported_as_a_profile_switch() {
         .unwrap();
     turn(&manager, &session, "mock-model", "first").await;
     manager
-        .set_workspace_dir(&session, second_workspace)
+        .set_workspace_dir(&session, second_workspace.clone())
         .await
         .unwrap();
     let moved = turn(&manager, &session, "mock-model", "second").await;
-    assert_eq!(
-        moved.notifications,
-        ["The execution context changed; the version below replaces the earlier one."]
-    );
-    let unchanged = turn(&manager, &session, "mock-model", "third").await;
-    assert!(unchanged.notifications.is_empty());
+    assert!(moved.notifications.is_empty());
+    assert!(prefix(&moved.request).contains(&serde_json::to_string(&second_workspace).unwrap()));
     cleanup_dir(data_dir).await;
 }

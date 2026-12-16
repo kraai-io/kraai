@@ -18,7 +18,7 @@ pub use layout::{
     CacheObservation, MeasuredReply, ModelLayout, ModelLayouts, ReplyUsage, RequestLayout,
     SessionLayouts,
 };
-pub(crate) use migration::migrate_to_v5;
+pub(crate) use migration::{migrate_to_v5, migrate_to_v6};
 
 const DOCUMENT: &str = "context";
 
