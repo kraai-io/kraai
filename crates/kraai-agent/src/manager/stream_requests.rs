@@ -115,7 +115,8 @@ impl AgentManager {
             options: options.clone(),
         };
         self.persist_model_selection(session_id, &selection).await?;
-        let provider_type = self.provider_type(&provider_id);
+        let providers = self.cloned_provider_manager();
+        let provider_type = providers.provider_type(&provider_id).ok();
         let mut context = match &input.tip {
             Some(tip) => {
                 self.get_model_history(
@@ -129,11 +130,9 @@ impl AgentManager {
             None => Vec::new(),
         };
         context.extend(pending_users);
-        read(&self.providers)
-            .get_provider(&provider_id)
-            .ok_or_else(|| {
-                kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
-            })?;
+        providers.get_provider(&provider_id).ok_or_else(|| {
+            kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
+        })?;
         let system_prompt = self
             .build_turn_system_prompt(session_id, &profile, &workspace_dir)
             .await?;
@@ -158,7 +157,7 @@ impl AgentManager {
                 compaction_point,
                 model_context::ModelTarget {
                     selection: &selection,
-                    provider_type,
+                    providers: &providers,
                 },
             )
             .await?;
@@ -192,6 +191,7 @@ impl AgentManager {
         context_notifications.extend(notifications);
         Ok(Some(PendingStreamRequest {
             message_id: assistant_msg_id,
+            providers,
             provider_id,
             model_id,
             provider_request,

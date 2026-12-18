@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 
 use kraai_agent::PendingStreamRequest;
 use kraai_execution_types::ScriptExecutionId;
-use kraai_provider_core::ProviderManager;
 use kraai_types::{MessageContent, MessageId, ModelSelection, SessionId};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -63,7 +62,7 @@ pub(crate) enum SessionMessage {
     },
     Prepared {
         generation: u64,
-        outcome: kraai_agent::AgentResult<Option<(ProviderManager, PendingStreamRequest)>>,
+        outcome: kraai_agent::AgentResult<Option<PendingStreamRequest>>,
     },
     Stream {
         generation: u64,

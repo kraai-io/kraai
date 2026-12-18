@@ -188,7 +188,7 @@ async fn a_refresh_that_keeps_losing_fails_with_a_conflict_and_saves_nothing() {
                     model_id: model.clone(),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await

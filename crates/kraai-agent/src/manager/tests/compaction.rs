@@ -72,7 +72,7 @@ async fn answered_now(
                     model_id: ModelId::new("mock-model"),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await
@@ -126,7 +126,7 @@ async fn compaction_restart_selects_latest_ancestor_and_refreshes_system_context
                         model_id: ModelId::new("mock-model"),
                         options: Default::default(),
                     },
-                    provider_type: Some("mock"),
+                    providers: &reopened.cloned_provider_manager(),
                 },
             )
             .await
@@ -221,7 +221,7 @@ async fn compaction_undo_past_boundary_excludes_abandoned_branch_checkpoint() {
                     model_id: ModelId::new("mock-model"),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await
@@ -267,7 +267,7 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
                         model_id: ModelId::new("mock-model"),
                         options: Default::default(),
                     },
-                    provider_type: Some("mock"),
+                    providers: &manager.cloned_provider_manager(),
                 },
             )
             .await
@@ -372,7 +372,7 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
                         model_id: ModelId::new("mock-model"),
                         options: Default::default(),
                     },
-                    provider_type: Some("mock"),
+                    providers: &manager.cloned_provider_manager(),
                 },
             )
             .await
@@ -394,7 +394,7 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
                         model_id: ModelId::new("mock-model"),
                         options: Default::default(),
                     },
-                    provider_type: Some("mock"),
+                    providers: &manager.cloned_provider_manager(),
                 },
             )
             .await
@@ -454,7 +454,7 @@ async fn usage_reported_by_another_model_is_not_reused_as_a_measurement() {
                         model_id: ModelId::new(model),
                         options: Default::default(),
                     },
-                    provider_type: Some("mock"),
+                    providers: &manager.cloned_provider_manager(),
                 },
             )
             .await
@@ -492,7 +492,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
                     model_id: ModelId::new("mock-model"),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await
@@ -568,7 +568,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
                     model_id: ModelId::new("mock-model"),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await
@@ -599,7 +599,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
                     model_id: ModelId::new("mock-model"),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await
@@ -683,7 +683,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
                         model_id: model.clone(),
                         options: Default::default(),
                     },
-                    provider_type: Some("mock"),
+                    providers: &manager.cloned_provider_manager(),
                 },
             )
             .await
@@ -725,7 +725,7 @@ async fn projected_compaction(
                     model_id: ModelId::new("mock-model"),
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await

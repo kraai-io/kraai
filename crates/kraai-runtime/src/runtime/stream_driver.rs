@@ -95,6 +95,7 @@ impl StreamReader {
     pub(super) async fn drive(self, request: PendingStreamRequest) -> StreamDriveResult {
         let PendingStreamRequest {
             message_id,
+            providers: _,
             provider_id,
             model_id,
             provider_request,

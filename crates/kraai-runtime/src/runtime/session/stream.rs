@@ -2,7 +2,6 @@ use std::panic::AssertUnwindSafe;
 
 use futures::FutureExt;
 use kraai_agent::PendingStreamRequest;
-use kraai_provider_core::ProviderManager;
 use kraai_types::{AssistantPhase, MessageId, TokenUsage};
 use tokio_util::sync::CancellationToken;
 
@@ -45,12 +44,8 @@ enum StreamFailure {
 }
 
 impl SessionActor {
-    pub(super) fn start_stream(
-        &mut self,
-        kind: StreamKind,
-        providers: ProviderManager,
-        mut request: PendingStreamRequest,
-    ) {
+    pub(super) fn start_stream(&mut self, kind: StreamKind, mut request: PendingStreamRequest) {
+        let providers = std::mem::take(&mut request.providers);
         let generation = self.generation();
         let context_notifications = std::mem::take(&mut request.context_notifications);
         let message_id = request.message_id.clone();

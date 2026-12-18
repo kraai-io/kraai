@@ -17,7 +17,7 @@ pub(super) struct ModelContext {
 
 pub(super) struct ModelTarget<'a> {
     pub(super) selection: &'a kraai_types::ModelSelection,
-    pub(super) provider_type: Option<&'static str>,
+    pub(super) providers: &'a ProviderManager,
 }
 
 #[derive(Clone, Copy)]
@@ -31,6 +31,7 @@ struct RefreshInput<'a> {
     script_tool: Option<&'a ScriptToolDefinition>,
     compaction_point: Option<usize>,
     selection: &'a kraai_types::ModelSelection,
+    providers: &'a ProviderManager,
     provider_type: Option<&'static str>,
 }
 
@@ -125,9 +126,10 @@ impl AgentManager {
     ) -> AgentResult<ModelContext> {
         let ModelTarget {
             selection,
-            provider_type,
+            providers,
         } = target;
         let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
+        let provider_type = providers.provider_type(provider_id).ok();
         let store = self.persistence.compactions().clone();
         let mut checkpoints = store
             .compatible_checkpoints(
@@ -187,6 +189,7 @@ impl AgentManager {
             script_tool: script_tool.as_ref(),
             compaction_point,
             selection,
+            providers,
             provider_type,
         };
         for _ in 0..REFRESH_ATTEMPTS {
@@ -214,6 +217,7 @@ impl AgentManager {
             script_tool,
             compaction_point,
             selection,
+            providers,
             provider_type,
         } = *input;
         let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
@@ -274,7 +278,6 @@ impl AgentManager {
             projected: candidate.request.input_tokens(),
         });
         let output_tokens = last_output_tokens(history, selection);
-        let providers = self.cloned_provider_manager();
         let opaque_reasoning = candidate.request.messages.iter().rposition(|item| {
             let ConversationItem::Assistant { items } = item else {
                 return false;

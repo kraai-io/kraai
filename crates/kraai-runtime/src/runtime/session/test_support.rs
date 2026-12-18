@@ -54,10 +54,9 @@ impl SessionActor {
 
     pub(in crate::runtime) fn start_test_stream(
         &mut self,
-        providers: kraai_provider_core::ProviderManager,
         request: kraai_agent::PendingStreamRequest,
     ) {
-        self.start_stream(super::actor::StreamKind::Initial, providers, request);
+        self.start_stream(super::actor::StreamKind::Initial, request);
     }
 
     pub(in crate::runtime) fn test_mailbox(

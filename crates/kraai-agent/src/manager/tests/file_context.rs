@@ -88,7 +88,7 @@ pub(super) async fn build_with(
                     model_id: model,
                     options: Default::default(),
                 },
-                provider_type: Some("mock"),
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await

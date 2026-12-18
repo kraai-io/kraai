@@ -1,7 +1,6 @@
 use color_eyre::eyre::Result;
 use kraai_agent::PendingStreamRequest;
 use kraai_persistence::{QueuedEntry, QueuedMessage};
-use kraai_provider_core::ProviderManager;
 use kraai_types::{MessageContent, ModelSelection};
 use tokio_util::sync::CancellationToken;
 
@@ -329,8 +328,7 @@ impl SessionActor {
                     PrepareRequest::Continuation => {
                         agent.prepare_continuation_stream(&session_id).await
                     }
-                }
-                .map(|request| request.map(|request| (agent.cloned_provider_manager(), request)));
+                };
                 let _ = mailbox.send(SessionMessage::Prepared {
                     generation,
                     outcome,
@@ -349,7 +347,7 @@ impl SessionActor {
     pub(super) async fn prepared(
         &mut self,
         generation: u64,
-        outcome: kraai_agent::AgentResult<Option<(ProviderManager, PendingStreamRequest)>>,
+        outcome: kraai_agent::AgentResult<Option<PendingStreamRequest>>,
     ) {
         let preparation = match std::mem::replace(&mut self.state, TurnState::Idle) {
             TurnState::Preparing(preparation) if preparation.generation == generation => {
@@ -373,9 +371,9 @@ impl SessionActor {
             ..
         } = preparation;
         match outcome {
-            Ok(Some((providers, request))) if !self.stopping => {
+            Ok(Some(request)) if !self.stopping => {
                 let message_id = request.message_id.to_string();
-                self.start_stream(kind, providers, request);
+                self.start_stream(kind, request);
                 origin.started(message_id);
                 if let Some(cancel) = cancel
                     && let TurnState::Streaming(job) =
