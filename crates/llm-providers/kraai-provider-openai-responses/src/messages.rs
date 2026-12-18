@@ -57,11 +57,12 @@ pub struct ResponsesCustomToolCallOutput {
 pub fn normalize_conversation(
     messages: Vec<ConversationItem>,
     provider_id: &ProviderId,
+    provider_type: &'static str,
     images: &ResolvedImages,
 ) -> Result<Vec<ResponsesRequestItem>> {
     let mut input = Vec::new();
 
-    for message in kraai_provider_core::prepare_history(messages, provider_id) {
+    for message in kraai_provider_core::prepare_history(messages, provider_id, provider_type) {
         match message {
             ConversationItem::Compaction { payload, .. } => {
                 input.push(ResponsesRequestItem::Compaction(payload));

@@ -13,6 +13,7 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
         items: vec![
             AssistantItem::Reasoning {
                 provider_id: provider.clone(),
+                provider_type: "openai-responses".into(),
                 payload: payload.clone(),
             },
             AssistantItem::Text {
@@ -22,8 +23,13 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
         ],
     }];
     let input = serde_json::to_value(
-        normalize_conversation(history.clone(), &provider, &ResolvedImages::default())
-            .expect("normalized"),
+        normalize_conversation(
+            history.clone(),
+            &provider,
+            "openai-responses",
+            &ResolvedImages::default(),
+        )
+        .expect("normalized"),
     )
     .expect("input");
     assert_eq!(input.get(0), Some(&payload));
@@ -34,6 +40,7 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
     let other = normalize_conversation(
         history.clone(),
         &ProviderId::new("other"),
+        "openai-responses",
         &ResolvedImages::default(),
     )
     .expect("normalized");
@@ -59,6 +66,7 @@ fn system_messages_become_developer_messages_in_place() {
             },
         ],
         &ProviderId::new("codex"),
+        "openai-responses",
         &ResolvedImages::default(),
     )
     .expect("normalized");
@@ -112,6 +120,7 @@ fn normalizes_typed_cross_provider_history() {
             },
         ],
         &ProviderId::new("codex"),
+        "openai-responses",
         &ResolvedImages::default(),
     )
     .expect("normalized");
@@ -200,7 +209,13 @@ async fn ordered_images_and_script_results_use_distinct_wire_messages() {
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
     let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
     let wire = serde_json::to_value(
-        normalize_conversation(messages, &ProviderId::new("codex"), &images).unwrap(),
+        normalize_conversation(
+            messages,
+            &ProviderId::new("codex"),
+            "openai-responses",
+            &images,
+        )
+        .unwrap(),
     )
     .unwrap();
     let parts = json!([

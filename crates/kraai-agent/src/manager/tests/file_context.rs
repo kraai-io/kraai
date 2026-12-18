@@ -564,6 +564,7 @@ async fn compaction_moves_current_snapshots_before_the_conversation_once() {
             },
             ConversationItem::Compaction {
                 provider_id: ProviderId::new("mock"),
+                provider_type: "mock".into(),
                 payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
             },
         ],
@@ -819,6 +820,7 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
             previous_boundary: None,
             replacement: vec![ConversationItem::Compaction {
                 provider_id: ProviderId::new("mock"),
+                provider_type: "mock".into(),
                 payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
             }],
             provider_id: ProviderId::new("mock"),

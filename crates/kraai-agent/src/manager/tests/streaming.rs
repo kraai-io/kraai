@@ -20,7 +20,12 @@ async fn encrypted_reasoning_survives_persistence_and_next_request() {
         .unwrap();
     let payload = serde_json::json!({"type":"reasoning","id":"rs-1","encrypted_content":"opaque","summary":[]});
     manager
-        .append_reasoning(&request.message_id, provider.clone(), payload.clone())
+        .append_reasoning(
+            &request.message_id,
+            provider.clone(),
+            "mock",
+            payload.clone(),
+        )
         .await
         .expect("reasoning");
     let visible = manager
@@ -88,6 +93,7 @@ async fn cancelling_reasoning_only_stream_does_not_leave_an_orphan() {
         .append_reasoning(
             &request.message_id,
             ProviderId::new("mock"),
+            "mock",
             serde_json::json!({"type":"reasoning","id":"rs-1","encrypted_content":"opaque"}),
         )
         .await

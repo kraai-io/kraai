@@ -37,7 +37,11 @@ pub(crate) fn normalize_conversation(
     let mut compactions = Vec::new();
     let mut turns: Vec<(Role, Vec<Value>)> = Vec::new();
     let mut leading = true;
-    for item in kraai_provider_core::prepare_history(items, provider_id) {
+    for item in kraai_provider_core::prepare_history(
+        items,
+        provider_id,
+        <crate::AnthropicFactory as kraai_provider_core::ProviderFactory>::TYPE_ID,
+    ) {
         if leading && let ConversationItem::System { text } = &item {
             conversation.system.push(text_block(text));
             continue;

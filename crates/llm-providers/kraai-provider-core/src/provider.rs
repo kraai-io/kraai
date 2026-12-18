@@ -11,6 +11,8 @@ use crate::stream::ProviderStreamEvent;
 pub trait Provider: Send + Sync {
     fn get_provider_id(&self) -> ProviderId;
 
+    fn provider_type(&self) -> &'static str;
+
     async fn list_models(&self) -> Vec<Model>;
 
     async fn get_model(&self, model_id: &ModelId) -> Option<Model> {

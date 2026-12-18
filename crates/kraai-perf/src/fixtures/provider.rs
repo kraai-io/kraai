@@ -68,6 +68,10 @@ impl Provider for FixtureProvider {
         provider_id()
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         vec![Model {
             id: model_id(),

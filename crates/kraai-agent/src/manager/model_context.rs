@@ -36,6 +36,10 @@ impl ModelContext {
 }
 
 impl AgentManager {
+    fn provider_type(&self, provider_id: &ProviderId) -> Option<&'static str> {
+        read(&self.providers).provider_type(provider_id).ok()
+    }
+
     pub(super) async fn get_model_history(
         &self,
         from: &MessageId,
@@ -55,6 +59,7 @@ impl AgentManager {
                     .compatible_checkpoints(
                         page.iter().map(|message| &message.id),
                         identity.0,
+                        self.provider_type(identity.0),
                         identity.1,
                     )
                     .await?
@@ -88,6 +93,7 @@ impl AgentManager {
             .compatible_checkpoints(
                 history.iter().map(|message| &message.id),
                 identity.0,
+                self.provider_type(identity.0),
                 identity.1,
             )
             .await?;
@@ -113,6 +119,7 @@ impl AgentManager {
             .compatible_checkpoints(
                 history.iter().map(|message| &message.id),
                 provider_id,
+                self.provider_type(provider_id),
                 model_id,
             )
             .await?;
@@ -252,6 +259,7 @@ impl AgentManager {
         });
         let output_tokens = last_output_tokens(history, selection);
         let providers = self.cloned_provider_manager();
+        let current_type = providers.provider_type(provider_id).ok();
         let opaque_reasoning = candidate.request.messages.iter().rposition(|item| {
             let ConversationItem::Assistant { items } = item else {
                 return false;
@@ -259,8 +267,13 @@ impl AgentManager {
             items.iter().any(|item| {
                 matches!(
                     item,
-                    kraai_types::AssistantItem::Reasoning { provider_id: source, payload }
+                    kraai_types::AssistantItem::Reasoning {
+                        provider_id: source,
+                        provider_type: source_type,
+                        payload,
+                    }
                         if source == provider_id
+                            && Some(source_type.as_str()) == current_type
                             && providers.reasoning_is_opaque(provider_id, payload)
                 )
             })

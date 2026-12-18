@@ -611,6 +611,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
         },
         ConversationItem::Compaction {
             provider_id: ProviderId::new("mock"),
+            provider_type: "mock".into(),
             payload: serde_json::json!({"type":"compaction","encrypted_content":"opaque"}),
         },
     ];

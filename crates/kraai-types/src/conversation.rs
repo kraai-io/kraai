@@ -135,6 +135,7 @@ pub enum AssistantItem {
     /// Opaque provider data, not display text.
     Reasoning {
         provider_id: ProviderId,
+        provider_type: String,
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         payload: serde_json::Value,
     },
@@ -174,6 +175,7 @@ pub enum ConversationItem {
     },
     Compaction {
         provider_id: ProviderId,
+        provider_type: String,
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         payload: serde_json::Value,
     },

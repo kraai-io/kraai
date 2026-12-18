@@ -252,6 +252,10 @@ impl Provider for AnthropicProvider {
         self.id.clone()
     }
 
+    fn provider_type(&self) -> &'static str {
+        AnthropicFactory::TYPE_ID
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         self.cached_models
             .models(self.model_catalog.as_deref(), |listed, catalog| {

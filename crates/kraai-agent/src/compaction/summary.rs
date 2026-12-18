@@ -116,6 +116,7 @@ impl ContextCompaction {
                     }
                     Ok(ConversationItem::Compaction {
                         provider_id: provider_id.clone(),
+                        provider_type: providers.provider_type(provider_id)?.to_owned(),
                         payload: compactions
                             .pop()
                             .ok_or_else(|| eyre!("Missing compaction item"))?,

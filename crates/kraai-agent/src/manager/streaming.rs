@@ -268,12 +268,14 @@ impl AgentManager {
         &self,
         message_id: &MessageId,
         provider_id: ProviderId,
+        provider_type: &str,
         payload: serde_json::Value,
     ) -> Option<StreamedItem> {
         self.append_item(
             message_id,
             AssistantItem::Reasoning {
                 provider_id,
+                provider_type: provider_type.to_owned(),
                 payload,
             },
             |_| true,

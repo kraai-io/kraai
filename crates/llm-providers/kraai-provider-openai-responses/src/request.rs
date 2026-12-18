@@ -35,14 +35,16 @@ pub trait ResponsesTransport: Send + Sync {
 
 pub struct Responses {
     provider_id: ProviderId,
+    provider_type: &'static str,
     all_turns_reasoning: bool,
     rejected_reasoning: RwLock<RejectedReasoning>,
 }
 
 impl Responses {
-    pub fn new(provider_id: ProviderId) -> Self {
+    pub fn new(provider_id: ProviderId, provider_type: &'static str) -> Self {
         Self {
             provider_id,
+            provider_type,
             all_turns_reasoning: false,
             rejected_reasoning: RwLock::default(),
         }
@@ -117,7 +119,12 @@ impl Responses {
             .flatten();
         let mut request = ResponsesRequest {
             model: model.id.to_string(),
-            input: normalize_conversation(provider_request.messages, &self.provider_id, &images)?,
+            input: normalize_conversation(
+                provider_request.messages,
+                &self.provider_id,
+                self.provider_type,
+                &images,
+            )?,
             tools,
             tool_choice: Some(if has_tool { "auto" } else { "none" }),
             parallel_tool_calls: has_tool.then_some(false),

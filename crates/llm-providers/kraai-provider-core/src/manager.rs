@@ -73,6 +73,13 @@ impl ProviderManager {
         self.providers.get(id).cloned()
     }
 
+    pub fn provider_type(&self, id: &ProviderId) -> Result<&'static str, ProviderError> {
+        self.providers
+            .get(id)
+            .map(|provider| provider.provider_type())
+            .ok_or_else(|| ProviderError::ProviderNotFound(id.clone()))
+    }
+
     pub fn list_providers(&self) -> Vec<ProviderId> {
         self.providers.keys().cloned().collect()
     }

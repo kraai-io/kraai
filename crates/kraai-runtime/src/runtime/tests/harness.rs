@@ -159,6 +159,10 @@ impl kraai_provider_core::Provider for ScriptedProvider {
         self.id.clone()
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<kraai_provider_core::Model> {
         vec![mock_model()]
     }
@@ -255,6 +259,10 @@ pub(super) struct RetryNotifyingProvider {
 impl kraai_provider_core::Provider for RetryNotifyingProvider {
     fn get_provider_id(&self) -> ProviderId {
         self.id.clone()
+    }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
     }
 
     async fn list_models(&self) -> Vec<kraai_provider_core::Model> {

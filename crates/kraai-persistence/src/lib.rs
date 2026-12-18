@@ -16,6 +16,7 @@ mod message_references;
 mod messages;
 mod model_lists;
 mod preferences;
+mod provider_types;
 mod queue;
 mod repository;
 mod sessions;

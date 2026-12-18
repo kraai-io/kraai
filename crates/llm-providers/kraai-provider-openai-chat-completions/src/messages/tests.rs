@@ -12,6 +12,7 @@ fn reasoning_is_replayed_only_to_its_provider() {
             items: vec![
                 AssistantItem::Reasoning {
                     provider_id: kraai_types::ProviderId::new(source),
+                    provider_type: "openai-chat-completions".into(),
                     payload: serde_json::json!({"reasoning_content":"inspect first", "reasoning_details":[{"type":"reasoning.encrypted","data":"opaque"}]}),
                 },
                 AssistantItem::ScriptCall(ScriptCall {
@@ -28,6 +29,7 @@ fn reasoning_is_replayed_only_to_its_provider() {
                 messages,
                 &ResolvedImages::default(),
                 &kraai_types::ProviderId::new("fixture"),
+                "openai-chat-completions",
             )
             .unwrap(),
         )
@@ -69,6 +71,7 @@ fn file_snapshots_preserve_position_between_history_and_system_suffix() {
         ],
         &ResolvedImages::default(),
         &kraai_types::ProviderId::new("fixture"),
+        "openai-chat-completions",
     )
     .unwrap();
     assert_eq!(
@@ -102,6 +105,7 @@ fn native_history_preserves_tool_identity_and_script() {
         }],
         &ResolvedImages::default(),
         &kraai_types::ProviderId::new("fixture"),
+        "openai-chat-completions",
     )
     .unwrap();
 
@@ -131,6 +135,7 @@ fn invalid_call_replays_exactly_as_the_model_sent_it() {
         }],
         &ResolvedImages::default(),
         &kraai_types::ProviderId::new("fixture"),
+        "openai-chat-completions",
     )
     .unwrap();
     assert_eq!(
@@ -160,6 +165,7 @@ fn cut_off_call_replays_as_a_json_object() {
         }],
         &ResolvedImages::default(),
         &kraai_types::ProviderId::new("fixture"),
+        "openai-chat-completions",
     )
     .unwrap();
     assert_eq!(
@@ -219,8 +225,13 @@ async fn preserves_user_and_script_image_order() {
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
     let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
     let wire = serde_json::to_value(
-        normalize_chat_messages(messages, &images, &kraai_types::ProviderId::new("fixture"))
-            .unwrap(),
+        normalize_chat_messages(
+            messages,
+            &images,
+            &kraai_types::ProviderId::new("fixture"),
+            "openai-chat-completions",
+        )
+        .unwrap(),
     )
     .unwrap();
     let expected = json!({ "role": "user", "content": [

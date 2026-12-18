@@ -3,18 +3,26 @@ use kraai_types::ScriptCall;
 use kraai_types::ToolCallId;
 use serde_json::json;
 
+fn reasoning(provider_id: &ProviderId, provider_type: &str, text: &str) -> AssistantItem {
+    AssistantItem::Reasoning {
+        provider_id: provider_id.clone(),
+        provider_type: provider_type.into(),
+        payload: json!({"opaque": text}),
+    }
+}
+
+fn compaction(provider_id: &ProviderId, provider_type: &str, text: &str) -> ConversationItem {
+    ConversationItem::Compaction {
+        provider_id: provider_id.clone(),
+        provider_type: provider_type.into(),
+        payload: json!({"opaque": text}),
+    }
+}
+
 #[test]
 fn provider_switch_discards_only_foreign_opaque_items() {
     let own = ProviderId::new("own");
     let other = ProviderId::new("other");
-    let reasoning = AssistantItem::Reasoning {
-        provider_id: own.clone(),
-        payload: json!({"opaque": "own reasoning"}),
-    };
-    let compaction = ConversationItem::Compaction {
-        provider_id: own.clone(),
-        payload: json!({"opaque": "own compaction"}),
-    };
     let call = AssistantItem::ScriptCall(ScriptCall {
         call_id: ToolCallId::new("call"),
         name: "kraai_nushell".into(),
@@ -33,32 +41,29 @@ fn provider_switch_discards_only_foreign_opaque_items() {
     };
     let prepared = prepare_history(
         [
-            ConversationItem::Compaction {
-                provider_id: other.clone(),
-                payload: json!({"opaque": "foreign compaction"}),
-            },
-            compaction.clone(),
+            compaction(&other, "responses", "other provider"),
+            compaction(&own, "chat", "own id, other type"),
+            compaction(&own, "responses", "own"),
             ConversationItem::Assistant {
                 items: vec![
-                    AssistantItem::Reasoning {
-                        provider_id: other,
-                        payload: json!({"opaque": "foreign reasoning"}),
-                    },
-                    reasoning.clone(),
+                    reasoning(&other, "responses", "other provider"),
+                    reasoning(&own, "chat", "own id, other type"),
+                    reasoning(&own, "responses", "own"),
                     call.clone(),
                 ],
             },
             result.clone(),
         ],
         &own,
+        "responses",
     )
     .collect::<Vec<_>>();
     assert_eq!(
         prepared,
         vec![
-            compaction,
+            compaction(&own, "responses", "own"),
             ConversationItem::Assistant {
-                items: vec![reasoning, call]
+                items: vec![reasoning(&own, "responses", "own"), call]
             },
             result
         ]

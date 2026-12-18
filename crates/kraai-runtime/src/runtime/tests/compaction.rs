@@ -100,6 +100,10 @@ impl Provider for TestSummarizer {
         ProviderId::new("mock")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         vec![Model {
             options: Default::default(),
@@ -351,6 +355,10 @@ impl Provider for OverflowingProvider {
         ProviderId::new("mock")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         vec![super::harness::mock_model()]
     }
@@ -474,6 +482,10 @@ struct SharedProvider(std::sync::Arc<OverflowingProvider>);
 impl Provider for SharedProvider {
     fn get_provider_id(&self) -> ProviderId {
         self.0.get_provider_id()
+    }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
     }
 
     async fn list_models(&self) -> Vec<Model> {

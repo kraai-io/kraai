@@ -27,6 +27,10 @@ impl Provider for ConfigurableProvider {
         ProviderId::new("configured")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         vec![Model {
             id: ModelId::new("model"),

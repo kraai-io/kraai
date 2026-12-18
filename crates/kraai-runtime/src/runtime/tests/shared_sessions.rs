@@ -22,6 +22,10 @@ impl Provider for ControlledProvider {
     fn get_provider_id(&self) -> ProviderId {
         ProviderId::new("mock")
     }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
     async fn list_models(&self) -> Vec<kraai_provider_core::Model> {
         vec![super::harness::mock_model()]
     }

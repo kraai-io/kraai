@@ -21,6 +21,7 @@ pub(crate) enum StreamEvent {
     },
     Reasoning {
         provider_id: kraai_types::ProviderId,
+        provider_type: &'static str,
         payload: serde_json::Value,
     },
     ReasoningDelta {
@@ -347,10 +348,11 @@ pub(in crate::runtime) async fn apply_stream_event(
         }
         StreamEvent::Reasoning {
             provider_id,
+            provider_type,
             payload,
         } => {
             let streamed = agent
-                .append_reasoning(message_id, provider_id, payload)
+                .append_reasoning(message_id, provider_id, provider_type, payload)
                 .await;
             send_streamed_item(runtime, session_id, message_id, streamed);
             None

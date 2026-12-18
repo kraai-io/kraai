@@ -27,6 +27,10 @@ impl kraai_provider_core::Provider for HandoffProvider {
         kraai_types::ProviderId::new("mock")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<kraai_provider_core::Model> {
         vec![super::harness::mock_model()]
     }
