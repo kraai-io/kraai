@@ -129,6 +129,7 @@ impl AgentManager {
         stream_id: StreamId,
         agent_profile_id: Option<String>,
         generation: Option<MessageGeneration>,
+        providers: &ProviderManager,
     ) -> AgentResult<MessageId> {
         self.require_session(session_id).await?;
 
@@ -138,9 +139,9 @@ impl AgentManager {
             )));
         }
 
-        let subscription = generation.as_ref().is_some_and(|generation| {
-            read(&self.providers).is_subscription(&generation.provider_id)
-        });
+        let subscription = generation
+            .as_ref()
+            .is_some_and(|generation| providers.is_subscription(&generation.provider_id));
         let stream_tip = input
             .users
             .last()

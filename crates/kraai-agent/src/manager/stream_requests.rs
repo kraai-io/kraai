@@ -130,14 +130,14 @@ impl AgentManager {
             None => Vec::new(),
         };
         context.extend(pending_users);
-        providers.get_provider(&provider_id).ok_or_else(|| {
+        let provider = providers.get_provider(&provider_id).ok_or_else(|| {
             kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
         })?;
         let system_prompt = self
             .build_turn_system_prompt(session_id, &profile, &workspace_dir)
             .await?;
 
-        let model = self.resolve_model(&provider_id, &model_id).await;
+        let model = provider.get_model(&model_id).await;
         let max_context = model.as_ref().and_then(|model| model.max_context);
         let compaction_point = model
             .as_ref()
@@ -178,6 +178,7 @@ impl AgentManager {
                 stream_id,
                 Some(profile.id.clone()),
                 generation,
+                &providers,
             )
             .await?;
 

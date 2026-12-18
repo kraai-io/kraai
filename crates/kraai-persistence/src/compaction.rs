@@ -1,7 +1,7 @@
 use crate::database::{Database, read_record, record_session};
 use crate::message_references::{delete_message_record, write_message_record};
 use color_eyre::eyre::{Result, ensure, eyre};
-use kraai_types::{ConversationItem, MessageId, ModelId, ProviderId, TokenUsage};
+use kraai_types::{AssistantItem, ConversationItem, MessageId, ModelId, ProviderId, TokenUsage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -36,10 +36,19 @@ impl CompactionCheckpoint {
                     && Some(source_type.as_str()) == provider_type
                     && &self.model_id == model_id
             }
+            ConversationItem::Assistant { items } => items.iter().all(|item| {
+                !matches!(
+                    item,
+                    AssistantItem::Reasoning {
+                        provider_id: source,
+                        provider_type: source_type,
+                        ..
+                    } if source != provider_id || Some(source_type.as_str()) != provider_type
+                )
+            }),
             ConversationItem::FileContext { .. }
             | ConversationItem::System { .. }
             | ConversationItem::User { .. }
-            | ConversationItem::Assistant { .. }
             | ConversationItem::ScriptResult { .. } => true,
         })
     }
@@ -156,3 +165,6 @@ impl SqliteCompactionStore {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests;

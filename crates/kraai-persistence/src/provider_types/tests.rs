@@ -43,7 +43,7 @@ fn version_6_database(root: &std::path::Path) -> rusqlite::Connection {
         (
             "message",
             "chat",
-            assistant("chat", "proxy", json!({"reasoning_content": "thinking"})),
+            assistant("chat", "gateway", json!({"reasoning_content": "thinking"})),
         ),
         (
             "message",
