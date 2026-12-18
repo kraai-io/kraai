@@ -33,7 +33,7 @@ pub(crate) fn migrate_to_v7(connection: &Connection) -> Result<()> {
     let checkpoints: Vec<(i64, String)> = connection
         .prepare(
             "SELECT rowid, data FROM records WHERE kind = 'compaction' AND json_valid(data)
-             AND instr(data, '\"type\":\"compaction\"')",
+             AND (instr(data, '\"type\":\"reasoning\"') OR instr(data, '\"type\":\"compaction\"'))",
         )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;

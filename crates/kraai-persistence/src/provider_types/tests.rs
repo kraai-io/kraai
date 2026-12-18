@@ -93,6 +93,19 @@ fn version_6_database(root: &std::path::Path) -> rusqlite::Connection {
             "subscribed",
             checkpoint("subscribed", "subscribed"),
         ),
+        (
+            "compaction",
+            "reasoning",
+            json!({
+                "covered_through": "chat",
+                "previous_boundary": null,
+                "replacement": [assistant("chat", "gateway", json!({"reasoning_content": "thinking"}))["content"]],
+                "model_id": "model",
+                "provider_id": "gateway",
+                "prompt_version": 1,
+                "usage": null,
+            }),
+        ),
     ];
     for (kind, id, data) in records {
         connection
@@ -167,6 +180,13 @@ async fn version_6_items_are_tagged_with_the_api_that_wrote_them() {
         };
         assert_eq!(provider_type, expected, "checkpoint {id}");
     }
+
+    let checkpoint: CompactionCheckpoint =
+        serde_json::from_str(&record("compaction", "reasoning")).unwrap();
+    let Some(ConversationItem::Assistant { items }) = checkpoint.replacement.first() else {
+        panic!("expected an assistant item");
+    };
+    assert_eq!(reasoning_type(&items[0]), "openai-chat-completions");
 
     let delta: String = connection
         .query_row("SELECT data FROM stream_deltas", [], |row| row.get(0))
