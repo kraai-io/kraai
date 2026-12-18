@@ -24,6 +24,18 @@ pub enum ContextStateMutation {
         path: PathBuf,
         reason: Option<String>,
     },
+    EditFile {
+        path: PathBuf,
+        previous: Option<String>,
+        digest: String,
+    },
+    FailEdit {
+        path: PathBuf,
+    },
+    ShowFile {
+        path: PathBuf,
+        digest: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

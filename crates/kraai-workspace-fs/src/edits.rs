@@ -80,6 +80,17 @@ fn validate_edit<'a>(
     index: usize,
     edit: &'a ExactTextEdit,
 ) -> Result<PendingEdit<'a>, WorkspaceFsError> {
+    at_given_lines(path, contents, lines, index, edit)
+        .or_else(|error| unique_match(contents, lines, edit).ok_or(error))
+}
+
+fn at_given_lines<'a>(
+    path: &Path,
+    contents: &str,
+    lines: &[LineSpan],
+    index: usize,
+    edit: &'a ExactTextEdit,
+) -> Result<PendingEdit<'a>, WorkspaceFsError> {
     let edit_number = index.saturating_add(1);
     let start_line =
         usize::try_from(edit.start_line).map_err(|_error| WorkspaceFsError::InvalidLineRange {
@@ -140,6 +151,49 @@ fn validate_edit<'a>(
         end_byte: last.content_end,
         new_text: &edit.new_text,
     })
+}
+
+fn unique_match<'a>(
+    contents: &str,
+    lines: &[LineSpan],
+    edit: &'a ExactTextEdit,
+) -> Option<PendingEdit<'a>> {
+    let old_text = edit.old_text.as_str();
+    if old_text.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    let mut from = 0;
+    while let Some(offset) = contents.get(from..).and_then(|rest| rest.find(old_text)) {
+        let start_byte = from.saturating_add(offset);
+        let end_byte = start_byte.saturating_add(old_text.len());
+        let first = lines.partition_point(|line| line.content_start < start_byte);
+        let last = lines.partition_point(|line| line.content_end < end_byte);
+        let whole_lines = lines
+            .get(first)
+            .is_some_and(|line| line.content_start == start_byte)
+            && lines
+                .get(last)
+                .is_some_and(|line| line.content_end == end_byte);
+        if whole_lines {
+            let pending = PendingEdit {
+                start_line: first.saturating_add(1),
+                end_line: last.saturating_add(1),
+                start_byte,
+                end_byte,
+                new_text: &edit.new_text,
+            };
+            if found.replace(pending).is_some() {
+                return None;
+            }
+        }
+        let step = contents
+            .get(start_byte..)
+            .and_then(|rest| rest.chars().next())
+            .map_or(1, char::len_utf8);
+        from = start_byte.saturating_add(step);
+    }
+    found
 }
 
 fn index_lines(contents: &str) -> Vec<LineSpan> {

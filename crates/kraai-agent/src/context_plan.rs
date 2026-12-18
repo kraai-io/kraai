@@ -200,7 +200,8 @@ fn first_snapshots<'a>(
 }
 
 /// Outdated snapshots at or after `cut` go, and so do withdrawals once nothing before them
-/// shows the file or section they withdraw.
+/// shows the file or section they withdraw. A file the model edited since its last snapshot is
+/// shown again once no snapshot of it is left.
 fn removed_tokens(
     candidate: &Candidate<'_>,
     positions: &[Option<usize>],
@@ -208,7 +209,18 @@ fn removed_tokens(
     cut: usize,
 ) -> usize {
     let tokens = |position: usize| candidate.tokens.get(position).copied().unwrap_or(0);
-    candidate
+    let without = |subject: &ContextSource| {
+        first_snapshots
+            .get(&Subject::from(subject))
+            .is_none_or(|first| *first >= cut)
+    };
+    let shown_again = candidate
+        .entries
+        .iter()
+        .filter(|entry| entry.state == ContextEntryState::Edited && without(&entry.source))
+        .map(|entry| estimate_text_tokens(&entry.text))
+        .fold(0, usize::saturating_add);
+    let removed = candidate
         .entries
         .iter()
         .zip(positions)
@@ -216,13 +228,14 @@ fn removed_tokens(
         .filter(|(_, position)| *position >= cut)
         .filter(|(entry, _)| match entry.state {
             ContextEntryState::Superseded => true,
-            ContextEntryState::Withdrawal => first_snapshots
-                .get(&Subject::from(&entry.source))
-                .is_none_or(|first| *first >= cut),
-            ContextEntryState::Current | ContextEntryState::Notice => false,
+            ContextEntryState::Withdrawal => without(&entry.source),
+            ContextEntryState::Current | ContextEntryState::Notice | ContextEntryState::Edited => {
+                false
+            }
         })
         .map(|(_, position)| tokens(position))
-        .fold(0, usize::saturating_add)
+        .fold(0, usize::saturating_add);
+    removed.saturating_sub(shown_again)
 }
 
 pub(crate) struct Rebuild<'a> {
@@ -237,7 +250,8 @@ pub(crate) struct Rebuild<'a> {
 /// Keeps every entry before `cut` as it is. After it, outdated snapshots and withdrawals with
 /// nothing left to withdraw go, and current instruction sections, then current files, move to
 /// the end. When nothing but the system prompt is kept, current instruction sections return to
-/// their place before the conversation instead.
+/// their place before the conversation instead. A file the model edited since its last snapshot
+/// is shown at the end when the cut leaves no snapshot of it.
 pub(crate) fn rebuild(
     entries: Vec<ContextEntry>,
     cut: usize,
@@ -248,7 +262,12 @@ pub(crate) fn rebuild(
     let mut sections = Vec::new();
     let mut kept = Vec::new();
     let mut moved = Vec::new();
+    let mut edited = Vec::new();
     for (entry, position) in entries.into_iter().zip(positions) {
+        if entry.state == ContextEntryState::Edited {
+            edited.push(entry);
+            continue;
+        }
         let Some(position) = position else {
             continue;
         };
@@ -270,9 +289,24 @@ pub(crate) fn rebuild(
                 });
             }
             (
-                ContextEntryState::Withdrawal | ContextEntryState::Notice,
+                ContextEntryState::Withdrawal
+                | ContextEntryState::Notice
+                | ContextEntryState::Edited,
                 ContextSource::File { .. } | ContextSource::Instruction { .. },
             ) => kept.push(entry),
+        }
+    }
+    for entry in edited {
+        let snapshot_kept = kept
+            .iter()
+            .any(|kept| kept.state.is_snapshot() && kept.source.same_subject(&entry.source));
+        if snapshot_kept {
+            kept.push(entry);
+        } else {
+            moved.push(ContextEntry {
+                state: ContextEntryState::Current,
+                ..entry
+            });
         }
     }
     let (sections, moved) = arrange(
@@ -317,10 +351,11 @@ pub(crate) fn compacted(
 ) -> Vec<ContextEntry> {
     let current = entries
         .iter()
-        .filter(|entry| entry.state == ContextEntryState::Current)
+        .filter(|entry| entry.state.is_current())
         .map(|entry| ContextEntry {
             anchor: None,
             added: false,
+            state: ContextEntryState::Current,
             ..entry.clone()
         });
     let (sections, files) = arrange(current, instruction_order, sequence);

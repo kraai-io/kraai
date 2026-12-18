@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kraai_execution_types::{
-    NushellStartup, SandboxCapabilities, SandboxCapability, StateEffectRequest,
+    NushellStartup, OpenedFilesOperation, SandboxCapabilities, SandboxCapability,
+    StateEffectRequest,
 };
 use kraai_nushell_runtime::{RuntimeError, ScriptExecutionPlan, StateEffectHandler, execute};
 use kraai_sandbox::Termination;

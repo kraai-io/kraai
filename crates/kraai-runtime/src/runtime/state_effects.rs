@@ -113,6 +113,23 @@ fn authorize_context_mutations(
                 {
                     Ok(ContextStateMutation::CloseFile { path, reason: None })
                 }
+                (command_id, Some(OpenedFilesOperation::Edit))
+                    if command_id == kraai_commands::edit_file::METADATA.id =>
+                {
+                    let (previous, digest) = delta
+                        .edit_digests()
+                        .ok_or_else(|| String::from("edit mutation requires digests"))?;
+                    Ok(ContextStateMutation::EditFile {
+                        path,
+                        previous: previous.map(String::from),
+                        digest: digest.into(),
+                    })
+                }
+                (command_id, Some(OpenedFilesOperation::FailEdit))
+                    if command_id == kraai_commands::edit_file::METADATA.id =>
+                {
+                    Ok(ContextStateMutation::FailEdit { path })
+                }
                 _ => Err(format!(
                     "command '{}' cannot apply opened-files operation '{}'",
                     request.command_id, delta.operation

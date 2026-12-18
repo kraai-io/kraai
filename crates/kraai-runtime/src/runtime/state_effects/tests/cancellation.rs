@@ -29,7 +29,7 @@ impl ContextStateStore for PausedContextStore {
         invocation_id: &CommandInvocationId,
         command_id: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         self.entered.notify_one();
         self.release.notified().await;
         self.inner
@@ -49,7 +49,7 @@ impl ContextStateStore for PausedContextStore {
         session_id: &SessionId,
         component: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         self.inner
             .append_runtime(session_id, component, mutations)
             .await

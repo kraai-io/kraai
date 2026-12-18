@@ -81,3 +81,47 @@ async fn overwrite_creates_missing_files_and_rejects_create() {
         "{stderr}"
     );
 }
+
+#[tokio::test]
+async fn edits_report_the_contents_they_changed_and_wrote() {
+    let workspace = TestWorkspace::new();
+    let path = workspace.0.join("notes.txt");
+    std::fs::write(&path, "one\n").unwrap();
+    let effects = Arc::new(RecordingEffects::default());
+    let mut execution = plan(
+        b"kraai-edit-file notes.txt [{start_line: 1, end_line: 1, old_text: \"one\\n\", new_text: \"two\\n\"}]
+        kraai-edit-file notes.txt [{start_line: 1, end_line: 1, old_text: \"one\\n\", new_text: \"\"}]"
+            .to_vec(),
+        &workspace,
+    );
+    execution.active_commands = vec![String::from("kraai-edit-file")];
+    execution.state_effect_handler = effects.clone();
+    let output = execute(execution, CancellationToken::new())
+        .await
+        .unwrap()
+        .output;
+    assert_ne!(output.termination, Termination::Exited { code: Some(0) });
+    let shown = path.canonicalize().unwrap().display().to_string();
+    let requests = effects.requests.lock().unwrap().clone();
+    let deltas: Vec<_> = requests
+        .iter()
+        .map(|request| (request.command_id.as_str(), request.deltas.clone()))
+        .collect();
+    assert_eq!(
+        deltas,
+        [
+            (
+                "kraai-edit-file",
+                vec![OpenedFilesOperation::edit_delta(
+                    shown.clone(),
+                    Some(kraai_workspace_fs::content_digest("one\n")),
+                    kraai_workspace_fs::content_digest("two\n"),
+                )]
+            ),
+            (
+                "kraai-edit-file",
+                vec![OpenedFilesOperation::FailEdit.into_delta(shown)]
+            ),
+        ]
+    );
+}

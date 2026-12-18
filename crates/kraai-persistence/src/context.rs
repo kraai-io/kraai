@@ -192,6 +192,10 @@ pub struct OpenedFile {
     pub opened_event: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<MessageId>,
+    /// The digest of the contents the model last saw, in a snapshot or through its own edits
+    /// since one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<String>,
 }
 
 fn open_files(opened: &[OpenedFile], events: &[ContextStateEvent]) -> Vec<OpenedFile> {
@@ -278,11 +282,32 @@ fn apply(opened: &mut Vec<OpenedFile>, event: &ContextStateEvent) {
                         scope: scope.clone(),
                         opened_event: event.id.clone(),
                         message_id: event.message_id.clone(),
+                        known: None,
                     });
                 }
             }
             ContextStateMutation::CloseFile { path, .. } => {
                 opened.retain(|existing| &existing.path != path);
+            }
+            ContextStateMutation::EditFile {
+                path,
+                previous,
+                digest,
+            } => {
+                if let Some(file) = opened.iter_mut().find(|file| &file.path == path) {
+                    let follows = previous.is_none() || file.known == *previous;
+                    file.known = follows.then(|| digest.clone());
+                }
+            }
+            ContextStateMutation::FailEdit { path } => {
+                if let Some(file) = opened.iter_mut().find(|file| &file.path == path) {
+                    file.known = None;
+                }
+            }
+            ContextStateMutation::ShowFile { path, digest } => {
+                if let Some(file) = opened.iter_mut().find(|file| &file.path == path) {
+                    file.known = Some(digest.clone());
+                }
             }
         }
     }
@@ -330,11 +355,18 @@ pub enum ContextEntryState {
     Withdrawal,
     /// Says something happened to a file that was never shown.
     Notice,
+    /// The current version of a file that the model knows from an earlier snapshot and its own
+    /// edits since, so it is not shown.
+    Edited,
 }
 
 impl ContextEntryState {
     pub fn is_snapshot(self) -> bool {
         matches!(self, Self::Current | Self::Superseded)
+    }
+
+    pub fn is_current(self) -> bool {
+        matches!(self, Self::Current | Self::Edited)
     }
 }
 
@@ -342,7 +374,7 @@ impl ContextEntryState {
 pub struct ContextRefresh {
     pub entries: Vec<ContextEntry>,
     pub sequence: u64,
-    pub removals: Vec<ContextStateMutation>,
+    pub mutations: Vec<ContextStateMutation>,
 }
 
 #[derive(Debug)]
@@ -368,14 +400,14 @@ pub trait ContextStateStore: Send + Sync {
         invocation_id: &CommandInvocationId,
         command_id: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent>;
+    ) -> Result<Option<ContextStateEvent>>;
 
     async fn append_runtime(
         &self,
         session_id: &SessionId,
         component: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent>;
+    ) -> Result<Option<ContextStateEvent>>;
 
     /// Saves a refresh of the document loaded at `generation`. Returns `None` without writing
     /// anything when the document changed since.
@@ -441,7 +473,7 @@ impl SqliteContextStateStore {
         session_id: &SessionId,
         source: ContextStateEventSource,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         ensure!(
             !mutations.is_empty(),
             "Context state events require at least one mutation"
@@ -450,6 +482,18 @@ impl SqliteContextStateStore {
         self.database.transaction(move |transaction, leases| {
             assert_owner(transaction, leases, &session)?;
             let mut document = read_stored(transaction, &session)?;
+            let open = open_files(&document.opened, &document.events);
+            let mutations: Vec<_> = mutations.into_iter().filter(|mutation| match mutation {
+                ContextStateMutation::EditFile { path, .. } | ContextStateMutation::FailEdit { path } => {
+                    open.iter().any(|file| &file.path == path)
+                }
+                ContextStateMutation::OpenFile { .. }
+                | ContextStateMutation::CloseFile { .. }
+                | ContextStateMutation::ShowFile { .. } => true,
+            }).collect();
+            if mutations.is_empty() {
+                return Ok(None);
+            }
             if let ContextStateEventSource::Command { execution_id, sequence, invocation_id, .. } = &source {
                 ensure!(!document.events.iter().any(|event| matches!(&event.source,
                     ContextStateEventSource::Command { execution_id: other_execution, sequence: other_sequence, invocation_id: other_invocation, .. }
@@ -463,7 +507,7 @@ impl SqliteContextStateStore {
             let event = ContextStateEvent { id: Ulid::generate().to_string(), source, mutations, message_id };
             document.push_event(event.clone());
             write_stored(transaction, &session, &mut document)?;
-            Ok(event)
+            Ok(Some(event))
         }).await
     }
 }
@@ -509,7 +553,7 @@ impl ContextStateStore for SqliteContextStateStore {
         invocation_id: &CommandInvocationId,
         command_id: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         self.append_event(
             session_id,
             ContextStateEventSource::Command {
@@ -528,7 +572,7 @@ impl ContextStateStore for SqliteContextStateStore {
         session_id: &SessionId,
         component: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         self.append_event(
             session_id,
             ContextStateEventSource::Runtime {
@@ -555,20 +599,20 @@ impl ContextStateStore for SqliteContextStateStore {
                 if document.generation != generation {
                     return Ok(None);
                 }
-                document.fold(&revertible);
                 let entries =
                     replace_entries(transaction, &session, &mut document, refresh.entries)?;
                 document.sequence = refresh.sequence;
-                if !refresh.removals.is_empty() {
+                if !refresh.mutations.is_empty() {
                     document.push_event(ContextStateEvent {
                         id: Ulid::generate().to_string(),
                         source: ContextStateEventSource::Runtime {
                             component: "file-context-refresh".into(),
                         },
-                        mutations: refresh.removals,
+                        mutations: refresh.mutations,
                         message_id: None,
                     });
                 }
+                document.fold(&revertible);
                 let generation = write_stored(transaction, &session, &mut document)?;
                 Ok(Some(SavedRefresh {
                     entries,

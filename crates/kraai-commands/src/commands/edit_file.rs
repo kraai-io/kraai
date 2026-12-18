@@ -4,7 +4,7 @@ pub const METADATA: CommandMetadata = command_metadata! {
     id: "kraai-edit-file";
     description: "Atomically replace complete line ranges using an array of edits. Ranges are 1-based, inclusive, nonoverlapping, and refer to the original file. old_text must match exactly, including line endings but excluding line-number prefixes. new_text is verbatim: supply every newline (\\n or \\r\\n in double-quoted strings); empty text deletes the range. --create requires a new path. --overwrite writes the whole file, creating or replacing it; prefer it to edits when most of a file changes.";
     signature_help: "kraai-edit-file <path> <edits?> [--create | --overwrite] [--contents <text>] -> record<success: bool, path: string, operation: string, warning?: string>";
-    services: [];
+    services: [StateEffects];
     examples: [
         {
             description: "Batch replacements and deletions",
@@ -28,8 +28,10 @@ pub use command::EditFileCommand;
 mod command {
     use std::path::Path;
 
+    use kraai_execution_types::OpenedFilesOperation;
     use kraai_workspace_fs::{
         ExactTextEdit, Overwrite, create_text_file, edit_text_file, overwrite_text_file,
+        validate_text_file,
     };
     use nu_engine::CallExt;
     use nu_protocol::{
@@ -62,7 +64,7 @@ mod command {
             )
             .input_output_types(vec![(Type::Nothing, Type::Record(Default::default()))])
             .category(Category::Experimental);
-        run: |_context, engine_state, stack, call, _input| {
+        run: |context, engine_state, stack, call, _input| {
             let path: String = call.req(engine_state, stack, 0)?;
             let edits: Option<Value> = call.opt(engine_state, stack, 1)?;
             let create = call.has_flag(engine_state, stack, "create")?;
@@ -95,8 +97,13 @@ mod command {
                         )
                     })?;
                     let edits = parse_edits(&edits, call.head)?;
-                    let written = edit_text_file(cwd.as_ref(), path, &edits)
-                        .map_err(|error| command_error("Unable to edit file", error.to_string(), call.head))?;
+                    let written = edit_text_file(cwd.as_ref(), path, &edits).map_err(|error| {
+                        if let Ok(path) = validate_text_file(cwd.as_ref(), path) {
+                            let failed = OpenedFilesOperation::FailEdit.into_delta(path.to_string_lossy());
+                            let _ = context.state_effects().apply(Self::METADATA.id, vec![failed]);
+                        }
+                        command_error("Unable to edit file", error.to_string(), call.head)
+                    })?;
                     (written, "edited")
                 }
                 (create, _) => {
@@ -131,6 +138,12 @@ mod command {
                 }
             };
 
+            let edited = OpenedFilesOperation::edit_delta(
+                written.path.to_string_lossy(),
+                written.previous.clone(),
+                written.digest.clone(),
+            );
+            let _ = context.state_effects().apply(Self::METADATA.id, vec![edited]);
             let mut result = record! {
                 "success" => Value::bool(true, call.head),
                 "path" => Value::string(written.path.to_string_lossy(), call.head),
