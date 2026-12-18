@@ -20,12 +20,12 @@ pub(super) struct ProxyArgs {
     #[arg(
         long,
         value_parser = ["codex_subscription", "openai", "anthropic"],
-        help = "openai and anthropic forward to KRAAI_EVAL_BASE_URL with KRAAI_EVAL_API_KEY"
+        help = "openai and anthropic forward to KRAAI_EVAL_BASE_URL with KRAAI_EVAL_API_KEY. anthropic also sends KRAAI_EVAL_ANTHROPIC_WORKSPACE_ID when set"
     )]
     proxy: String,
     #[arg(
         long,
-        value_parser = ["openai-responses", "openai-codex"],
+        value_parser = ["openai-responses", "openai-codex", "anthropic-messages"],
         help = "Write a Kraai provider config of this type for the harness"
     )]
     kraai_provider: Option<String>,
@@ -57,6 +57,7 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
         .map(|kind| match kind {
             "openai-responses" => Ok(KraaiProviderKind::OpenaiResponses),
             "openai-codex" => Ok(KraaiProviderKind::OpenaiCodex),
+            "anthropic-messages" => Ok(KraaiProviderKind::AnthropicMessages),
             other => bail!("unknown Kraai provider type {other}"),
         })
         .transpose()?;

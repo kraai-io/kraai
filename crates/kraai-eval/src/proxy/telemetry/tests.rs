@@ -2,7 +2,7 @@ use super::*;
 use crate::proxy::headers::{forward_request_headers, missing_routing_hint};
 
 #[test]
-fn reasoning_effort_reads_responses_and_chat_completions_bodies() {
+fn reasoning_effort_reads_responses_chat_completions_and_messages_bodies() {
     for (body, expected) in [
         (
             serde_json::json!({"reasoning": {"effort": "high"}}),
@@ -19,6 +19,21 @@ fn reasoning_effort_reads_responses_and_chat_completions_bodies() {
                 ],
             }),
             Some("xhigh"),
+        ),
+        (
+            serde_json::json!({"output_config": {"effort": "medium"}}),
+            Some("medium"),
+        ),
+        (
+            serde_json::json!({
+                "output_config": {"effort": "low"},
+                "messages": [
+                    {"role": "system", "content": [], "output_config": {"effort": "medium"}},
+                    {"role": "user", "content": "hi"},
+                    {"role": "system", "content": [], "output_config": {"effort": "high"}},
+                ],
+            }),
+            Some("high"),
         ),
         (serde_json::json!({"model": "model"}), None),
     ] {

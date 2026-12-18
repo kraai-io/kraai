@@ -179,8 +179,6 @@ async fn a_refresh_that_keeps_losing_fails_with_a_conflict_and_saves_nothing() {
                 instructions: Vec::new(),
                 discovery_warnings: Vec::new(),
                 workspace_dir: PathBuf::new(),
-                profile_id: String::new(),
-                profile_name: String::new(),
             },
             None,
             None,

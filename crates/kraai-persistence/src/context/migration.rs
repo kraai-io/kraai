@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use super::{
     ContextEntry, ContextEntryState, ContextSource, OpenedFile, StoredDocument, replace_entries,
+    texts,
 };
 
 /// A version 4 document, which kept every entry's text inline. Documents written before
@@ -190,6 +191,64 @@ pub(crate) fn migrate_to_v5(connection: &Connection, version3: bool) -> Result<(
         };
         let (mut document, entries) = version4.into_entries();
         replace_entries(connection, &session, &mut document, entries)?;
+        connection.execute(
+            "UPDATE records SET data = ?2 WHERE rowid = ?1",
+            params![row, serde_json::to_string(&document)?],
+        )?;
+    }
+    Ok(())
+}
+
+/// Sections version 5 kept in the conversation, which the system prompt holds again.
+const VERSION5_PROMPT_SECTIONS: [&str; 3] = ["execution-context", "commands", "profile"];
+
+fn prompt_section(source: &ContextSource) -> bool {
+    matches!(source, ContextSource::Instruction { key, .. }
+        if VERSION5_PROMPT_SECTIONS.contains(&key.as_str()))
+}
+
+fn stored_document(data: ValueRef<'_>) -> Result<StoredDocument, String> {
+    let ValueRef::Text(text) = data else {
+        return Err(format!("its data is {}, not text", data.data_type()));
+    };
+    serde_json::from_slice(text).map_err(|error| error.to_string())
+}
+
+/// Removes the sections the system prompt holds again from every version 5 context document,
+/// with their texts. A document that cannot be read is left as it is.
+pub(crate) fn migrate_to_v6(connection: &Connection) -> Result<()> {
+    type StoredVersion5 = (i64, String, Result<(SessionId, StoredDocument), String>);
+    let documents: Vec<StoredVersion5> = connection
+        .prepare("SELECT rowid, id, data FROM records WHERE kind = 'context'")?
+        .query_map([], |row| {
+            let (id, data) = (row.get_ref(1)?, row.get_ref(2)?);
+            let readable = session_id(id).and_then(|session| Ok((session, stored_document(data)?)));
+            Ok((row.get(0)?, shown_id(id), readable))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (row, id, readable) in documents {
+        let (session, mut document) = match readable {
+            Ok(readable) => readable,
+            Err(reason) => {
+                tracing::warn!(session_id = %id, %reason,
+                    "Leaving a file context that could not be upgraded unchanged");
+                continue;
+            }
+        };
+        let removed: Vec<_> = document
+            .entries
+            .iter()
+            .filter(|entry| prompt_section(&entry.source))
+            .map(|entry| entry.id)
+            .collect();
+        if removed.is_empty() {
+            continue;
+        }
+        document
+            .entries
+            .retain(|entry| !prompt_section(&entry.source));
+        texts::delete(connection, &session, removed)?;
+        document.generation = document.generation.saturating_add(1);
         connection.execute(
             "UPDATE records SET data = ?2 WHERE rowid = ?1",
             params![row, serde_json::to_string(&document)?],

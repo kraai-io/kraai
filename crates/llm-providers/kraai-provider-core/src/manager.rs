@@ -224,6 +224,16 @@ impl ProviderManager {
         Ok(!disabled && provider.supports_native_compaction(model_id))
     }
 
+    pub fn reasoning_is_opaque(
+        &self,
+        provider_id: &ProviderId,
+        payload: &serde_json::Value,
+    ) -> bool {
+        self.providers
+            .get(provider_id)
+            .is_some_and(|provider| provider.reasoning_is_opaque(payload))
+    }
+
     /// Makes compaction for this model use the built-in summarizer for the rest of the run.
     pub fn disable_native_compaction(&self, provider_id: &ProviderId, model_id: &ModelId) {
         self.no_native_compaction

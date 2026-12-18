@@ -22,16 +22,16 @@ pub(super) fn rejection(
     if !state.allowed_paths.contains(&request.path) {
         return Some((404, "Not Found"));
     }
-    let authorized = request
-        .headers
-        .iter()
-        .find(|(name, _)| name == "authorization")
-        .is_some_and(|(_, value)| {
-            constant_time_eq(
-                value.as_bytes(),
-                format!("Bearer {}", state.token).as_bytes(),
-            )
-        });
+    let header = |header: &str, expected: &str| {
+        request
+            .headers
+            .iter()
+            .find(|(name, _)| name == header)
+            .is_some_and(|(_, value)| constant_time_eq(value.as_bytes(), expected.as_bytes()))
+    };
+    let authorized = header("authorization", &format!("Bearer {}", state.token))
+        || (state.credentials.format() == ApiFormat::Anthropic
+            && header("x-api-key", &state.token));
     if !authorized {
         return Some((401, "Unauthorized"));
     }
@@ -172,11 +172,16 @@ async fn send_upstream(
         UpstreamCredentials::ApiKey {
             format: ApiFormat::Anthropic,
             credential,
+            anthropic_workspace_id,
             ..
-        } => Ok(upstream_request(state, method, request)
-            .header("x-api-key", credential)
-            .send()
-            .await?),
+        } => {
+            let builder = upstream_request(state, method, request).header("x-api-key", credential);
+            let builder = match anthropic_workspace_id {
+                Some(id) => builder.header("anthropic-workspace-id", id),
+                None => builder,
+            };
+            Ok(builder.send().await?)
+        }
         UpstreamCredentials::ApiKey { credential, .. } => {
             Ok(upstream_request(state, method, request)
                 .bearer_auth(credential)

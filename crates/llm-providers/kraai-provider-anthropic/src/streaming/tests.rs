@@ -14,9 +14,14 @@ async fn collect(
             .map(|event| Ok(SseEvent::Data(event.to_string()))),
     )
     .boxed();
-    adapt_messages_stream(source, tools.then(|| "kraai_nushell".into()), compact)
-        .collect()
-        .await
+    adapt_messages_stream(
+        source,
+        tools.then(|| "kraai_nushell".into()),
+        compact,
+        crate::request::ThinkingDrops::default(),
+    )
+    .collect()
+    .await
 }
 
 fn start() -> Value {

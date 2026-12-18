@@ -16,6 +16,13 @@ use crate::rejected_reasoning::RejectedReasoning;
 use crate::streaming::adapt_responses_stream;
 use crate::wire::{ResponsesCustomTool, ResponsesRequest};
 
+pub fn reasoning_is_opaque(payload: &serde_json::Value) -> bool {
+    payload
+        .get("encrypted_content")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|content| !content.is_empty())
+}
+
 #[async_trait::async_trait]
 pub trait ResponsesTransport: Send + Sync {
     async fn post_responses(
@@ -245,3 +252,6 @@ pub async fn ensure_success_response(
     )
     .into())
 }
+
+#[cfg(test)]
+mod tests;

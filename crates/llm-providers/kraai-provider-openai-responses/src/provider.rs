@@ -198,6 +198,10 @@ impl Provider for OpenAiResponsesProvider {
             .unwrap_or(true)
     }
 
+    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
+        crate::request::reasoning_is_opaque(payload)
+    }
+
     async fn compact_stream(
         &self,
         model_id: &ModelId,

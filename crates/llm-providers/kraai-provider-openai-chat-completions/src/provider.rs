@@ -172,6 +172,10 @@ where
         Ok(())
     }
 
+    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
+        crate::reasoning::is_opaque(payload)
+    }
+
     async fn generate_reply_stream(
         &self,
         model_id: &ModelId,

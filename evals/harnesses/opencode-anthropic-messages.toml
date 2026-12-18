@@ -1,0 +1,37 @@
+args = [
+  "--standalone",
+  "--format",
+  "json",
+  "--auto",
+  "--model",
+  "anthropic/{model}",
+  "{prompt}",
+]
+name = "opencode"
+no_web_args = ["run", "--agent", "eval-no-web"]
+program = "opencode"
+proxy = "anthropic"
+schema_version = 1
+web_args = ["run", "--agent", "eval"]
+
+[env]
+ANTHROPIC_API_KEY = "{api_key}"
+
+[files]
+".config/opencode/opencode.json" = '''
+{
+  "autoupdate": false,
+  "share": "disabled",
+  "small_model": "anthropic/{model}",
+  "provider": {"anthropic": {"options": {"baseURL": "{base_url}/v1"}}},
+  "permission": {"websearch": "deny"},
+  "agent": {
+    "eval": {"mode": "primary"},
+    "eval-no-web": {"mode": "primary", "permission": {"webfetch": "deny"}},
+    "title": {"disable": true}
+  }
+}
+'''
+
+[reasoning_files]
+".config/opencode/opencode.jsonc" = '{"provider":{"anthropic":{"models":{"{model}":{"options":{"thinking":{"type":"adaptive"},"effort":"{reasoning}"}}}}}}'

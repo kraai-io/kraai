@@ -20,6 +20,9 @@ pub(crate) struct Candidate<'a> {
     pub(crate) entries: &'a [ContextEntry],
     /// Leading items that the previous request for this model already sent.
     pub(crate) reusable: usize,
+    /// The last item replaying reasoning the provider may discard once anything before it
+    /// changes.
+    pub(crate) opaque_reasoning: Option<usize>,
 }
 
 pub(crate) struct Pressure {
@@ -78,6 +81,11 @@ pub(crate) fn plan(
         .filter(|(entry, _)| entry.state == ContextEntryState::Superseded)
         .filter_map(|(_, position)| *position)
         .filter(|position| *position < reusable)
+        .filter(|position| {
+            candidate
+                .opaque_reasoning
+                .is_none_or(|reasoning| reasoning < *position)
+        })
         .collect();
     cuts.push(reusable);
     cuts.sort_unstable();

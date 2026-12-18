@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hasher};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, eyre};
 use kraai_provider_core::{
@@ -8,13 +10,14 @@ use kraai_provider_core::{
 use kraai_types::ProviderId;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::messages::normalize_conversation;
 
 pub(crate) const API_VERSION: &str = "2026-10-21";
 pub(crate) const COMPACTION_BETA: &str = "compact-2026-09-04";
 pub(crate) const BETA_HEADER: &str = "anthropic-beta";
+pub(crate) const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
 pub(crate) struct Prepared {
     pub body: Value,
@@ -97,6 +100,17 @@ pub(crate) async fn prepare(
     if compact || conversation.has_compaction {
         add_beta(&mut headers, COMPACTION_BETA);
     }
+    if let Some(thinking) = body
+        .get_mut("thinking")
+        .and_then(Value::as_object_mut)
+        .filter(|thinking| thinking.get("type").and_then(Value::as_str) == Some("adaptive"))
+    {
+        thinking.insert(
+            "block_binding".into(),
+            json!({"prefix_mismatch_behavior": "drop_block"}),
+        );
+        add_beta(&mut headers, THINKING_BINDING_BETA);
+    }
     Ok(Prepared {
         body,
         headers,
@@ -114,40 +128,185 @@ fn add_beta(headers: &mut BTreeMap<String, String>, beta: &str) {
     }
 }
 
-/// Removes the thinking blocks whose signature `drop` matches and returns those signatures.
-pub(crate) fn remove_thinking(body: &mut Value, drop: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut removed = Vec::new();
-    for message in body
-        .get_mut("messages")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
-            content.retain(|block| {
-                let field = match block.get("type").and_then(Value::as_str) {
-                    Some("thinking") => "signature",
-                    Some("redacted_thinking") => "data",
-                    _ => return true,
-                };
-                let signature = block.get(field).and_then(Value::as_str).unwrap_or_default();
-                if !drop(signature) {
-                    return true;
+fn thinking_signature(block: &Value) -> Option<&str> {
+    let field = match block.get("type").and_then(Value::as_str) {
+        Some("thinking") => "signature",
+        Some("redacted_thinking") => "data",
+        _ => return None,
+    };
+    Some(block.get(field).and_then(Value::as_str).unwrap_or_default())
+}
+
+pub(crate) fn reasoning_is_opaque(payload: &Value) -> bool {
+    thinking_signature(payload).is_some_and(|signature| !signature.is_empty())
+}
+
+/// A replayed thinking block, identified by its signature and a digest of the system prompt,
+/// tools and non-thinking content before it. Thinking blocks stay out of the digest so that
+/// removing one leaves the digests of the blocks after it unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BoundThinking {
+    signature: String,
+    prefix: u64,
+}
+
+struct Digest(DefaultHasher);
+
+impl std::io::Write for Digest {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Digest {
+    fn add(&mut self, value: Option<&Value>) {
+        self.0.write_u8(u8::from(value.is_some()));
+        if let Some(value) = value {
+            serde_json::to_writer(&mut *self, value).unwrap_or_default();
+        }
+    }
+}
+
+/// Every thinking block in the request, with its message and content index.
+fn thinking_blocks(body: &Value) -> Vec<(usize, usize, BoundThinking)> {
+    let mut digest = Digest(DefaultHasher::new());
+    digest.add(body.get("system"));
+    digest.add(body.get("tools"));
+    let mut blocks = Vec::new();
+    let messages = body.get("messages").and_then(Value::as_array);
+    for (index, message) in messages.into_iter().flatten().enumerate() {
+        let role = message.get("role");
+        let Some(content) = message.get("content").and_then(Value::as_array) else {
+            digest.add(role);
+            digest.add(message.get("content"));
+            continue;
+        };
+        for (position, block) in content.iter().enumerate() {
+            match thinking_signature(block) {
+                Some(signature) => blocks.push((
+                    index,
+                    position,
+                    BoundThinking {
+                        signature: signature.to_owned(),
+                        prefix: digest.0.finish(),
+                    },
+                )),
+                None => {
+                    digest.add(role);
+                    digest.add(Some(block));
                 }
-                removed.push(signature.to_owned());
-                false
+            }
+        }
+    }
+    blocks
+}
+
+/// Removes the content blocks at the given message and content indexes, then the messages
+/// left without content.
+fn remove_blocks(body: &mut Value, positions: &HashSet<(usize, usize)>) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (index, message) in messages.iter_mut().enumerate() {
+        if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
+            let mut position = 0;
+            content.retain(|_| {
+                position += 1;
+                !positions.contains(&(index, position - 1))
             });
         }
     }
-    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
-        messages.retain(|message| {
-            message
-                .get("content")
-                .and_then(Value::as_array)
-                .is_none_or(|content| !content.is_empty())
-        });
+    messages.retain(|message| {
+        message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_none_or(|content| !content.is_empty())
+    });
+}
+
+/// Thinking blocks Anthropic discarded, which stay out of requests that put the same content
+/// before them.
+#[derive(Clone, Default)]
+pub(crate) struct StaleThinking(Arc<RwLock<HashSet<BoundThinking>>>);
+
+impl StaleThinking {
+    pub fn remove_from(&self, body: &mut Value) {
+        let stale = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        if stale.is_empty() {
+            return;
+        }
+        let positions = thinking_blocks(body)
+            .into_iter()
+            .filter(|(.., block)| stale.contains(block))
+            .map(|(index, position, _)| (index, position))
+            .collect();
+        drop(stale);
+        remove_blocks(body, &positions);
     }
-    removed
+
+    /// Removes every thinking block and marks each one stale. Returns false when there were none.
+    pub fn reject_all(&self, body: &mut Value) -> bool {
+        let blocks = thinking_blocks(body);
+        if blocks.is_empty() {
+            return false;
+        }
+        let positions = blocks
+            .iter()
+            .map(|(index, position, _)| (*index, *position))
+            .collect();
+        remove_blocks(body, &positions);
+        self.extend(blocks.into_iter().map(|(.., block)| block));
+        true
+    }
+
+    fn extend(&self, blocks: impl IntoIterator<Item = BoundThinking>) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(blocks);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ThinkingDrops {
+    sent: HashMap<String, BoundThinking>,
+    stale: StaleThinking,
+}
+
+impl ThinkingDrops {
+    pub fn new(body: &Value, stale: StaleThinking) -> Self {
+        let sent = thinking_blocks(body)
+            .into_iter()
+            .map(|(index, position, block)| (format!("messages.{index}.content.{position}"), block))
+            .collect();
+        Self { sent, stale }
+    }
+
+    pub fn record(&self, transformations: Option<&Value>) {
+        let dropped = transformations
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                entry.get("type").and_then(Value::as_str) == Some("thinking_dropped")
+                    && entry.get("reason").and_then(Value::as_str)
+                        == Some("prefix_binding_mismatch")
+            })
+            .filter_map(|entry| self.sent.get(entry.get("path")?.as_str()?).cloned())
+            .collect::<Vec<_>>();
+        if !dropped.is_empty() {
+            info!(
+                count = dropped.len(),
+                "Anthropic dropped replayed thinking blocks that no longer match the history"
+            );
+            self.stale.extend(dropped);
+        }
+    }
 }
 
 #[derive(Debug)]

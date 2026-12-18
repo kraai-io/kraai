@@ -149,12 +149,16 @@ async fn compaction_requests_add_their_beta_next_to_option_betas_and_thinking() 
     assert_eq!(prepared.body["speed"], json!("fast"));
     assert_eq!(
         prepared.body["thinking"],
-        json!({"type":"adaptive","display":"summarized"})
+        json!({
+            "type":"adaptive",
+            "display":"summarized",
+            "block_binding":{"prefix_mismatch_behavior":"drop_block"}
+        })
     );
     assert_eq!(prepared.body["output_config"], json!({"effort":"high"}));
     assert_eq!(
         prepared.headers.get(BETA_HEADER).map(String::as_str),
-        Some("fast-mode-2026-02-01,compact-2026-09-04")
+        Some("fast-mode-2026-02-01,compact-2026-09-04,thinking-binding-controls-2026-08-01")
     );
 }
 
@@ -200,9 +204,8 @@ async fn a_full_context_is_an_overflow_so_the_conversation_compacts() {
     );
 }
 
-#[test]
-fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
-    let mut body = json!({"messages": [
+fn thinking_body(system: &str) -> Value {
+    json!({"system": system, "messages": [
         {"role":"user","content":[{"type":"text","text":"Hi"}]},
         {"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"}]},
         {"role":"assistant","content":[
@@ -211,14 +214,31 @@ fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
             {"type":"text","text":"Hello"}
         ]},
         {"role":"system","content":"Note"}
-    ]});
+    ]})
+}
+
+#[test]
+fn stale_thinking_leaves_out_only_blocks_with_the_same_content_before_them() {
+    let stale = StaleThinking::default();
+    let mut body = thinking_body("A");
+    let blocks = thinking_blocks(&body);
     assert_eq!(
-        remove_thinking(&mut body, |signature| signature != "kept"),
-        ["sig", "x"]
+        blocks
+            .iter()
+            .map(|(index, position, block)| (*index, *position, block.signature.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, 0, "sig"), (2, 0, "x"), (2, 1, "kept")]
     );
+    assert!(
+        blocks
+            .iter()
+            .all(|(.., block)| block.prefix == blocks[0].2.prefix)
+    );
+    stale.extend(blocks.into_iter().take(2).map(|(.., block)| block));
+    stale.remove_from(&mut body);
     assert_eq!(
         body,
-        json!({"messages": [
+        json!({"system": "A", "messages": [
             {"role":"user","content":[{"type":"text","text":"Hi"}]},
             {"role":"assistant","content":[
                 {"type":"thinking","thinking":"","signature":"kept"},
@@ -227,8 +247,32 @@ fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
             {"role":"system","content":"Note"}
         ]})
     );
-    assert_eq!(remove_thinking(&mut body, |_| true), ["kept"]);
-    assert!(remove_thinking(&mut body, |_| true).is_empty());
+
+    let mut changed = thinking_body("B");
+    stale.remove_from(&mut changed);
+    assert_eq!(changed, thinking_body("B"));
+
+    assert!(stale.reject_all(&mut changed));
+    assert!(!stale.reject_all(&mut changed));
+    let mut again = thinking_body("B");
+    stale.remove_from(&mut again);
+    assert_eq!(again, changed);
+}
+
+#[test]
+fn signed_and_redacted_thinking_is_opaque() {
+    assert!(reasoning_is_opaque(
+        &json!({"type":"thinking","thinking":"","signature":"sig"})
+    ));
+    assert!(reasoning_is_opaque(
+        &json!({"type":"redacted_thinking","data":"x"})
+    ));
+    assert!(!reasoning_is_opaque(
+        &json!({"type":"thinking","thinking":"Plan"})
+    ));
+    assert!(!reasoning_is_opaque(
+        &json!({"type":"thinking","thinking":"Plan","signature":""})
+    ));
 }
 
 #[tokio::test]
@@ -242,4 +286,5 @@ async fn the_off_level_disables_thinking_without_sending_an_effort() {
         .unwrap();
     assert_eq!(prepared.body["thinking"], json!({"type":"disabled"}));
     assert_eq!(prepared.body.get("output_config"), None);
+    assert_eq!(prepared.headers.get(BETA_HEADER), None);
 }

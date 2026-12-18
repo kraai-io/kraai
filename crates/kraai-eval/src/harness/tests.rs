@@ -382,6 +382,16 @@ fn kraai_profiles_pick_the_provider_type_that_matches_their_proxy() {
             KraaiProviderKind::OpenaiCodex,
             ProxyKind::CodexSubscription,
         ),
+        (
+            "kraai-anthropic-messages.toml",
+            KraaiProviderKind::AnthropicMessages,
+            ProxyKind::Anthropic,
+        ),
+        (
+            "kraai-no-open-file-tool-anthropic-messages.toml",
+            KraaiProviderKind::AnthropicMessages,
+            ProxyKind::Anthropic,
+        ),
     ] {
         let profile = profile(name);
         assert!(profile.kraai_provider == Some(kind));

@@ -20,6 +20,7 @@ const EVAL_AGENT_PROFILES: &str = include_str!("eval-agents.toml");
 pub enum KraaiProviderKind {
     OpenaiResponses,
     OpenaiCodex,
+    AnthropicMessages,
 }
 
 impl KraaiProviderKind {
@@ -27,6 +28,7 @@ impl KraaiProviderKind {
         match self {
             Self::OpenaiResponses => "openai-responses",
             Self::OpenaiCodex => "openai-codex",
+            Self::AnthropicMessages => "anthropic-messages",
         }
     }
 
@@ -34,6 +36,7 @@ impl KraaiProviderKind {
         match self {
             Self::OpenaiResponses => ProxyKind::Openai,
             Self::OpenaiCodex => ProxyKind::CodexSubscription,
+            Self::AnthropicMessages => ProxyKind::Anthropic,
         }
     }
 
@@ -41,6 +44,14 @@ impl KraaiProviderKind {
         match self {
             Self::OpenaiResponses => ("env_var_api_key", "OPENAI_API_KEY"),
             Self::OpenaiCodex => ("proxy_token_env", "KRAAI_EVAL_CODEX_PROXY_TOKEN"),
+            Self::AnthropicMessages => ("env_var_api_key", "ANTHROPIC_API_KEY"),
+        }
+    }
+
+    fn api_path(self) -> &'static str {
+        match self {
+            Self::OpenaiResponses | Self::OpenaiCodex => "",
+            Self::AnthropicMessages => "/v1",
         }
     }
 }
@@ -103,7 +114,11 @@ impl KraaiProviderConfig {
         let mut config = DynamicConfig::new();
         config.insert(
             String::from("base_url"),
-            DynamicValue::String(proxy_url.to_owned()),
+            DynamicValue::String(format!(
+                "{}{}",
+                proxy_url.trim_end_matches('/'),
+                self.kind.api_path()
+            )),
         );
         config.insert(
             String::from(token_key),

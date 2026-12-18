@@ -68,6 +68,25 @@ impl Reasoning {
     }
 }
 
+pub(crate) fn is_opaque(payload: &Value) -> bool {
+    let filled = |detail: &Value, key: &str| {
+        detail
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty())
+    };
+    payload
+        .get("reasoning_details")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|detail| {
+            filled(detail, "signature")
+                || (detail.get("type").and_then(Value::as_str) == Some("reasoning.encrypted")
+                    && filled(detail, "data"))
+        })
+}
+
 fn append_detail(details: &mut Vec<Map<String, Value>>, detail: Map<String, Value>) -> Result<()> {
     let content_field = match detail.get("type").and_then(Value::as_str) {
         Some("reasoning.text") => Some("text"),
@@ -117,3 +136,6 @@ fn append_detail(details: &mut Vec<Map<String, Value>>, detail: Map<String, Valu
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

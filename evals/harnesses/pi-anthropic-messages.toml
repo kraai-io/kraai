@@ -1,0 +1,22 @@
+args = [
+  "--print",
+  "--mode",
+  "json",
+  "--no-session",
+  "--offline",
+  "--model",
+  "anthropic/{model}",
+  "--",
+  "{prompt}",
+]
+name = "pi"
+program = "pi"
+proxy = "anthropic"
+reasoning_args = ["--thinking", "{reasoning}"]
+schema_version = 1
+
+[env]
+ANTHROPIC_API_KEY = "{api_key}"
+
+[files]
+".pi/agent/models.json" = '{"providers":{"anthropic":{"baseUrl":"{base_url}"}}}'

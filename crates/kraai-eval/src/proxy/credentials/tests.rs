@@ -6,6 +6,7 @@ fn environment(base_url: &str) -> EvalUpstream {
     EvalUpstream {
         base_url: base_url.to_owned(),
         api_key: String::from("key"),
+        anthropic_workspace_id: None,
     }
 }
 
@@ -25,6 +26,14 @@ fn upstream_needs_both_variables_and_a_valid_url() {
     .unwrap();
     assert!(upstream.base_url == "http://127.0.0.1:8080/v1");
     assert!(upstream.api_key == "key");
+    assert!(upstream.anthropic_workspace_id.is_none());
+    let scoped = lookup(&[
+        (BASE_URL_ENV, "http://127.0.0.1:8080"),
+        (API_KEY_ENV, "key"),
+        (ANTHROPIC_WORKSPACE_ENV, " wrkspc_test "),
+    ])
+    .unwrap();
+    assert!(scoped.anthropic_workspace_id.as_deref() == Some("wrkspc_test"));
     for (variables, missing) in [
         (&[(API_KEY_ENV, "key")][..], "set KRAAI_EVAL_BASE_URL;"),
         (
