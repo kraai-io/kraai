@@ -157,6 +157,20 @@ class KraaiAgent(ProfileAgent):
     def name() -> str:
         return "kraai"
 
+    async def run(
+        self, instruction: str, environment: BaseEnvironment, context: AgentContext
+    ) -> None:
+        output = shlex.quote(str(self.environment_logs_dir / "script-output"))
+        await self.exec_as_agent(
+            environment,
+            command=(
+                f'mkdir -p "$HOME/.kraai/data" {output} && '
+                f'if [ "$(readlink "$HOME/.kraai/data/script-output")" != {output} ]; then '
+                f'ln -sT {output} "$HOME/.kraai/data/script-output"; fi'
+            ),
+        )
+        await super().run(instruction, environment, context)
+
     async def install(self, environment: BaseEnvironment) -> None:
         await super().install(environment)
         if self.skills_dir:

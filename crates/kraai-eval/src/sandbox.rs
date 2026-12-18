@@ -32,6 +32,7 @@ pub(crate) struct SandboxRequest {
     pub cargo_home: Option<PathBuf>,
     pub metrics_output: Option<PathBuf>,
     pub transcript_output: Option<PathBuf>,
+    pub script_output_dir: Option<PathBuf>,
     pub resource_limits: Option<ResourceLimits>,
 }
 
@@ -299,6 +300,16 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
             String::from("--setenv"),
             String::from("KRAAI_EVAL_TRANSCRIPT_PATH"),
             String::from(sandbox_transcript_path),
+        ]);
+    }
+    if let Some(script_output_dir) = &request.script_output_dir {
+        args.extend([
+            String::from("--bind"),
+            script_output_dir
+                .canonicalize()?
+                .to_string_lossy()
+                .into_owned(),
+            String::from("/home/eval/.kraai/data/script-output"),
         ]);
     }
     for (source, path) in &request.home_files {

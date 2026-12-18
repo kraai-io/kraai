@@ -37,6 +37,7 @@ fn sandbox_keeps_host_shell_aliases_executable_for_native_runners() {
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
+        script_output_dir: None,
         resource_limits: None,
     })
     .unwrap();
@@ -78,6 +79,7 @@ fn sandbox_clears_host_environment_and_passes_only_explicit_values() {
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
+        script_output_dir: None,
         resource_limits: None,
     })
     .unwrap();
@@ -118,6 +120,7 @@ fn sandbox_mounts_a_readable_resolved_ca_bundle() {
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
+        script_output_dir: None,
         resource_limits: None,
     }).unwrap();
     assert!(outcome.success(), "sandbox CA bundle was not readable");
@@ -158,6 +161,7 @@ fn sandbox_places_home_files_in_writable_directories() {
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
+        script_output_dir: None,
         resource_limits: None,
     })
     .unwrap();
@@ -170,7 +174,7 @@ fn sandbox_places_home_files_in_writable_directories() {
 }
 
 #[test]
-fn sandbox_persists_the_transcript() {
+fn sandbox_persists_the_transcript_and_full_script_output() {
     let Some(shell) = find_program("sh") else {
         return;
     };
@@ -181,13 +185,17 @@ fn sandbox_persists_the_transcript() {
         std::env::temp_dir().join(format!("kraai-eval-transcript-{}", ulid::Ulid::generate()));
     let workspace = root.join("workspace");
     let transcript = root.join("transcript.jsonl");
+    let script_output = root.join("script-output");
     fs::create_dir_all(workspace.join(".git")).unwrap();
     fs::File::create(&transcript).unwrap();
+    fs::create_dir_all(&script_output).unwrap();
     let outcome = run_sandboxed(SandboxRequest {
         command: vec![
             shell.to_string_lossy().into_owned(),
             String::from("-c"),
-            String::from("printf '{}\\n' > \"$KRAAI_EVAL_TRANSCRIPT_PATH\""),
+            String::from(
+                "printf '{}\\n' > \"$KRAAI_EVAL_TRANSCRIPT_PATH\" && printf stdout > \"$HOME/.kraai/data/script-output/stdout\"",
+            ),
         ],
         workspace,
         timeout: kraai_test_support::HANG_TIMEOUT,
@@ -199,6 +207,7 @@ fn sandbox_persists_the_transcript() {
         cargo_home: None,
         metrics_output: None,
         transcript_output: Some(transcript.clone()),
+        script_output_dir: Some(script_output.clone()),
         resource_limits: None,
     })
     .unwrap();
@@ -213,6 +222,10 @@ fn sandbox_persists_the_transcript() {
     assert!(
         fs::read(&transcript).unwrap() == b"{}\n",
         "the transcript was not persisted"
+    );
+    assert!(
+        fs::read(script_output.join("stdout")).unwrap() == b"stdout",
+        "full script output was not persisted"
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -244,6 +257,7 @@ fn runner_args(
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
+        script_output_dir: None,
         resource_limits: None,
     });
     fs::remove_dir_all(workspace).unwrap();
@@ -349,6 +363,7 @@ fn sandbox_path_puts_requested_programs_before_the_runner_directory() {
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
+        script_output_dir: None,
         resource_limits: None,
     });
     fs::remove_dir_all(&root).unwrap();

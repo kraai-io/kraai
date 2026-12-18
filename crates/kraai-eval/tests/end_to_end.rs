@@ -345,6 +345,10 @@ timeout_seconds = {timeout}
         fs::read_to_string(object.join("transcript.jsonl")).unwrap() == "{}\n",
         "the transcript was not saved"
     );
+    assert!(
+        object.join("script-output").is_dir(),
+        "missing script output directory"
+    );
 
     let reused = kraai_eval::run(&request).unwrap();
     assert!(

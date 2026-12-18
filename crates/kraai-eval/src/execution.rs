@@ -157,6 +157,8 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
     File::create(&harness_metrics_path)?;
     let transcript_path = artifact_dir.join("transcript.jsonl");
     File::create(&transcript_path)?;
+    let script_output_dir = artifact_dir.join("script-output");
+    fs::create_dir(&script_output_dir)?;
     events.write(
         "runner_started",
         serde_json::json!({"command": runner_command}),
@@ -192,6 +194,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
             .map(|dependencies| dependencies.home.clone()),
         metrics_output: Some(harness_metrics_path.clone()),
         transcript_output: Some(transcript_path),
+        script_output_dir: Some(script_output_dir),
         resource_limits: Some(resource_limits(task)),
     })?;
     let proxy_record = proxy.as_ref().map(proxy::ModelProxy::record);
@@ -279,6 +282,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
                     .map(|dependencies| dependencies.home.clone()),
                 metrics_output: None,
                 transcript_output: None,
+                script_output_dir: None,
                 resource_limits: Some(resource_limits(task)),
             })?;
             write_process_logs(artifact_dir, &format!("grader-{index}"), &outcome)?;
