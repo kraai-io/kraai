@@ -17,6 +17,22 @@ fn assistant(id: &str, provider: &str, payload: Value) -> Value {
     })
 }
 
+fn checkpoint(boundary: &str, provider: &str) -> Value {
+    json!({
+        "covered_through": boundary,
+        "previous_boundary": null,
+        "replacement": [
+            {"type": "user", "content": [{"type": "text", "text": "task"}]},
+            {"type": "compaction", "provider_id": provider,
+                "payload": {"type": "compaction", "encrypted_content": "e"}},
+        ],
+        "model_id": "model",
+        "provider_id": provider,
+        "prompt_version": 1,
+        "usage": null,
+    })
+}
+
 fn version_6_database(root: &std::path::Path) -> rusqlite::Connection {
     let connection = rusqlite::Connection::open(root.join("kraai.sqlite3")).unwrap();
     connection
@@ -67,21 +83,15 @@ fn version_6_database(root: &std::path::Path) -> rusqlite::Connection {
             json!({"message_id": "responses", "provider_id": "openai", "subscription": false}),
         ),
         (
+            "usage",
+            "subscribed",
+            json!({"message_id": "subscribed", "provider_id": "subscribed", "subscription": true}),
+        ),
+        ("compaction", "codex", checkpoint("codex", "openai")),
+        (
             "compaction",
-            "codex",
-            json!({
-                "covered_through": "codex",
-                "previous_boundary": null,
-                "replacement": [
-                    {"type": "user", "content": [{"type": "text", "text": "task"}]},
-                    {"type": "compaction", "provider_id": "openai",
-                        "payload": {"type": "compaction", "encrypted_content": "e"}},
-                ],
-                "model_id": "model",
-                "provider_id": "openai",
-                "prompt_version": 1,
-                "usage": null,
-            }),
+            "subscribed",
+            checkpoint("subscribed", "subscribed"),
         ),
     ];
     for (kind, id, data) in records {
@@ -147,13 +157,16 @@ async fn version_6_items_are_tagged_with_the_api_that_wrote_them() {
         assert_eq!(reasoning_type(&items[0]), expected, "message {id}");
     }
 
-    let checkpoint: CompactionCheckpoint =
-        serde_json::from_str(&record("compaction", "codex")).unwrap();
-    let Some(ConversationItem::Compaction { provider_type, .. }) = checkpoint.replacement.last()
-    else {
-        panic!("expected a compaction item");
-    };
-    assert_eq!(provider_type, "openai-codex");
+    for (id, expected) in [("codex", "unknown"), ("subscribed", "openai-codex")] {
+        let checkpoint: CompactionCheckpoint =
+            serde_json::from_str(&record("compaction", id)).unwrap();
+        let Some(ConversationItem::Compaction { provider_type, .. }) =
+            checkpoint.replacement.last()
+        else {
+            panic!("expected a compaction item");
+        };
+        assert_eq!(provider_type, expected, "checkpoint {id}");
+    }
 
     let delta: String = connection
         .query_row("SELECT data FROM stream_deltas", [], |row| row.get(0))

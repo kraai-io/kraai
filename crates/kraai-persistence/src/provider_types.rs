@@ -1,11 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use color_eyre::eyre::Result;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 
 /// Infers each item's provider type from its payload shape. OpenAI Responses and Codex payloads
-/// look the same, and only Codex usage is billed as a subscription.
+/// look the same, and only Codex usage is billed as a subscription. An item whose writer that
+/// evidence cannot settle is tagged `unknown`, so it is never replayed.
 pub(crate) fn migrate_to_v7(connection: &Connection) -> Result<()> {
     let subscriptions = Subscriptions::load(connection)?;
 
@@ -79,16 +80,22 @@ pub(crate) fn migrate_to_v7(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct Billing {
+    subscription: bool,
+    metered: bool,
+}
+
 struct Subscriptions {
     messages: HashMap<String, bool>,
-    providers: HashSet<String>,
+    providers: HashMap<String, Billing>,
 }
 
 impl Subscriptions {
     fn load(connection: &Connection) -> Result<Self> {
         let mut subscriptions = Self {
             messages: HashMap::new(),
-            providers: HashSet::new(),
+            providers: HashMap::new(),
         };
         let rows: Vec<(String, Option<String>, bool)> = connection
             .prepare(
@@ -99,18 +106,31 @@ impl Subscriptions {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (message, provider, subscription) in rows {
-            if subscription && let Some(provider) = provider {
-                subscriptions.providers.insert(provider);
+            if let Some(provider) = provider {
+                let billing = subscriptions.providers.entry(provider).or_default();
+                billing.subscription |= subscription;
+                billing.metered |= !subscription;
             }
             subscriptions.messages.insert(message, subscription);
         }
         Ok(subscriptions)
     }
 
-    fn codex(&self, message: Option<&str>, provider: Option<&str>) -> bool {
-        message
-            .and_then(|message| self.messages.get(message).copied())
-            .unwrap_or_else(|| provider.is_some_and(|provider| self.providers.contains(provider)))
+    fn codex(&self, message: Option<&str>, provider: Option<&str>) -> Option<bool> {
+        if let Some(codex) = message.and_then(|message| self.messages.get(message)) {
+            return Some(*codex);
+        }
+        match provider.and_then(|provider| self.providers.get(provider)) {
+            Some(Billing {
+                subscription: true,
+                metered: false,
+            }) => Some(true),
+            Some(Billing {
+                subscription: false,
+                metered: true,
+            }) => Some(false),
+            Some(Billing { .. }) | None => None,
+        }
     }
 }
 
@@ -183,11 +203,11 @@ fn tag(
     true
 }
 
-fn openai(codex: bool) -> &'static str {
-    if codex {
-        "openai-codex"
-    } else {
-        "openai-responses"
+fn openai(codex: Option<bool>) -> &'static str {
+    match codex {
+        Some(true) => "openai-codex",
+        Some(false) => "openai-responses",
+        None => "unknown",
     }
 }
 

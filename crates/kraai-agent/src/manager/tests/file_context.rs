@@ -67,7 +67,7 @@ pub(super) async fn build_with(
     let provider = ProviderId::new("mock");
     let model = ModelId::new(build.model);
     let history = manager
-        .get_model_history(&tip, (&provider, &model), false)
+        .get_model_history(&tip, (&provider, &model), Some("mock"), false)
         .await
         .unwrap();
     manager
@@ -82,10 +82,13 @@ pub(super) async fn build_with(
             },
             None,
             build.max_context,
-            &kraai_types::ModelSelection {
-                provider_id: provider,
-                model_id: model,
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: provider,
+                    model_id: model,
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await

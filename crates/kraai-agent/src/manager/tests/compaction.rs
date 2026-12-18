@@ -43,6 +43,7 @@ async fn context(manager: &AgentManager, session: &SessionId) -> Vec<Message> {
         .get_model_history(
             &tip,
             (&ProviderId::new("mock"), &ModelId::new("mock-model")),
+            Some("mock"),
             false,
         )
         .await
@@ -65,10 +66,13 @@ async fn answered_now(
             system,
             tool,
             None,
-            &kraai_types::ModelSelection {
-                provider_id: ProviderId::new("mock"),
-                model_id: ModelId::new("mock-model"),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new("mock-model"),
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await
@@ -116,10 +120,13 @@ async fn compaction_restart_selects_latest_ancestor_and_refreshes_system_context
                 &prompt(prefix),
                 None,
                 None,
-                &kraai_types::ModelSelection {
-                    provider_id: ProviderId::new("mock"),
-                    model_id: ModelId::new("mock-model"),
-                    options: Default::default(),
+                crate::manager::model_context::ModelTarget {
+                    selection: &kraai_types::ModelSelection {
+                        provider_id: ProviderId::new("mock"),
+                        model_id: ModelId::new("mock-model"),
+                        options: Default::default(),
+                    },
+                    provider_type: Some("mock"),
                 },
             )
             .await
@@ -208,10 +215,13 @@ async fn compaction_undo_past_boundary_excludes_abandoned_branch_checkpoint() {
             &prompt("system"),
             None,
             None,
-            &kraai_types::ModelSelection {
-                provider_id: ProviderId::new("mock"),
-                model_id: ModelId::new("mock-model"),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new("mock-model"),
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await
@@ -251,10 +261,13 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
                 &prompt("system"),
                 None,
                 None,
-                &kraai_types::ModelSelection {
-                    provider_id: ProviderId::new("mock"),
-                    model_id: ModelId::new("mock-model"),
-                    options: Default::default(),
+                crate::manager::model_context::ModelTarget {
+                    selection: &kraai_types::ModelSelection {
+                        provider_id: ProviderId::new("mock"),
+                        model_id: ModelId::new("mock-model"),
+                        options: Default::default(),
+                    },
+                    provider_type: Some("mock"),
                 },
             )
             .await
@@ -353,10 +366,13 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
                 &system,
                 Some(tool.clone()),
                 Some(8_000),
-                &kraai_types::ModelSelection {
-                    provider_id: ProviderId::new("mock"),
-                    model_id: ModelId::new("mock-model"),
-                    options: Default::default(),
+                crate::manager::model_context::ModelTarget {
+                    selection: &kraai_types::ModelSelection {
+                        provider_id: ProviderId::new("mock"),
+                        model_id: ModelId::new("mock-model"),
+                        options: Default::default(),
+                    },
+                    provider_type: Some("mock"),
                 },
             )
             .await
@@ -372,10 +388,13 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
                 &system,
                 None,
                 limit,
-                &kraai_types::ModelSelection {
-                    provider_id: ProviderId::new("mock"),
-                    model_id: ModelId::new("mock-model"),
-                    options: Default::default(),
+                crate::manager::model_context::ModelTarget {
+                    selection: &kraai_types::ModelSelection {
+                        provider_id: ProviderId::new("mock"),
+                        model_id: ModelId::new("mock-model"),
+                        options: Default::default(),
+                    },
+                    provider_type: Some("mock"),
                 },
             )
             .await
@@ -429,10 +448,13 @@ async fn usage_reported_by_another_model_is_not_reused_as_a_measurement() {
                 &prompt("system"),
                 None,
                 Some(8_000),
-                &kraai_types::ModelSelection {
-                    provider_id: ProviderId::new("mock"),
-                    model_id: ModelId::new(model),
-                    options: Default::default(),
+                crate::manager::model_context::ModelTarget {
+                    selection: &kraai_types::ModelSelection {
+                        provider_id: ProviderId::new("mock"),
+                        model_id: ModelId::new(model),
+                        options: Default::default(),
+                    },
+                    provider_type: Some("mock"),
                 },
             )
             .await
@@ -464,10 +486,13 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             &system,
             None,
             Some(8_000),
-            &kraai_types::ModelSelection {
-                provider_id: ProviderId::new("mock"),
-                model_id: ModelId::new("mock-model"),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new("mock-model"),
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await
@@ -537,10 +562,13 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             &system,
             None,
             Some(8_000),
-            &kraai_types::ModelSelection {
-                provider_id: ProviderId::new("mock"),
-                model_id: ModelId::new("mock-model"),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new("mock-model"),
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await
@@ -565,10 +593,13 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             &system,
             None,
             Some(8_000),
-            &kraai_types::ModelSelection {
-                provider_id: ProviderId::new("mock"),
-                model_id: ModelId::new("mock-model"),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new("mock-model"),
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await
@@ -636,7 +667,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
         let provider = ProviderId::new(provider);
         let model = ModelId::new(model);
         let history = manager
-            .get_model_history(&tip, (&provider, &model), false)
+            .get_model_history(&tip, (&provider, &model), Some("mock"), false)
             .await
             .unwrap();
         let request = manager
@@ -646,10 +677,13 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
                 &prompt("instructions"),
                 None,
                 None,
-                &kraai_types::ModelSelection {
-                    provider_id: provider.clone(),
-                    model_id: model.clone(),
-                    options: Default::default(),
+                crate::manager::model_context::ModelTarget {
+                    selection: &kraai_types::ModelSelection {
+                        provider_id: provider.clone(),
+                        model_id: model.clone(),
+                        options: Default::default(),
+                    },
+                    provider_type: Some("mock"),
                 },
             )
             .await
@@ -685,10 +719,13 @@ async fn projected_compaction(
             &prompt("instructions"),
             None,
             Some(8_000),
-            &kraai_types::ModelSelection {
-                provider_id: ProviderId::new("mock"),
-                model_id: ModelId::new("mock-model"),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: ProviderId::new("mock"),
+                    model_id: ModelId::new("mock-model"),
+                    options: Default::default(),
+                },
+                provider_type: Some("mock"),
             },
         )
         .await

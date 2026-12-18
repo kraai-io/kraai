@@ -69,7 +69,7 @@ impl Provider for FixtureProvider {
     }
 
     fn provider_type(&self) -> &'static str {
-        "mock"
+        FixtureFactory::TYPE_ID
     }
 
     async fn list_models(&self) -> Vec<Model> {

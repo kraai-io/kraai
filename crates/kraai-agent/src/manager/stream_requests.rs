@@ -115,10 +115,16 @@ impl AgentManager {
             options: options.clone(),
         };
         self.persist_model_selection(session_id, &selection).await?;
+        let provider_type = self.provider_type(&provider_id);
         let mut context = match &input.tip {
             Some(tip) => {
-                self.get_model_history(tip, (&provider_id, &model_id), !pending_users.is_empty())
-                    .await?
+                self.get_model_history(
+                    tip,
+                    (&provider_id, &model_id),
+                    provider_type,
+                    !pending_users.is_empty(),
+                )
+                .await?
             }
             None => Vec::new(),
         };
@@ -150,7 +156,10 @@ impl AgentManager {
                 &system_prompt,
                 Some(ScriptToolDefinition::nushell()),
                 compaction_point,
-                &selection,
+                model_context::ModelTarget {
+                    selection: &selection,
+                    provider_type,
+                },
             )
             .await?;
 
