@@ -114,6 +114,7 @@ fn replay_preserves_spacing_between_assistant_text_items() {
     let items = vec![
         AssistantItem::Reasoning {
             provider_id: ProviderId::new("mock"),
+            provider_type: "mock".into(),
             payload: serde_json::json!({}),
         },
         AssistantItem::Text {
@@ -122,6 +123,7 @@ fn replay_preserves_spacing_between_assistant_text_items() {
         },
         AssistantItem::Reasoning {
             provider_id: ProviderId::new("mock"),
+            provider_type: "mock".into(),
             payload: serde_json::json!({}),
         },
         AssistantItem::Text {

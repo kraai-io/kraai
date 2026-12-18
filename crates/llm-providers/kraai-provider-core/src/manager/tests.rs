@@ -93,6 +93,10 @@ async fn load_config_bounds_provider_initialization_concurrency() {
             self.id.clone()
         }
 
+        fn provider_type(&self) -> &'static str {
+            "mock"
+        }
+
         async fn list_models(&self) -> Vec<Model> {
             Vec::new()
         }

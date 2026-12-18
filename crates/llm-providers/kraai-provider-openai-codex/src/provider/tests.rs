@@ -34,7 +34,8 @@ async fn send(
 fn provider(base_url: String) -> OpenAiCodexProvider {
     OpenAiCodexProvider {
         id: ProviderId::new("test-codex"),
-        responses: Responses::new(ProviderId::new("test-codex")).with_all_turns_reasoning(),
+        responses: Responses::new(ProviderId::new("test-codex"), "openai-codex")
+            .with_all_turns_reasoning(),
         auth: Arc::new(
             OpenAiCodexAuthController::new_with_options(OpenAiCodexAuthControllerOptions::new(
                 std::env::temp_dir(),
@@ -353,6 +354,7 @@ async fn rejected_reasoning_retries_once_without_losing_visible_history() {
                     items: vec![
                         kraai_types::AssistantItem::Reasoning {
                             provider_id: ProviderId::new("test-codex"),
+                            provider_type: "openai-codex".into(),
                             payload: json!({"type":"reasoning","id":"rs-old","encrypted_content":"old-account","summary":[]}),
                         },
                         kraai_types::AssistantItem::Text {
@@ -462,6 +464,7 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
             ConversationItem::Assistant {
                 items: vec![kraai_types::AssistantItem::Reasoning {
                     provider_id: provider.id.clone(),
+                    provider_type: "openai-codex".into(),
                     payload: reasoning_payload.clone(),
                 }],
             },
@@ -493,6 +496,7 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
     replay.messages.pop();
     replay.messages.push(ConversationItem::Compaction {
         provider_id: provider.id.clone(),
+        provider_type: "openai-codex".into(),
         payload: payload.clone(),
     });
     provider
@@ -575,6 +579,7 @@ async fn native_compaction_records_rejected_reasoning_without_retrying_the_faile
         messages: vec![ConversationItem::Assistant {
             items: vec![kraai_types::AssistantItem::Reasoning {
                 provider_id: provider.id.clone(),
+                provider_type: "openai-codex".into(),
                 payload: json!({"type":"reasoning","id":"rs-1","encrypted_content":"opaque","summary":[]}),
             }],
         }],

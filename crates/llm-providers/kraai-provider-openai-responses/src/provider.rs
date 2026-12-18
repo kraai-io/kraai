@@ -88,7 +88,7 @@ impl OpenAiResponsesProvider {
     fn new(id: ProviderId, config: &DynamicConfig) -> Result<Self> {
         let base_url = checked_base_url(config, DEFAULT_BASE_URL)?;
         Ok(Self {
-            responses: Responses::new(id.clone()),
+            responses: Responses::new(id.clone(), OpenAiResponsesFactory::TYPE_ID),
             id,
             client: build_streaming_http_client()?,
             base_url,
@@ -124,6 +124,10 @@ impl OpenAiResponsesProvider {
 impl Provider for OpenAiResponsesProvider {
     fn get_provider_id(&self) -> ProviderId {
         self.id.clone()
+    }
+
+    fn provider_type(&self) -> &'static str {
+        OpenAiResponsesFactory::TYPE_ID
     }
 
     async fn list_models(&self) -> Vec<Model> {

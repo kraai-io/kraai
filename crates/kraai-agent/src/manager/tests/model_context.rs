@@ -15,6 +15,10 @@ impl Provider for ContextProvider {
         self.id.clone()
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         [
             ("standard", Some(self.standard_limit)),

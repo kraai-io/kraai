@@ -158,7 +158,8 @@ impl OpenAiCodexFactory {
             return Err(eyre!(BACKEND_URL_ERROR));
         }
         Ok(Box::new(OpenAiCodexProvider {
-            responses: Responses::new(id.clone()).with_all_turns_reasoning(),
+            responses: Responses::new(id.clone(), OpenAiCodexFactory::TYPE_ID)
+                .with_all_turns_reasoning(),
             id,
             auth: self.auth.clone(),
             client: streaming_http_client_builder().build()?,
@@ -185,6 +186,10 @@ pub struct OpenAiCodexProvider {
 impl Provider for OpenAiCodexProvider {
     fn get_provider_id(&self) -> ProviderId {
         self.id.clone()
+    }
+
+    fn provider_type(&self) -> &'static str {
+        OpenAiCodexFactory::TYPE_ID
     }
 
     async fn list_models(&self) -> Vec<Model> {

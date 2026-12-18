@@ -190,6 +190,7 @@ async fn rejected_thinking_is_retried_without_it_and_left_out_of_later_requests(
         items: vec![
             kraai_types::AssistantItem::Reasoning {
                 provider_id: ProviderId::new("anthropic"),
+                provider_type: "anthropic-messages".into(),
                 payload: json!({"type":"thinking","thinking":"","signature":signature}),
             },
             kraai_types::AssistantItem::Text {
@@ -267,6 +268,7 @@ async fn thinking_the_api_dropped_is_left_out_until_what_precedes_it_changes() {
         items: vec![
             kraai_types::AssistantItem::Reasoning {
                 provider_id: ProviderId::new("anthropic"),
+                provider_type: "anthropic-messages".into(),
                 payload: json!({"type":"thinking","thinking":"","signature":signature}),
             },
             kraai_types::AssistantItem::Text {

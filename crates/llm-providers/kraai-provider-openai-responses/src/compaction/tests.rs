@@ -5,6 +5,7 @@ use kraai_types::{ProviderId, ToolCallId};
 fn trims_new_tool_output_without_removing_call_or_encrypted_history() {
     let encrypted = ConversationItem::Compaction {
         provider_id: ProviderId::new("codex"),
+        provider_type: "openai-responses".into(),
         payload: serde_json::json!({"type":"compaction","encrypted_content":"x".repeat(1000)}),
     };
     let call = ConversationItem::Assistant {

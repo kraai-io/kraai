@@ -38,6 +38,10 @@ impl Provider for IgnoresCompaction {
     fn get_provider_id(&self) -> ProviderId {
         ProviderId::new("test")
     }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
     async fn list_models(&self) -> Vec<Model> {
         Vec::new()
     }

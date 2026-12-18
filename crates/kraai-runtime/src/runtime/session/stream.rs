@@ -2,7 +2,6 @@ use std::panic::AssertUnwindSafe;
 
 use futures::FutureExt;
 use kraai_agent::PendingStreamRequest;
-use kraai_provider_core::ProviderManager;
 use kraai_types::{AssistantPhase, MessageId, TokenUsage};
 use tokio_util::sync::CancellationToken;
 
@@ -21,6 +20,7 @@ pub(crate) enum StreamEvent {
     },
     Reasoning {
         provider_id: kraai_types::ProviderId,
+        provider_type: &'static str,
         payload: serde_json::Value,
     },
     ReasoningDelta {
@@ -44,12 +44,8 @@ enum StreamFailure {
 }
 
 impl SessionActor {
-    pub(super) fn start_stream(
-        &mut self,
-        kind: StreamKind,
-        providers: ProviderManager,
-        mut request: PendingStreamRequest,
-    ) {
+    pub(super) fn start_stream(&mut self, kind: StreamKind, mut request: PendingStreamRequest) {
+        let providers = std::mem::take(&mut request.providers);
         let generation = self.generation();
         let context_notifications = std::mem::take(&mut request.context_notifications);
         let message_id = request.message_id.clone();
@@ -347,10 +343,11 @@ pub(in crate::runtime) async fn apply_stream_event(
         }
         StreamEvent::Reasoning {
             provider_id,
+            provider_type,
             payload,
         } => {
             let streamed = agent
-                .append_reasoning(message_id, provider_id, payload)
+                .append_reasoning(message_id, provider_id, provider_type, payload)
                 .await;
             send_streamed_item(runtime, session_id, message_id, streamed);
             None

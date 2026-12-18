@@ -36,6 +36,10 @@ impl Provider for MockProvider {
         self.id.clone()
     }
 
+    fn provider_type(&self) -> &'static str {
+        MockFactory::TYPE_ID
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         self.models.clone()
     }

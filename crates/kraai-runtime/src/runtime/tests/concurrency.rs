@@ -27,6 +27,10 @@ impl kraai_provider_core::Provider for HandoffProvider {
         kraai_types::ProviderId::new("mock")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<kraai_provider_core::Model> {
         vec![super::harness::mock_model()]
     }
@@ -320,13 +324,14 @@ async fn stream_start_events_precede_a_snapshot_taken_right_after_the_stream_sta
         .await
         .unwrap();
     request.context_notifications = vec!["missing file automatically closed".into()];
+    request.providers = idle_provider();
     let message_id = request.message_id.to_string();
     let mut events = harness.runtime.event_tx.subscribe();
     let (snapshot,) = harness
         .runtime
         .with_session_actor(&session_id, move |actor| {
             Box::pin(async move {
-                actor.start_test_stream(idle_provider(), request);
+                actor.start_test_stream(request);
                 (actor.request_snapshot().await,)
             })
         })

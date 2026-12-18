@@ -167,7 +167,7 @@ async fn a_refresh_that_keeps_losing_fails_with_a_conflict_and_saves_nothing() {
     let provider = ProviderId::new("mock");
     let model = ModelId::new("mock-model");
     let history = manager
-        .get_model_history(&tip, (&provider, &model), false)
+        .get_model_history(&tip, (&provider, &model), Some("mock"), false)
         .await
         .unwrap();
     let error = manager
@@ -182,10 +182,13 @@ async fn a_refresh_that_keeps_losing_fails_with_a_conflict_and_saves_nothing() {
             },
             None,
             None,
-            &kraai_types::ModelSelection {
-                provider_id: provider.clone(),
-                model_id: model.clone(),
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: provider.clone(),
+                    model_id: model.clone(),
+                    options: Default::default(),
+                },
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await

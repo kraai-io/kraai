@@ -15,6 +15,11 @@ pub(super) struct ModelContext {
     pub(super) saved: SavedContext,
 }
 
+pub(super) struct ModelTarget<'a> {
+    pub(super) selection: &'a kraai_types::ModelSelection,
+    pub(super) providers: &'a ProviderManager,
+}
+
 #[derive(Clone, Copy)]
 struct RefreshInput<'a> {
     session_id: &'a SessionId,
@@ -26,6 +31,8 @@ struct RefreshInput<'a> {
     script_tool: Option<&'a ScriptToolDefinition>,
     compaction_point: Option<usize>,
     selection: &'a kraai_types::ModelSelection,
+    providers: &'a ProviderManager,
+    provider_type: Option<&'static str>,
 }
 
 impl ModelContext {
@@ -36,10 +43,15 @@ impl ModelContext {
 }
 
 impl AgentManager {
+    pub(super) fn provider_type(&self, provider_id: &ProviderId) -> Option<&'static str> {
+        read(&self.providers).provider_type(provider_id).ok()
+    }
+
     pub(super) async fn get_model_history(
         &self,
         from: &MessageId,
         identity: (&ProviderId, &ModelId),
+        provider_type: Option<&str>,
         latest_user_pending: bool,
     ) -> AgentResult<Vec<Message>> {
         let store = self.persistence.compactions().clone();
@@ -55,6 +67,7 @@ impl AgentManager {
                     .compatible_checkpoints(
                         page.iter().map(|message| &message.id),
                         identity.0,
+                        provider_type,
                         identity.1,
                     )
                     .await?
@@ -81,13 +94,17 @@ impl AgentManager {
         from: &MessageId,
         identity: (&ProviderId, &ModelId),
     ) -> AgentResult<Vec<Message>> {
-        let history = self.get_model_history(from, identity, false).await?;
+        let provider_type = self.provider_type(identity.0);
+        let history = self
+            .get_model_history(from, identity, provider_type, false)
+            .await?;
         let checkpoints = self
             .persistence
             .compactions()
             .compatible_checkpoints(
                 history.iter().map(|message| &message.id),
                 identity.0,
+                provider_type,
                 identity.1,
             )
             .await?;
@@ -105,14 +122,20 @@ impl AgentManager {
         prompt: &prompts::TurnSystemPrompt,
         script_tool: Option<ScriptToolDefinition>,
         compaction_point: Option<usize>,
-        selection: &kraai_types::ModelSelection,
+        target: ModelTarget<'_>,
     ) -> AgentResult<ModelContext> {
+        let ModelTarget {
+            selection,
+            providers,
+        } = target;
         let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
+        let provider_type = providers.provider_type(provider_id).ok();
         let store = self.persistence.compactions().clone();
         let mut checkpoints = store
             .compatible_checkpoints(
                 history.iter().map(|message| &message.id),
                 provider_id,
+                provider_type,
                 model_id,
             )
             .await?;
@@ -166,6 +189,8 @@ impl AgentManager {
             script_tool: script_tool.as_ref(),
             compaction_point,
             selection,
+            providers,
+            provider_type,
         };
         for _ in 0..REFRESH_ATTEMPTS {
             if let Some(context) = self.refresh_model_context(&input).await? {
@@ -192,6 +217,8 @@ impl AgentManager {
             script_tool,
             compaction_point,
             selection,
+            providers,
+            provider_type,
         } = *input;
         let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
         let context_store = self.context_state_store.as_ref();
@@ -251,7 +278,6 @@ impl AgentManager {
             projected: candidate.request.input_tokens(),
         });
         let output_tokens = last_output_tokens(history, selection);
-        let providers = self.cloned_provider_manager();
         let opaque_reasoning = candidate.request.messages.iter().rposition(|item| {
             let ConversationItem::Assistant { items } = item else {
                 return false;
@@ -259,8 +285,13 @@ impl AgentManager {
             items.iter().any(|item| {
                 matches!(
                     item,
-                    kraai_types::AssistantItem::Reasoning { provider_id: source, payload }
+                    kraai_types::AssistantItem::Reasoning {
+                        provider_id: source,
+                        provider_type: source_type,
+                        payload,
+                    }
                         if source == provider_id
+                            && Some(source_type.as_str()) == provider_type
                             && providers.reasoning_is_opaque(provider_id, payload)
                 )
             })

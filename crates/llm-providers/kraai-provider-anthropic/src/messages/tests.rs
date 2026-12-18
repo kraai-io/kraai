@@ -53,10 +53,12 @@ fn history_maps_to_alternating_turns_with_tool_results_first() {
             items: vec![
                 AssistantItem::Reasoning {
                     provider_id: provider(),
+                    provider_type: "anthropic-messages".into(),
                     payload: json!({"type":"thinking","thinking":"Count.","signature":"sig"}),
                 },
                 AssistantItem::Reasoning {
                     provider_id: ProviderId::new("other"),
+                    provider_type: "anthropic-messages".into(),
                     payload: json!({"type":"reasoning","encrypted_content":"x"}),
                 },
                 AssistantItem::Text {
@@ -117,10 +119,12 @@ fn compaction_goes_first_and_other_providers_compactions_are_dropped() {
         },
         ConversationItem::Compaction {
             provider_id: ProviderId::new("other"),
+            provider_type: "anthropic-messages".into(),
             payload: json!({"type":"compaction","encrypted_content":"x"}),
         },
         ConversationItem::Compaction {
             provider_id: provider(),
+            provider_type: "anthropic-messages".into(),
             payload: block.clone(),
         },
         ConversationItem::User {

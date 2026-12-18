@@ -22,6 +22,10 @@ impl Provider for MockProvider {
         self.id.clone()
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         ["mock-model", "new-model"]
             .into_iter()

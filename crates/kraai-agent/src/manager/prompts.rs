@@ -129,15 +129,6 @@ impl AgentManager {
             workspace_dir: workspace_dir.to_path_buf(),
         })
     }
-
-    pub(super) async fn resolve_model(
-        &self,
-        provider_id: &ProviderId,
-        model_id: &ModelId,
-    ) -> Option<kraai_provider_core::Model> {
-        let provider = read(&self.providers).get_provider(provider_id)?;
-        provider.get_model(model_id).await
-    }
 }
 
 async fn load_agents_md_prompt(path: &Path, scope: &str) -> Result<Option<String>> {

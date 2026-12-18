@@ -83,6 +83,7 @@ fn current_unix_timestamp() -> u64 {
 #[derive(Clone, Debug)]
 pub struct PendingStreamRequest {
     pub message_id: MessageId,
+    pub providers: ProviderManager,
     pub provider_id: ProviderId,
     pub model_id: ModelId,
     pub provider_request: ProviderRequest,

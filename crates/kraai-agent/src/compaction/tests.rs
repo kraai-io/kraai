@@ -33,6 +33,10 @@ impl Provider for Summarizer {
     fn get_provider_id(&self) -> ProviderId {
         ProviderId::new("test")
     }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
     async fn list_models(&self) -> Vec<Model> {
         vec![Model {
             id: ModelId::new("model"),
@@ -314,6 +318,7 @@ fn call(id: &str) -> Message {
             items: vec![
                 AssistantItem::Reasoning {
                     provider_id: ProviderId::new("test"),
+                    provider_type: "mock".into(),
                     payload: serde_json::json!({"type":"reasoning","encrypted_content":"encrypted-reasoning"}),
                 },
                 AssistantItem::ScriptCall(ScriptCall {
@@ -390,13 +395,18 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
                 },
                 ConversationItem::Compaction {
                     provider_id: ProviderId::new("test"),
+                    provider_type: "mock".into(),
                     payload: payload.clone()
                 },
             ]
     );
-    assert!(saved.compatible_with(&ProviderId::new("test"), &ModelId::new("model")));
-    assert!(!saved.compatible_with(&ProviderId::new("other"), &ModelId::new("model")));
-    assert!(!saved.compatible_with(&ProviderId::new("test"), &ModelId::new("other")));
+    let (test, other) = (ProviderId::new("test"), ProviderId::new("other"));
+    let model = ModelId::new("model");
+    assert!(saved.compatible_with(&test, Some("mock"), &model));
+    assert!(!saved.compatible_with(&other, Some("mock"), &model));
+    assert!(!saved.compatible_with(&test, Some("other"), &model));
+    assert!(!saved.compatible_with(&test, None, &model));
+    assert!(!saved.compatible_with(&test, Some("mock"), &ModelId::new("other")));
     let replay = assemble(
         &base(
             "new instructions",

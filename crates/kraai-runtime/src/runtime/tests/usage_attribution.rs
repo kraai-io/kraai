@@ -66,6 +66,10 @@ impl Provider for RetryingProvider {
         ProviderId::new("mock")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         vec![super::harness::mock_model()]
     }
@@ -130,6 +134,10 @@ struct SharedProvider(Arc<RetryingProvider>);
 impl Provider for SharedProvider {
     fn get_provider_id(&self) -> ProviderId {
         self.0.get_provider_id()
+    }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
     }
 
     async fn list_models(&self) -> Vec<Model> {

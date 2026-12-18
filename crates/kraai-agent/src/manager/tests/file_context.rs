@@ -67,7 +67,7 @@ pub(super) async fn build_with(
     let provider = ProviderId::new("mock");
     let model = ModelId::new(build.model);
     let history = manager
-        .get_model_history(&tip, (&provider, &model), false)
+        .get_model_history(&tip, (&provider, &model), Some("mock"), false)
         .await
         .unwrap();
     manager
@@ -82,10 +82,13 @@ pub(super) async fn build_with(
             },
             None,
             build.max_context,
-            &kraai_types::ModelSelection {
-                provider_id: provider,
-                model_id: model,
-                options: Default::default(),
+            crate::manager::model_context::ModelTarget {
+                selection: &kraai_types::ModelSelection {
+                    provider_id: provider,
+                    model_id: model,
+                    options: Default::default(),
+                },
+                providers: &manager.cloned_provider_manager(),
             },
         )
         .await
@@ -564,6 +567,7 @@ async fn compaction_moves_current_snapshots_before_the_conversation_once() {
             },
             ConversationItem::Compaction {
                 provider_id: ProviderId::new("mock"),
+                provider_type: "mock".into(),
                 payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
             },
         ],
@@ -819,6 +823,7 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
             previous_boundary: None,
             replacement: vec![ConversationItem::Compaction {
                 provider_id: ProviderId::new("mock"),
+                provider_type: "mock".into(),
                 payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
             }],
             provider_id: ProviderId::new("mock"),

@@ -101,6 +101,10 @@ where
         self.id.clone()
     }
 
+    fn provider_type(&self) -> &'static str {
+        P::TYPE_ID
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         self.cached_models
             .models(self.model_catalog.as_deref(), |native, catalog| {
@@ -211,7 +215,8 @@ where
         let max_completion_tokens = model
             .as_ref()
             .and_then(|model| model.output_limit(input_tokens));
-        let mut messages = normalize_chat_messages(provider_request.messages, &images, &self.id)?;
+        let mut messages =
+            normalize_chat_messages(provider_request.messages, &images, &self.id, P::TYPE_ID)?;
         if self.cache_hints.breakpoints {
             mark_breakpoints(&mut messages);
         }

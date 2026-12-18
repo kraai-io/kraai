@@ -78,7 +78,7 @@ async fn native_custom_call_preserves_phase_call_identity_and_usage() {
         .expect("assistant items");
     assert!(matches!(
         items.first(),
-        Some(AssistantItem::Reasoning { provider_id, payload }) if provider_id.as_str() == "mock-native" && payload.is_null()
+        Some(AssistantItem::Reasoning { provider_id, provider_type, payload }) if provider_id.as_str() == "mock-native" && provider_type == "mock" && payload.is_null()
     ));
     let stored = harness
         .runtime

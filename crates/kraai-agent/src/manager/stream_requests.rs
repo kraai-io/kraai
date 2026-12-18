@@ -115,24 +115,29 @@ impl AgentManager {
             options: options.clone(),
         };
         self.persist_model_selection(session_id, &selection).await?;
+        let providers = self.cloned_provider_manager();
+        let provider_type = providers.provider_type(&provider_id).ok();
         let mut context = match &input.tip {
             Some(tip) => {
-                self.get_model_history(tip, (&provider_id, &model_id), !pending_users.is_empty())
-                    .await?
+                self.get_model_history(
+                    tip,
+                    (&provider_id, &model_id),
+                    provider_type,
+                    !pending_users.is_empty(),
+                )
+                .await?
             }
             None => Vec::new(),
         };
         context.extend(pending_users);
-        read(&self.providers)
-            .get_provider(&provider_id)
-            .ok_or_else(|| {
-                kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
-            })?;
+        let provider = providers.get_provider(&provider_id).ok_or_else(|| {
+            kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
+        })?;
         let system_prompt = self
             .build_turn_system_prompt(session_id, &profile, &workspace_dir)
             .await?;
 
-        let model = self.resolve_model(&provider_id, &model_id).await;
+        let model = provider.get_model(&model_id).await;
         let max_context = model.as_ref().and_then(|model| model.max_context);
         let compaction_point = model
             .as_ref()
@@ -150,7 +155,10 @@ impl AgentManager {
                 &system_prompt,
                 Some(ScriptToolDefinition::nushell()),
                 compaction_point,
-                &selection,
+                model_context::ModelTarget {
+                    selection: &selection,
+                    providers: &providers,
+                },
             )
             .await?;
 
@@ -170,6 +178,7 @@ impl AgentManager {
                 stream_id,
                 Some(profile.id.clone()),
                 generation,
+                &providers,
             )
             .await?;
 
@@ -183,6 +192,7 @@ impl AgentManager {
         context_notifications.extend(notifications);
         Ok(Some(PendingStreamRequest {
             message_id: assistant_msg_id,
+            providers,
             provider_id,
             model_id,
             provider_request,

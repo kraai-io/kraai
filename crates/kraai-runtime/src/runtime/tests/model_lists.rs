@@ -147,6 +147,10 @@ impl Provider for ListedProvider {
         ProviderId::new("listed")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         self.models
             .lock()

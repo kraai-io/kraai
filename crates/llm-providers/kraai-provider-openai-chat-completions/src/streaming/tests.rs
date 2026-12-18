@@ -481,6 +481,7 @@ async fn structured_reasoning_fragments_survive_tool_continuation() {
                 items: vec![
                     kraai_types::AssistantItem::Reasoning {
                         provider_id: provider_id.clone(),
+                        provider_type: "openai-chat-completions".into(),
                         payload: payload.clone(),
                     },
                     kraai_types::AssistantItem::ScriptCall(ScriptCall {
@@ -504,6 +505,7 @@ async fn structured_reasoning_fragments_survive_tool_continuation() {
         ],
         &kraai_provider_core::ResolvedImages::default(),
         &provider_id,
+        "openai-chat-completions",
     )
     .unwrap();
     let wire = serde_json::to_value(wire).unwrap();

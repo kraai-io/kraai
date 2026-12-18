@@ -21,6 +21,14 @@ pub struct ProviderManager {
     no_native_compaction: Arc<std::sync::Mutex<HashSet<(ProviderId, ModelId)>>>,
 }
 
+impl std::fmt::Debug for ProviderManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderManager")
+            .field("providers", &self.providers.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ProviderManager {
     const PROVIDER_INITIALIZATION_CONCURRENCY: usize = 8;
 
@@ -71,6 +79,13 @@ impl ProviderManager {
 
     pub fn get_provider(&self, id: &ProviderId) -> Option<Arc<dyn Provider>> {
         self.providers.get(id).cloned()
+    }
+
+    pub fn provider_type(&self, id: &ProviderId) -> Result<&'static str, ProviderError> {
+        self.providers
+            .get(id)
+            .map(|provider| provider.provider_type())
+            .ok_or_else(|| ProviderError::ProviderNotFound(id.clone()))
     }
 
     pub fn list_providers(&self) -> Vec<ProviderId> {

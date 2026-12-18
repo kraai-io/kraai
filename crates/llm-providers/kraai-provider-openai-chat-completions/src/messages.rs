@@ -8,9 +8,10 @@ pub fn normalize_chat_messages(
     messages: Vec<ConversationItem>,
     images: &ResolvedImages,
     provider_id: &kraai_types::ProviderId,
+    provider_type: &'static str,
 ) -> Result<Vec<RequestMessage>> {
     let mut normalized = Vec::new();
-    for message in kraai_provider_core::prepare_history(messages, provider_id) {
+    for message in kraai_provider_core::prepare_history(messages, provider_id, provider_type) {
         match message {
             ConversationItem::Compaction { .. } => {}
             ConversationItem::System { text } => normalized.push(RequestMessage::System {

@@ -34,6 +34,10 @@ impl Provider for TruncatingProvider {
         ProviderId::new("mock")
     }
 
+    fn provider_type(&self) -> &'static str {
+        "mock"
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         vec![self.model.clone()]
     }
@@ -110,6 +114,10 @@ struct Shared(Arc<TruncatingProvider>);
 impl Provider for Shared {
     fn get_provider_id(&self) -> ProviderId {
         self.0.get_provider_id()
+    }
+
+    fn provider_type(&self) -> &'static str {
+        "mock"
     }
 
     async fn list_models(&self) -> Vec<Model> {

@@ -95,6 +95,7 @@ impl StreamReader {
     pub(super) async fn drive(self, request: PendingStreamRequest) -> StreamDriveResult {
         let PendingStreamRequest {
             message_id,
+            providers: _,
             provider_id,
             model_id,
             provider_request,
@@ -564,6 +565,10 @@ impl StreamReader {
         request_digest: u64,
         response: &mut ResponseState,
     ) -> ResponseEnd {
+        let provider_type = match self.providers.provider_type(provider_id) {
+            Ok(provider_type) => provider_type,
+            Err(error) => return ResponseEnd::Failed(error.to_string()),
+        };
         let mut drained_events = 0_usize;
         loop {
             let Some(event) = stream.next().await else {
@@ -600,6 +605,7 @@ impl StreamReader {
                 Ok(ProviderStreamEvent::Reasoning { payload }) => {
                     self.forward(StreamEvent::Reasoning {
                         provider_id: provider_id.clone(),
+                        provider_type,
                         payload,
                     })
                 }
