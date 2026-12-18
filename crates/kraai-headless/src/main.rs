@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -6,7 +7,8 @@ use kraai_headless::{RunOptions, RunOutcome};
 use kraai_runtime::RuntimeBuilder;
 
 /// Runs one prompt to completion without a user interface. Writes the assistant's output to
-/// stdout and, when `KRAAI_EVAL_METRICS_PATH` is set, the run's metrics there.
+/// stdout and, when `KRAAI_EVAL_METRICS_PATH` or `KRAAI_EVAL_TRANSCRIPT_PATH` is set, the run's
+/// metrics or its messages as JSON lines there.
 #[derive(Debug, Parser)]
 #[command(version = kraai_runtime::VERSION)]
 struct Cli {
@@ -54,9 +56,21 @@ fn main() -> Result<()> {
         &mut std::io::stdout().lock(),
     ));
     let shutdown = executor.block_on(runtime.shutdown());
-    let RunOutcome { metrics, failure } = outcome?;
+    let RunOutcome {
+        metrics,
+        transcript,
+        failure,
+    } = outcome?;
     if let Some(path) = std::env::var_os("KRAAI_EVAL_METRICS_PATH") {
         std::fs::write(path, serde_json::to_vec_pretty(&metrics)?)?;
+    }
+    if let Some(path) = std::env::var_os("KRAAI_EVAL_TRANSCRIPT_PATH") {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        for message in &transcript {
+            serde_json::to_writer(&mut file, message)?;
+            file.write_all(b"\n")?;
+        }
+        file.flush()?;
     }
     shutdown?;
     match failure {

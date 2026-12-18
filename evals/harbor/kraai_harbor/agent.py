@@ -112,6 +112,9 @@ class ProfileAgent(BaseInstalledAgent):
             environment_vars["KRAAI_EVAL_METRICS_PATH"] = str(
                 logs / "kraai-metrics.json"
             )
+            environment_vars["KRAAI_EVAL_TRANSCRIPT_PATH"] = str(
+                logs / "kraai-transcript.jsonl"
+            )
             command = (
                 f"{shlex.join(argv)} < /dev/null > {shlex.quote(str(logs / 'runner.stdout.jsonl'))} "
                 f"2> {shlex.quote(str(logs / 'runner.stderr.log'))}"
@@ -153,20 +156,6 @@ class KraaiAgent(ProfileAgent):
     @staticmethod
     def name() -> str:
         return "kraai"
-
-    async def run(
-        self, instruction: str, environment: BaseEnvironment, context: AgentContext
-    ) -> None:
-        executions = shlex.quote(str(self.environment_logs_dir / "script-executions"))
-        await self.exec_as_agent(
-            environment,
-            command=(
-                f'mkdir -p "$HOME/.kraai/data" {executions} && '
-                f'if [ "$(readlink "$HOME/.kraai/data/executions")" != {executions} ]; then '
-                f'ln -sT {executions} "$HOME/.kraai/data/executions"; fi'
-            ),
-        )
-        await super().run(instruction, environment, context)
 
     async def install(self, environment: BaseEnvironment) -> None:
         await super().install(environment)

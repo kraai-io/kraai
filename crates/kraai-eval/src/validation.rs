@@ -72,7 +72,7 @@ pub fn validate_task(path: &Path) -> Result<TaskValidation> {
                     .as_ref()
                     .map(|dependencies| dependencies.home.clone()),
                 metrics_output: None,
-                script_executions_dir: None,
+                transcript_output: None,
                 resource_limits: Some(crate::runner::resource_limits(task)),
             })?);
         }

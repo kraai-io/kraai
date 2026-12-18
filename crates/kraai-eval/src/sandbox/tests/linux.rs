@@ -36,7 +36,7 @@ fn sandbox_keeps_host_shell_aliases_executable_for_native_runners() {
             .unwrap(),
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: None,
+        transcript_output: None,
         resource_limits: None,
     })
     .unwrap();
@@ -77,7 +77,7 @@ fn sandbox_clears_host_environment_and_passes_only_explicit_values() {
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: None,
+        transcript_output: None,
         resource_limits: None,
     })
     .unwrap();
@@ -117,7 +117,7 @@ fn sandbox_mounts_a_readable_resolved_ca_bundle() {
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: None,
+        transcript_output: None,
         resource_limits: None,
     }).unwrap();
     assert!(outcome.success(), "sandbox CA bundle was not readable");
@@ -157,7 +157,7 @@ fn sandbox_places_home_files_in_writable_directories() {
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: None,
+        transcript_output: None,
         resource_limits: None,
     })
     .unwrap();
@@ -170,28 +170,24 @@ fn sandbox_places_home_files_in_writable_directories() {
 }
 
 #[test]
-fn sandbox_persists_script_execution_artifacts() {
+fn sandbox_persists_the_transcript() {
     let Some(shell) = find_program("sh") else {
         return;
     };
     if find_program("bwrap").is_none() {
         return;
     }
-    let root = std::env::temp_dir().join(format!(
-        "kraai-eval-script-output-{}",
-        ulid::Ulid::generate()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("kraai-eval-transcript-{}", ulid::Ulid::generate()));
     let workspace = root.join("workspace");
-    let executions = root.join("script-executions");
+    let transcript = root.join("transcript.jsonl");
     fs::create_dir_all(workspace.join(".git")).unwrap();
-    fs::create_dir_all(&executions).unwrap();
+    fs::File::create(&transcript).unwrap();
     let outcome = run_sandboxed(SandboxRequest {
         command: vec![
             shell.to_string_lossy().into_owned(),
             String::from("-c"),
-            String::from(
-                "printf stdout > \"$HOME/.kraai/data/executions/stdout.bin\" && printf stderr > \"$HOME/.kraai/data/executions/stderr.bin\"",
-            ),
+            String::from("printf '{}\\n' > \"$KRAAI_EVAL_TRANSCRIPT_PATH\""),
         ],
         workspace,
         timeout: kraai_test_support::HANG_TIMEOUT,
@@ -202,9 +198,10 @@ fn sandbox_persists_script_execution_artifacts() {
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: Some(executions.clone()),
+        transcript_output: Some(transcript.clone()),
         resource_limits: None,
-    }).unwrap();
+    })
+    .unwrap();
     assert!(
         outcome.success(),
         "sandbox command failed: exit_code={:?}, timed_out={}, stdout={}, stderr={}",
@@ -214,12 +211,8 @@ fn sandbox_persists_script_execution_artifacts() {
         String::from_utf8_lossy(&outcome.stderr)
     );
     assert!(
-        fs::read(executions.join("stdout.bin")).unwrap() == b"stdout",
-        "sandbox stdout artifact was not persisted"
-    );
-    assert!(
-        fs::read(executions.join("stderr.bin")).unwrap() == b"stderr",
-        "sandbox stderr artifact was not persisted"
+        fs::read(&transcript).unwrap() == b"{}\n",
+        "the transcript was not persisted"
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -250,7 +243,7 @@ fn runner_args(
         extra_programs: Vec::new(),
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: None,
+        transcript_output: None,
         resource_limits: None,
     });
     fs::remove_dir_all(workspace).unwrap();
@@ -355,7 +348,7 @@ fn sandbox_path_puts_requested_programs_before_the_runner_directory() {
         extra_programs: vec![toolchain_cargo],
         cargo_home: None,
         metrics_output: None,
-        script_executions_dir: None,
+        transcript_output: None,
         resource_limits: None,
     });
     fs::remove_dir_all(&root).unwrap();
