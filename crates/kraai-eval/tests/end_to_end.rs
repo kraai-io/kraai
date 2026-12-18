@@ -272,7 +272,7 @@ timeout_seconds = {timeout}
         runner_args: vec![
             String::from("-c"),
             String::from(
-                "test ! -e hidden.expected; read -r setting < \"$HOME/.config/fixture/settings\"; [ \"$setting\" = configured ] || exit 3; printf 'fixed\\n' > answer.txt; printf '%s' '{\"schema_version\":1,\"turns\":1,\"script_executions\":2,\"final_context_tokens\":30,\"usage\":{\"total_tokens\":30,\"input_tokens\":20,\"output_tokens\":10,\"reasoning_tokens\":0,\"cache_read_tokens\":0}}' > \"$KRAAI_EVAL_METRICS_PATH\"",
+                "test ! -e hidden.expected; read -r setting < \"$HOME/.config/fixture/settings\"; [ \"$setting\" = configured ] || exit 3; printf 'fixed\\n' > answer.txt; printf '%s' '{\"schema_version\":1,\"turns\":1,\"script_executions\":2,\"final_context_tokens\":30,\"usage\":{\"total_tokens\":30,\"input_tokens\":20,\"output_tokens\":10,\"reasoning_tokens\":0,\"cache_read_tokens\":0}}' > \"$KRAAI_EVAL_METRICS_PATH\"; printf '{}\\n' > \"$KRAAI_EVAL_TRANSCRIPT_PATH\"",
             ),
         ],
         runner_files: std::collections::BTreeMap::from([(
@@ -342,8 +342,12 @@ timeout_seconds = {timeout}
         );
     }
     assert!(
-        object.join("script-executions").is_dir(),
-        "missing script execution artifact directory"
+        fs::read_to_string(object.join("transcript.jsonl")).unwrap() == "{}\n",
+        "the transcript was not saved"
+    );
+    assert!(
+        object.join("script-output").is_dir(),
+        "missing script output directory"
     );
 
     let reused = kraai_eval::run(&request).unwrap();

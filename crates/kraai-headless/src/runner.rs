@@ -23,6 +23,7 @@ pub struct RunOptions {
 
 pub struct RunOutcome {
     pub metrics: HarnessMetrics,
+    pub transcript: Vec<Message>,
     pub failure: Option<String>,
 }
 
@@ -172,8 +173,13 @@ pub async fn run(
         }
     }
     output.flush()?;
-    let metrics = collect_metrics(runtime, &session, &transcript.completed).await?;
-    Ok(RunOutcome { metrics, failure })
+    let history = read_history(runtime, &session).await?;
+    let metrics = collect_metrics(runtime, &session, &history, &transcript.completed).await?;
+    Ok(RunOutcome {
+        metrics,
+        transcript: conversation_order(history),
+        failure,
+    })
 }
 
 async fn find_model(runtime: &RuntimeHandle, provider_id: &str, model_id: &str) -> Result<Model> {
@@ -252,9 +258,9 @@ impl Transcript {
 async fn collect_metrics(
     runtime: &RuntimeHandle,
     session: &SessionId,
+    history: &BTreeMap<MessageId, Message>,
     completed: &HashSet<MessageId>,
 ) -> Result<HarnessMetrics> {
-    let history = read_history(runtime, session).await?;
     let mut usage = UsageMetrics::default();
     for message in history.values() {
         if completed.contains(&message.id)
@@ -309,6 +315,21 @@ async fn read_history(
             None => return Ok(history),
         }
     }
+}
+
+fn conversation_order(mut history: BTreeMap<MessageId, Message>) -> Vec<Message> {
+    let parents: HashSet<_> = history
+        .values()
+        .filter_map(|message| message.parent_id.clone())
+        .collect();
+    let mut next = history.keys().find(|id| !parents.contains(*id)).cloned();
+    let mut ordered = Vec::with_capacity(history.len());
+    while let Some(message) = next.and_then(|id| history.remove(&id)) {
+        next = message.parent_id.clone();
+        ordered.push(message);
+    }
+    ordered.reverse();
+    ordered
 }
 
 fn count(value: usize) -> u64 {

@@ -53,7 +53,7 @@ class AgentSkillsTests(Fixture):
             self.agent(ProfileAgent, self.root / "skills")
 
 
-class ExecutionRecordsTests(Fixture):
+class ScriptOutputTests(Fixture):
     def setUp(self):
         super().setUp()
         self.home = self.root / "container home"
@@ -66,7 +66,7 @@ class ExecutionRecordsTests(Fixture):
         )
 
         async def execute(environment, command):
-            for suffix in ("/executions", ""):
+            for suffix in ("/script-output", ""):
                 command = command.replace(
                     f'"$HOME/.kraai/data{suffix}"',
                     shlex.quote(str(self.data) + suffix),
@@ -75,14 +75,11 @@ class ExecutionRecordsTests(Fixture):
 
         self.agent.exec_as_agent = execute
 
-    def test_records_survive_interruption_and_container_home_removal(self):
+    def test_full_output_survives_interruption_and_container_home_removal(self):
         async def interrupted(instruction, environment, context):
-            execution = self.data / "executions/first"
-            execution.mkdir()
-            (execution / "source.nu").write_text("print hello")
-            (execution / "stdout.bin").write_bytes(b"hello\n")
-            (execution / "stderr.bin").write_bytes(b"diagnostic\n")
-            (execution / "record.json").write_text('{"phase":"running"}')
+            session = self.data / "script-output/session"
+            session.mkdir()
+            (session / "stdout").write_bytes(b"hello\n")
             raise asyncio.CancelledError()
 
         with patch.object(ProfileAgent, "run", side_effect=interrupted):
@@ -92,14 +89,12 @@ class ExecutionRecordsTests(Fixture):
             asyncio.run(self.agent.run("task", object(), object()))
             run.assert_awaited_once()
         shutil.rmtree(self.home)
-        execution = self.logs / "script-executions/first"
-        self.assertEqual((execution / "source.nu").read_text(), "print hello")
-        self.assertEqual((execution / "stdout.bin").read_bytes(), b"hello\n")
-        self.assertEqual((execution / "stderr.bin").read_bytes(), b"diagnostic\n")
-        self.assertEqual((execution / "record.json").read_text(), '{"phase":"running"}')
+        self.assertEqual(
+            (self.logs / "script-output/session/stdout").read_bytes(), b"hello\n"
+        )
 
-    def test_existing_execution_directory_is_not_replaced_or_silently_ignored(self):
-        existing = self.data / "executions"
+    def test_existing_output_directory_is_not_replaced_or_silently_ignored(self):
+        existing = self.data / "script-output"
         existing.mkdir(parents=True)
         (existing / "saved").write_text("keep")
         with patch.object(ProfileAgent, "run", new_callable=AsyncMock) as run:

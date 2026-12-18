@@ -107,14 +107,28 @@ fn streams_hello() -> Router {
 }
 
 #[tokio::test]
-async fn a_prompt_runs_to_completion_and_reports_its_metrics() {
-    let (RunOutcome { metrics, failure }, output) = run_against(streams_hello()).await;
+async fn a_prompt_runs_to_completion_and_reports_its_metrics_and_transcript() {
+    let (
+        RunOutcome {
+            metrics,
+            transcript,
+            failure,
+        },
+        output,
+    ) = run_against(streams_hello()).await;
     assert!(failure.is_none(), "{failure:?}");
     assert_eq!(output, "Hello there.");
     assert_eq!(metrics.turns, Some(1));
     assert_eq!(metrics.script_executions, Some(0));
     assert_eq!(metrics.usage.map(|usage| usage.total_tokens), Some(15));
     assert_eq!(metrics.request_costs.len(), 1);
+    let roles: Vec<_> = transcript.iter().map(kraai_types::Message::role).collect();
+    assert_eq!(
+        roles.last(),
+        Some(&kraai_types::ChatRole::Assistant),
+        "{roles:?}"
+    );
+    assert!(roles.contains(&kraai_types::ChatRole::User), "{roles:?}");
 }
 
 #[tokio::test]

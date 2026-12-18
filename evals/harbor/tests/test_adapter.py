@@ -141,6 +141,7 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
                 "TOKEN": "ephemeral",
                 "KRAAI_AGENT_PROFILES": "/installed-agent/agents.toml",
                 "KRAAI_EVAL_METRICS_PATH": "/logs/agent/kraai-metrics.json",
+                "KRAAI_EVAL_TRANSCRIPT_PATH": "/logs/agent/kraai-transcript.jsonl",
             },
         )
         self.assertFalse((agent.logs_dir / "proxy-metrics.json").exists())
