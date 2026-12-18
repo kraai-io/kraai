@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use crate::models::{CATALOG_PROVIDER, ModelInfo, ModelList, Resolver};
 use crate::request::{
-    API_VERSION, BETA_HEADER, COMPACTION_BETA, RejectedSignatures, RejectedThinking, ThinkingDrops,
-    ensure_success_response, log_thinking_retry, prepare, remove_thinking,
+    API_VERSION, BETA_HEADER, COMPACTION_BETA, RejectedThinking, StaleThinking, ThinkingDrops,
+    ensure_success_response, log_thinking_retry, prepare,
 };
 use crate::streaming::adapt_messages_stream;
 
@@ -137,7 +137,7 @@ pub struct AnthropicProvider {
     workspace_id: Option<HeaderValue>,
     cached_models: ModelMetadataCache<Vec<ModelInfo>>,
     listed_compaction: RwLock<HashMap<ModelId, bool>>,
-    rejected_thinking: RejectedSignatures,
+    stale_thinking: StaleThinking,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     model_catalog: Option<Arc<ModelCatalog>>,
 }
@@ -152,7 +152,7 @@ impl AnthropicProvider {
             workspace_id: workspace_id(config)?,
             cached_models: ModelMetadataCache::default(),
             listed_compaction: RwLock::default(),
-            rejected_thinking: RejectedSignatures::default(),
+            stale_thinking: StaleThinking::default(),
             model_configs: BTreeMap::new(),
             model_catalog: None,
         })
@@ -211,17 +211,15 @@ impl AnthropicProvider {
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let model = self.request_model(model_id).await?;
         let mut prepared = prepare(&self.id, &model, request, context, compact).await?;
-        self.rejected_thinking.remove_from(&mut prepared.body);
+        self.stale_thinking.remove_from(&mut prepared.body);
         let response = match self
             .post_messages(&prepared.body, &prepared.headers, context)
             .await
         {
             Err(error) if error.downcast_ref::<RejectedThinking>().is_some() => {
-                let removed = remove_thinking(&mut prepared.body, |_| true);
-                if removed.is_empty() {
+                if !self.stale_thinking.reject_all(&mut prepared.body) {
                     return Err(error);
                 }
-                self.rejected_thinking.extend(removed);
                 log_thinking_retry();
                 self.post_messages(&prepared.body, &prepared.headers, context)
                     .await?
@@ -232,7 +230,7 @@ impl AnthropicProvider {
             stream_sse_data(response),
             prepared.tool_name,
             compact,
-            ThinkingDrops::new(&prepared.body, self.rejected_thinking.clone()),
+            ThinkingDrops::new(&prepared.body, self.stale_thinking.clone()),
         ))
     }
 

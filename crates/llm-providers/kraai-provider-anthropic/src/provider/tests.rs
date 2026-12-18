@@ -234,7 +234,7 @@ async fn rejected_thinking_is_retried_without_it_and_left_out_of_later_requests(
 }
 
 #[tokio::test]
-async fn thinking_the_api_dropped_is_left_out_of_later_requests() {
+async fn thinking_the_api_dropped_is_left_out_until_what_precedes_it_changes() {
     let dropped = sse(&[
         json!({"type":"message_start","message":{"id":"msg-1","usage":{"input_tokens":10},
         "input_transformations":[
@@ -244,10 +244,16 @@ async fn thinking_the_api_dropped_is_left_out_of_later_requests() {
         json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
         json!({"type":"message_stop"}),
     ]);
-    let (base_url, server) =
-        http::scripted("/v1", vec![("200 OK", dropped), ("200 OK", reply("Done."))])
-            .await
-            .unwrap();
+    let (base_url, server) = http::scripted(
+        "/v1",
+        vec![
+            ("200 OK", dropped),
+            ("200 OK", reply("Done.")),
+            ("200 OK", reply("Done.")),
+        ],
+    )
+    .await
+    .unwrap();
     let mut provider =
         AnthropicProvider::new(ProviderId::new("anthropic"), &config(&base_url)).unwrap();
     provider
@@ -279,11 +285,17 @@ async fn thinking_the_api_dropped_is_left_out_of_later_requests() {
         answer("stale"),
         user("More"),
     ];
-    for _ in 0..2 {
+    let other_profile = [ConversationItem::System {
+        text: "Other profile".into(),
+    }]
+    .into_iter()
+    .chain(history.clone())
+    .collect::<Vec<_>>();
+    for messages in [history.clone(), history, other_profile] {
         provider
             .generate_reply_stream(
                 &ModelId::new("claude-a"),
-                request(history.clone()),
+                request(messages),
                 &ProviderRequestContext::default(),
             )
             .await
@@ -293,9 +305,13 @@ async fn thinking_the_api_dropped_is_left_out_of_later_requests() {
             .unwrap();
     }
     let requests = server.await.unwrap().unwrap();
-    let [first, later] = requests.as_slice() else {
-        panic!("expected two requests, got {}", requests.len());
+    let [first, later, changed] = requests.as_slice() else {
+        panic!("expected three requests, got {}", requests.len());
     };
+    assert_eq!(
+        body(changed)["messages"][3]["content"][0]["signature"],
+        "stale"
+    );
     assert_eq!(
         body(first)["messages"][3]["content"][0]["signature"],
         "stale"

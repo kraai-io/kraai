@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, eyre};
@@ -140,83 +141,150 @@ pub(crate) fn reasoning_is_opaque(payload: &Value) -> bool {
     thinking_signature(payload).is_some_and(|signature| !signature.is_empty())
 }
 
-/// Removes the thinking blocks whose signature `drop` matches and returns those signatures.
-pub(crate) fn remove_thinking(body: &mut Value, drop: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut removed = Vec::new();
-    for message in body
-        .get_mut("messages")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
-            content.retain(|block| {
-                let Some(signature) = thinking_signature(block) else {
-                    return true;
-                };
-                if !drop(signature) {
-                    return true;
+/// A replayed thinking block, identified by its signature and a digest of the system prompt,
+/// tools and non-thinking content before it. Thinking blocks stay out of the digest so that
+/// removing one leaves the digests of the blocks after it unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BoundThinking {
+    signature: String,
+    prefix: u64,
+}
+
+struct Digest(DefaultHasher);
+
+impl std::io::Write for Digest {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Digest {
+    fn add(&mut self, value: Option<&Value>) {
+        self.0.write_u8(u8::from(value.is_some()));
+        if let Some(value) = value {
+            serde_json::to_writer(&mut *self, value).unwrap_or_default();
+        }
+    }
+}
+
+/// Every thinking block in the request, with its message and content index.
+fn thinking_blocks(body: &Value) -> Vec<(usize, usize, BoundThinking)> {
+    let mut digest = Digest(DefaultHasher::new());
+    digest.add(body.get("system"));
+    digest.add(body.get("tools"));
+    let mut blocks = Vec::new();
+    let messages = body.get("messages").and_then(Value::as_array);
+    for (index, message) in messages.into_iter().flatten().enumerate() {
+        let role = message.get("role");
+        let Some(content) = message.get("content").and_then(Value::as_array) else {
+            digest.add(role);
+            digest.add(message.get("content"));
+            continue;
+        };
+        for (position, block) in content.iter().enumerate() {
+            match thinking_signature(block) {
+                Some(signature) => blocks.push((
+                    index,
+                    position,
+                    BoundThinking {
+                        signature: signature.to_owned(),
+                        prefix: digest.0.finish(),
+                    },
+                )),
+                None => {
+                    digest.add(role);
+                    digest.add(Some(block));
                 }
-                removed.push(signature.to_owned());
-                false
+            }
+        }
+    }
+    blocks
+}
+
+/// Removes the content blocks at the given message and content indexes, then the messages
+/// left without content.
+fn remove_blocks(body: &mut Value, positions: &HashSet<(usize, usize)>) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (index, message) in messages.iter_mut().enumerate() {
+        if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
+            let mut position = 0;
+            content.retain(|_| {
+                position += 1;
+                !positions.contains(&(index, position - 1))
             });
         }
     }
-    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
-        messages.retain(|message| {
-            message
-                .get("content")
-                .and_then(Value::as_array)
-                .is_none_or(|content| !content.is_empty())
-        });
-    }
-    removed
+    messages.retain(|message| {
+        message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_none_or(|content| !content.is_empty())
+    });
 }
 
+/// Thinking blocks Anthropic discarded, which stay out of requests that put the same content
+/// before them.
 #[derive(Clone, Default)]
-pub(crate) struct RejectedSignatures(Arc<RwLock<HashSet<String>>>);
+pub(crate) struct StaleThinking(Arc<RwLock<HashSet<BoundThinking>>>);
 
-impl RejectedSignatures {
+impl StaleThinking {
     pub fn remove_from(&self, body: &mut Value) {
-        let rejected = self.0.read().unwrap_or_else(PoisonError::into_inner);
-        if !rejected.is_empty() {
-            remove_thinking(body, |signature| rejected.contains(signature));
+        let stale = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        if stale.is_empty() {
+            return;
         }
+        let positions = thinking_blocks(body)
+            .into_iter()
+            .filter(|(.., block)| stale.contains(block))
+            .map(|(index, position, _)| (index, position))
+            .collect();
+        drop(stale);
+        remove_blocks(body, &positions);
     }
 
-    pub fn extend(&self, signatures: impl IntoIterator<Item = String>) {
+    /// Removes every thinking block and marks each one stale. Returns false when there were none.
+    pub fn reject_all(&self, body: &mut Value) -> bool {
+        let blocks = thinking_blocks(body);
+        if blocks.is_empty() {
+            return false;
+        }
+        let positions = blocks
+            .iter()
+            .map(|(index, position, _)| (*index, *position))
+            .collect();
+        remove_blocks(body, &positions);
+        self.extend(blocks.into_iter().map(|(.., block)| block));
+        true
+    }
+
+    fn extend(&self, blocks: impl IntoIterator<Item = BoundThinking>) {
         self.0
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .extend(signatures);
+            .extend(blocks);
     }
 }
 
 #[derive(Default)]
 pub(crate) struct ThinkingDrops {
-    sent: HashMap<String, String>,
-    rejected: RejectedSignatures,
+    sent: HashMap<String, BoundThinking>,
+    stale: StaleThinking,
 }
 
 impl ThinkingDrops {
-    pub fn new(body: &Value, rejected: RejectedSignatures) -> Self {
-        let mut sent = HashMap::new();
-        let messages = body.get("messages").and_then(Value::as_array);
-        for (index, message) in messages.into_iter().flatten().enumerate() {
-            let blocks = message.get("content").and_then(Value::as_array);
-            for (block, signature) in blocks
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .filter_map(|(block, value)| Some((block, thinking_signature(value)?)))
-            {
-                sent.insert(
-                    format!("messages.{index}.content.{block}"),
-                    signature.to_owned(),
-                );
-            }
-        }
-        Self { sent, rejected }
+    pub fn new(body: &Value, stale: StaleThinking) -> Self {
+        let sent = thinking_blocks(body)
+            .into_iter()
+            .map(|(index, position, block)| (format!("messages.{index}.content.{position}"), block))
+            .collect();
+        Self { sent, stale }
     }
 
     pub fn record(&self, transformations: Option<&Value>) {
@@ -236,7 +304,7 @@ impl ThinkingDrops {
                 count = dropped.len(),
                 "Anthropic dropped replayed thinking blocks that no longer match the history"
             );
-            self.rejected.extend(dropped);
+            self.stale.extend(dropped);
         }
     }
 }

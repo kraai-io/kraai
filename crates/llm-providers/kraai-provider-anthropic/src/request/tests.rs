@@ -204,9 +204,8 @@ async fn a_full_context_is_an_overflow_so_the_conversation_compacts() {
     );
 }
 
-#[test]
-fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
-    let mut body = json!({"messages": [
+fn thinking_body(system: &str) -> Value {
+    json!({"system": system, "messages": [
         {"role":"user","content":[{"type":"text","text":"Hi"}]},
         {"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"sig"}]},
         {"role":"assistant","content":[
@@ -215,14 +214,31 @@ fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
             {"type":"text","text":"Hello"}
         ]},
         {"role":"system","content":"Note"}
-    ]});
+    ]})
+}
+
+#[test]
+fn stale_thinking_leaves_out_only_blocks_with_the_same_content_before_them() {
+    let stale = StaleThinking::default();
+    let mut body = thinking_body("A");
+    let blocks = thinking_blocks(&body);
     assert_eq!(
-        remove_thinking(&mut body, |signature| signature != "kept"),
-        ["sig", "x"]
+        blocks
+            .iter()
+            .map(|(index, position, block)| (*index, *position, block.signature.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, 0, "sig"), (2, 0, "x"), (2, 1, "kept")]
     );
+    assert!(
+        blocks
+            .iter()
+            .all(|(.., block)| block.prefix == blocks[0].2.prefix)
+    );
+    stale.extend(blocks.into_iter().take(2).map(|(.., block)| block));
+    stale.remove_from(&mut body);
     assert_eq!(
         body,
-        json!({"messages": [
+        json!({"system": "A", "messages": [
             {"role":"user","content":[{"type":"text","text":"Hi"}]},
             {"role":"assistant","content":[
                 {"type":"thinking","thinking":"","signature":"kept"},
@@ -231,8 +247,16 @@ fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
             {"role":"system","content":"Note"}
         ]})
     );
-    assert_eq!(remove_thinking(&mut body, |_| true), ["kept"]);
-    assert!(remove_thinking(&mut body, |_| true).is_empty());
+
+    let mut changed = thinking_body("B");
+    stale.remove_from(&mut changed);
+    assert_eq!(changed, thinking_body("B"));
+
+    assert!(stale.reject_all(&mut changed));
+    assert!(!stale.reject_all(&mut changed));
+    let mut again = thinking_body("B");
+    stale.remove_from(&mut again);
+    assert_eq!(again, changed);
 }
 
 #[test]
