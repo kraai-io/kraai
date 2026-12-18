@@ -97,7 +97,7 @@ impl Database {
         if version == 3 || version == 4 {
             crate::context::migrate_to_v5(&transaction, version == 3)?;
         }
-        if version == 5 {
+        if matches!(version, 3..=5) {
             crate::context::migrate_to_v6(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
