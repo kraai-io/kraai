@@ -149,12 +149,16 @@ async fn compaction_requests_add_their_beta_next_to_option_betas_and_thinking() 
     assert_eq!(prepared.body["speed"], json!("fast"));
     assert_eq!(
         prepared.body["thinking"],
-        json!({"type":"adaptive","display":"summarized"})
+        json!({
+            "type":"adaptive",
+            "display":"summarized",
+            "block_binding":{"prefix_mismatch_behavior":"drop_block"}
+        })
     );
     assert_eq!(prepared.body["output_config"], json!({"effort":"high"}));
     assert_eq!(
         prepared.headers.get(BETA_HEADER).map(String::as_str),
-        Some("fast-mode-2026-02-01,compact-2026-09-04")
+        Some("fast-mode-2026-02-01,compact-2026-09-04,thinking-binding-controls-2026-08-01")
     );
 }
 
@@ -231,6 +235,22 @@ fn removing_thinking_drops_matching_blocks_and_emptied_turns() {
     assert!(remove_thinking(&mut body, |_| true).is_empty());
 }
 
+#[test]
+fn signed_and_redacted_thinking_is_opaque() {
+    assert!(reasoning_is_opaque(
+        &json!({"type":"thinking","thinking":"","signature":"sig"})
+    ));
+    assert!(reasoning_is_opaque(
+        &json!({"type":"redacted_thinking","data":"x"})
+    ));
+    assert!(!reasoning_is_opaque(
+        &json!({"type":"thinking","thinking":"Plan"})
+    ));
+    assert!(!reasoning_is_opaque(
+        &json!({"type":"thinking","thinking":"Plan","signature":""})
+    ));
+}
+
 #[tokio::test]
 async fn the_off_level_disables_thinking_without_sending_an_effort() {
     let options = ModelOptionValues::from([(
@@ -242,4 +262,5 @@ async fn the_off_level_disables_thinking_without_sending_an_effort() {
         .unwrap();
     assert_eq!(prepared.body["thinking"], json!({"type":"disabled"}));
     assert_eq!(prepared.body.get("output_config"), None);
+    assert_eq!(prepared.headers.get(BETA_HEADER), None);
 }

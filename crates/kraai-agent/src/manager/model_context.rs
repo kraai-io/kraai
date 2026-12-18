@@ -252,6 +252,19 @@ impl AgentManager {
         });
         let output_tokens = last_output_tokens(history, selection);
         let providers = self.cloned_provider_manager();
+        let opaque_reasoning = candidate.request.messages.iter().rposition(|item| {
+            let ConversationItem::Assistant { items } = item else {
+                return false;
+            };
+            items.iter().any(|item| {
+                matches!(
+                    item,
+                    kraai_types::AssistantItem::Reasoning { provider_id: source, payload }
+                        if source == provider_id
+                            && providers.reasoning_is_opaque(provider_id, payload)
+                )
+            })
+        });
         let compaction_estimate = (!history.is_empty()).then(|| {
             let native = providers
                 .supports_native_compaction(provider_id, model_id)
@@ -285,6 +298,7 @@ impl AgentManager {
                 slots: &candidate.slots,
                 entries: &update.entries,
                 reusable,
+                opaque_reasoning,
             },
             &economics,
             pressure.as_ref(),

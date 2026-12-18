@@ -45,6 +45,12 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether replayed reasoning carries content kraai cannot read, which the provider may
+    /// discard once anything before it in the conversation changes.
+    fn reasoning_is_opaque(&self, _payload: &serde_json::Value) -> bool {
+        false
+    }
+
     async fn compact_stream(
         &self,
         _model_id: &ModelId,

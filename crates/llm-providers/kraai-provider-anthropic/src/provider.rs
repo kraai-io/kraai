@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use crate::models::{CATALOG_PROVIDER, ModelInfo, ModelList, Resolver};
 use crate::request::{
-    API_VERSION, BETA_HEADER, COMPACTION_BETA, RejectedThinking, ensure_success_response,
-    log_thinking_retry, prepare, remove_thinking,
+    API_VERSION, BETA_HEADER, COMPACTION_BETA, RejectedSignatures, RejectedThinking, ThinkingDrops,
+    ensure_success_response, log_thinking_retry, prepare, remove_thinking,
 };
 use crate::streaming::adapt_messages_stream;
 
@@ -137,7 +137,7 @@ pub struct AnthropicProvider {
     workspace_id: Option<HeaderValue>,
     cached_models: ModelMetadataCache<Vec<ModelInfo>>,
     listed_compaction: RwLock<HashMap<ModelId, bool>>,
-    rejected_thinking: RwLock<HashSet<String>>,
+    rejected_thinking: RejectedSignatures,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     model_catalog: Option<Arc<ModelCatalog>>,
 }
@@ -152,7 +152,7 @@ impl AnthropicProvider {
             workspace_id: workspace_id(config)?,
             cached_models: ModelMetadataCache::default(),
             listed_compaction: RwLock::default(),
-            rejected_thinking: RwLock::default(),
+            rejected_thinking: RejectedSignatures::default(),
             model_configs: BTreeMap::new(),
             model_catalog: None,
         })
@@ -211,15 +211,7 @@ impl AnthropicProvider {
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let model = self.request_model(model_id).await?;
         let mut prepared = prepare(&self.id, &model, request, context, compact).await?;
-        {
-            let rejected = self
-                .rejected_thinking
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !rejected.is_empty() {
-                remove_thinking(&mut prepared.body, |signature| rejected.contains(signature));
-            }
-        }
+        self.rejected_thinking.remove_from(&mut prepared.body);
         let response = match self
             .post_messages(&prepared.body, &prepared.headers, context)
             .await
@@ -229,10 +221,7 @@ impl AnthropicProvider {
                 if removed.is_empty() {
                     return Err(error);
                 }
-                self.rejected_thinking
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .extend(removed);
+                self.rejected_thinking.extend(removed);
                 log_thinking_retry();
                 self.post_messages(&prepared.body, &prepared.headers, context)
                     .await?
@@ -243,6 +232,7 @@ impl AnthropicProvider {
             stream_sse_data(response),
             prepared.tool_name,
             compact,
+            ThinkingDrops::new(&prepared.body, self.rejected_thinking.clone()),
         ))
     }
 
@@ -368,6 +358,10 @@ impl Provider for AnthropicProvider {
                     .copied()
             })
             .unwrap_or(true)
+    }
+
+    fn reasoning_is_opaque(&self, payload: &Value) -> bool {
+        crate::request::reasoning_is_opaque(payload)
     }
 
     async fn compact_stream(

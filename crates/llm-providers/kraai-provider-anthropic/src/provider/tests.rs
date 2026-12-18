@@ -234,6 +234,81 @@ async fn rejected_thinking_is_retried_without_it_and_left_out_of_later_requests(
 }
 
 #[tokio::test]
+async fn thinking_the_api_dropped_is_left_out_of_later_requests() {
+    let dropped = sse(&[
+        json!({"type":"message_start","message":{"id":"msg-1","usage":{"input_tokens":10},
+        "input_transformations":[
+            {"type":"thinking_dropped","path":"messages.3.content.0","reason":"prefix_binding_mismatch"},
+            {"type":"thinking_dropped","path":"messages.1.content.0","reason":"model_binding_mismatch"}
+        ]}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+        json!({"type":"message_stop"}),
+    ]);
+    let (base_url, server) =
+        http::scripted("/v1", vec![("200 OK", dropped), ("200 OK", reply("Done."))])
+            .await
+            .unwrap();
+    let mut provider =
+        AnthropicProvider::new(ProviderId::new("anthropic"), &config(&base_url)).unwrap();
+    provider
+        .register_model(model_config(
+            "claude-a",
+            DynamicConfig::from([("max_output".into(), DynamicValue::from(1_000))]),
+        ))
+        .await
+        .unwrap();
+    let answer = |signature: &str| ConversationItem::Assistant {
+        items: vec![
+            kraai_types::AssistantItem::Reasoning {
+                provider_id: ProviderId::new("anthropic"),
+                payload: json!({"type":"thinking","thinking":"","signature":signature}),
+            },
+            kraai_types::AssistantItem::Text {
+                phase: kraai_types::AssistantPhase::FinalAnswer,
+                text: "Ok.".into(),
+            },
+        ],
+    };
+    let user = |content: &str| ConversationItem::User {
+        content: content.into(),
+    };
+    let history = vec![
+        user("Hi"),
+        answer("kept"),
+        user("Again"),
+        answer("stale"),
+        user("More"),
+    ];
+    for _ in 0..2 {
+        provider
+            .generate_reply_stream(
+                &ModelId::new("claude-a"),
+                request(history.clone()),
+                &ProviderRequestContext::default(),
+            )
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+    }
+    let requests = server.await.unwrap().unwrap();
+    let [first, later] = requests.as_slice() else {
+        panic!("expected two requests, got {}", requests.len());
+    };
+    assert_eq!(
+        body(first)["messages"][3]["content"][0]["signature"],
+        "stale"
+    );
+    let later = body(later);
+    assert_eq!(later["messages"][1]["content"][0]["signature"], "kept");
+    assert_eq!(
+        later["messages"][3]["content"],
+        json!([{"type":"text","text":"Ok."}])
+    );
+}
+
+#[tokio::test]
 async fn the_api_key_does_not_follow_a_redirect_to_another_origin() {
     let (base_url, server) = http::scripted(
         "/v1",

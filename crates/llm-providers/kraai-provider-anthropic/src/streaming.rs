@@ -10,6 +10,8 @@ use kraai_types::{AssistantPhase, TokenUsage};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::request::ThinkingDrops;
+
 const INTERRUPTED: &str = "Anthropic message stream ended before message_stop";
 const MAX_TOOL_BYTES: usize = 1024 * 1024;
 
@@ -54,10 +56,12 @@ pub(crate) fn adapt_messages_stream(
     source: BoxStream<'static, Result<SseEvent>>,
     tool_name: Option<String>,
     compact: bool,
+    drops: ThinkingDrops,
 ) -> BoxStream<'static, Result<ProviderStreamEvent>> {
     let mut message = Message {
         compact,
         tool_name,
+        drops,
         ..Message::default()
     };
     adapt_provider_stream(source, INTERRUPTED, move |event, pending| match event {
@@ -71,6 +75,7 @@ pub(crate) fn adapt_messages_stream(
 struct Message {
     compact: bool,
     tool_name: Option<String>,
+    drops: ThinkingDrops,
     id: String,
     blocks: BTreeMap<usize, Block>,
     calls: Vec<(String, String, String)>,
@@ -96,6 +101,7 @@ impl Message {
                     .unwrap_or("message")
                     .to_string();
                 self.merge_usage(message.get("usage").and_then(Value::as_object));
+                self.drops.record(message.get("input_transformations"));
             }
             "content_block_start" => {
                 let index = event

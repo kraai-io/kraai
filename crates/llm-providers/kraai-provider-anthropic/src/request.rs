@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, eyre};
 use kraai_provider_core::{
@@ -8,13 +9,14 @@ use kraai_provider_core::{
 use kraai_types::ProviderId;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::messages::normalize_conversation;
 
 pub(crate) const API_VERSION: &str = "2026-10-21";
 pub(crate) const COMPACTION_BETA: &str = "compact-2026-09-04";
 pub(crate) const BETA_HEADER: &str = "anthropic-beta";
+pub(crate) const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
 pub(crate) struct Prepared {
     pub body: Value,
@@ -97,6 +99,17 @@ pub(crate) async fn prepare(
     if compact || conversation.has_compaction {
         add_beta(&mut headers, COMPACTION_BETA);
     }
+    if let Some(thinking) = body
+        .get_mut("thinking")
+        .and_then(Value::as_object_mut)
+        .filter(|thinking| thinking.get("type").and_then(Value::as_str) == Some("adaptive"))
+    {
+        thinking.insert(
+            "block_binding".into(),
+            json!({"prefix_mismatch_behavior": "drop_block"}),
+        );
+        add_beta(&mut headers, THINKING_BINDING_BETA);
+    }
     Ok(Prepared {
         body,
         headers,
@@ -114,6 +127,19 @@ fn add_beta(headers: &mut BTreeMap<String, String>, beta: &str) {
     }
 }
 
+fn thinking_signature(block: &Value) -> Option<&str> {
+    let field = match block.get("type").and_then(Value::as_str) {
+        Some("thinking") => "signature",
+        Some("redacted_thinking") => "data",
+        _ => return None,
+    };
+    Some(block.get(field).and_then(Value::as_str).unwrap_or_default())
+}
+
+pub(crate) fn reasoning_is_opaque(payload: &Value) -> bool {
+    thinking_signature(payload).is_some_and(|signature| !signature.is_empty())
+}
+
 /// Removes the thinking blocks whose signature `drop` matches and returns those signatures.
 pub(crate) fn remove_thinking(body: &mut Value, drop: impl Fn(&str) -> bool) -> Vec<String> {
     let mut removed = Vec::new();
@@ -125,12 +151,9 @@ pub(crate) fn remove_thinking(body: &mut Value, drop: impl Fn(&str) -> bool) -> 
     {
         if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
             content.retain(|block| {
-                let field = match block.get("type").and_then(Value::as_str) {
-                    Some("thinking") => "signature",
-                    Some("redacted_thinking") => "data",
-                    _ => return true,
+                let Some(signature) = thinking_signature(block) else {
+                    return true;
                 };
-                let signature = block.get(field).and_then(Value::as_str).unwrap_or_default();
                 if !drop(signature) {
                     return true;
                 }
@@ -148,6 +171,74 @@ pub(crate) fn remove_thinking(body: &mut Value, drop: impl Fn(&str) -> bool) -> 
         });
     }
     removed
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct RejectedSignatures(Arc<RwLock<HashSet<String>>>);
+
+impl RejectedSignatures {
+    pub fn remove_from(&self, body: &mut Value) {
+        let rejected = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        if !rejected.is_empty() {
+            remove_thinking(body, |signature| rejected.contains(signature));
+        }
+    }
+
+    pub fn extend(&self, signatures: impl IntoIterator<Item = String>) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(signatures);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ThinkingDrops {
+    sent: HashMap<String, String>,
+    rejected: RejectedSignatures,
+}
+
+impl ThinkingDrops {
+    pub fn new(body: &Value, rejected: RejectedSignatures) -> Self {
+        let mut sent = HashMap::new();
+        let messages = body.get("messages").and_then(Value::as_array);
+        for (index, message) in messages.into_iter().flatten().enumerate() {
+            let blocks = message.get("content").and_then(Value::as_array);
+            for (block, signature) in blocks
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(block, value)| Some((block, thinking_signature(value)?)))
+            {
+                sent.insert(
+                    format!("messages.{index}.content.{block}"),
+                    signature.to_owned(),
+                );
+            }
+        }
+        Self { sent, rejected }
+    }
+
+    pub fn record(&self, transformations: Option<&Value>) {
+        let dropped = transformations
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                entry.get("type").and_then(Value::as_str) == Some("thinking_dropped")
+                    && entry.get("reason").and_then(Value::as_str)
+                        == Some("prefix_binding_mismatch")
+            })
+            .filter_map(|entry| self.sent.get(entry.get("path")?.as_str()?).cloned())
+            .collect::<Vec<_>>();
+        if !dropped.is_empty() {
+            info!(
+                count = dropped.len(),
+                "Anthropic dropped replayed thinking blocks that no longer match the history"
+            );
+            self.rejected.extend(dropped);
+        }
+    }
 }
 
 #[derive(Debug)]

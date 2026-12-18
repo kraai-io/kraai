@@ -68,6 +68,7 @@ struct Case {
     slots: Vec<Option<usize>>,
     entries: Vec<ContextEntry>,
     reusable: usize,
+    opaque_reasoning: Option<usize>,
 }
 
 impl Case {
@@ -77,6 +78,7 @@ impl Case {
             slots: &self.slots,
             entries: &self.entries,
             reusable: self.reusable,
+            opaque_reasoning: self.opaque_reasoning,
         }
     }
 
@@ -97,6 +99,7 @@ fn two_stale(first: usize, second: usize, between: usize, reusable: usize) -> Ca
             file("a", Current, Some("m3")),
         ],
         reusable,
+        opaque_reasoning: None,
     }
 }
 
@@ -122,6 +125,31 @@ fn prices_decide_whether_dropping_outdated_snapshots_beats_reading_them_from_cac
     assert_eq!(two_stale(1_000, 1_000, 5_000, 5).plan(&priced).cut, 5);
     assert_eq!(two_stale(5_000, 5_000, 400, 5).plan(&priced).cut, 1);
     assert_eq!(two_stale(1_000, 5_000, 400, 5).plan(&priced).cut, 3);
+}
+
+#[test]
+fn cleanups_never_change_what_precedes_opaque_reasoning() {
+    let rates = rates(1.0, 4.0, Some(0.1), None);
+    let price = |usage: &TokenUsage| rates.estimate(usage);
+    let priced = economics(Some(&price));
+    let after = |reasoning| Case {
+        opaque_reasoning: Some(reasoning),
+        ..two_stale(5_000, 5_000, 400, 5)
+    };
+    assert_eq!(after(2).plan(&priced).cut, 3);
+    assert_eq!(after(4).plan(&priced).cut, 5);
+    assert_eq!(after(5).plan(&priced).cut, 5);
+    let compacted = pressured(
+        &after(5),
+        &priced,
+        10_000,
+        CompactionEstimate {
+            kept_tokens: 100,
+            result_tokens: 20_000,
+            summary_tokens: 1_000,
+        },
+    );
+    assert!(compacted.compact && compacted.cut == 5);
 }
 
 #[test]
@@ -160,6 +188,7 @@ fn a_context_tier_can_make_a_cleanup_worth_it() {
         slots: slots(3, &[(1, 0)]),
         entries: vec![file("a", Superseded, Some("m1"))],
         reusable: 3,
+        opaque_reasoning: None,
     };
     let mut economics = economics(Some(&price));
     assert_eq!(case.plan(&economics).cut, 3);
@@ -268,6 +297,7 @@ fn withdrawals_go_with_the_last_snapshot_they_withdraw() {
             file("a", Withdrawal, Some("m3")),
         ],
         reusable: 6,
+        opaque_reasoning: None,
     };
     let positions = entry_positions(&case.slots, case.entries.len());
     let first = first_snapshots(&case.entries, &positions);
