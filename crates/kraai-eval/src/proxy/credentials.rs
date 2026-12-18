@@ -6,6 +6,7 @@ use kraai_provider_openai_codex::{OpenAiCodexAuthController, OpenAiCodexAuthCont
 const CHATGPT_UPSTREAM: &str = "https://chatgpt.com";
 pub(crate) const BASE_URL_ENV: &str = "KRAAI_EVAL_BASE_URL";
 pub(crate) const API_KEY_ENV: &str = "KRAAI_EVAL_API_KEY";
+pub(crate) const ANTHROPIC_WORKSPACE_ENV: &str = "KRAAI_EVAL_ANTHROPIC_WORKSPACE_ID";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ApiFormat {
@@ -37,6 +38,7 @@ impl ProxyCredentialRequest {
 pub struct EvalUpstream {
     base_url: String,
     api_key: String,
+    anthropic_workspace_id: Option<String>,
 }
 
 impl std::fmt::Debug for EvalUpstream {
@@ -44,6 +46,7 @@ impl std::fmt::Debug for EvalUpstream {
         formatter
             .debug_struct("EvalUpstream")
             .field("base_url", &self.base_url)
+            .field("anthropic_workspace_id", &self.anthropic_workspace_id)
             .finish_non_exhaustive()
     }
 }
@@ -53,6 +56,7 @@ impl EvalUpstream {
         let upstream = Self {
             base_url: base_url.into(),
             api_key: api_key.into(),
+            anthropic_workspace_id: None,
         };
         split_base_url(&upstream.base_url)?;
         if upstream.api_key.trim().is_empty() {
@@ -68,7 +72,11 @@ impl EvalUpstream {
     pub(crate) fn from_variables(variable: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let value = |name: &str| variable(name).filter(|value| !value.trim().is_empty());
         match (value(BASE_URL_ENV), value(API_KEY_ENV)) {
-            (Some(base_url), Some(api_key)) => Self::new(base_url, api_key),
+            (Some(base_url), Some(api_key)) => Ok(Self {
+                anthropic_workspace_id: value(ANTHROPIC_WORKSPACE_ENV)
+                    .map(|id| id.trim().to_owned()),
+                ..Self::new(base_url, api_key)?
+            }),
             (base_url, api_key) => {
                 let missing = [
                     base_url.is_none().then_some(BASE_URL_ENV),
@@ -94,6 +102,7 @@ pub(super) fn api_key_credentials(
     Ok(UpstreamCredentials::ApiKey {
         format,
         credential: upstream.api_key.clone(),
+        anthropic_workspace_id: upstream.anthropic_workspace_id.clone(),
         upstream: origin,
         base_path,
     })
@@ -104,6 +113,7 @@ pub(super) enum UpstreamCredentials {
     ApiKey {
         format: ApiFormat,
         credential: String,
+        anthropic_workspace_id: Option<String>,
         upstream: String,
         base_path: String,
     },

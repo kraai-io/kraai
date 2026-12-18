@@ -72,6 +72,10 @@ async fn exercise_anthropic_round_trip(log_path: PathBuf) -> Result<()> {
             "upstream credential was not sent as x-api-key exactly once"
         );
         ensure!(
+            header("anthropic-workspace-id") == [b"wrkspc_test".to_vec()],
+            "workspace was not sent exactly once"
+        );
+        ensure!(
             header("authorization").is_empty(),
             "the proxy token reached the upstream"
         );
@@ -96,6 +100,7 @@ async fn exercise_anthropic_round_trip(log_path: PathBuf) -> Result<()> {
     let credentials = UpstreamCredentials::ApiKey {
         format: ApiFormat::Anthropic,
         credential: String::from("upstream-secret"),
+        anthropic_workspace_id: Some(String::from("wrkspc_test")),
         upstream: format!("http://{upstream_address}"),
         base_path: String::new(),
     };
@@ -116,7 +121,7 @@ async fn exercise_anthropic_round_trip(log_path: PathBuf) -> Result<()> {
         .timeout(kraai_test_support::HANG_TIMEOUT)
         .build()?
         .post(format!("{}/v1/messages?beta=true", proxy.base_url()))
-        .bearer_auth(&proxy.token)
+        .header("x-api-key", &proxy.token)
         .header("content-type", "application/json")
         .header("anthropic-version", "2023-06-01")
         .header("anthropic-beta", "test-beta")

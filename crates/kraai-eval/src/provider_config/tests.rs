@@ -33,6 +33,20 @@ fn responses_provider_reads_the_proxy_token_from_openai_api_key() {
 }
 
 #[test]
+fn anthropic_provider_adds_the_api_version_to_the_proxy_url() {
+    let config = KraaiProviderConfig::new(KraaiProviderKind::AnthropicMessages, "claude-test");
+    let rendered = materialized(&config, None);
+    assert!(rendered.contains("type = \"anthropic-messages\""));
+    assert!(rendered.contains("base_url = \"http://127.0.0.1:1234/v1/v1\""));
+    assert!(rendered.contains("env_var_api_key = \"ANTHROPIC_API_KEY\""));
+    assert!(
+        config
+            .environment("token")
+            .contains_key("ANTHROPIC_API_KEY")
+    );
+}
+
+#[test]
 fn codex_provider_reads_the_proxy_token_from_its_own_variable() {
     let config = KraaiProviderConfig::new(KraaiProviderKind::OpenaiCodex, "gpt-test");
     let rendered = materialized(&config, None);

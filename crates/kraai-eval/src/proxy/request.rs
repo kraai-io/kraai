@@ -105,7 +105,7 @@ pub(super) async fn read_request_head(
     let request_line = std::str::from_utf8(request_line)?;
     let mut request_parts = request_line.split(' ');
     let method = request_parts.next().unwrap_or_default().to_owned();
-    let target = request_parts.next().unwrap_or_default().to_owned();
+    let target = origin_form(request_parts.next().unwrap_or_default());
     let version = request_parts.next().unwrap_or_default();
     if Method::from_bytes(method.as_bytes()).is_err()
         || !(target.starts_with('/') || method == "CONNECT")
@@ -152,6 +152,25 @@ pub(super) async fn read_request_head(
         content_length,
         buffered: bytes,
     })
+}
+
+fn origin_form(target: &str) -> String {
+    match target.strip_prefix("http://") {
+        Some(rest) => rest
+            .find(['/', '?'])
+            .and_then(|start| rest.get(start..))
+            .map_or_else(
+                || String::from("/"),
+                |path| {
+                    if path.starts_with('?') {
+                        format!("/{path}")
+                    } else {
+                        path.to_owned()
+                    }
+                },
+            ),
+        None => target.to_owned(),
+    }
 }
 
 fn trim_header_whitespace(mut bytes: &[u8]) -> &[u8] {

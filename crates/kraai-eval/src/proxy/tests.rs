@@ -10,6 +10,7 @@ fn api_key_credentials(credential: &str) -> UpstreamCredentials {
     UpstreamCredentials::ApiKey {
         format: ApiFormat::OpenAi,
         credential: credential.to_owned(),
+        anthropic_workspace_id: None,
         upstream: String::from("http://proxy-test.invalid"),
         base_path: String::from("/v1"),
     }
@@ -29,6 +30,18 @@ async fn request_parser_preserves_header_octets_and_rejects_invalid_syntax() {
             })
         );
         ensure!(request.body.as_ref() == b"{}");
+        for (raw, target) in [
+            (
+                b"POST http://127.0.0.1:8080/v1/messages?beta=true HTTP/1.1\r\n\r\n".as_slice(),
+                "/v1/messages?beta=true",
+            ),
+            (b"GET http://127.0.0.1:8080 HTTP/1.1\r\n\r\n", "/"),
+            (b"GET http://127.0.0.1:8080?x=1 HTTP/1.1\r\n\r\n", "/?x=1"),
+        ] {
+            let request = parse_raw_request(raw).await?;
+            ensure!(request.target == target, "absolute-form target was not reduced");
+            ensure!(request.path == target.split('?').next().unwrap_or_default());
+        }
         for raw in [
             b"POST /v1/responses HTTP/1.1 extra\r\n\r\n".as_slice(),
             b"PO\xffST /v1/responses HTTP/1.1\r\n\r\n",

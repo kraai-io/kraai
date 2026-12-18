@@ -71,6 +71,16 @@ fn reasoning_effort(body: &serde_json::Value) -> Option<&str> {
                 .flatten()
             })
         })
+        .or_else(|| {
+            body.get("messages")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|messages| {
+                    messages
+                        .iter()
+                        .rev()
+                        .find_map(|message| message.pointer("/output_config/effort"))
+                })
+        })
         .or_else(|| body.pointer("/reasoning/effort"))
         .or_else(|| body.get("reasoning_effort"))
         .or_else(|| body.pointer("/output_config/effort"))
