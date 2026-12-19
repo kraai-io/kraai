@@ -122,9 +122,11 @@ fn read(path: &str, opened: &str, result: Result<&str, &str>) -> FileRead {
             scope: OpenFileScope::Host,
             opened_event: opened.into(),
             message_id: None,
+            known: None,
         },
         shown: path.into(),
         result: result.map(str::to_string).map_err(str::to_string),
+        digest: None,
     }
 }
 
@@ -175,7 +177,7 @@ fn a_changed_file_appends_a_full_snapshot_and_leaves_the_old_one_in_place() {
         ]
     );
     assert!(
-        updated.removals.is_empty()
+        updated.mutations.is_empty()
             && updated.file_notifications.is_empty()
             && updated.sections.is_empty()
     );
@@ -269,7 +271,7 @@ fn closing_supersedes_the_snapshot_and_withdraws_it_once() {
             },
         ]
     );
-    assert_eq!(updated.removals.len(), 2);
+    assert_eq!(updated.mutations.len(), 2);
     assert_eq!(
         updated.file_notifications,
         [
@@ -401,5 +403,129 @@ fn rendered_snapshot_names_the_file_and_numbers_lines() {
     assert_eq!(
         render_file("src/lib.rs", "one\ntwo"),
         "Opened file: src/lib.rs\n```text\n1|one\n2|two\n```\nNo newline at end of file."
+    );
+}
+
+fn read_known(text: &str, digest: &str, known: Option<&str>) -> FileRead {
+    let mut read = read("a", "e1", Ok(text));
+    read.digest = Some(digest.into());
+    read.opened.known = known.map(String::from);
+    read
+}
+
+fn shown(digest: &str) -> ContextStateMutation {
+    ContextStateMutation::ShowFile {
+        path: "a".into(),
+        digest: Some(digest.into()),
+    }
+}
+
+#[test]
+fn a_file_the_model_changed_only_through_its_own_edits_is_not_shown_again() {
+    let history = [user("first"), reply("reply"), user("next")];
+    let base = entry(Some("first"), file_source("a", "e1"), Current, "v1");
+    let changed = |text: &str, changes, state| ContextEntry {
+        changes,
+        changed_at: 7,
+        ..entry(Some("next"), file_source("a", "e1"), state, text)
+    };
+    let superseded = ContextEntry {
+        state: Superseded,
+        ..base.clone()
+    };
+
+    let edited = update(
+        vec![base.clone()],
+        vec![read_known("v2", "d2", Some("d2"))],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(
+        edited.entries,
+        [
+            superseded.clone(),
+            changed("v2", 1, ContextEntryState::Edited)
+        ]
+    );
+    assert!(edited.mutations.is_empty());
+    assert_eq!(
+        render::render_entries(&edited.entries),
+        [Some("v1".into()), None]
+    );
+
+    let edited_again = update(
+        edited.entries,
+        vec![read_known("v3", "d3", Some("d3"))],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(
+        edited_again.entries,
+        [
+            superseded.clone(),
+            changed("v3", 2, ContextEntryState::Edited)
+        ]
+    );
+
+    let failed = update(
+        edited_again.entries,
+        vec![read_known("v3", "d3", None)],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(failed.entries, [superseded, changed("v3", 3, Current)]);
+    assert_eq!(failed.mutations, [shown("d3")]);
+
+    let outside = update(
+        vec![base.clone()],
+        vec![read_known("v2", "d2", Some("d1"))],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(outside.entries[1], changed("v2", 1, Current));
+    assert_eq!(outside.mutations, [shown("d2")]);
+
+    let unchanged = update(
+        vec![base.clone()],
+        vec![read_known("v1", "d1", None)],
+        Vec::new(),
+        &history,
+        false,
+    );
+    assert_eq!(unchanged.entries, [base]);
+    assert_eq!(unchanged.mutations, [shown("d1")]);
+}
+
+#[test]
+fn an_edited_file_that_closes_is_withdrawn_after_its_last_shown_snapshot() {
+    let history = [user("first"), user("next")];
+    let previous = vec![
+        entry(Some("first"), file_source("a", "e1"), Superseded, "v1"),
+        entry(
+            Some("first"),
+            file_source("a", "e1"),
+            ContextEntryState::Edited,
+            "v2",
+        ),
+    ];
+    let updated = update(previous, Vec::new(), Vec::new(), &history, false);
+    assert_eq!(
+        updated.entries,
+        [
+            entry(Some("first"), file_source("a", "e1"), Superseded, "v1"),
+            ContextEntry {
+                changed_at: 7,
+                ..entry(
+                    Some("next"),
+                    file_source("a", "e1"),
+                    Withdrawal,
+                    "a was closed; earlier snapshots of it are outdated."
+                )
+            },
+        ]
     );
 }

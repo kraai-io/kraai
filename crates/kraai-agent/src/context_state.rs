@@ -22,6 +22,7 @@ pub(crate) struct FileRead {
     opened: OpenedFile,
     shown: String,
     result: Result<String, String>,
+    digest: Option<String>,
 }
 
 pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<FileRead> {
@@ -29,8 +30,12 @@ pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<
         .into_iter()
         .map(|opened| {
             let shown = display_path(&opened.path, workspace);
+            let mut digest = None;
             let result = match read_open_file(&opened) {
-                Ok(contents) => Ok(render_file(&shown, &contents)),
+                Ok(contents) => {
+                    digest = Some(kraai_workspace_fs::content_digest(&contents));
+                    Ok(render_file(&shown, &contents))
+                }
                 Err(OpenReadFailure::Remove(reason)) => Err(reason),
                 Err(OpenReadFailure::Unavailable(error)) => Ok(format!(
                     "Opened file: {shown}\n[temporarily unavailable: {error}]"
@@ -40,6 +45,7 @@ pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<
                 opened,
                 shown,
                 result,
+                digest,
             }
         })
         .collect()
@@ -47,13 +53,14 @@ pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<
 
 pub(crate) struct EntryUpdate {
     pub(crate) entries: Vec<ContextEntry>,
-    pub(crate) removals: Vec<ContextStateMutation>,
+    pub(crate) mutations: Vec<ContextStateMutation>,
     pub(crate) file_notifications: Vec<String>,
     pub(crate) sections: Vec<SectionChange>,
 }
 
 /// Appends a new snapshot for every changed file or instruction section and leaves the earlier
-/// one in place as superseded, so the request only grows at its end.
+/// one in place as superseded, so the request only grows at its end. A file the model changed
+/// only through its own edits since its last snapshot gets an entry that is not shown.
 pub(crate) fn update_entries(
     previous: Vec<ContextEntry>,
     files: Vec<FileRead>,
@@ -79,9 +86,10 @@ pub(crate) fn update_entries(
             if retained {
                 return Some(entry);
             }
-            if entry.state != ContextEntryState::Current {
+            if !entry.state.is_current() {
                 return None;
             }
+            entry.state = ContextEntryState::Current;
             entry.anchor = if compacted { None } else { latest.clone() };
             entry.added = false;
             Some(entry)
@@ -89,7 +97,7 @@ pub(crate) fn update_entries(
         .collect();
     let mut update = EntryUpdate {
         entries: Vec::new(),
-        removals: Vec::new(),
+        mutations: Vec::new(),
         file_notifications: Vec::new(),
         sections: Vec::new(),
     };
@@ -104,11 +112,19 @@ pub(crate) fn update_entries(
         added: false,
     };
     let current = |entries: &[ContextEntry], source: &ContextSource| {
-        entries.iter().position(|entry| {
-            entry.state == ContextEntryState::Current && entry.source.same_subject(source)
-        })
+        entries
+            .iter()
+            .position(|entry| entry.state.is_current() && entry.source.same_subject(source))
     };
     let mut appended = Vec::new();
+    let mut dropped = Vec::new();
+    let mut retire = |index: usize, entry: &mut ContextEntry| {
+        if entry.state == ContextEntryState::Edited {
+            dropped.push(index);
+        } else {
+            entry.state = ContextEntryState::Superseded;
+        }
+    };
     let open_paths: Vec<_> = files.iter().map(|file| file.opened.path.clone()).collect();
     for read in files {
         let source = ContextSource::File {
@@ -118,15 +134,36 @@ pub(crate) fn update_entries(
         let existing = current(&entries, &source);
         match read.result {
             Ok(text) => {
-                let changes = match existing.and_then(|index| entries.get_mut(index)) {
-                    Some(entry) if entry.text == text => continue,
-                    Some(entry) => {
-                        entry.state = ContextEntryState::Superseded;
-                        entry.changes.saturating_add(1)
-                    }
-                    None => 0,
+                let known = read.digest.is_some() && read.digest == read.opened.known;
+                let changes =
+                    match existing.and_then(|index| Some((index, entries.get_mut(index)?))) {
+                        Some((_, entry))
+                            if entry.text == text
+                                && (known || entry.state == ContextEntryState::Current) =>
+                        {
+                            None
+                        }
+                        Some((index, entry)) => {
+                            retire(index, entry);
+                            Some(entry.changes.saturating_add(1))
+                        }
+                        None => Some(0),
+                    };
+                if !known && (read.digest.is_some() || read.opened.known.is_some()) {
+                    update.mutations.push(ContextStateMutation::ShowFile {
+                        path: read.opened.path.clone(),
+                        digest: read.digest,
+                    });
+                }
+                let Some(changes) = changes else {
+                    continue;
                 };
-                appended.push(new_entry(source, text, changes, ContextEntryState::Current));
+                let state = if known && existing.is_some() {
+                    ContextEntryState::Edited
+                } else {
+                    ContextEntryState::Current
+                };
+                appended.push(new_entry(source, text, changes, state));
             }
             Err(reason) => {
                 update.file_notifications.push(format!(
@@ -134,9 +171,9 @@ pub(crate) fn update_entries(
                     read.shown
                 ));
                 let closed = format!("{} was automatically closed because {reason}", read.shown);
-                match existing.and_then(|index| entries.get_mut(index)) {
-                    Some(entry) => {
-                        entry.state = ContextEntryState::Superseded;
+                match existing.and_then(|index| Some((index, entries.get_mut(index)?))) {
+                    Some((index, entry)) => {
+                        retire(index, entry);
                         appended.push(new_entry(
                             source,
                             format!("{closed}; {FILE_WITHDRAWN}"),
@@ -151,19 +188,19 @@ pub(crate) fn update_entries(
                         ContextEntryState::Notice,
                     )),
                 }
-                update.removals.push(ContextStateMutation::CloseFile {
+                update.mutations.push(ContextStateMutation::CloseFile {
                     path: read.opened.path,
                     reason: Some(reason),
                 });
             }
         }
     }
-    for entry in &mut entries {
+    for (index, entry) in entries.iter_mut().enumerate() {
         if let ContextSource::File { path, .. } = &entry.source
-            && entry.state == ContextEntryState::Current
+            && entry.state.is_current()
             && !open_paths.contains(path)
         {
-            entry.state = ContextEntryState::Superseded;
+            retire(index, entry);
             appended.push(new_entry(
                 entry.source.clone(),
                 withdrawn(&entry.source, workspace),
@@ -172,6 +209,11 @@ pub(crate) fn update_entries(
             ));
         }
     }
+    let mut position = 0;
+    entries.retain(|_| {
+        position += 1;
+        !dropped.contains(&(position - 1))
+    });
     let first_request = !history.iter().any(|message| {
         matches!(
             message.content,

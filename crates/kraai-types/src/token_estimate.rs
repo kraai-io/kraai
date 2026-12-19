@@ -4,7 +4,7 @@ use crate::{AssistantItem, ContentPart, ConversationItem, MessageContent, Script
 
 pub const BYTES_PER_TOKEN: usize = 3;
 const IMAGE_TOKENS: usize = 1_600;
-const ITEM_OVERHEAD_TOKENS: usize = 4;
+pub const ITEM_OVERHEAD_TOKENS: usize = 4;
 
 #[must_use]
 pub fn estimate_text_tokens(text: &str) -> usize {

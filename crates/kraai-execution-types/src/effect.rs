@@ -15,12 +15,25 @@ impl ContextStateDelta {
             .then(|| self.payload.get("path").and_then(serde_json::Value::as_str))
             .flatten()
     }
+
+    pub fn edit_digests(&self) -> Option<(Option<&str>, &str)> {
+        let digest = self.payload.get("digest")?.as_str()?;
+        let previous = self.payload.get("previous")?;
+        let previous = if previous.is_null() {
+            None
+        } else {
+            Some(previous.as_str()?)
+        };
+        Some((previous, digest))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenedFilesOperation {
     Open,
     Close,
+    Edit,
+    FailEdit,
 }
 
 impl OpenedFilesOperation {
@@ -30,6 +43,8 @@ impl OpenedFilesOperation {
         match self {
             Self::Open => "open",
             Self::Close => "close",
+            Self::Edit => "edit",
+            Self::FailEdit => "fail_edit",
         }
     }
 
@@ -37,6 +52,8 @@ impl OpenedFilesOperation {
         match operation {
             "open" => Some(Self::Open),
             "close" => Some(Self::Close),
+            "edit" => Some(Self::Edit),
+            "fail_edit" => Some(Self::FailEdit),
             _ => None,
         }
     }
@@ -49,6 +66,18 @@ impl OpenedFilesOperation {
                 String::from("path"),
                 serde_json::Value::String(path.into()),
             )])),
+        }
+    }
+
+    pub fn edit_delta(
+        path: impl Into<String>,
+        previous: Option<String>,
+        digest: String,
+    ) -> ContextStateDelta {
+        ContextStateDelta {
+            namespace: String::from(Self::NAMESPACE),
+            operation: String::from(Self::Edit.as_str()),
+            payload: serde_json::json!({"path": path.into(), "previous": previous, "digest": digest}),
         }
     }
 }

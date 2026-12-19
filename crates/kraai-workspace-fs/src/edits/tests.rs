@@ -108,3 +108,37 @@ fn matching_requires_exact_line_terminators() {
         assert!(matches!(error, WorkspaceFsError::OldTextMismatch { .. }));
     }
 }
+
+#[test]
+fn old_text_found_at_one_other_place_is_edited_there() {
+    let contents = "added\nfn a() {\n    one\n}\nfn b() {\n    one\n}\n";
+    assert_eq!(
+        apply_exact_edits(
+            Path::new("file"),
+            contents,
+            &[
+                edit(4, 5, "fn b() {\n    one\n", "fn b() {\n    two\n"),
+                edit(40, 40, "added\n", ""),
+            ],
+        )
+        .unwrap(),
+        "fn a() {\n    one\n}\nfn b() {\n    two\n}\n"
+    );
+
+    for old_text in ["    one\n", "    on", "one\n", "}\nfn "] {
+        let error = apply_exact_edits(Path::new("file"), contents, &[edit(1, 1, old_text, "")])
+            .unwrap_err();
+        assert!(matches!(error, WorkspaceFsError::OldTextMismatch { .. }));
+    }
+}
+
+#[test]
+fn overlapping_matches_of_old_text_are_ambiguous() {
+    let error = apply_exact_edits(
+        Path::new("file"),
+        "start\nx\nx\nx\n",
+        &[edit(1, 2, "x\nx\n", "y\n")],
+    )
+    .unwrap_err();
+    assert!(matches!(error, WorkspaceFsError::OldTextMismatch { .. }));
+}

@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
+
 use crate::WorkspaceFsError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,17 @@ fn validate_edit<'a>(
     index: usize,
     edit: &'a ExactTextEdit,
 ) -> Result<PendingEdit<'a>, WorkspaceFsError> {
+    at_given_lines(path, contents, lines, index, edit)
+        .or_else(|error| unique_match(contents, lines, edit).ok_or(error))
+}
+
+fn at_given_lines<'a>(
+    path: &Path,
+    contents: &str,
+    lines: &[LineSpan],
+    index: usize,
+    edit: &'a ExactTextEdit,
+) -> Result<PendingEdit<'a>, WorkspaceFsError> {
     let edit_number = index.saturating_add(1);
     let start_line =
         usize::try_from(edit.start_line).map_err(|_error| WorkspaceFsError::InvalidLineRange {
@@ -140,6 +153,40 @@ fn validate_edit<'a>(
         end_byte: last.content_end,
         new_text: &edit.new_text,
     })
+}
+
+fn unique_match<'a>(
+    contents: &str,
+    lines: &[LineSpan],
+    edit: &'a ExactTextEdit,
+) -> Option<PendingEdit<'a>> {
+    let old_text = edit.old_text.as_str();
+    if old_text.is_empty() {
+        return None;
+    }
+    let searcher = AhoCorasick::builder()
+        .kind(Some(AhoCorasickKind::NoncontiguousNFA))
+        .build([old_text])
+        .ok()?;
+    let mut matches = searcher
+        .find_overlapping_iter(contents)
+        .filter_map(|found| {
+            let first = lines
+                .binary_search_by_key(&found.start(), |line| line.content_start)
+                .ok()?;
+            let last = lines
+                .binary_search_by_key(&found.end(), |line| line.content_end)
+                .ok()?;
+            Some(PendingEdit {
+                start_line: first.saturating_add(1),
+                end_line: last.saturating_add(1),
+                start_byte: found.start(),
+                end_byte: found.end(),
+                new_text: &edit.new_text,
+            })
+        });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
 }
 
 fn index_lines(contents: &str) -> Vec<LineSpan> {

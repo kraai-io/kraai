@@ -132,3 +132,51 @@ fn close_file_effects_keep_extra_payload_fields_and_require_the_matching_command
         "command 'kraai-open-files' cannot apply opened-files operation 'close'",
     );
 }
+
+#[test]
+fn only_the_edit_command_reports_edits() {
+    let authorize = |command: &str, delta: ContextStateDelta| {
+        let request = StateEffectRequest {
+            command_id: String::from(command),
+            deltas: vec![delta],
+            ..open_request("/workspace/file")
+        };
+        authorize_context_mutations(
+            &request,
+            Path::new("/workspace"),
+            &SandboxCapabilities::new([SandboxCapability::WorkspaceRead]),
+        )
+    };
+    let edited =
+        OpenedFilesOperation::edit_delta("/workspace/file", Some("d1".into()), "d2".into());
+    assert_eq!(
+        authorize("kraai-edit-file", edited.clone()).unwrap(),
+        [ContextStateMutation::EditFile {
+            path: "/workspace/file".into(),
+            previous: Some("d1".into()),
+            digest: "d2".into(),
+        }]
+    );
+    assert_eq!(
+        authorize(
+            "kraai-edit-file",
+            OpenedFilesOperation::FailEdit.into_delta("/workspace/file")
+        )
+        .unwrap(),
+        [ContextStateMutation::FailEdit {
+            path: "/workspace/file".into()
+        }]
+    );
+    assert_eq!(
+        authorize("kraai-open-files", edited).unwrap_err(),
+        "command 'kraai-open-files' cannot apply opened-files operation 'edit'",
+    );
+    assert_eq!(
+        authorize(
+            "kraai-edit-file",
+            OpenedFilesOperation::Edit.into_delta("/workspace/file")
+        )
+        .unwrap_err(),
+        "edit mutation requires digests",
+    );
+}

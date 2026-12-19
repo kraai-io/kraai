@@ -381,7 +381,7 @@ impl AgentManager {
                 ContextRefresh {
                     entries,
                     sequence,
-                    removals: update.removals,
+                    mutations: update.mutations,
                 },
                 &history.iter().map(|message| message.id.clone()).collect(),
             )
@@ -750,7 +750,7 @@ fn compaction_estimate(
         .fold(0, usize::saturating_add);
     let current_tokens = entries
         .iter()
-        .filter(|entry| entry.state == kraai_persistence::ContextEntryState::Current)
+        .filter(|entry| entry.state.is_current())
         .map(|entry| kraai_types::estimate_text_tokens(&entry.text))
         .fold(0, usize::saturating_add);
     CompactionEstimate {

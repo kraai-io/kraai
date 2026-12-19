@@ -38,3 +38,23 @@ fn generic_effects_preserve_unknown_operations_and_payload_fields() {
         Some(&serde_json::Value::Bool(true))
     );
 }
+
+#[test]
+fn edit_effects_carry_the_digests_around_the_write() {
+    let edited =
+        OpenedFilesOperation::edit_delta("/workspace/file", Some("d1".into()), "d2".into());
+    assert_eq!(
+        OpenedFilesOperation::parse(&edited.operation),
+        Some(OpenedFilesOperation::Edit)
+    );
+    assert_eq!(edited.opened_file_path(), Some("/workspace/file"));
+    assert_eq!(edited.edit_digests(), Some((Some("d1"), "d2")));
+    let written = OpenedFilesOperation::edit_delta("/workspace/file", None, "d3".into());
+    assert_eq!(written.edit_digests(), Some((None, "d3")));
+    let failed = OpenedFilesOperation::FailEdit.into_delta("/workspace/file");
+    assert_eq!(
+        OpenedFilesOperation::parse(&failed.operation),
+        Some(OpenedFilesOperation::FailEdit)
+    );
+    assert_eq!(failed.edit_digests(), None);
+}

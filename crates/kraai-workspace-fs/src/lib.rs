@@ -10,7 +10,10 @@ use kraai_io::fs::read_regular_text_file;
 #[cfg(windows)]
 mod windows;
 
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
+
+use sha2::{Digest as _, Sha256};
 
 use atomic_write::{WriteMode, atomic_write};
 
@@ -93,6 +96,17 @@ fn read_validated_text_file(
 pub struct Written {
     pub path: PathBuf,
     pub unsynced: Option<std::io::Error>,
+    pub digest: String,
+    pub previous: Option<String>,
+}
+
+pub fn content_digest(contents: &str) -> String {
+    Sha256::digest(contents.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 pub fn create_text_file(
@@ -102,7 +116,12 @@ pub fn create_text_file(
 ) -> Result<Written, WorkspaceFsError> {
     let path = file_destination(cwd, requested)?;
     let unsynced = atomic_write(&path, contents.as_bytes(), WriteMode::Create)?;
-    Ok(Written { path, unsynced })
+    Ok(Written {
+        path,
+        unsynced,
+        digest: content_digest(contents),
+        previous: None,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +151,8 @@ pub fn overwrite_text_file(
                     let written = Written {
                         path: destination,
                         unsynced,
+                        digest: content_digest(contents),
+                        previous: None,
                     };
                     Ok((written, Overwrite::Created))
                 }
@@ -173,6 +194,8 @@ fn replace_whole_file(
     let written = Written {
         path: existing,
         unsynced,
+        digest: content_digest(contents),
+        previous: None,
     };
     Ok((written, Overwrite::Replaced))
 }
@@ -217,7 +240,12 @@ pub fn edit_text_file(
         updated.as_bytes(),
         WriteMode::Replace { permissions },
     )?;
-    Ok(Written { path, unsynced })
+    Ok(Written {
+        path,
+        unsynced,
+        digest: content_digest(&updated),
+        previous: Some(content_digest(&original)),
+    })
 }
 
 #[cfg(test)]

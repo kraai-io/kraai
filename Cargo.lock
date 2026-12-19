@@ -3364,6 +3364,7 @@ dependencies = [
  "kraai-script-protocol",
  "kraai-test-support",
  "kraai-web",
+ "kraai-workspace-fs",
  "miette 7.6.0",
  "nix 0.32.0",
  "nu-cli",
@@ -3717,7 +3718,9 @@ dependencies = [
 name = "kraai-workspace-fs"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "kraai-io",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "ulid",
  "windows-sys 0.101.0",

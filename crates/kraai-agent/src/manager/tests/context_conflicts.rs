@@ -31,7 +31,7 @@ impl ContextStateStore for PinsDuringRefresh {
         invocation_id: &CommandInvocationId,
         command_id: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         self.inner
             .append_command(
                 session_id,
@@ -49,7 +49,7 @@ impl ContextStateStore for PinsDuringRefresh {
         session_id: &SessionId,
         component: &str,
         mutations: Vec<ContextStateMutation>,
-    ) -> Result<ContextStateEvent> {
+    ) -> Result<Option<ContextStateEvent>> {
         self.inner
             .append_runtime(session_id, component, mutations)
             .await

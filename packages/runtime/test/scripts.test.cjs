@@ -69,6 +69,7 @@ for (const { codex, symlinked } of fileContextCases) {
       script('kraai-open-files sample.txt'),
       script('42'),
       script('kraai-edit-file sample.txt [{start_line: 1, end_line: 1, old_text: "original\\r\\n", new_text: "updated\\r\\n"}]'),
+      script('"changed\\r\\nsecond line\\n" | save --force sample.txt'),
       script('kraai-close-files sample.txt; "reopened\\r\\nsecond line\\n" | save --force sample.txt'),
       script('kraai-open-files sample.txt'),
       'Finished probe',
@@ -93,7 +94,7 @@ for (const { codex, symlinked } of fileContextCases) {
         assert.ok(!(name in event), JSON.stringify(event));
       }
       if ('ScriptResultReady' in event) assert.equal(event.ScriptResultReady.outcome.status, 'completed');
-      if ('StreamComplete' in event && provider.requests.length === 6) break;
+      if ('StreamComplete' in event && provider.requests.length === 7) break;
     }
     const messages = provider.requests.map(request => request.input ?? request.messages);
     const text = message => typeof message.content === 'string' ? message.content
@@ -103,21 +104,22 @@ for (const { codex, symlinked } of fileContextCases) {
     const snapshot = contents => `Opened file: sample.txt\n\`\`\`text\n${contents}\`\`\``;
     const outdated = '\nEarlier snapshots of this file are outdated.';
     const original = snapshot('1|original\r\n2|second line\n');
-    const updated = snapshot('1|updated\r\n2|second line\n') + outdated;
+    const changed = snapshot('1|changed\r\n2|second line\n') + outdated;
     const closed = 'sample.txt was closed; earlier snapshots of it are outdated.';
     const reopened = snapshot('1|reopened\r\n2|second line\n') + outdated;
     assert.deepEqual(messages.map(contexts), [
       [],
       [original],
       [original],
-      [original, updated],
-      [original, updated, closed],
-      [original, updated, closed, reopened],
+      [original],
+      [original, changed],
+      [original, changed, closed],
+      [original, changed, closed, reopened],
     ]);
     for (let index = 1; index < messages.length; index++) {
       assert.deepEqual(messages[index].slice(0, messages[index - 1].length), messages[index - 1]);
     }
-    for (const [index, newest] of [[1, original], [3, updated], [4, closed], [5, reopened]]) {
+    for (const [index, newest] of [[1, original], [4, changed], [5, closed], [6, reopened]]) {
       assert.equal(text(messages[index].at(-1)), newest);
     }
     const history = unwrap(await runtime.getHistoryPage(session, null, 200)).messages;

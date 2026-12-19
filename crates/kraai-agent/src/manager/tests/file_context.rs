@@ -627,6 +627,11 @@ async fn unreadable_files_get_a_replacement_and_recovery_refreshes_them() {
             .unwrap()
             .contains("recovered")
     );
+    tokio::fs::write(&path, [0xff]).await.unwrap();
+    request(&manager, &session).await;
+    tokio::fs::write(&path, "recovered\n").await.unwrap();
+    let newest = texts(&request(&manager, &session).await).pop().unwrap();
+    assert!(newest.contains("1|recovered") && newest.ends_with(FILE_REPLACED));
     tokio::fs::remove_file(&path).await.unwrap();
     let removed = build_with(&manager, &session, Build::default()).await;
     assert!(
@@ -865,5 +870,71 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
             .join("\n")
             .contains("compacted contents")
     );
+    cleanup_dir(root).await;
+}
+
+async fn record(manager: &AgentManager, session: &SessionId, mutation: ContextStateMutation) {
+    manager
+        .context_state_store
+        .append_runtime(session, "test", vec![mutation])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn files_the_model_edits_are_shown_again_only_after_a_failed_edit_or_outside_change() {
+    use kraai_workspace_fs::content_digest;
+    let (manager, root) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    let a = root.join("a.txt");
+    tokio::fs::write(&a, "one\n").await.unwrap();
+    say(&manager, &session, ChatRole::User, "first").await;
+    open(&manager, &session, &a).await;
+    let first = request(&manager, &session).await;
+    assert!(texts(&first).join("\n").contains("1|one"));
+
+    say(&manager, &session, ChatRole::Assistant, "edit").await;
+    tokio::fs::write(&a, "two\n").await.unwrap();
+    record(
+        &manager,
+        &session,
+        ContextStateMutation::EditFile {
+            path: a.clone(),
+            previous: Some(content_digest("one\n")),
+            digest: content_digest("two\n"),
+        },
+    )
+    .await;
+    let edited = request(&manager, &session).await;
+    assert_extends(&edited, &first);
+    assert!(!texts(&edited).join("\n").contains("1|two"));
+
+    say(&manager, &session, ChatRole::Assistant, "failed edit").await;
+    record(
+        &manager,
+        &session,
+        ContextStateMutation::FailEdit { path: a.clone() },
+    )
+    .await;
+    let failed = request(&manager, &session).await;
+    assert_extends(&failed, &edited);
+    let newest = texts(&failed).pop().unwrap();
+    assert!(newest.contains("1|two") && newest.ends_with(FILE_REPLACED));
+
+    say(&manager, &session, ChatRole::Assistant, "format").await;
+    tokio::fs::write(&a, "three\n").await.unwrap();
+    record(
+        &manager,
+        &session,
+        ContextStateMutation::EditFile {
+            path: a.clone(),
+            previous: Some(content_digest("two\n")),
+            digest: content_digest("four\n"),
+        },
+    )
+    .await;
+    let outside = request(&manager, &session).await;
+    assert_extends(&outside, &failed);
+    assert!(texts(&outside).pop().unwrap().contains("1|three"));
     cleanup_dir(root).await;
 }

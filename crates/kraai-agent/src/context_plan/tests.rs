@@ -300,14 +300,14 @@ fn withdrawals_go_with_the_last_snapshot_they_withdraw() {
         opaque_reasoning: None,
     };
     let positions = entry_positions(&case.slots, case.entries.len());
-    let first = first_snapshots(&case.entries, &positions);
+    let spans = snapshot_spans(&case.entries, &positions);
     assert_eq!(
-        removed_tokens(&case.candidate(), &positions, &first, 3),
-        1_000
+        changed_tokens(&case.candidate(), &positions, &spans, 3),
+        (1_000, 0)
     );
     assert_eq!(
-        removed_tokens(&case.candidate(), &positions, &first, 1),
-        2_010
+        changed_tokens(&case.candidate(), &positions, &spans, 1),
+        (2_010, 0)
     );
 }
 
@@ -592,4 +592,94 @@ fn a_request_digest_matches_the_prefix_digest_where_the_request_ended_and_fits_j
     assert_eq!(prefixes.get(1), Some(&request_digest(&hashes[..2])));
     assert_ne!(prefixes.get(1), prefixes.get(2));
     assert!(prefixes.iter().all(|digest| *digest < 1 << 53));
+}
+
+#[test]
+fn an_edited_file_is_shown_again_only_when_the_cut_removes_its_last_snapshot() {
+    let edited = ContextEntryState::Edited;
+    let case = Case {
+        tokens: vec![100, 100, 1_000, 100, 100, 1_000, 100],
+        slots: slots(7, &[(2, 0), (5, 2)]),
+        entries: vec![
+            file("a", Superseded, Some("m1")),
+            file("a", edited, Some("m2")),
+            file("b", Superseded, Some("m2")),
+            file("b", edited, Some("m3")),
+        ],
+        reusable: 7,
+        opaque_reasoning: None,
+    };
+    let positions = entry_positions(&case.slots, case.entries.len());
+    let spans = snapshot_spans(&case.entries, &positions);
+    assert_eq!(
+        changed_tokens(&case.candidate(), &positions, &spans, 4),
+        (
+            1_000,
+            estimate_text_tokens("b Edited") + ITEM_OVERHEAD_TOKENS
+        )
+    );
+    assert_eq!(
+        rebuild_with(case.entries, &case.slots, 4, 7),
+        [
+            file("a", Superseded, Some("m1")),
+            file("a", edited, Some("m2")),
+            ContextEntry {
+                state: Current,
+                anchor: Some(MessageId::new("latest")),
+                ..file("b", edited, Some("m3"))
+            },
+        ]
+    );
+}
+
+#[test]
+fn an_edited_file_is_shown_again_when_the_cut_keeps_only_an_older_snapshot() {
+    let edited = ContextEntryState::Edited;
+    let case = Case {
+        tokens: vec![100, 1_000, 100, 100, 100, 1_000, 100],
+        slots: slots(7, &[(1, 0), (5, 1)]),
+        entries: vec![
+            file("a", Superseded, Some("m1")),
+            file("a", Superseded, Some("m2")),
+            file("a", edited, Some("m3")),
+        ],
+        reusable: 7,
+        opaque_reasoning: None,
+    };
+    let positions = entry_positions(&case.slots, case.entries.len());
+    let spans = snapshot_spans(&case.entries, &positions);
+    assert_eq!(
+        changed_tokens(&case.candidate(), &positions, &spans, 4),
+        (
+            1_000,
+            estimate_text_tokens(&format!("a Edited\n{FILE_REPLACED}")) + ITEM_OVERHEAD_TOKENS
+        )
+    );
+    assert_eq!(
+        rebuild_with(case.entries, &case.slots, 4, 7),
+        [
+            file("a", Superseded, Some("m1")),
+            ContextEntry {
+                state: Current,
+                anchor: Some(MessageId::new("latest")),
+                ..file("a", edited, Some("m3"))
+            },
+        ]
+    );
+}
+
+#[test]
+fn compaction_shows_edited_files_as_current() {
+    let entries = [
+        file("a", Superseded, Some("m1")),
+        file("a", ContextEntryState::Edited, Some("m2")),
+    ];
+    assert_eq!(
+        compacted(&entries, &|_| false, &HashSet::new(), &[], 1),
+        [ContextEntry {
+            state: Current,
+            anchor: None,
+            ..file("a", ContextEntryState::Edited, Some("m2"))
+        }]
+    );
 }

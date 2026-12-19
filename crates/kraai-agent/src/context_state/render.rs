@@ -14,6 +14,7 @@ pub(crate) fn render_entries(entries: &[ContextEntry]) -> Vec<Option<String>> {
             match entry.state {
                 ContextEntryState::Withdrawal => return replaces.then(|| entry.text.clone()),
                 ContextEntryState::Notice => return Some(entry.text.clone()),
+                ContextEntryState::Edited => return None,
                 ContextEntryState::Current | ContextEntryState::Superseded => {
                     shown.push(&entry.source);
                 }

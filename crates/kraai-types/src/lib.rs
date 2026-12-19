@@ -41,7 +41,7 @@ pub use conversation::{
 };
 mod conversation;
 mod token_estimate;
-pub use token_estimate::{BYTES_PER_TOKEN, estimate_text_tokens};
+pub use token_estimate::{BYTES_PER_TOKEN, ITEM_OVERHEAD_TOKENS, estimate_text_tokens};
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]

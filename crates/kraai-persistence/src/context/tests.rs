@@ -25,7 +25,7 @@ fn file_entry(
 fn refresh(entries: Vec<ContextEntry>, removals: Vec<ContextStateMutation>) -> ContextRefresh {
     ContextRefresh {
         entries,
-        removals,
+        mutations: removals,
         ..ContextRefresh::default()
     }
 }
@@ -88,6 +88,7 @@ async fn closing_keeps_entries_until_a_refresh_drops_them_and_dropping_erases_th
                 ],
             )
             .await
+            .unwrap()
             .unwrap();
         let entries = vec![
             file_entry(
@@ -197,6 +198,7 @@ async fn refresh_commit_checks_the_generation_and_atomically_applies_removals() 
             }],
         )
         .await
+        .unwrap()
         .unwrap();
     let entry = file_entry(&path, &event.id, ContextEntryState::Current, "original\r\n");
     let stored = save(&store, &session, refresh(vec![entry], vec![]))
@@ -234,16 +236,12 @@ async fn refresh_commit_checks_the_generation_and_atomically_applies_removals() 
     );
     assert!(store.load(&session).await.unwrap().entries == vec![entry.clone()]);
     assert!(store.list(&session).await.unwrap().len() == 1);
-    save(&store, &session, refresh(vec![], removals.clone()))
+    save(&store, &session, refresh(vec![], removals))
         .await
         .unwrap();
-    assert!(store.load(&session).await.unwrap().entries.is_empty());
-    let events = store.list(&session).await.unwrap();
-    assert!(
-        events
-            .last()
-            .is_some_and(|event| event.mutations == removals)
-    );
+    let document = store.load(&session).await.unwrap();
+    assert!(document.entries.is_empty() && document.open_files().is_empty());
+    assert!(document.events.is_empty());
     store.delete(&session).await.unwrap();
     assert!(store.list(&session).await.unwrap().is_empty());
     assert!(store.load(&session).await.unwrap().entries.is_empty());
@@ -731,3 +729,74 @@ fn reverting_messages_drops_folded_open_files_they_opened() {
 mod migration;
 mod ownership;
 mod texts;
+
+#[tokio::test]
+async fn edits_track_what_the_model_knows_of_open_files_only() {
+    let root = std::env::temp_dir().join(format!("file-context-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let session = SessionId::new("session");
+    let store = SqliteContextStateStore::new(&root);
+    let path = root.join("open.txt");
+    let known = || async {
+        let document = store.load(&session).await.unwrap();
+        document.open_files().first().unwrap().known.clone()
+    };
+    let mut sequence = 0;
+    let mut command = |mutation| {
+        sequence += 1;
+        let store = &store;
+        let session = &session;
+        async move {
+            store
+                .append_command(
+                    session,
+                    &ScriptExecutionId::new("execution"),
+                    sequence,
+                    &CommandInvocationId::new(format!("invocation-{sequence}")),
+                    "kraai-edit-file",
+                    vec![mutation],
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let edit = |previous: Option<&str>, digest: &str| ContextStateMutation::EditFile {
+        path: path.clone(),
+        previous: previous.map(String::from),
+        digest: digest.into(),
+    };
+    for mutation in [
+        ContextStateMutation::OpenFile {
+            path: path.clone(),
+            scope: OpenFileScope::Host,
+        },
+        ContextStateMutation::ShowFile {
+            path: path.clone(),
+            digest: Some("d1".into()),
+        },
+    ] {
+        store
+            .append_runtime(&session, "test", vec![mutation])
+            .await
+            .unwrap();
+    }
+    assert_eq!(known().await.as_deref(), Some("d1"));
+    command(edit(Some("d1"), "d2")).await;
+    assert_eq!(known().await.as_deref(), Some("d2"));
+    command(edit(Some("d1"), "d3")).await;
+    assert_eq!(known().await, None);
+    command(edit(None, "d4")).await;
+    assert_eq!(known().await.as_deref(), Some("d4"));
+    command(ContextStateMutation::FailEdit { path: path.clone() }).await;
+    assert_eq!(known().await, None);
+
+    let events = store.list(&session).await.unwrap().len();
+    let elsewhere = ContextStateMutation::EditFile {
+        path: root.join("closed.txt"),
+        previous: None,
+        digest: "d5".into(),
+    };
+    assert!(command(elsewhere).await.is_none());
+    assert_eq!(store.list(&session).await.unwrap().len(), events);
+    fs::remove_dir_all(root).await.unwrap();
+}
