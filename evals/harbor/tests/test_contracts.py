@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from fixtures import Fixture
 from kraai_harbor.archive import validate_bundle
+from kraai_harbor.datasets import TERMINAL_BENCH
 from kraai_harbor.metrics import METRICS_LIMIT, codex_usage, populate_context
 from kraai_harbor.proxy import TrialProxy
 from kraai_harbor.run import build_command, validate_requested_tasks
@@ -282,6 +283,7 @@ class DriverTests(Fixture):
             "dataset": "terminal-bench@2.0",
             "job_dir": self.root / "job",
             "attempts": 2,
+            "concurrency": 1,
             "task_name": ["hello-world"],
             "full_dataset": False,
             "model": None,
@@ -290,7 +292,7 @@ class DriverTests(Fixture):
         }
         return argparse.Namespace(**(args | changes))
 
-    def test_exact_tasks_and_attempts_use_serial_native_harbor_trials(self):
+    def test_exact_tasks_attempts_and_concurrency_reach_native_harbor_trials(self):
         command = build_command(self.arguments())
         self.assertIn("kraai_harbor.agent:KraaiAgent", command)
         self.assertEqual(command[command.index("--n-concurrent") + 1], "1")
@@ -300,8 +302,8 @@ class DriverTests(Fixture):
             command[command.index("--include-task-name") + 1], "hello-world"
         )
 
-    def test_terminal_bench_four_uses_namespaced_harbor_task_names(self):
-        command = build_command(self.arguments(dataset="terminal-bench/terminal-bench@4.0.0", task_name=["session-window-debug"]))
+    def test_terminal_bench_uses_namespaced_harbor_task_names(self):
+        command = build_command(self.arguments(dataset=TERMINAL_BENCH, task_name=["session-window-debug"]))
         self.assertEqual(command[command.index("--include-task-name") + 1], "terminal-bench/session-window-debug")
 
     def test_ordered_config_reaches_harbor_without_dataset_overrides(self):
@@ -314,7 +316,7 @@ class DriverTests(Fixture):
                  for name in ["shadow-relay", "cad-model"]]
         path = self.root / "plan.json"
         path.write_text(json.dumps({"tasks": [task.model_dump(mode="json") for task in tasks]}))
-        args = self.arguments(registry_path=self.root / "unused-registry.json")
+        args = self.arguments(concurrency=3)
         command = build_command(args, path)
         with patch("harbor.job.Job.create", new=AsyncMock(side_effect=RuntimeError("stop before execution"))) as create, patch("harbor.environments.factory.EnvironmentFactory.run_preflight"):
             CliRunner().invoke(app, command[3:])
@@ -323,7 +325,7 @@ class DriverTests(Fixture):
         self.assertEqual(config.tasks, tasks)
         self.assertEqual(config.datasets, [])
         self.assertEqual(config.n_attempts, 2)
-        self.assertEqual(config.n_concurrent_trials, 1)
+        self.assertEqual(config.n_concurrent_trials, 3)
 
     def test_task_globs_and_unpinned_datasets_are_rejected(self):
         for changes in (
