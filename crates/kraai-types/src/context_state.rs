@@ -34,7 +34,7 @@ pub enum ContextStateMutation {
     },
     ShowFile {
         path: PathBuf,
-        digest: String,
+        digest: Option<String>,
     },
 }
 

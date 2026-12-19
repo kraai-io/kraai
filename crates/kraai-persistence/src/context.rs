@@ -306,7 +306,7 @@ fn apply(opened: &mut Vec<OpenedFile>, event: &ContextStateEvent) {
             }
             ContextStateMutation::ShowFile { path, digest } => {
                 if let Some(file) = opened.iter_mut().find(|file| &file.path == path) {
-                    file.known = Some(digest.clone());
+                    file.known.clone_from(digest);
                 }
             }
         }

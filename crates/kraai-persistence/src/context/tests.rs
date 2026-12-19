@@ -772,7 +772,7 @@ async fn edits_track_what_the_model_knows_of_open_files_only() {
         },
         ContextStateMutation::ShowFile {
             path: path.clone(),
-            digest: "d1".into(),
+            digest: Some("d1".into()),
         },
     ] {
         store

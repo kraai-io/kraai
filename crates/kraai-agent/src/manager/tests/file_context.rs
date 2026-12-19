@@ -627,6 +627,11 @@ async fn unreadable_files_get_a_replacement_and_recovery_refreshes_them() {
             .unwrap()
             .contains("recovered")
     );
+    tokio::fs::write(&path, [0xff]).await.unwrap();
+    request(&manager, &session).await;
+    tokio::fs::write(&path, "recovered\n").await.unwrap();
+    let newest = texts(&request(&manager, &session).await).pop().unwrap();
+    assert!(newest.contains("1|recovered") && newest.ends_with(FILE_REPLACED));
     tokio::fs::remove_file(&path).await.unwrap();
     let removed = build_with(&manager, &session, Build::default()).await;
     assert!(

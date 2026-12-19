@@ -302,12 +302,12 @@ fn withdrawals_go_with_the_last_snapshot_they_withdraw() {
     let positions = entry_positions(&case.slots, case.entries.len());
     let first = first_snapshots(&case.entries, &positions);
     assert_eq!(
-        removed_tokens(&case.candidate(), &positions, &first, 3),
-        1_000
+        changed_tokens(&case.candidate(), &positions, &first, 3),
+        (1_000, 0)
     );
     assert_eq!(
-        removed_tokens(&case.candidate(), &positions, &first, 1),
-        2_010
+        changed_tokens(&case.candidate(), &positions, &first, 1),
+        (2_010, 0)
     );
 }
 
@@ -612,8 +612,11 @@ fn an_edited_file_is_shown_again_only_when_the_cut_removes_its_last_snapshot() {
     let positions = entry_positions(&case.slots, case.entries.len());
     let first = first_snapshots(&case.entries, &positions);
     assert_eq!(
-        removed_tokens(&case.candidate(), &positions, &first, 4),
-        1_000 - estimate_text_tokens("b Edited")
+        changed_tokens(&case.candidate(), &positions, &first, 4),
+        (
+            1_000,
+            estimate_text_tokens("b Edited") + ITEM_OVERHEAD_TOKENS
+        )
     );
     assert_eq!(
         rebuild_with(case.entries, &case.slots, 4, 7),

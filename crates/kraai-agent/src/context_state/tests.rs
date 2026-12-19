@@ -416,7 +416,7 @@ fn read_known(text: &str, digest: &str, known: Option<&str>) -> FileRead {
 fn shown(digest: &str) -> ContextStateMutation {
     ContextStateMutation::ShowFile {
         path: "a".into(),
-        digest: digest.into(),
+        digest: Some(digest.into()),
     }
 }
 

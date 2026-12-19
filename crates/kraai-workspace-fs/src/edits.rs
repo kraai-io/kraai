@@ -169,13 +169,14 @@ fn unique_match<'a>(
         let end_byte = start_byte.saturating_add(old_text.len());
         let first = lines.partition_point(|line| line.content_start < start_byte);
         let last = lines.partition_point(|line| line.content_end < end_byte);
-        let whole_lines = lines
+        let at_line_start = lines
             .get(first)
-            .is_some_and(|line| line.content_start == start_byte)
+            .is_some_and(|line| line.content_start == start_byte);
+        if at_line_start
             && lines
                 .get(last)
-                .is_some_and(|line| line.content_end == end_byte);
-        if whole_lines {
+                .is_some_and(|line| line.content_end == end_byte)
+        {
             let pending = PendingEdit {
                 start_line: first.saturating_add(1),
                 end_line: last.saturating_add(1),
@@ -187,11 +188,10 @@ fn unique_match<'a>(
                 return None;
             }
         }
-        let step = contents
-            .get(start_byte..)
-            .and_then(|rest| rest.chars().next())
-            .map_or(1, char::len_utf8);
-        from = start_byte.saturating_add(step);
+        let Some(next) = lines.get(first.saturating_add(usize::from(at_line_start))) else {
+            break;
+        };
+        from = next.content_start;
     }
     found
 }

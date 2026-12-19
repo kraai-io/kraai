@@ -149,10 +149,10 @@ pub(crate) fn update_entries(
                         }
                         None => Some(0),
                     };
-                if !known && let Some(digest) = read.digest {
+                if !known && (read.digest.is_some() || read.opened.known.is_some()) {
                     update.mutations.push(ContextStateMutation::ShowFile {
                         path: read.opened.path.clone(),
-                        digest,
+                        digest: read.digest,
                     });
                 }
                 let Some(changes) = changes else {

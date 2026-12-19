@@ -125,9 +125,20 @@ fn old_text_found_at_one_other_place_is_edited_there() {
         "fn a() {\n    one\n}\nfn b() {\n    two\n}\n"
     );
 
-    for old_text in ["    one\n", "    on", "one\n"] {
+    for old_text in ["    one\n", "    on", "one\n", "}\nfn "] {
         let error = apply_exact_edits(Path::new("file"), contents, &[edit(1, 1, old_text, "")])
             .unwrap_err();
         assert!(matches!(error, WorkspaceFsError::OldTextMismatch { .. }));
     }
+}
+
+#[test]
+fn overlapping_matches_of_old_text_are_ambiguous() {
+    let error = apply_exact_edits(
+        Path::new("file"),
+        "start\nx\nx\nx\n",
+        &[edit(1, 2, "x\nx\n", "y\n")],
+    )
+    .unwrap_err();
+    assert!(matches!(error, WorkspaceFsError::OldTextMismatch { .. }));
 }

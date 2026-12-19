@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource};
-use kraai_types::{MessageId, estimate_text_tokens};
+use kraai_types::{ITEM_OVERHEAD_TOKENS, MessageId, estimate_text_tokens};
 
 use crate::context_state::Subject;
 
@@ -48,6 +48,15 @@ pub(crate) struct Plan {
 struct Cleanup {
     cut: usize,
     removed: usize,
+    added: usize,
+}
+
+impl Cleanup {
+    fn applied_to(&self, tokens: usize) -> usize {
+        tokens
+            .saturating_sub(self.removed)
+            .saturating_add(self.added)
+    }
 }
 
 pub(crate) fn token_prefixes(tokens: impl ExactSizeIterator<Item = usize>) -> Vec<usize> {
@@ -92,9 +101,13 @@ pub(crate) fn plan(
     cuts.dedup();
     let options: Vec<_> = cuts
         .into_iter()
-        .map(|cut| Cleanup {
-            cut,
-            removed: removed_tokens(candidate, &positions, &first_snapshots, cut),
+        .map(|cut| {
+            let (removed, added) = changed_tokens(candidate, &positions, &first_snapshots, cut);
+            Cleanup {
+                cut,
+                removed,
+                added,
+            }
         })
         .collect();
     let cached = |cut: usize| economics.cached_tokens(reused.min(at(cut)));
@@ -106,7 +119,7 @@ pub(crate) fn plan(
     let free_cut = free.map_or(reusable, |option| option.cut);
     let cost = |option: &Cleanup| {
         economics.request_cost(
-            total.saturating_sub(option.removed),
+            option.applied_to(total),
             reused.min(at(option.cut)),
             economics.output_tokens,
         )
@@ -125,21 +138,19 @@ pub(crate) fn plan(
                 .map(|(cost, option)| (*cost, option.cut))
         })
     };
-    let Some(pressure) = pressure.filter(|pressure| {
-        projected(pressure, total, free.map_or(0, |option| option.removed))
-            >= pressure.compaction_point
-    }) else {
+    let Some(pressure) =
+        pressure.filter(|pressure| projected(pressure, total, free) >= pressure.compaction_point)
+    else {
         return match cheapest(&|_| true) {
             Some((_, cut)) => chosen(cut, false),
             None => chosen(free_cut, false),
         };
     };
     let viable =
-        |option: &Cleanup| projected(pressure, total, option.removed) < pressure.compaction_point;
+        |option: &Cleanup| projected(pressure, total, Some(option)) < pressure.compaction_point;
     let compaction_cost = compaction.and_then(|estimate| {
-        let free_removed = free.map_or(0, |option| option.removed);
         let operation = economics.request_cost(
-            total.saturating_sub(free_removed),
+            free.map_or(total, |option| option.applied_to(total)),
             reused.min(at(free_cut)),
             estimate.summary_tokens,
         )?;
@@ -166,10 +177,9 @@ pub(crate) fn plan(
     chosen(free_cut, compaction.is_some())
 }
 
-fn projected(pressure: &Pressure, total: usize, removed: usize) -> usize {
-    total
-        .saturating_sub(removed)
-        .max(pressure.projected.saturating_sub(removed))
+fn projected(pressure: &Pressure, total: usize, cleanup: Option<&Cleanup>) -> usize {
+    let applied = |tokens: usize| cleanup.map_or(tokens, |cleanup| cleanup.applied_to(tokens));
+    applied(total).max(applied(pressure.projected))
 }
 
 pub(crate) fn entry_positions(slots: &[Option<usize>], entries: usize) -> Vec<Option<usize>> {
@@ -199,15 +209,15 @@ fn first_snapshots<'a>(
     first
 }
 
-/// Outdated snapshots at or after `cut` go, and so do withdrawals once nothing before them
-/// shows the file or section they withdraw. A file the model edited since its last snapshot is
-/// shown again once no snapshot of it is left.
-fn removed_tokens(
+/// The tokens a cleanup at `cut` removes and adds. Outdated snapshots at or after `cut` go, and
+/// so do withdrawals once nothing before them shows the file or section they withdraw. A file
+/// the model edited since its last snapshot is shown again once no snapshot of it is left.
+fn changed_tokens(
     candidate: &Candidate<'_>,
     positions: &[Option<usize>],
     first_snapshots: &HashMap<Subject<'_>, usize>,
     cut: usize,
-) -> usize {
+) -> (usize, usize) {
     let tokens = |position: usize| candidate.tokens.get(position).copied().unwrap_or(0);
     let without = |subject: &ContextSource| {
         first_snapshots
@@ -218,7 +228,7 @@ fn removed_tokens(
         .entries
         .iter()
         .filter(|entry| entry.state == ContextEntryState::Edited && without(&entry.source))
-        .map(|entry| estimate_text_tokens(&entry.text))
+        .map(|entry| estimate_text_tokens(&entry.text).saturating_add(ITEM_OVERHEAD_TOKENS))
         .fold(0, usize::saturating_add);
     let removed = candidate
         .entries
@@ -235,7 +245,7 @@ fn removed_tokens(
         })
         .map(|(_, position)| tokens(position))
         .fold(0, usize::saturating_add);
-    removed.saturating_sub(shown_again)
+    (removed, shown_again)
 }
 
 pub(crate) struct Rebuild<'a> {
