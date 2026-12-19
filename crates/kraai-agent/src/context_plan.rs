@@ -4,6 +4,7 @@ use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource};
 use kraai_types::{ITEM_OVERHEAD_TOKENS, MessageId, estimate_text_tokens};
 
 use crate::context_state::Subject;
+use crate::context_state::render::FILE_REPLACED;
 
 mod cost;
 mod layout;
@@ -252,7 +253,14 @@ fn changed_tokens(
             entry.state == ContextEntryState::Edited
                 && !latest_snapshot_kept(spans, &entry.source, cut)
         })
-        .map(|entry| estimate_text_tokens(&entry.text).saturating_add(ITEM_OVERHEAD_TOKENS))
+        .map(|entry| {
+            let text = if without(&entry.source) {
+                estimate_text_tokens(&entry.text)
+            } else {
+                estimate_text_tokens(&format!("{}\n{FILE_REPLACED}", entry.text))
+            };
+            text.saturating_add(ITEM_OVERHEAD_TOKENS)
+        })
         .fold(0, usize::saturating_add);
     let removed = candidate
         .entries

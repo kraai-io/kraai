@@ -652,7 +652,7 @@ fn an_edited_file_is_shown_again_when_the_cut_keeps_only_an_older_snapshot() {
         changed_tokens(&case.candidate(), &positions, &spans, 4),
         (
             1_000,
-            estimate_text_tokens("a Edited") + ITEM_OVERHEAD_TOKENS
+            estimate_text_tokens(&format!("a Edited\n{FILE_REPLACED}")) + ITEM_OVERHEAD_TOKENS
         )
     );
     assert_eq!(
