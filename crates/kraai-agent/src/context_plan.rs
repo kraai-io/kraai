@@ -82,7 +82,7 @@ pub(crate) fn plan(
     let reusable = candidate.reusable.min(candidate.tokens.len());
     let reused = at(reusable);
     let positions = entry_positions(candidate.slots, candidate.entries.len());
-    let first_snapshots = first_snapshots(candidate.entries, &positions);
+    let spans = snapshot_spans(candidate.entries, &positions);
     let mut cuts: Vec<_> = candidate
         .entries
         .iter()
@@ -102,7 +102,7 @@ pub(crate) fn plan(
     let options: Vec<_> = cuts
         .into_iter()
         .map(|cut| {
-            let (removed, added) = changed_tokens(candidate, &positions, &first_snapshots, cut);
+            let (removed, added) = changed_tokens(candidate, &positions, &spans, cut);
             Cleanup {
                 cut,
                 removed,
@@ -192,42 +192,66 @@ pub(crate) fn entry_positions(slots: &[Option<usize>], entries: usize) -> Vec<Op
     positions
 }
 
-/// The position of the first snapshot the request shows of each file or section.
-fn first_snapshots<'a>(
+struct SnapshotSpan {
+    first: usize,
+    last: usize,
+}
+
+/// The positions of the first and last snapshots the request shows of each file or section.
+fn snapshot_spans<'a>(
     entries: &'a [ContextEntry],
     positions: &[Option<usize>],
-) -> HashMap<Subject<'a>, usize> {
-    let mut first = HashMap::new();
+) -> HashMap<Subject<'a>, SnapshotSpan> {
+    let mut spans = HashMap::new();
     for (entry, position) in entries.iter().zip(positions) {
         if let Some(position) = position.filter(|_| entry.state.is_snapshot()) {
-            first
+            spans
                 .entry(Subject::from(&entry.source))
-                .and_modify(|first: &mut usize| *first = (*first).min(position))
-                .or_insert(position);
+                .and_modify(|span: &mut SnapshotSpan| {
+                    span.first = span.first.min(position);
+                    span.last = span.last.max(position);
+                })
+                .or_insert(SnapshotSpan {
+                    first: position,
+                    last: position,
+                });
         }
     }
-    first
+    spans
+}
+
+fn latest_snapshot_kept(
+    spans: &HashMap<Subject<'_>, SnapshotSpan>,
+    source: &ContextSource,
+    cut: usize,
+) -> bool {
+    spans
+        .get(&Subject::from(source))
+        .is_some_and(|span| span.last < cut)
 }
 
 /// The tokens a cleanup at `cut` removes and adds. Outdated snapshots at or after `cut` go, and
 /// so do withdrawals once nothing before them shows the file or section they withdraw. A file
-/// the model edited since its last snapshot is shown again once no snapshot of it is left.
+/// the model edited since its latest snapshot is shown again once that snapshot is gone.
 fn changed_tokens(
     candidate: &Candidate<'_>,
     positions: &[Option<usize>],
-    first_snapshots: &HashMap<Subject<'_>, usize>,
+    spans: &HashMap<Subject<'_>, SnapshotSpan>,
     cut: usize,
 ) -> (usize, usize) {
     let tokens = |position: usize| candidate.tokens.get(position).copied().unwrap_or(0);
     let without = |subject: &ContextSource| {
-        first_snapshots
+        spans
             .get(&Subject::from(subject))
-            .is_none_or(|first| *first >= cut)
+            .is_none_or(|span| span.first >= cut)
     };
     let shown_again = candidate
         .entries
         .iter()
-        .filter(|entry| entry.state == ContextEntryState::Edited && without(&entry.source))
+        .filter(|entry| {
+            entry.state == ContextEntryState::Edited
+                && !latest_snapshot_kept(spans, &entry.source, cut)
+        })
         .map(|entry| estimate_text_tokens(&entry.text).saturating_add(ITEM_OVERHEAD_TOKENS))
         .fold(0, usize::saturating_add);
     let removed = candidate
@@ -261,21 +285,29 @@ pub(crate) struct Rebuild<'a> {
 /// nothing left to withdraw go, and current instruction sections, then current files, move to
 /// the end. When nothing but the system prompt is kept, current instruction sections return to
 /// their place before the conversation instead. A file the model edited since its last snapshot
-/// is shown at the end when the cut leaves no snapshot of it.
+/// is shown at the end when the cut removes its latest snapshot.
 pub(crate) fn rebuild(
     entries: Vec<ContextEntry>,
     cut: usize,
     rebuild: &Rebuild<'_>,
 ) -> Vec<ContextEntry> {
     let positions = entry_positions(rebuild.slots, entries.len());
+    let spans = snapshot_spans(&entries, &positions);
+    let hidden: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            entry.state == ContextEntryState::Edited
+                && latest_snapshot_kept(&spans, &entry.source, cut)
+        })
+        .collect();
     let full = cut <= rebuild.leading;
     let mut sections = Vec::new();
     let mut kept = Vec::new();
     let mut moved = Vec::new();
     let mut edited = Vec::new();
-    for (entry, position) in entries.into_iter().zip(positions) {
+    for ((entry, position), hidden) in entries.into_iter().zip(positions).zip(hidden) {
         if entry.state == ContextEntryState::Edited {
-            edited.push(entry);
+            edited.push((entry, hidden));
             continue;
         }
         let Some(position) = position else {
@@ -306,11 +338,8 @@ pub(crate) fn rebuild(
             ) => kept.push(entry),
         }
     }
-    for entry in edited {
-        let snapshot_kept = kept
-            .iter()
-            .any(|kept| kept.state.is_snapshot() && kept.source.same_subject(&entry.source));
-        if snapshot_kept {
+    for (entry, hidden) in edited {
+        if hidden {
             kept.push(entry);
         } else {
             moved.push(ContextEntry {

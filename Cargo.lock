@@ -3718,6 +3718,7 @@ dependencies = [
 name = "kraai-workspace-fs"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "kraai-io",
  "sha2 0.11.3",
  "thiserror 2.0.21",

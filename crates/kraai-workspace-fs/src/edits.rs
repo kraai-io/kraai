@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
+
 use crate::WorkspaceFsError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,38 +164,29 @@ fn unique_match<'a>(
     if old_text.is_empty() {
         return None;
     }
-    let mut found = None;
-    let mut from = 0;
-    while let Some(offset) = contents.get(from..).and_then(|rest| rest.find(old_text)) {
-        let start_byte = from.saturating_add(offset);
-        let end_byte = start_byte.saturating_add(old_text.len());
-        let first = lines.partition_point(|line| line.content_start < start_byte);
-        let last = lines.partition_point(|line| line.content_end < end_byte);
-        let at_line_start = lines
-            .get(first)
-            .is_some_and(|line| line.content_start == start_byte);
-        if at_line_start
-            && lines
-                .get(last)
-                .is_some_and(|line| line.content_end == end_byte)
-        {
-            let pending = PendingEdit {
+    let searcher = AhoCorasick::builder()
+        .kind(Some(AhoCorasickKind::NoncontiguousNFA))
+        .build([old_text])
+        .ok()?;
+    let mut matches = searcher
+        .find_overlapping_iter(contents)
+        .filter_map(|found| {
+            let first = lines
+                .binary_search_by_key(&found.start(), |line| line.content_start)
+                .ok()?;
+            let last = lines
+                .binary_search_by_key(&found.end(), |line| line.content_end)
+                .ok()?;
+            Some(PendingEdit {
                 start_line: first.saturating_add(1),
                 end_line: last.saturating_add(1),
-                start_byte,
-                end_byte,
+                start_byte: found.start(),
+                end_byte: found.end(),
                 new_text: &edit.new_text,
-            };
-            if found.replace(pending).is_some() {
-                return None;
-            }
-        }
-        let Some(next) = lines.get(first.saturating_add(usize::from(at_line_start))) else {
-            break;
-        };
-        from = next.content_start;
-    }
-    found
+            })
+        });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
 }
 
 fn index_lines(contents: &str) -> Vec<LineSpan> {
