@@ -5,6 +5,8 @@ use std::path::{Component, Path, PathBuf};
 use kraai_persistence::OpenedFile;
 use kraai_types::{ContentPart, ConversationItem, MessageId, OpenFileScope};
 
+pub(crate) mod drops;
+
 const MIN_ABRIDGED_LINES: usize = 4;
 const MIN_ABRIDGED_BYTES: usize = 400;
 const MAX_CANDIDATE_TOKENS: usize = 128;
@@ -184,24 +186,12 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
         }
     }
     elisions.sort_by_key(|elision| elision.output);
-    let mut text = String::with_capacity(stdout.len());
-    let mut next = 0;
-    for elision in &elisions {
-        for line in output.get(next..elision.output).unwrap_or_default() {
-            text.push_str(line);
-            text.push('\n');
-        }
-        text.push_str(&elision.pointer);
-        text.push('\n');
-        next = elision.output + elision.len;
-    }
-    for line in output.get(next..).unwrap_or_default() {
-        text.push_str(line);
-        text.push('\n');
-    }
-    if !stdout.ends_with('\n') {
-        text.pop();
-    }
+    let text = replace_lines(
+        stdout,
+        elisions
+            .iter()
+            .map(|elision| (elision.output, elision.len, elision.pointer.as_str())),
+    );
     let mut references: Vec<_> = elisions.iter().map(|elision| elision.result).collect();
     references.sort_unstable();
     references.dedup();
@@ -347,6 +337,33 @@ fn large_enough(output: &[&str], terminated: bool, start: usize, len: usize) -> 
             >= MIN_ABRIDGED_BYTES
 }
 
+/// `replacements` must be in order and must not overlap.
+fn replace_lines<'a>(
+    stdout: &str,
+    replacements: impl IntoIterator<Item = (usize, usize, &'a str)>,
+) -> String {
+    let output = lines(stdout);
+    let mut text = String::with_capacity(stdout.len());
+    let mut next = 0;
+    for (start, len, pointer) in replacements {
+        for line in output.get(next..start).unwrap_or_default() {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text.push_str(pointer);
+        text.push('\n');
+        next = start + len;
+    }
+    for line in output.get(next..).unwrap_or_default() {
+        text.push_str(line);
+        text.push('\n');
+    }
+    if !stdout.ends_with('\n') {
+        text.pop();
+    }
+    text
+}
+
 fn lines(text: &str) -> Vec<&str> {
     let mut lines: Vec<_> = text.split('\n').collect();
     if lines.last() == Some(&"") {
@@ -376,7 +393,7 @@ struct Run {
     len: usize,
 }
 
-struct FileIndex<'a> {
+pub(crate) struct FileIndex<'a> {
     lines: Vec<&'a str>,
     positions: HashMap<&'a str, Vec<usize>>,
 }

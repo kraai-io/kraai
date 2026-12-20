@@ -11,9 +11,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use ulid::Ulid;
 
+mod drops;
 mod layout;
 mod migration;
 mod texts;
+pub use drops::{DroppedLines, DroppedRead};
 pub use layout::{
     CacheObservation, MeasuredReply, ModelLayout, ModelLayouts, ReplyUsage, RequestLayout,
     SessionLayouts,
@@ -33,6 +35,7 @@ pub struct ContextStateDocument {
     pub entries: Vec<ContextEntry>,
     pub sequence: u64,
     pub layouts: SessionLayouts,
+    pub dropped: Vec<DroppedRead>,
 }
 
 impl ContextStateDocument {
@@ -145,6 +148,7 @@ fn read_document(connection: &Connection, session: &SessionId) -> Result<Context
         entries,
         sequence: stored.sequence,
         layouts: layout::read_layouts(connection, session)?,
+        dropped: drops::read(connection, session)?,
     })
 }
 
@@ -375,6 +379,7 @@ pub struct ContextRefresh {
     pub entries: Vec<ContextEntry>,
     pub sequence: u64,
     pub mutations: Vec<ContextStateMutation>,
+    pub dropped: Vec<DroppedRead>,
 }
 
 #[derive(Debug)]
@@ -602,6 +607,7 @@ impl ContextStateStore for SqliteContextStateStore {
                 let entries =
                     replace_entries(transaction, &session, &mut document, refresh.entries)?;
                 document.sequence = refresh.sequence;
+                drops::append(transaction, &session, refresh.dropped)?;
                 if !refresh.mutations.is_empty() {
                     document.push_event(ContextStateEvent {
                         id: Ulid::generate().to_string(),
@@ -702,6 +708,7 @@ impl ContextStateStore for SqliteContextStateStore {
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
+                drops::revert(transaction, &session, &messages)?;
                 let Some(mut document) = read_existing(transaction, &session)? else {
                     return Ok(());
                 };
@@ -722,9 +729,9 @@ impl ContextStateStore for SqliteContextStateStore {
                 assert_owner(transaction, leases, &session)?;
                 let generation = stored_generation(transaction, &session)?;
                 transaction.execute(
-                    "DELETE FROM records WHERE kind IN ('context', 'context_layouts', ?2)
+                    "DELETE FROM records WHERE kind IN ('context', 'context_layouts', ?2, ?3)
                      AND id = ?1",
-                    [session.as_str(), migration::UNMIGRATED],
+                    [session.as_str(), migration::UNMIGRATED, drops::DROPS],
                 )?;
                 texts::delete_session(transaction, &session)?;
                 if !session_exists(transaction, &session)? {

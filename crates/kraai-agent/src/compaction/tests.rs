@@ -279,6 +279,7 @@ fn prepare(
         &base("instructions", None, Some(&tool)),
         &files("open files"),
         &history,
+        &[],
     );
     Prepared {
         compaction: ContextCompaction {
@@ -288,6 +289,7 @@ fn prepare(
             session_id: SessionId::new("session"),
             prefix: "instructions".into(),
             entries: files("open files"),
+            dropped: Vec::new(),
             generation: 0,
             history,
             message_indices: assembled.indices,
@@ -414,6 +416,7 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
             context.original.script_tool.as_ref(),
         ),
         &files("updated files"),
+        &[],
         &[],
     )
     .request;

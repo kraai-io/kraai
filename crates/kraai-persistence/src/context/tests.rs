@@ -800,3 +800,57 @@ async fn edits_track_what_the_model_knows_of_open_files_only() {
     assert_eq!(store.list(&session).await.unwrap().len(), events);
     fs::remove_dir_all(root).await.unwrap();
 }
+
+fn dropped(message: &str, digest: &str) -> DroppedRead {
+    DroppedRead {
+        message: MessageId::new(message),
+        stdout_digest: digest.into(),
+        lines: vec![DroppedLines {
+            start: 1,
+            len: 4,
+            pointer: String::from("[a.rs lines 1-4]"),
+        }],
+    }
+}
+
+#[tokio::test]
+async fn dropped_reads_accumulate_until_their_message_is_reverted_or_the_context_deleted() {
+    let root = std::env::temp_dir().join(format!("file-context-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let session = SessionId::new("session");
+    let store = SqliteContextStateStore::new(&root);
+    let with_drops = |drops: Vec<DroppedRead>| ContextRefresh {
+        dropped: drops,
+        ..ContextRefresh::default()
+    };
+    save(&store, &session, with_drops(vec![dropped("first", "a")]))
+        .await
+        .unwrap();
+    save(
+        &store,
+        &session,
+        with_drops(vec![dropped("second", "b"), dropped("first", "c")]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.load(&session).await.unwrap().dropped,
+        [
+            dropped("first", "a"),
+            dropped("second", "b"),
+            dropped("first", "c")
+        ]
+    );
+
+    store
+        .revert_messages(&session, &[MessageId::new("first")])
+        .await
+        .unwrap();
+    assert_eq!(
+        store.load(&session).await.unwrap().dropped,
+        [dropped("second", "b")]
+    );
+    store.delete(&session).await.unwrap();
+    assert!(store.load(&session).await.unwrap().dropped.is_empty());
+    fs::remove_dir_all(root).await.unwrap();
+}
