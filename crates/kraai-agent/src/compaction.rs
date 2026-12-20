@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use color_eyre::eyre::{Result, eyre};
 use kraai_persistence::{
-    CompactionCheckpoint, ContextEntry, ContextStateStore, RequestUsageStore, SqliteCompactionStore,
+    CompactionCheckpoint, ContextEntry, ContextStateStore, DroppedRead, RequestUsageStore,
+    SqliteCompactionStore,
 };
 use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest};
 use kraai_types::{
@@ -23,6 +24,7 @@ pub struct ContextCompaction {
     pub(crate) prefix: String,
     /// The entries the compacted request keeps, from [`crate::context_plan::compacted`].
     pub(crate) entries: Vec<ContextEntry>,
+    pub(crate) dropped: Vec<DroppedRead>,
     /// The context generation `entries` were saved at.
     pub(crate) generation: u64,
     pub(crate) history: Arc<[Message]>,
@@ -84,6 +86,7 @@ pub(crate) fn assemble(
     base: &AssemblyBase<'_>,
     entries: &[ContextEntry],
     history: &[Message],
+    dropped: &[DroppedRead],
 ) -> Assembled {
     let mut messages = vec![ConversationItem::System {
         text: base.prefix.to_string(),
@@ -118,9 +121,16 @@ pub(crate) fn assemble(
     }
     messages.reserve(history.len());
     let mut indices = Vec::with_capacity(history.len());
+    let dropped = crate::rereads::drops::by_message(dropped);
     for message in history {
         indices.push(messages.len());
-        messages.push(crate::rereads::model_item(&message.content, &retained));
+        messages.push(crate::rereads::drops::apply(
+            crate::rereads::model_item(&message.content, &retained),
+            dropped
+                .get(&message.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        ));
         slots.push(None);
         for (index, text) in anchored.remove(&message.id).into_iter().flatten() {
             messages.push(ConversationItem::FileContext { text });
@@ -335,6 +345,7 @@ impl ContextCompaction {
                 },
                 &self.entries,
                 self.history.get(end..kept_until).unwrap_or_default(),
+                &self.dropped,
             );
             if last {
                 return Ok(CompactionOutcome {

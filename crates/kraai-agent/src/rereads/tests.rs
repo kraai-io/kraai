@@ -13,7 +13,7 @@ fn opened(path: &Path, scope: OpenFileScope) -> OpenedFile {
 
 use super::*;
 
-fn source(lines: usize) -> String {
+pub(super) fn source(lines: usize) -> String {
     (1..=lines)
         .map(|line| format!("    let value_{line} = compute_something_long({line});\n"))
         .collect()

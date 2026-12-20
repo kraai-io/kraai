@@ -1,8 +1,10 @@
 use super::*;
-use crate::compaction::{AssemblyBase, ContextCompaction, SavedContext, assemble};
+use crate::compaction::{Assembled, AssemblyBase, ContextCompaction, SavedContext, assemble};
 use crate::context_plan::{self, CompactionEstimate, Economics, Pressure, Rebuild};
+use crate::rereads::{self, drops::OpenText};
 use kraai_persistence::{
-    CacheObservation, ContextRefresh, ModelLayout, ModelLayouts, ReplyUsage, RequestLayout,
+    CacheObservation, ContextRefresh, DroppedRead, ModelLayout, ModelLayouts, ReplyUsage,
+    RequestLayout,
 };
 
 const REFRESH_ATTEMPTS: usize = 3;
@@ -230,10 +232,11 @@ impl AgentManager {
             .and_then(|layouts| layouts.submitted.as_ref());
         let workspace = prompt.workspace_dir.clone();
         let opened = document.open_files();
-        let files = tokio::task::spawn_blocking(move || {
+        let mut files = tokio::task::spawn_blocking(move || {
             crate::context_state::read_open_files(opened, &workspace)
         })
         .await?;
+        let contents = crate::context_state::take_contents(&mut files);
         let update = crate::context_state::update_entries(
             document.entries,
             files,
@@ -243,6 +246,7 @@ impl AgentManager {
             sequence,
             &prompt.workspace_dir,
         );
+        let shown = crate::context_state::shown_exactly(&update.entries, contents);
 
         let observation = self
             .cache_observation(session_id, history, submitted, selection)
@@ -255,7 +259,7 @@ impl AgentManager {
             tool: script_tool,
             options: &selection.options,
         };
-        let mut candidate = assemble(&base, &update.entries, history);
+        let mut candidate = assemble(&base, &update.entries, history, &document.dropped);
         let hashes = context_plan::request_hashes(&candidate.request);
         let candidate_digests = context_plan::prefix_digests(&hashes);
         let measurements = Measurements::new(
@@ -296,6 +300,8 @@ impl AgentManager {
                 )
             })
         });
+        let (drops, savings) =
+            drop_open_reads(history, &candidate, &tokens, opaque_reasoning, &shown);
         let compaction_estimate = (!history.is_empty()).then(|| {
             let native = providers
                 .supports_native_compaction(provider_id, model_id)
@@ -328,6 +334,7 @@ impl AgentManager {
                 tokens: &tokens,
                 slots: &candidate.slots,
                 entries: &update.entries,
+                drops: &savings,
                 reusable,
                 opaque_reasoning,
             },
@@ -352,26 +359,33 @@ impl AgentManager {
                 instruction_order: &instruction_order,
             },
         );
-        let (mut request, items, digests, indices, slots) = if entries == update.entries {
-            (
-                candidate.request,
-                hashes,
-                candidate_digests,
-                candidate.indices,
-                candidate.slots,
-            )
-        } else {
-            let assembled = assemble(&base, &entries, history);
-            let items = context_plan::request_hashes(&assembled.request);
-            let digests = context_plan::prefix_digests(&items);
-            (
-                assembled.request,
-                items,
-                digests,
-                assembled.indices,
-                assembled.slots,
-            )
-        };
+        let dropped: Vec<_> = drops
+            .into_iter()
+            .filter(|(position, _)| *position >= plan.cut)
+            .map(|(_, drop)| drop)
+            .collect();
+        let all_dropped: Vec<_> = document.dropped.iter().chain(&dropped).cloned().collect();
+        let (mut request, items, digests, indices, slots) =
+            if entries == update.entries && dropped.is_empty() {
+                (
+                    candidate.request,
+                    hashes,
+                    candidate_digests,
+                    candidate.indices,
+                    candidate.slots,
+                )
+            } else {
+                let assembled = assemble(&base, &entries, history, &all_dropped);
+                let items = context_plan::request_hashes(&assembled.request);
+                let digests = context_plan::prefix_digests(&items);
+                (
+                    assembled.request,
+                    items,
+                    digests,
+                    assembled.indices,
+                    assembled.slots,
+                )
+            };
         request.measured = measurements.measured(&request, &indices);
         let measured_through = measurements.measured_through(&request, &indices, &digests);
         let Some(saved) = context_store
@@ -382,6 +396,7 @@ impl AgentManager {
                     entries,
                     sequence,
                     mutations: update.mutations,
+                    dropped,
                 },
                 &history.iter().map(|message| message.id.clone()).collect(),
             )
@@ -417,6 +432,7 @@ impl AgentManager {
                 &instruction_order,
                 sequence,
             ),
+            dropped: all_dropped,
             generation: saved.generation,
             history: Arc::clone(history),
             message_indices: indices,
@@ -762,4 +778,38 @@ fn compaction_estimate(
             .saturating_add(current_tokens)
             .saturating_add(tail_tokens),
     }
+}
+
+/// The drop each history item would get, by request position, and the tokens each item would
+/// shed. Nothing before reasoning the provider may discard is dropped.
+fn drop_open_reads(
+    history: &[Message],
+    candidate: &Assembled,
+    tokens: &[usize],
+    opaque_reasoning: Option<usize>,
+    shown: &[OpenText],
+) -> (Vec<(usize, DroppedRead)>, Vec<usize>) {
+    let mut savings = vec![0; tokens.len()];
+    let mut drops = Vec::new();
+    if shown.is_empty() {
+        return (drops, savings);
+    }
+    let open = rereads::drops::index(shown);
+    for (message, &position) in history.iter().zip(&candidate.indices) {
+        if opaque_reasoning.is_some_and(|reasoning| position <= reasoning) {
+            continue;
+        }
+        let Some(item) = candidate.request.messages.get(position) else {
+            continue;
+        };
+        let Some(drop) = rereads::drops::drop_open_reads(&message.id, item, &open) else {
+            continue;
+        };
+        let after = rereads::drops::apply(item.clone(), &[&drop]).estimated_tokens();
+        if let (Some(saved), Some(before)) = (savings.get_mut(position), tokens.get(position)) {
+            *saved = before.saturating_sub(after);
+        }
+        drops.push((position, drop));
+    }
+    (drops, savings)
 }

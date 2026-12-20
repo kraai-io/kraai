@@ -6,6 +6,8 @@ use kraai_io::fs::{ScopedReadError, read_regular_text_file, read_scoped_text_fil
 use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource, OpenedFile};
 use kraai_types::{ContextStateMutation, OpenFileScope};
 
+use crate::rereads::drops::OpenText;
+
 mod notices;
 pub(crate) mod render;
 pub(crate) use notices::{SectionChange, notifications};
@@ -23,6 +25,7 @@ pub(crate) struct FileRead {
     shown: String,
     result: Result<String, String>,
     digest: Option<String>,
+    contents: Option<String>,
 }
 
 pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<FileRead> {
@@ -31,10 +34,13 @@ pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<
         .map(|opened| {
             let shown = display_path(&opened.path, workspace);
             let mut digest = None;
+            let mut read = None;
             let result = match read_open_file(&opened) {
                 Ok(contents) => {
                     digest = Some(kraai_workspace_fs::content_digest(&contents));
-                    Ok(render_file(&shown, &contents))
+                    let rendered = render_file(&shown, &contents);
+                    read = Some(contents);
+                    Ok(rendered)
                 }
                 Err(OpenReadFailure::Remove(reason)) => Err(reason),
                 Err(OpenReadFailure::Unavailable(error)) => Ok(format!(
@@ -46,8 +52,47 @@ pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<
                 shown,
                 result,
                 digest,
+                contents: read,
             }
         })
+        .collect()
+}
+
+/// Takes the contents read of each file, for [`shown_exactly`].
+pub(crate) fn take_contents(files: &mut [FileRead]) -> Vec<(PathBuf, OpenText)> {
+    files
+        .iter_mut()
+        .filter_map(|file| {
+            let contents = file.contents.take()?;
+            Some((
+                file.opened.path.clone(),
+                OpenText {
+                    display: file.shown.clone(),
+                    contents,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Whether the current entry of the file at `path` is a snapshot of it, not an earlier snapshot
+/// the model updated through its own edits.
+pub(crate) fn shows_exactly(entries: &[ContextEntry], path: &Path) -> bool {
+    entries.iter().any(|entry| {
+        entry.state == ContextEntryState::Current
+            && matches!(&entry.source, ContextSource::File { path: shown, .. } if shown == path)
+    })
+}
+
+/// The files whose current entry shows the contents that were read.
+pub(crate) fn shown_exactly(
+    entries: &[ContextEntry],
+    contents: Vec<(PathBuf, OpenText)>,
+) -> Vec<OpenText> {
+    contents
+        .into_iter()
+        .filter(|(path, _)| shows_exactly(entries, path))
+        .map(|(_, text)| text)
         .collect()
 }
 

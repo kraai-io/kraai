@@ -3589,6 +3589,7 @@ dependencies = [
  "kraai-script-protocol",
  "kraai-test-support",
  "kraai-types",
+ "kraai-workspace-fs",
  "notify 8.2.0",
  "rusqlite",
  "serde",

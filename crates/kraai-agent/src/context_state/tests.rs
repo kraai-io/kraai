@@ -127,6 +127,7 @@ fn read(path: &str, opened: &str, result: Result<&str, &str>) -> FileRead {
         shown: path.into(),
         result: result.map(str::to_string).map_err(str::to_string),
         digest: None,
+        contents: None,
     }
 }
 

@@ -19,6 +19,8 @@ pub(crate) struct Candidate<'a> {
     pub(crate) tokens: &'a [usize],
     pub(crate) slots: &'a [Option<usize>],
     pub(crate) entries: &'a [ContextEntry],
+    /// The tokens each item sheds once its reads of open files are dropped.
+    pub(crate) drops: &'a [usize],
     /// Leading items that the previous request for this model already sent.
     pub(crate) reusable: usize,
     /// The last item replaying reasoning the provider may discard once anything before it
@@ -41,7 +43,8 @@ pub(crate) struct CompactionEstimate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Plan {
-    /// Items before `cut` stay exactly as sent; the rest is rebuilt without outdated entries.
+    /// Items before `cut` stay exactly as sent; the rest is rebuilt without outdated entries
+    /// or reads of open files.
     pub(crate) cut: usize,
     pub(crate) compact: bool,
 }
@@ -84,12 +87,19 @@ pub(crate) fn plan(
     let reused = at(reusable);
     let positions = entry_positions(candidate.slots, candidate.entries.len());
     let spans = snapshot_spans(candidate.entries, &positions);
+    let dropped = candidate
+        .drops
+        .iter()
+        .enumerate()
+        .filter(|(_, tokens)| **tokens > 0)
+        .map(|(position, _)| position);
     let mut cuts: Vec<_> = candidate
         .entries
         .iter()
         .zip(&positions)
         .filter(|(entry, _)| entry.state == ContextEntryState::Superseded)
         .filter_map(|(_, position)| *position)
+        .chain(dropped)
         .filter(|position| *position < reusable)
         .filter(|position| {
             candidate
@@ -231,9 +241,10 @@ fn latest_snapshot_kept(
         .is_some_and(|span| span.last < cut)
 }
 
-/// The tokens a cleanup at `cut` removes and adds. Outdated snapshots at or after `cut` go, and
-/// so do withdrawals once nothing before them shows the file or section they withdraw. A file
-/// the model edited since its latest snapshot is shown again once that snapshot is gone.
+/// The tokens a cleanup at `cut` removes and adds. Outdated snapshots and reads of open files at
+/// or after `cut` go, and so do withdrawals once nothing before them shows the file or section
+/// they withdraw. A file the model edited since its latest snapshot is shown again once that
+/// snapshot is gone.
 fn changed_tokens(
     candidate: &Candidate<'_>,
     positions: &[Option<usize>],
@@ -276,6 +287,14 @@ fn changed_tokens(
             }
         })
         .map(|(_, position)| tokens(position))
+        .chain(
+            candidate
+                .drops
+                .get(cut..)
+                .unwrap_or_default()
+                .iter()
+                .copied(),
+        )
         .fold(0, usize::saturating_add);
     (removed, shown_again)
 }

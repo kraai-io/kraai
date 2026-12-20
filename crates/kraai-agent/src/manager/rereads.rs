@@ -16,11 +16,8 @@ impl AgentManager {
         workspace: &Path,
         stdout: &str,
     ) -> AgentResult<Option<AbridgedStdout>> {
-        let opened = self
-            .context_state_store
-            .load(&record.session_id)
-            .await?
-            .open_files();
+        let document = self.context_state_store.load(&record.session_id).await?;
+        let opened = document.open_files();
         let (script, workspace, stdout, open_files) = (
             script.to_owned(),
             workspace.to_owned(),
@@ -51,14 +48,38 @@ impl AgentManager {
             )
             .await?;
         let retained: HashSet<_> = history.iter().map(|message| &message.id).collect();
+        let dropped = rereads::drops::by_message(&document.dropped);
         let (ids, texts): (Vec<_>, Vec<_>) = history
             .iter()
             .filter(|message| matches!(message.content, ConversationItem::ScriptResult { .. }))
             .map(|message| {
-                let item = rereads::model_item(&message.content, &retained);
+                let item = rereads::drops::apply(
+                    rereads::model_item(&message.content, &retained),
+                    dropped
+                        .get(&message.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                );
                 (message.id.clone(), visible_stdout(&item))
             })
             .unzip();
+        let is_open = |file: &rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
+        let shown_exactly = |file: &rereads::ReadFile| {
+            is_open(file) && crate::context_state::shows_exactly(&document.entries, &file.path)
+        };
+        let read_open: Vec<_> = shown
+            .iter()
+            .filter_map(|index| files.get(*index))
+            .filter(|file| shown_exactly(file))
+            .collect();
+        let mut notices = Vec::new();
+        if !read_open.is_empty() {
+            notices.push(rereads::already_open(&read_open));
+        }
+        let files: Vec<_> = files
+            .into_iter()
+            .filter(|file| !shown_exactly(file))
+            .collect();
         let reminded = history
             .iter()
             .any(|message| rereads::reminded(&message.content, &retained));
@@ -67,16 +88,6 @@ impl AgentManager {
             (rereads::abridge(&stdout, &files, &texts), files, stdout)
         })
         .await?;
-        let is_open = |file: &&rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
-        let read_open: Vec<_> = shown
-            .iter()
-            .filter_map(|index| files.get(*index))
-            .filter(is_open)
-            .collect();
-        let mut notices = Vec::new();
-        if !read_open.is_empty() {
-            notices.push(rereads::already_open(&read_open));
-        }
         let can_open = record
             .profile
             .commands

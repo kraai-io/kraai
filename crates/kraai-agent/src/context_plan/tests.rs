@@ -69,6 +69,7 @@ struct Case {
     entries: Vec<ContextEntry>,
     reusable: usize,
     opaque_reasoning: Option<usize>,
+    drops: Vec<usize>,
 }
 
 impl Case {
@@ -79,6 +80,7 @@ impl Case {
             entries: &self.entries,
             reusable: self.reusable,
             opaque_reasoning: self.opaque_reasoning,
+            drops: &self.drops,
         }
     }
 
@@ -100,6 +102,7 @@ fn two_stale(first: usize, second: usize, between: usize, reusable: usize) -> Ca
         ],
         reusable,
         opaque_reasoning: None,
+        drops: Vec::new(),
     }
 }
 
@@ -189,6 +192,7 @@ fn a_context_tier_can_make_a_cleanup_worth_it() {
         entries: vec![file("a", Superseded, Some("m1"))],
         reusable: 3,
         opaque_reasoning: None,
+        drops: Vec::new(),
     };
     let mut economics = economics(Some(&price));
     assert_eq!(case.plan(&economics).cut, 3);
@@ -298,6 +302,7 @@ fn withdrawals_go_with_the_last_snapshot_they_withdraw() {
         ],
         reusable: 6,
         opaque_reasoning: None,
+        drops: Vec::new(),
     };
     let positions = entry_positions(&case.slots, case.entries.len());
     let spans = snapshot_spans(&case.entries, &positions);
@@ -608,6 +613,7 @@ fn an_edited_file_is_shown_again_only_when_the_cut_removes_its_last_snapshot() {
         ],
         reusable: 7,
         opaque_reasoning: None,
+        drops: Vec::new(),
     };
     let positions = entry_positions(&case.slots, case.entries.len());
     let spans = snapshot_spans(&case.entries, &positions);
@@ -645,6 +651,7 @@ fn an_edited_file_is_shown_again_when_the_cut_keeps_only_an_older_snapshot() {
         ],
         reusable: 7,
         opaque_reasoning: None,
+        drops: Vec::new(),
     };
     let positions = entry_positions(&case.slots, case.entries.len());
     let spans = snapshot_spans(&case.entries, &positions);
@@ -682,4 +689,57 @@ fn compaction_shows_edited_files_as_current() {
             ..file("a", ContextEntryState::Edited, Some("m2"))
         }]
     );
+}
+
+fn read_of_open_file(read: usize, dropped: usize, after: usize) -> Case {
+    Case {
+        tokens: vec![100, read, after],
+        slots: slots(3, &[]),
+        entries: Vec::new(),
+        reusable: 3,
+        opaque_reasoning: None,
+        drops: vec![0, dropped, 0],
+    }
+}
+
+#[test]
+fn dropping_a_read_of_an_open_file_is_a_cleanup_priced_like_the_others() {
+    let rates = rates(1.0, 4.0, Some(0.1), None);
+    let price = |usage: &TokenUsage| rates.estimate(usage);
+    let priced = economics(Some(&price));
+    assert_eq!(read_of_open_file(20_000, 19_000, 100).plan(&priced).cut, 1);
+    assert_eq!(
+        read_of_open_file(20_000, 19_000, 20_000).plan(&priced).cut,
+        3
+    );
+    let before_reasoning = Case {
+        opaque_reasoning: Some(1),
+        ..read_of_open_file(20_000, 19_000, 100)
+    };
+    assert_eq!(before_reasoning.plan(&priced).cut, 3);
+}
+
+#[test]
+fn dropping_unsent_reads_of_open_files_can_avoid_compaction() {
+    let rates = rates(1.0, 4.0, Some(0.1), None);
+    let price = |usage: &TokenUsage| rates.estimate(usage);
+    let priced = economics(Some(&price));
+    let estimate = || CompactionEstimate {
+        kept_tokens: 100,
+        result_tokens: 1_000,
+        summary_tokens: 500,
+    };
+    let unsent = |dropped| Case {
+        reusable: 2,
+        drops: vec![0, 0, dropped],
+        ..read_of_open_file(1_000, 0, 10_000)
+    };
+    assert_eq!(
+        pressured(&unsent(9_000), &priced, 5_000, estimate()),
+        Plan {
+            cut: 2,
+            compact: false
+        }
+    );
+    assert!(pressured(&unsent(0), &priced, 5_000, estimate()).compact);
 }
