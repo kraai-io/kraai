@@ -12,6 +12,7 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ANCHORS: usize = 32;
 
 pub(crate) struct ReadFile {
+    pub(crate) path: PathBuf,
     display: String,
     text: String,
 }
@@ -20,6 +21,7 @@ impl ReadFile {
     #[cfg(test)]
     pub(crate) fn new(display: &str, text: &str) -> Self {
         Self {
+            path: PathBuf::from(display),
             display: display.to_owned(),
             text: text.to_owned(),
         }
@@ -30,6 +32,7 @@ impl ReadFile {
 pub(crate) struct Abridged {
     pub(crate) stdout: String,
     pub(crate) references: Vec<usize>,
+    pub(crate) files: Vec<usize>,
 }
 
 pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFile> {
@@ -51,6 +54,7 @@ pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFi
             let display = path.strip_prefix(workspace).unwrap_or(&path);
             files.push(ReadFile {
                 display: display.display().to_string(),
+                path: std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()),
                 text,
             });
             if files.len() == MAX_CANDIDATE_FILES {
@@ -80,21 +84,26 @@ fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
     (u64::try_from(text.len()).ok()? <= MAX_FILE_BYTES).then_some(text)
 }
 
-pub(crate) fn has_rereads(stdout: &str, files: &[ReadFile]) -> bool {
+pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
     let output = lines(stdout);
-    files.iter().any(|file| {
-        FileIndex::new(&file.text)
-            .runs(&output)
-            .iter()
-            .any(|run| large_enough(&output, run.output, run.len))
-    })
+    files
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| {
+            FileIndex::new(&file.text)
+                .runs(&output)
+                .iter()
+                .any(|run| large_enough(&output, run.output, run.len))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Option<Abridged> {
     let output = lines(stdout);
     let earlier: Vec<_> = earlier.iter().map(|text| lines(text)).collect();
     let mut elisions: Vec<Elision> = Vec::new();
-    for file in files {
+    for (file_index, file) in files.iter().enumerate() {
         let index = FileIndex::new(&file.text);
         let reads: Vec<_> = index
             .runs(&output)
@@ -122,6 +131,7 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                     len: end - start,
                     pointer: pointer(&file.display, start, end, earlier.len() - result),
                     result,
+                    file: file_index,
                 };
                 if large_enough(&output, elision.output, elision.len)
                     && !elisions.iter().any(|other| other.overlaps(&elision))
@@ -156,9 +166,13 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     let mut references: Vec<_> = elisions.iter().map(|elision| elision.result).collect();
     references.sort_unstable();
     references.dedup();
+    let mut reread: Vec<_> = elisions.iter().map(|elision| elision.file).collect();
+    reread.sort_unstable();
+    reread.dedup();
     Some(Abridged {
         stdout: text,
         references,
+        files: reread,
     })
 }
 
@@ -192,6 +206,37 @@ pub(crate) fn model_item(
     item.clone()
 }
 
+pub(crate) fn reminded(item: &ConversationItem, retained: &HashSet<&MessageId>) -> bool {
+    matches!(
+        item,
+        ConversationItem::ScriptResult {
+            abridged: Some(abridged),
+            ..
+        } if abridged.reminder && abridged.references.iter().all(|id| retained.contains(id))
+    )
+}
+
+pub(crate) fn already_open(files: &[&ReadFile]) -> String {
+    let names: Vec<_> = files.iter().map(|file| file.display.as_str()).collect();
+    let (is, its, it) = if names.len() == 1 {
+        ("is", "its", "it")
+    } else {
+        ("are", "their", "them")
+    };
+    format!(
+        "{} {is} open, so {its} current contents are already in your context. No need to read {it}.",
+        names.join(", ")
+    )
+}
+
+pub(crate) fn reminder(files: &[&ReadFile]) -> String {
+    let names: Vec<_> = files.iter().map(|file| file.display.as_str()).collect();
+    format!(
+        "You read {} before. Open files you reread with `kraai-open-files` so they stay current without rereading.",
+        names.join(", ")
+    )
+}
+
 fn pointer(display: &str, start: usize, end: usize, ago: usize) -> String {
     let results = if ago == 1 {
         "tool result"
@@ -209,6 +254,7 @@ struct Elision {
     len: usize,
     pointer: String,
     result: usize,
+    file: usize,
 }
 
 impl Elision {

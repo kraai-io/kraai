@@ -25,6 +25,7 @@ fn view<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> ToolCallResultView<'a> {
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &NO_REWRITES,
+        notices: &[],
     }
 }
 
@@ -40,6 +41,7 @@ fn every_rendered_part_reads_back_in_order() {
         sandbox_blocked: Some(&granted),
         sandbox_hint: None,
         rewrites: &rewrites,
+        notices: &[],
         ..view(b"out\n", b"err")
     });
     let parsed = parse_tool_call_result(&rendered).unwrap();

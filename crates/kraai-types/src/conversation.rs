@@ -204,6 +204,8 @@ pub enum ConversationItem {
 pub struct AbridgedOutput {
     pub text: String,
     pub references: Vec<MessageId>,
+    #[serde(default)]
+    pub reminder: bool,
 }
 
 impl ConversationItem {

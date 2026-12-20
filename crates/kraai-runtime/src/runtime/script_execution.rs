@@ -62,6 +62,7 @@ impl CompletedScriptExecution {
         stdout: &[u8],
         stdout_file: Option<&Path>,
         stderr_file: Option<&Path>,
+        notices: &[String],
     ) -> Result<String> {
         let outcome = self.record.outcome()?;
         Ok(render_tool_call_result(ToolCallResultView {
@@ -80,6 +81,7 @@ impl CompletedScriptExecution {
                 .then_some(&self.record.effective_capabilities),
             sandbox_hint: self.record.sandbox_hint,
             rewrites: &self.record.rewrites,
+            notices,
         }))
     }
 
@@ -88,7 +90,7 @@ impl CompletedScriptExecution {
         stdout_file: Option<&Path>,
         stderr_file: Option<&Path>,
     ) -> Result<kraai_types::MessageContent> {
-        let text = self.render_text(&self.output.stdout, stdout_file, stderr_file)?;
+        let text = self.render_text(&self.output.stdout, stdout_file, stderr_file, &[])?;
         let mut content = kraai_types::MessageContent::from(text);
         content.0.extend(
             self.record
@@ -134,8 +136,10 @@ impl RuntimeCore {
                     abridged.stdout.as_bytes(),
                     stdout_file,
                     stderr_file,
+                    &abridged.notices,
                 )?,
                 references: abridged.references,
+                reminder: abridged.reminder,
             }),
             None => None,
         };
@@ -166,7 +170,7 @@ impl RuntimeCore {
         Ok(self
             .agent_manager
             .abridge_rereads(
-                &completed.record.source_message_id,
+                &completed.record,
                 &String::from_utf8_lossy(&source),
                 workspace,
                 stdout,

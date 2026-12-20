@@ -4,12 +4,14 @@ use crate::rereads;
 pub struct AbridgedStdout {
     pub stdout: String,
     pub references: Vec<MessageId>,
+    pub notices: Vec<String>,
+    pub reminder: bool,
 }
 
 impl AgentManager {
     pub async fn abridge_rereads(
         &self,
-        source_message: &MessageId,
+        record: &kraai_persistence::ScriptExecutionRecord,
         script: &str,
         workspace: &Path,
         stdout: &str,
@@ -18,15 +20,16 @@ impl AgentManager {
             (script.to_owned(), workspace.to_owned(), stdout.to_owned());
         let candidates = tokio::task::spawn_blocking(move || {
             let files = rereads::read_candidate_files(&script, &workspace);
-            rereads::has_rereads(&stdout, &files).then_some((files, stdout))
+            let shown = rereads::shown_files(&stdout, &files);
+            (!shown.is_empty()).then_some((files, shown, stdout))
         })
         .await?;
-        let Some((files, stdout)) = candidates else {
+        let Some((files, shown, stdout)) = candidates else {
             return Ok(None);
         };
         let Some(generation) = self
             .message_store
-            .get(source_message)
+            .get(&record.source_message_id)
             .await?
             .and_then(|message| message.generation)
         else {
@@ -34,7 +37,7 @@ impl AgentManager {
         };
         let history = self
             .retained_history(
-                source_message,
+                &record.source_message_id,
                 (&generation.provider_id, &generation.model_id),
             )
             .await?;
@@ -47,18 +50,61 @@ impl AgentManager {
                 (message.id.clone(), visible_stdout(&item))
             })
             .unzip();
-        let abridged = tokio::task::spawn_blocking(move || {
+        let reminded = history
+            .iter()
+            .any(|message| rereads::reminded(&message.content, &retained));
+        let opened = self
+            .context_state_store
+            .load(&record.session_id)
+            .await?
+            .open_files();
+        let (abridged, files, stdout) = tokio::task::spawn_blocking(move || {
             let texts: Vec<_> = texts.iter().map(String::as_str).collect();
-            rereads::abridge(&stdout, &files, &texts)
+            (rereads::abridge(&stdout, &files, &texts), files, stdout)
         })
         .await?;
-        Ok(abridged.map(|abridged| AbridgedStdout {
-            stdout: abridged.stdout,
-            references: abridged
-                .references
-                .into_iter()
-                .filter_map(|index| ids.get(index).cloned())
-                .collect(),
+        let is_open = |file: &&rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
+        let read_open: Vec<_> = shown
+            .iter()
+            .filter_map(|index| files.get(*index))
+            .filter(is_open)
+            .collect();
+        let mut notices = Vec::new();
+        if !read_open.is_empty() {
+            notices.push(rereads::already_open(&read_open));
+        }
+        let can_open = record
+            .profile
+            .commands
+            .iter()
+            .any(|command| command == kraai_commands::open_files::METADATA.id);
+        let unopened: Vec<_> = abridged
+            .iter()
+            .flat_map(|abridged| &abridged.files)
+            .filter_map(|index| files.get(*index))
+            .filter(|file| !is_open(file))
+            .collect();
+        let reminder = can_open && !reminded && !unopened.is_empty();
+        if reminder {
+            notices.push(rereads::reminder(&unopened));
+        }
+        let (stdout, references) = match abridged {
+            Some(abridged) => (
+                abridged.stdout,
+                abridged
+                    .references
+                    .into_iter()
+                    .filter_map(|index| ids.get(index).cloned())
+                    .collect(),
+            ),
+            None if notices.is_empty() => return Ok(None),
+            None => (stdout, Vec::new()),
+        };
+        Ok(Some(AbridgedStdout {
+            stdout,
+            references,
+            notices,
+            reminder,
         }))
     }
 }

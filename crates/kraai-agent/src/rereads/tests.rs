@@ -21,6 +21,7 @@ fn unchanged_reread_points_to_the_earlier_read() {
                 "[src/lib.rs lines 1-40 unchanged since you read them 2 tool results ago]\n"
             ),
             references: vec![0],
+            files: vec![0],
         }
     );
 }
@@ -177,6 +178,7 @@ fn model_sees_the_abridged_text_only_while_its_references_are_in_context() {
     let item = script_result(Some(AbridgedOutput {
         text: String::from("short"),
         references: vec![earlier.clone()],
+        reminder: false,
     }));
     let text =
         |retained: &HashSet<&MessageId>| model_item(&item, retained).display_text().into_owned();
@@ -185,5 +187,42 @@ fn model_sees_the_abridged_text_only_while_its_references_are_in_context() {
     assert_eq!(
         model_item(&script_result(None), &HashSet::new()).display_text(),
         "full"
+    );
+}
+
+#[test]
+fn a_reminder_counts_only_while_the_model_still_sees_it() {
+    let earlier = MessageId::new(ulid::Ulid::generate());
+    let abridged = |reminder| {
+        script_result(Some(AbridgedOutput {
+            text: String::from("short"),
+            references: vec![earlier.clone()],
+            reminder,
+        }))
+    };
+    let retained = HashSet::from([&earlier]);
+    assert!(reminded(&abridged(true), &retained));
+    assert!(!reminded(&abridged(true), &HashSet::new()));
+    assert!(!reminded(&abridged(false), &retained));
+    assert!(!reminded(&script_result(None), &retained));
+}
+
+#[test]
+fn notices_name_every_file_they_are_about() {
+    let (lib, main) = (
+        ReadFile::new("src/lib.rs", ""),
+        ReadFile::new("src/main.rs", ""),
+    );
+    assert_eq!(
+        reminder(&[&lib, &main]),
+        "You read src/lib.rs, src/main.rs before. Open files you reread with `kraai-open-files` so they stay current without rereading."
+    );
+    assert_eq!(
+        already_open(&[&lib]),
+        "src/lib.rs is open, so its current contents are already in your context. No need to read it."
+    );
+    assert_eq!(
+        already_open(&[&lib, &main]),
+        "src/lib.rs, src/main.rs are open, so their current contents are already in your context. No need to read them."
     );
 }
