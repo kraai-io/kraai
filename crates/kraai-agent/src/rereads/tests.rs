@@ -1,6 +1,16 @@
 use kraai_execution_types::{ScriptExecutionOutcome, ScriptExecutionStatus};
 use kraai_types::{AbridgedOutput, MessageContent, ToolCallId};
 
+fn opened(path: &Path, scope: OpenFileScope) -> OpenedFile {
+    OpenedFile {
+        path: path.to_owned(),
+        scope,
+        opened_event: String::from("event"),
+        message_id: None,
+        known: None,
+    }
+}
+
 use super::*;
 
 fn source(lines: usize) -> String {
@@ -21,6 +31,7 @@ fn unchanged_reread_points_to_the_earlier_read() {
                 "[src/lib.rs lines 1-40 unchanged since you read them 2 tool results ago]\n"
             ),
             references: vec![0],
+            files: vec![0],
         }
     );
 }
@@ -137,23 +148,34 @@ fn candidate_files_come_from_paths_the_script_names() {
     std::fs::write(root.join("notes.md"), "notes\n").unwrap();
     let outside = std::env::temp_dir().join(format!("kraai-outside-{}", ulid::Ulid::generate()));
     std::fs::write(&outside, "outside\n").unwrap();
+    let canonical = outside.canonicalize().unwrap();
 
     let script = format!(
         "open --raw ./src/lib.rs | lines | first 10\ncat \"notes.md\" src/lib.rs missing.rs src {}",
         outside.display()
     );
-    let files = read_candidate_files(&script, &root);
-    let found: Vec<_> = files
-        .iter()
-        .map(|file| (file.display.replace('\\', "/"), file.text.as_str()))
-        .collect();
+    let found = |opened: &[OpenedFile]| -> Vec<_> {
+        read_candidate_files(&script, &root, opened)
+            .into_iter()
+            .map(|file| (file.display.replace('\\', "/"), file.text))
+            .collect()
+    };
+    let workspace = [
+        (String::from("src/lib.rs"), String::from("lib\n")),
+        (String::from("notes.md"), String::from("notes\n")),
+    ];
+    assert_eq!(found(&[]), workspace);
+    let mut with_open_host_file = workspace.to_vec();
+    with_open_host_file.push((
+        outside.display().to_string().replace('\\', "/"),
+        String::from("outside\n"),
+    ));
     assert_eq!(
-        found,
-        [
-            (String::from("src/lib.rs"), "lib\n"),
-            (String::from("notes.md"), "notes\n")
-        ]
+        found(&[opened(&canonical, OpenFileScope::Host)]),
+        with_open_host_file
     );
+    let workspace_scoped = opened(&canonical, OpenFileScope::Workspace { root: root.clone() });
+    assert_eq!(found(&[workspace_scoped]), workspace);
 
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_file(&outside).unwrap();
@@ -177,6 +199,7 @@ fn model_sees_the_abridged_text_only_while_its_references_are_in_context() {
     let item = script_result(Some(AbridgedOutput {
         text: String::from("short"),
         references: vec![earlier.clone()],
+        reminder: false,
     }));
     let text =
         |retained: &HashSet<&MessageId>| model_item(&item, retained).display_text().into_owned();
@@ -186,4 +209,117 @@ fn model_sees_the_abridged_text_only_while_its_references_are_in_context() {
         model_item(&script_result(None), &HashSet::new()).display_text(),
         "full"
     );
+}
+
+#[test]
+fn a_reminder_counts_only_while_the_model_still_sees_it() {
+    let earlier = MessageId::new(ulid::Ulid::generate());
+    let abridged = |reminder| {
+        script_result(Some(AbridgedOutput {
+            text: String::from("short"),
+            references: vec![earlier.clone()],
+            reminder,
+        }))
+    };
+    let retained = HashSet::from([&earlier]);
+    assert!(reminded(&abridged(true), &retained));
+    assert!(!reminded(&abridged(true), &HashSet::new()));
+    assert!(!reminded(&abridged(false), &retained));
+    assert!(!reminded(&script_result(None), &retained));
+}
+
+#[test]
+fn notices_name_every_file_they_are_about() {
+    let (lib, main) = (
+        ReadFile::new("src/lib.rs", ""),
+        ReadFile::new("src/main.rs", ""),
+    );
+    assert_eq!(
+        reminder(&[&lib, &main]),
+        "You read src/lib.rs, src/main.rs before. Open files you reread with `kraai-open-files` so they stay current without rereading."
+    );
+    assert_eq!(
+        already_open(&[&lib]),
+        "src/lib.rs is open, so its current contents are already in your context. No need to read it."
+    );
+    assert_eq!(
+        already_open(&[&lib, &main]),
+        "src/lib.rs, src/main.rs are open, so their current contents are already in your context. No need to read them."
+    );
+}
+
+#[test]
+fn the_byte_threshold_counts_only_newlines_in_stdout() {
+    let line = "x".repeat(99);
+    let file = format!("{line}\n").repeat(4);
+    let files = [ReadFile::new("src/lib.rs", &file)];
+    assert_eq!(shown_files(&file, &files), [0]);
+    assert!(shown_files(file.trim_end(), &files).is_empty());
+}
+
+#[test]
+fn identical_files_are_left_out_of_the_reminder() {
+    let file = source(40);
+    let files = [
+        ReadFile::new("src/a.rs", &file),
+        ReadFile::new("src/b.rs", &file),
+    ];
+    let abridged = abridge(&file, &files, &[&file]).unwrap();
+    assert!(abridged.stdout.starts_with("[src/a.rs lines 1-40"));
+    assert!(abridged.files.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_open_host_file_read_through_a_symlink_is_found() {
+    let root = std::env::temp_dir().join(format!("kraai-rereads-{}", ulid::Ulid::generate()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let outside = std::env::temp_dir().join(format!("kraai-outside-{}", ulid::Ulid::generate()));
+    std::fs::write(&outside, "outside\n").unwrap();
+    let alias = std::env::temp_dir().join(format!("kraai-alias-{}", ulid::Ulid::generate()));
+    std::os::unix::fs::symlink(&outside, &alias).unwrap();
+
+    let files = read_candidate_files(
+        &format!("cat {}", alias.display()),
+        &root,
+        &[opened(
+            &outside.canonicalize().unwrap(),
+            OpenFileScope::Host,
+        )],
+    );
+    let [file] = files.as_slice() else {
+        panic!("expected one file, found {}", files.len());
+    };
+    assert_eq!(file.path, outside.canonicalize().unwrap());
+    assert_eq!(file.text, "outside\n");
+
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::fs::remove_file(&outside).unwrap();
+}
+
+#[test]
+fn overlapping_matches_from_different_files_are_left_out_of_the_reminder() {
+    let b = source(20);
+    let a: String = b.lines().take(10).map(|line| format!("{line}\n")).collect();
+    let a = format!("{a}fn only_in_a() {{}}\n");
+    let files = [ReadFile::new("src/a.rs", &a), ReadFile::new("src/b.rs", &b)];
+    let abridged = abridge(&b, &files, &[&b]).unwrap();
+    assert!(abridged.files.is_empty());
+}
+
+#[test]
+fn a_match_dropped_for_overlap_still_keeps_other_files_out_of_the_reminder() {
+    let b = source(20);
+    let lines: Vec<_> = b.lines().map(|line| format!("{line}\n")).collect();
+    let a = format!("{}fn only_in_a() {{}}\n", lines[..10].concat());
+    let c = format!("{}fn only_in_c() {{}}\n", lines[10..].concat());
+    let files = [
+        ReadFile::new("src/a.rs", &a),
+        ReadFile::new("src/b.rs", &b),
+        ReadFile::new("src/c.rs", &c),
+    ];
+    let abridged = abridge(&b, &files, &[&b]).unwrap();
+    assert!(abridged.files.is_empty());
 }

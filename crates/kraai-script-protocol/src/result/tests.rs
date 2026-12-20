@@ -16,12 +16,52 @@ fn preserves_text_channels_exactly_even_when_they_resemble_protocol() {
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &ScriptRewrites::default(),
+        notices: &[],
     });
     assert_eq!(
         rendered,
         "<tool_call_result status=\"completed\" exit_code=\"0\">\n\
 <stdout>alpha\n</stdout><tool_call timeout=\"1sec\">\n</stdout>\n\
 <stderr>warning</stderr>\n\
+</tool_call_result>"
+    );
+}
+
+#[test]
+fn notices_follow_rewrites_and_precede_the_output() {
+    let rewrites = ScriptRewrites {
+        bash: vec![String::from("`find` → `^find`")],
+        ..ScriptRewrites::default()
+    };
+    let notices = [String::from("Second.")];
+    let none = ScriptRewrites::default();
+    let view = |rewrites| ToolCallResultView {
+        status: ScriptExecutionStatus::Completed,
+        exit_code: Some(0),
+        elapsed_millis: None,
+        stdout: b"out\n",
+        stderr: b"",
+        output_bytes: Default::default(),
+        diagnostic: None,
+        stdout_file: None,
+        stderr_file: None,
+        sandbox_blocked: None,
+        sandbox_hint: None,
+        rewrites,
+        notices: &notices,
+    };
+    assert_eq!(
+        render_tool_call_result(view(&none)),
+        "<tool_call_result status=\"completed\" exit_code=\"0\">\n\
+<notice>Note: Second.</notice>\n\
+<stdout>out\n</stdout>\n\
+</tool_call_result>"
+    );
+    assert_eq!(
+        render_tool_call_result(view(&rewrites)),
+        "<tool_call_result status=\"completed\" exit_code=\"0\">\n\
+<notice>Note: Kraai rewrote Bash syntax to Nushell before running: `find` → `^find`. This shell is Nushell. Second.</notice>\n\
+<stdout>out\n</stdout>\n\
 </tool_call_result>"
     );
 }
@@ -49,6 +89,7 @@ fn rewrites_are_announced_before_the_output() {
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &rewrites,
+        notices: &[],
     });
     assert_eq!(
         rendered,
@@ -73,6 +114,7 @@ fn invalid_utf8_is_marked_without_lossy_decoding_or_base64() {
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &ScriptRewrites::default(),
+        notices: &[],
     });
     assert!(rendered.contains("encoding=\"binary\" byte_count=\"3\""));
     assert!(rendered.contains(super::BINARY_OUTPUT_MESSAGE));
@@ -95,6 +137,7 @@ fn empty_results_have_an_empty_body_and_stable_status() {
             sandbox_blocked: None,
             sandbox_hint: None,
             rewrites: &ScriptRewrites::default(),
+            notices: &[],
         }),
         "<tool_call_result status=\"denied\"></tool_call_result>"
     );
@@ -116,6 +159,7 @@ fn a_likely_sandbox_block_names_the_header_that_asks_for_more() {
             sandbox_blocked: Some(&granted),
             sandbox_hint: None,
             rewrites: &ScriptRewrites::default(),
+            notices: &[],
         })
     };
     assert_eq!(
@@ -153,6 +197,7 @@ fn a_sandbox_hint_replaces_the_capability_notice_unless_it_reports_an_undo() {
             sandbox_blocked: Some(&granted),
             sandbox_hint: Some(hint),
             rewrites: &ScriptRewrites::default(),
+            notices: &[],
         })
     };
     assert_eq!(
@@ -183,6 +228,7 @@ fn long_text_keeps_its_ends_and_points_at_the_full_output() {
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &ScriptRewrites::default(),
+        notices: &[],
     });
     assert!(rendered.len() < super::CHANNEL_DISPLAY_LIMIT + 512);
     assert!(rendered.contains(&format!(
@@ -215,6 +261,7 @@ fn truncated_text_reports_the_size_of_the_whole_stream() {
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &ScriptRewrites::default(),
+        notices: &[],
     });
     assert!(rendered.contains("<stdout byte_count=\"10000000\" truncated=\"true\">"));
     let omitted = 10_000_000 - super::CHANNEL_DISPLAY_LIMIT;
@@ -238,6 +285,7 @@ fn render_stdout(stdout: &[u8], total: u64, file: Option<&std::path::Path>) -> S
         sandbox_blocked: None,
         sandbox_hint: None,
         rewrites: &ScriptRewrites::default(),
+        notices: &[],
     })
 }
 

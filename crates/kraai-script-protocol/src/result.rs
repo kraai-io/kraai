@@ -44,6 +44,7 @@ pub struct ToolCallResultView<'a> {
     pub sandbox_blocked: Option<&'a SandboxCapabilities>,
     pub sandbox_hint: Option<SandboxHint>,
     pub rewrites: &'a ScriptRewrites,
+    pub notices: &'a [String],
 }
 
 pub fn render_tool_call_result(result: ToolCallResultView<'_>) -> String {
@@ -61,11 +62,12 @@ pub fn render_tool_call_result(result: ToolCallResultView<'_>) -> String {
         || result.diagnostic.is_some_and(|value| !value.is_empty())
         || result.sandbox_blocked.is_some()
         || result.sandbox_hint.is_some()
-        || !result.rewrites.is_empty();
+        || !result.rewrites.is_empty()
+        || !result.notices.is_empty();
     if has_body {
         rendered.push('\n');
-        if !result.rewrites.is_empty() {
-            push_rewrite_notice(&mut rendered, result.rewrites);
+        if !result.rewrites.is_empty() || !result.notices.is_empty() {
+            push_notice(&mut rendered, result.rewrites, result.notices);
         }
         render_channel(
             &mut rendered,
@@ -102,7 +104,7 @@ pub fn render_tool_call_result(result: ToolCallResultView<'_>) -> String {
     rendered
 }
 
-fn push_rewrite_notice(rendered: &mut String, rewrites: &ScriptRewrites) {
+fn push_notice(rendered: &mut String, rewrites: &ScriptRewrites, notices: &[String]) {
     let mut notes = Vec::new();
     if rewrites.merged_calls > 1 {
         notes.push(format!(
@@ -126,6 +128,7 @@ fn push_rewrite_notice(rendered: &mut String, rewrites: &ScriptRewrites) {
             rewrites.bash.join(", ")
         ));
     }
+    notes.extend(notices.iter().cloned());
     rendered.push_str("<notice>Note: ");
     rendered.push_str(&notes.join(" "));
     rendered.push_str("</notice>\n");

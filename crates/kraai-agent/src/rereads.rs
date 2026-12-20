@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use kraai_types::{ContentPart, ConversationItem, MessageId};
+use kraai_persistence::OpenedFile;
+use kraai_types::{ContentPart, ConversationItem, MessageId, OpenFileScope};
 
 const MIN_ABRIDGED_LINES: usize = 4;
 const MIN_ABRIDGED_BYTES: usize = 400;
@@ -12,6 +13,7 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ANCHORS: usize = 32;
 
 pub(crate) struct ReadFile {
+    pub(crate) path: PathBuf,
     display: String,
     text: String,
 }
@@ -20,6 +22,7 @@ impl ReadFile {
     #[cfg(test)]
     pub(crate) fn new(display: &str, text: &str) -> Self {
         Self {
+            path: PathBuf::from(display),
             display: display.to_owned(),
             text: text.to_owned(),
         }
@@ -30,9 +33,14 @@ impl ReadFile {
 pub(crate) struct Abridged {
     pub(crate) stdout: String,
     pub(crate) references: Vec<usize>,
+    pub(crate) files: Vec<usize>,
 }
 
-pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFile> {
+pub(crate) fn read_candidate_files(
+    script: &str,
+    workspace: &Path,
+    opened: &[OpenedFile],
+) -> Vec<ReadFile> {
     let mut tokens = HashSet::new();
     let mut paths = Vec::new();
     let mut files = Vec::new();
@@ -47,10 +55,18 @@ pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFi
         if paths.contains(&path) {
             continue;
         }
-        if let Some(text) = read_workspace_file(workspace, &path) {
+        let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let text = read_workspace_file(workspace, &path).or_else(|| {
+            opened
+                .iter()
+                .find(|open| open.path == canonical)
+                .and_then(read_open_file)
+        });
+        if let Some(text) = text {
             let display = path.strip_prefix(workspace).unwrap_or(&path);
             files.push(ReadFile {
                 display: display.display().to_string(),
+                path: canonical,
                 text,
             });
             if files.len() == MAX_CANDIDATE_FILES {
@@ -69,7 +85,20 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
-    let file = kraai_io::fs::open_scoped_file(workspace, path).ok()?;
+    read_capped(kraai_io::fs::open_scoped_file(workspace, path).ok()?)
+}
+
+fn read_open_file(open: &OpenedFile) -> Option<String> {
+    match &open.scope {
+        OpenFileScope::Workspace { root } => read_workspace_file(root, &open.path),
+        OpenFileScope::Host => read_capped(
+            kraai_io::fs::open_regular_file(&open.path, kraai_io::fs::FinalSymlinkPolicy::Follow)
+                .ok()?,
+        ),
+    }
+}
+
+fn read_capped(file: std::fs::File) -> Option<String> {
     if file.metadata().ok()?.len() > MAX_FILE_BYTES {
         return None;
     }
@@ -80,26 +109,34 @@ fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
     (u64::try_from(text.len()).ok()? <= MAX_FILE_BYTES).then_some(text)
 }
 
-pub(crate) fn has_rereads(stdout: &str, files: &[ReadFile]) -> bool {
+pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
     let output = lines(stdout);
-    files.iter().any(|file| {
-        FileIndex::new(&file.text)
-            .runs(&output)
-            .iter()
-            .any(|run| large_enough(&output, run.output, run.len))
-    })
+    let terminated = stdout.ends_with('\n');
+    files
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| {
+            FileIndex::new(&file.text)
+                .runs(&output)
+                .iter()
+                .any(|run| large_enough(&output, terminated, run.output, run.len))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Option<Abridged> {
     let output = lines(stdout);
+    let terminated = stdout.ends_with('\n');
     let earlier: Vec<_> = earlier.iter().map(|text| lines(text)).collect();
     let mut elisions: Vec<Elision> = Vec::new();
-    for file in files {
+    let mut runs = Vec::new();
+    for (file_index, file) in files.iter().enumerate() {
         let index = FileIndex::new(&file.text);
         let reads: Vec<_> = index
             .runs(&output)
             .into_iter()
-            .filter(|run| large_enough(&output, run.output, run.len))
+            .filter(|run| large_enough(&output, terminated, run.output, run.len))
             .collect();
         if reads.is_empty() {
             continue;
@@ -115,6 +152,7 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                 })
             })
             .collect();
+        runs.extend(reads.iter().map(|read| (read.output, read.len, file_index)));
         for read in reads {
             for (start, end, result) in covered_segments(read, &covers) {
                 let elision = Elision {
@@ -122,10 +160,13 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                     len: end - start,
                     pointer: pointer(&file.display, start, end, earlier.len() - result),
                     result,
+                    file: Some(file_index),
                 };
-                if large_enough(&output, elision.output, elision.len)
-                    && !elisions.iter().any(|other| other.overlaps(&elision))
-                {
+                let keep = large_enough(&output, terminated, elision.output, elision.len)
+                    && !elisions
+                        .iter()
+                        .any(|other| other.overlaps(elision.output, elision.len));
+                if keep {
                     elisions.push(elision);
                 }
             }
@@ -133,6 +174,14 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     }
     if elisions.is_empty() {
         return None;
+    }
+    for elision in &mut elisions {
+        if runs
+            .iter()
+            .any(|&(start, len, file)| Some(file) != elision.file && elision.overlaps(start, len))
+        {
+            elision.file = None;
+        }
     }
     elisions.sort_by_key(|elision| elision.output);
     let mut text = String::with_capacity(stdout.len());
@@ -156,9 +205,13 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     let mut references: Vec<_> = elisions.iter().map(|elision| elision.result).collect();
     references.sort_unstable();
     references.dedup();
+    let mut reread: Vec<_> = elisions.iter().filter_map(|elision| elision.file).collect();
+    reread.sort_unstable();
+    reread.dedup();
     Some(Abridged {
         stdout: text,
         references,
+        files: reread,
     })
 }
 
@@ -192,6 +245,37 @@ pub(crate) fn model_item(
     item.clone()
 }
 
+pub(crate) fn reminded(item: &ConversationItem, retained: &HashSet<&MessageId>) -> bool {
+    matches!(
+        item,
+        ConversationItem::ScriptResult {
+            abridged: Some(abridged),
+            ..
+        } if abridged.reminder && abridged.references.iter().all(|id| retained.contains(id))
+    )
+}
+
+pub(crate) fn already_open(files: &[&ReadFile]) -> String {
+    let names: Vec<_> = files.iter().map(|file| file.display.as_str()).collect();
+    let (is, its, it) = if names.len() == 1 {
+        ("is", "its", "it")
+    } else {
+        ("are", "their", "them")
+    };
+    format!(
+        "{} {is} open, so {its} current contents are already in your context. No need to read {it}.",
+        names.join(", ")
+    )
+}
+
+pub(crate) fn reminder(files: &[&ReadFile]) -> String {
+    let names: Vec<_> = files.iter().map(|file| file.display.as_str()).collect();
+    format!(
+        "You read {} before. Open files you reread with `kraai-open-files` so they stay current without rereading.",
+        names.join(", ")
+    )
+}
+
 fn pointer(display: &str, start: usize, end: usize, ago: usize) -> String {
     let results = if ago == 1 {
         "tool result"
@@ -209,11 +293,12 @@ struct Elision {
     len: usize,
     pointer: String,
     result: usize,
+    file: Option<usize>,
 }
 
 impl Elision {
-    fn overlaps(&self, other: &Self) -> bool {
-        self.output < other.output + other.len && other.output < self.output + self.len
+    fn overlaps(&self, output: usize, len: usize) -> bool {
+        self.output < output + len && output < self.output + self.len
     }
 }
 
@@ -249,7 +334,8 @@ fn covered_segments(read: Run, covers: &[Cover]) -> Vec<(usize, usize, usize)> {
     segments
 }
 
-fn large_enough(output: &[&str], start: usize, len: usize) -> bool {
+fn large_enough(output: &[&str], terminated: bool, start: usize, len: usize) -> bool {
+    let unterminated = usize::from(!terminated && start + len == output.len());
     len >= MIN_ABRIDGED_LINES
         && output
             .get(start..start + len)
@@ -257,6 +343,7 @@ fn large_enough(output: &[&str], start: usize, len: usize) -> bool {
             .iter()
             .map(|line| line.len() + 1)
             .sum::<usize>()
+            .saturating_sub(unterminated)
             >= MIN_ABRIDGED_BYTES
 }
 
