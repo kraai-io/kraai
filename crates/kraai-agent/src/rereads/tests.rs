@@ -143,18 +143,23 @@ fn candidate_files_come_from_paths_the_script_names() {
         "open --raw ./src/lib.rs | lines | first 10\ncat \"notes.md\" src/lib.rs missing.rs src {}",
         outside.display()
     );
-    let files = read_candidate_files(&script, &root);
-    let found: Vec<_> = files
-        .iter()
-        .map(|file| (file.display.replace('\\', "/"), file.text.as_str()))
-        .collect();
-    assert_eq!(
-        found,
-        [
-            (String::from("src/lib.rs"), "lib\n"),
-            (String::from("notes.md"), "notes\n")
-        ]
-    );
+    let found = |opened: &[PathBuf]| -> Vec<_> {
+        read_candidate_files(&script, &root, opened)
+            .into_iter()
+            .map(|file| (file.display.replace('\\', "/"), file.text))
+            .collect()
+    };
+    let workspace = [
+        (String::from("src/lib.rs"), String::from("lib\n")),
+        (String::from("notes.md"), String::from("notes\n")),
+    ];
+    assert_eq!(found(&[]), workspace);
+    let mut with_open_host_file = workspace.to_vec();
+    with_open_host_file.push((
+        outside.display().to_string().replace('\\', "/"),
+        String::from("outside\n"),
+    ));
+    assert_eq!(found(std::slice::from_ref(&outside)), with_open_host_file);
 
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_file(&outside).unwrap();
@@ -225,4 +230,25 @@ fn notices_name_every_file_they_are_about() {
         already_open(&[&lib, &main]),
         "src/lib.rs, src/main.rs are open, so their current contents are already in your context. No need to read them."
     );
+}
+
+#[test]
+fn the_byte_threshold_counts_only_newlines_in_stdout() {
+    let line = "x".repeat(99);
+    let file = format!("{line}\n").repeat(4);
+    let files = [ReadFile::new("src/lib.rs", &file)];
+    assert_eq!(shown_files(&file, &files), [0]);
+    assert!(shown_files(file.trim_end(), &files).is_empty());
+}
+
+#[test]
+fn identical_files_are_left_out_of_the_reminder() {
+    let file = source(40);
+    let files = [
+        ReadFile::new("src/a.rs", &file),
+        ReadFile::new("src/b.rs", &file),
+    ];
+    let abridged = abridge(&file, &files, &[&file]).unwrap();
+    assert!(abridged.stdout.starts_with("[src/a.rs lines 1-40"));
+    assert!(abridged.files.is_empty());
 }

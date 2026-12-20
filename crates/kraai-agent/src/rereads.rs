@@ -35,7 +35,11 @@ pub(crate) struct Abridged {
     pub(crate) files: Vec<usize>,
 }
 
-pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFile> {
+pub(crate) fn read_candidate_files(
+    script: &str,
+    workspace: &Path,
+    opened: &[PathBuf],
+) -> Vec<ReadFile> {
     let mut tokens = HashSet::new();
     let mut paths = Vec::new();
     let mut files = Vec::new();
@@ -50,7 +54,13 @@ pub(crate) fn read_candidate_files(script: &str, workspace: &Path) -> Vec<ReadFi
         if paths.contains(&path) {
             continue;
         }
-        if let Some(text) = read_workspace_file(workspace, &path) {
+        let text = read_workspace_file(workspace, &path).or_else(|| {
+            opened
+                .contains(&path)
+                .then(|| std::fs::File::open(&path).ok().and_then(read_capped))
+                .flatten()
+        });
+        if let Some(text) = text {
             let display = path.strip_prefix(workspace).unwrap_or(&path);
             files.push(ReadFile {
                 display: display.display().to_string(),
@@ -73,7 +83,10 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
-    let file = kraai_io::fs::open_scoped_file(workspace, path).ok()?;
+    read_capped(kraai_io::fs::open_scoped_file(workspace, path).ok()?)
+}
+
+fn read_capped(file: std::fs::File) -> Option<String> {
     if file.metadata().ok()?.len() > MAX_FILE_BYTES {
         return None;
     }
@@ -86,6 +99,7 @@ fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
 
 pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
     let output = lines(stdout);
+    let terminated = stdout.ends_with('\n');
     files
         .iter()
         .enumerate()
@@ -93,7 +107,7 @@ pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
             FileIndex::new(&file.text)
                 .runs(&output)
                 .iter()
-                .any(|run| large_enough(&output, run.output, run.len))
+                .any(|run| large_enough(&output, terminated, run.output, run.len))
         })
         .map(|(index, _)| index)
         .collect()
@@ -101,6 +115,7 @@ pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
 
 pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Option<Abridged> {
     let output = lines(stdout);
+    let terminated = stdout.ends_with('\n');
     let earlier: Vec<_> = earlier.iter().map(|text| lines(text)).collect();
     let mut elisions: Vec<Elision> = Vec::new();
     for (file_index, file) in files.iter().enumerate() {
@@ -108,7 +123,7 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
         let reads: Vec<_> = index
             .runs(&output)
             .into_iter()
-            .filter(|run| large_enough(&output, run.output, run.len))
+            .filter(|run| large_enough(&output, terminated, run.output, run.len))
             .collect();
         if reads.is_empty() {
             continue;
@@ -131,9 +146,16 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                     len: end - start,
                     pointer: pointer(&file.display, start, end, earlier.len() - result),
                     result,
-                    file: file_index,
+                    file: Some(file_index),
                 };
-                if large_enough(&output, elision.output, elision.len)
+                if let Some(tie) = elisions
+                    .iter_mut()
+                    .find(|other| other.output == elision.output && other.len == elision.len)
+                {
+                    if tie.file != elision.file {
+                        tie.file = None;
+                    }
+                } else if large_enough(&output, terminated, elision.output, elision.len)
                     && !elisions.iter().any(|other| other.overlaps(&elision))
                 {
                     elisions.push(elision);
@@ -166,7 +188,7 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     let mut references: Vec<_> = elisions.iter().map(|elision| elision.result).collect();
     references.sort_unstable();
     references.dedup();
-    let mut reread: Vec<_> = elisions.iter().map(|elision| elision.file).collect();
+    let mut reread: Vec<_> = elisions.iter().filter_map(|elision| elision.file).collect();
     reread.sort_unstable();
     reread.dedup();
     Some(Abridged {
@@ -254,7 +276,7 @@ struct Elision {
     len: usize,
     pointer: String,
     result: usize,
-    file: usize,
+    file: Option<usize>,
 }
 
 impl Elision {
@@ -295,7 +317,8 @@ fn covered_segments(read: Run, covers: &[Cover]) -> Vec<(usize, usize, usize)> {
     segments
 }
 
-fn large_enough(output: &[&str], start: usize, len: usize) -> bool {
+fn large_enough(output: &[&str], terminated: bool, start: usize, len: usize) -> bool {
+    let unterminated = usize::from(!terminated && start + len == output.len());
     len >= MIN_ABRIDGED_LINES
         && output
             .get(start..start + len)
@@ -303,6 +326,7 @@ fn large_enough(output: &[&str], start: usize, len: usize) -> bool {
             .iter()
             .map(|line| line.len() + 1)
             .sum::<usize>()
+            .saturating_sub(unterminated)
             >= MIN_ABRIDGED_BYTES
 }
 
