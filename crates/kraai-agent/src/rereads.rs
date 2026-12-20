@@ -130,6 +130,7 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     let terminated = stdout.ends_with('\n');
     let earlier: Vec<_> = earlier.iter().map(|text| lines(text)).collect();
     let mut elisions: Vec<Elision> = Vec::new();
+    let mut runs = Vec::new();
     for (file_index, file) in files.iter().enumerate() {
         let index = FileIndex::new(&file.text);
         let reads: Vec<_> = index
@@ -151,6 +152,7 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                 })
             })
             .collect();
+        runs.extend(reads.iter().map(|read| (read.output, read.len, file_index)));
         for read in reads {
             for (start, end, result) in covered_segments(read, &covers) {
                 let elision = Elision {
@@ -160,13 +162,10 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                     result,
                     file: Some(file_index),
                 };
-                let mut keep = large_enough(&output, terminated, elision.output, elision.len);
-                for other in elisions.iter_mut().filter(|other| other.overlaps(&elision)) {
-                    keep = false;
-                    if other.file != elision.file {
-                        other.file = None;
-                    }
-                }
+                let keep = large_enough(&output, terminated, elision.output, elision.len)
+                    && !elisions
+                        .iter()
+                        .any(|other| other.overlaps(elision.output, elision.len));
                 if keep {
                     elisions.push(elision);
                 }
@@ -175,6 +174,14 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     }
     if elisions.is_empty() {
         return None;
+    }
+    for elision in &mut elisions {
+        if runs
+            .iter()
+            .any(|&(start, len, file)| Some(file) != elision.file && elision.overlaps(start, len))
+        {
+            elision.file = None;
+        }
     }
     elisions.sort_by_key(|elision| elision.output);
     let mut text = String::with_capacity(stdout.len());
@@ -290,8 +297,8 @@ struct Elision {
 }
 
 impl Elision {
-    fn overlaps(&self, other: &Self) -> bool {
-        self.output < other.output + other.len && other.output < self.output + self.len
+    fn overlaps(&self, output: usize, len: usize) -> bool {
+        self.output < output + len && output < self.output + self.len
     }
 }
 

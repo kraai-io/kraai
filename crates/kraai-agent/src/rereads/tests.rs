@@ -308,3 +308,18 @@ fn overlapping_matches_from_different_files_are_left_out_of_the_reminder() {
     let abridged = abridge(&b, &files, &[&b]).unwrap();
     assert!(abridged.files.is_empty());
 }
+
+#[test]
+fn a_match_dropped_for_overlap_still_keeps_other_files_out_of_the_reminder() {
+    let b = source(20);
+    let lines: Vec<_> = b.lines().map(|line| format!("{line}\n")).collect();
+    let a = format!("{}fn only_in_a() {{}}\n", lines[..10].concat());
+    let c = format!("{}fn only_in_c() {{}}\n", lines[10..].concat());
+    let files = [
+        ReadFile::new("src/a.rs", &a),
+        ReadFile::new("src/b.rs", &b),
+        ReadFile::new("src/c.rs", &c),
+    ];
+    let abridged = abridge(&b, &files, &[&b]).unwrap();
+    assert!(abridged.files.is_empty());
+}
