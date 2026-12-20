@@ -242,9 +242,13 @@ async fn reads_of_an_open_file_are_left_out_and_say_it_is_already_in_context() {
     let Reads {
         file,
         sent,
+        shown,
         requests,
         ..
     } = read_repeatedly("open-files-profile", 2, Opened::Yes).await;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().all(|text| text.contains(&file)));
     let notice = "<notice>Note: lib.rs is open, so its current contents are already in your context. No need to read it.</notice>";
     let pointer = "[lib.rs lines 1-40 left out because the file was open]";
     assert!(
@@ -259,6 +263,7 @@ async fn reads_of_an_open_file_are_left_out_and_say_it_is_already_in_context() {
 async fn reads_of_an_open_file_the_model_edited_stay() {
     let Reads { file, sent, .. } =
         read_repeatedly("open-files-profile", 2, Opened::ThenEdited).await;
+    assert_eq!(sent.len(), 2);
     assert!(sent[0].contains(&file));
     assert!(
         sent[1].contains("[lib.rs lines 1-40 unchanged since you read them 1 tool result ago]")
