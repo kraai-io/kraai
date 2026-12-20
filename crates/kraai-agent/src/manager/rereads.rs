@@ -16,22 +16,19 @@ impl AgentManager {
         workspace: &Path,
         stdout: &str,
     ) -> AgentResult<Option<AbridgedStdout>> {
-        let opened: Vec<_> = self
+        let opened = self
             .context_state_store
             .load(&record.session_id)
             .await?
-            .open_files()
-            .into_iter()
-            .map(|open| open.path)
-            .collect();
-        let (script, workspace, stdout, open_paths) = (
+            .open_files();
+        let (script, workspace, stdout, open_files) = (
             script.to_owned(),
             workspace.to_owned(),
             stdout.to_owned(),
             opened.clone(),
         );
         let candidates = tokio::task::spawn_blocking(move || {
-            let files = rereads::read_candidate_files(&script, &workspace, &open_paths);
+            let files = rereads::read_candidate_files(&script, &workspace, &open_files);
             let shown = rereads::shown_files(&stdout, &files);
             (!shown.is_empty()).then_some((files, shown, stdout))
         })
@@ -70,7 +67,7 @@ impl AgentManager {
             (rereads::abridge(&stdout, &files, &texts), files, stdout)
         })
         .await?;
-        let is_open = |file: &&rereads::ReadFile| opened.contains(&file.path);
+        let is_open = |file: &&rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
         let read_open: Vec<_> = shown
             .iter()
             .filter_map(|index| files.get(*index))

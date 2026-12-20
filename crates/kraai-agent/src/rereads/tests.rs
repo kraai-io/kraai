@@ -1,6 +1,16 @@
 use kraai_execution_types::{ScriptExecutionOutcome, ScriptExecutionStatus};
 use kraai_types::{AbridgedOutput, MessageContent, ToolCallId};
 
+fn opened(path: &Path, scope: OpenFileScope) -> OpenedFile {
+    OpenedFile {
+        path: path.to_owned(),
+        scope,
+        opened_event: String::from("event"),
+        message_id: None,
+        known: None,
+    }
+}
+
 use super::*;
 
 fn source(lines: usize) -> String {
@@ -138,12 +148,13 @@ fn candidate_files_come_from_paths_the_script_names() {
     std::fs::write(root.join("notes.md"), "notes\n").unwrap();
     let outside = std::env::temp_dir().join(format!("kraai-outside-{}", ulid::Ulid::generate()));
     std::fs::write(&outside, "outside\n").unwrap();
+    let canonical = outside.canonicalize().unwrap();
 
     let script = format!(
         "open --raw ./src/lib.rs | lines | first 10\ncat \"notes.md\" src/lib.rs missing.rs src {}",
         outside.display()
     );
-    let found = |opened: &[PathBuf]| -> Vec<_> {
+    let found = |opened: &[OpenedFile]| -> Vec<_> {
         read_candidate_files(&script, &root, opened)
             .into_iter()
             .map(|file| (file.display.replace('\\', "/"), file.text))
@@ -159,7 +170,12 @@ fn candidate_files_come_from_paths_the_script_names() {
         outside.display().to_string().replace('\\', "/"),
         String::from("outside\n"),
     ));
-    assert_eq!(found(std::slice::from_ref(&outside)), with_open_host_file);
+    assert_eq!(
+        found(&[opened(&canonical, OpenFileScope::Host)]),
+        with_open_host_file
+    );
+    let workspace_scoped = opened(&canonical, OpenFileScope::Workspace { root: root.clone() });
+    assert_eq!(found(&[workspace_scoped]), workspace);
 
     std::fs::remove_dir_all(&root).unwrap();
     std::fs::remove_file(&outside).unwrap();
@@ -250,5 +266,45 @@ fn identical_files_are_left_out_of_the_reminder() {
     ];
     let abridged = abridge(&file, &files, &[&file]).unwrap();
     assert!(abridged.stdout.starts_with("[src/a.rs lines 1-40"));
+    assert!(abridged.files.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_open_host_file_read_through_a_symlink_is_found() {
+    let root = std::env::temp_dir().join(format!("kraai-rereads-{}", ulid::Ulid::generate()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let outside = std::env::temp_dir().join(format!("kraai-outside-{}", ulid::Ulid::generate()));
+    std::fs::write(&outside, "outside\n").unwrap();
+    let alias = std::env::temp_dir().join(format!("kraai-alias-{}", ulid::Ulid::generate()));
+    std::os::unix::fs::symlink(&outside, &alias).unwrap();
+
+    let files = read_candidate_files(
+        &format!("cat {}", alias.display()),
+        &root,
+        &[opened(
+            &outside.canonicalize().unwrap(),
+            OpenFileScope::Host,
+        )],
+    );
+    let [file] = files.as_slice() else {
+        panic!("expected one file, found {}", files.len());
+    };
+    assert_eq!(file.path, outside.canonicalize().unwrap());
+    assert_eq!(file.text, "outside\n");
+
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_file(&alias).unwrap();
+    std::fs::remove_file(&outside).unwrap();
+}
+
+#[test]
+fn overlapping_matches_from_different_files_are_left_out_of_the_reminder() {
+    let b = source(20);
+    let a: String = b.lines().take(10).map(|line| format!("{line}\n")).collect();
+    let a = format!("{a}fn only_in_a() {{}}\n");
+    let files = [ReadFile::new("src/a.rs", &a), ReadFile::new("src/b.rs", &b)];
+    let abridged = abridge(&b, &files, &[&b]).unwrap();
     assert!(abridged.files.is_empty());
 }

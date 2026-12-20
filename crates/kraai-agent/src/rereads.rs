@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use kraai_types::{ContentPart, ConversationItem, MessageId};
+use kraai_persistence::OpenedFile;
+use kraai_types::{ContentPart, ConversationItem, MessageId, OpenFileScope};
 
 const MIN_ABRIDGED_LINES: usize = 4;
 const MIN_ABRIDGED_BYTES: usize = 400;
@@ -38,7 +39,7 @@ pub(crate) struct Abridged {
 pub(crate) fn read_candidate_files(
     script: &str,
     workspace: &Path,
-    opened: &[PathBuf],
+    opened: &[OpenedFile],
 ) -> Vec<ReadFile> {
     let mut tokens = HashSet::new();
     let mut paths = Vec::new();
@@ -54,17 +55,18 @@ pub(crate) fn read_candidate_files(
         if paths.contains(&path) {
             continue;
         }
+        let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         let text = read_workspace_file(workspace, &path).or_else(|| {
             opened
-                .contains(&path)
-                .then(|| std::fs::File::open(&path).ok().and_then(read_capped))
-                .flatten()
+                .iter()
+                .find(|open| open.path == canonical)
+                .and_then(read_open_file)
         });
         if let Some(text) = text {
             let display = path.strip_prefix(workspace).unwrap_or(&path);
             files.push(ReadFile {
                 display: display.display().to_string(),
-                path: std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()),
+                path: canonical,
                 text,
             });
             if files.len() == MAX_CANDIDATE_FILES {
@@ -84,6 +86,16 @@ fn normalize(path: &Path) -> PathBuf {
 
 fn read_workspace_file(workspace: &Path, path: &Path) -> Option<String> {
     read_capped(kraai_io::fs::open_scoped_file(workspace, path).ok()?)
+}
+
+fn read_open_file(open: &OpenedFile) -> Option<String> {
+    match &open.scope {
+        OpenFileScope::Workspace { root } => read_workspace_file(root, &open.path),
+        OpenFileScope::Host => read_capped(
+            kraai_io::fs::open_regular_file(&open.path, kraai_io::fs::FinalSymlinkPolicy::Follow)
+                .ok()?,
+        ),
+    }
 }
 
 fn read_capped(file: std::fs::File) -> Option<String> {
@@ -148,16 +160,14 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                     result,
                     file: Some(file_index),
                 };
-                if let Some(tie) = elisions
-                    .iter_mut()
-                    .find(|other| other.output == elision.output && other.len == elision.len)
-                {
-                    if tie.file != elision.file {
-                        tie.file = None;
+                let mut keep = large_enough(&output, terminated, elision.output, elision.len);
+                for other in elisions.iter_mut().filter(|other| other.overlaps(&elision)) {
+                    keep = false;
+                    if other.file != elision.file {
+                        other.file = None;
                     }
-                } else if large_enough(&output, terminated, elision.output, elision.len)
-                    && !elisions.iter().any(|other| other.overlaps(&elision))
-                {
+                }
+                if keep {
                     elisions.push(elision);
                 }
             }
