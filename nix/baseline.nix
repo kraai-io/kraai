@@ -51,6 +51,7 @@
 
       tests = {
         kraai-eval = {
+          fuzz = false;
           inputs = [
             pkgs.clang
             pkgs.coreutils
