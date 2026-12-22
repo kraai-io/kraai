@@ -126,3 +126,23 @@ fn empty_task_items_fit_narrow_widths() {
         }
     }
 }
+
+#[test]
+fn footnotes_keep_their_text_when_the_marker_is_too_wide() {
+    let label = "a-long-label";
+    let source = format!("[^{label}]: source");
+    for width in 1..=40 {
+        let lines = render_message(&source, width, Style::default());
+        let text: String = lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .flat_map(|span| span.text.chars())
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        assert_eq!(text, format!("[^{label}]:source"), "width {width}");
+        assert!(lines.iter().all(|line| {
+            let line: String = line.spans.iter().map(|span| span.text.as_str()).collect();
+            crate::components::display_width(&line) <= width
+        }));
+    }
+}

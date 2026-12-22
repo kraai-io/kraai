@@ -115,8 +115,20 @@ fn blocks(node: Node<'_>, width: usize, normal: Style) -> Vec<RenderedLine> {
         NodeValue::FootnoteDefinition(footnote) => {
             let marker = format!("[^{}]: ", footnote.name);
             let indent = " ".repeat(crate::components::display_width(&marker));
-            let child = child_blocks(node, width.saturating_sub(indent.len()), normal);
-            lines = prefixed(child, &marker, &indent, normal, width);
+            if indent.len() > width / 2 {
+                ChatHistory::push_wrapped_lines(
+                    &mut lines,
+                    marker.trim_end(),
+                    width,
+                    normal,
+                    "",
+                    "",
+                );
+                lines.extend(child_blocks(node, width, normal));
+            } else {
+                let child = child_blocks(node, width.saturating_sub(indent.len()), normal);
+                lines = prefixed(child, &marker, &indent, normal, width);
+            }
         }
         NodeValue::BlockQuote => {
             let child = child_blocks(node, width.saturating_sub(2), normal);

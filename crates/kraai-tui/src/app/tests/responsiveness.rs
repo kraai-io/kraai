@@ -60,9 +60,14 @@ fn idle_wait_wakes_for_runtime_notifications() {
 fn background_panics_wake_the_ui_and_show_an_error() {
     let mut harness = test_harness();
     let (panics_tx, panics_rx) = unbounded();
+    harness.app.event_rx = crossbeam_channel::never();
+    harness.app.runtime_rx = crossbeam_channel::never();
     harness.app.set_background_panics(panics_rx);
     assert!(panics_tx.send(String::from("boom")).is_ok());
-    assert!(matches!(harness.app.handle_events(None), Ok(true)));
+    let started = std::time::Instant::now();
+    let timeout = kraai_test_support::HANG_TIMEOUT;
+    assert!(matches!(harness.app.handle_events(Some(timeout)), Ok(true)));
+    assert!(started.elapsed() < timeout);
     assert_eq!(
         harness.app.state.errors.last.as_deref(),
         Some("Background task panicked: boom")
