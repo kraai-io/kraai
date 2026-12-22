@@ -6,7 +6,6 @@ from unittest.mock import patch
 from fixtures import Fixture
 from kraai_harbor import datasets
 from kraai_harbor.datasets import (
-    DISABLED_TASKS,
     SOURCE_REPOSITORIES,
     TERMINAL_BENCH,
     eligible_tasks,
@@ -267,37 +266,32 @@ class StateTests(Fixture):
             with self.assertRaises(ValueError):
                 select_tasks("test@1", tasks, count)
 
-    def test_gpu_tasks_are_disabled_before_sampling(self):
-        disabled = set(DISABLED_TASKS[TERMINAL_BENCH])
-        available = disabled | {"cad-model", "shadow-relay"}
+    def test_disabled_tasks_are_excluded_and_cannot_be_requested(self):
+        available = {"cad-model", "shadow-relay", "jax-speedrun-gpu"}
         eligible = eligible_tasks(TERMINAL_BENCH, available, [])
         self.assertEqual(eligible, {"cad-model", "shadow-relay"})
-        self.assertLessEqual({"fp8-rmsnorm-gemm", "jax-speedrun-gpu", "math-eval-grader"}, disabled)
         with self.assertRaisesRegex(ValueError, "temporarily disabled"):
             eligible_tasks(TERMINAL_BENCH, available, ["jax-speedrun-gpu"])
 
-    def test_codex_priority_covers_release_and_extends_by_prefix(self):
-        path = Path(datasets.__file__).parent / "datasets/terminal-bench-4.0.0-priority.json"
+    def test_terminal_bench_tasks_run_cheapest_first_and_must_be_ranked(self):
+        path = Path(datasets.__file__).parent / "datasets/terminal-bench-4.1.0-priority.json"
         stats = json.loads(path.read_text())["tasks"]
         tasks = list(stats)
         self.assertEqual(len(tasks), 66)
         self.assertEqual(sum(row["attempts"] for row in stats.values()), 330)
-        self.assertEqual(sum(row["passes"] for row in stats.values()), 167)
+        self.assertEqual(sum(row["passes"] for row in stats.values()), 225)
         for row in stats.values():
             self.assertEqual(row["attempts"], 5)
-            self.assertGreater(row["mean_trial_seconds"], 0)
+            self.assertGreater(row["mean_cost_usd"], 0)
             self.assertTrue(0 <= row["passes"] <= row["attempts"])
         eligible = list(eligible_tasks(TERMINAL_BENCH, set(tasks), []))
         first = select_tasks(TERMINAL_BENCH, eligible, 5)
         self.assertEqual(first, [
-            "freecad-platform-drawing", "cad-model", "embedding-drift-monitor",
-            "shadow-relay", "mvcc-lsm-compaction",
+            "glycan-ms2-elucidation", "roy-polymorph-cn", "shadow-relay",
+            "mvcc-lsm-compaction", "foodstuff-beta-activity",
         ])
         self.assertEqual(first, select_tasks(TERMINAL_BENCH, eligible[::-1], 10)[:5])
-        ranked = order_tasks(TERMINAL_BENCH, tasks + ["unknown-task"])
-        self.assertEqual(ranked[-1], "unknown-task")
-        for faster in tasks:
-            for slower in tasks:
-                if (stats[faster]["passes"] >= stats[slower]["passes"]
-                    and stats[faster]["mean_trial_seconds"] < stats[slower]["mean_trial_seconds"]):
-                    self.assertLess(ranked.index(faster), ranked.index(slower))
+        costs = [stats[task]["mean_cost_usd"] for task in order_tasks(TERMINAL_BENCH, tasks)]
+        self.assertEqual(costs, sorted(costs))
+        with self.assertRaisesRegex(ValueError, "priority.json: unknown-task"):
+            order_tasks(TERMINAL_BENCH, tasks + ["unknown-task"])

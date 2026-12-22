@@ -47,18 +47,12 @@ def select_tasks(dataset: str, tasks: list[str], count: int) -> list[str]:
 def order_tasks(dataset: str, tasks: list[str]) -> list[str]:
     if dataset != TERMINAL_BENCH:
         return list(tasks)
-    path = Path(__file__).parent / "datasets/terminal-bench-4.0.0-priority.json"
+    path = Path(__file__).parent / "datasets/terminal-bench-4.1.0-priority.json"
     stats = json.loads(path.read_text())["tasks"]
-
-    def priority(task):
-        if task not in stats:
-            return (1, 0, 0, task)
-        result = stats[task]
-        seconds = result["mean_trial_seconds"]
-        rate = result["passes"] / result["attempts"]
-        return (0, -rate / seconds, seconds, task)
-
-    return sorted(tasks, key=priority)
+    unknown = sorted(set(tasks) - stats.keys())
+    if unknown:
+        raise ValueError(f"Tasks missing from {path.name}: " + ", ".join(unknown))
+    return sorted(tasks, key=lambda task: (stats[task]["mean_cost_usd"], task))
 
 
 def harbor_task_name(dataset: str, task: str) -> str:
