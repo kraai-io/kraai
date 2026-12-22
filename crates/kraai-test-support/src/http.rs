@@ -48,7 +48,11 @@ impl Listener {
                         expected(stream, &prefix).await.map(|stream| (stream, address))
                     });
                 }
-                Some(Ok(Some(accepted))) = self.pending.join_next() => return Ok(accepted),
+                Some(finished) = self.pending.join_next() => {
+                    if let Ok(Some(accepted)) = finished {
+                        return Ok(accepted);
+                    }
+                }
             }
         }
     }
@@ -75,6 +79,7 @@ async fn expected(mut stream: TcpStream, prefix: &str) -> Option<TcpStream> {
     }
     let _ = stream.write_all(NOT_FOUND).await;
     let _ = stream.shutdown().await;
+    let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
     None
 }
 
