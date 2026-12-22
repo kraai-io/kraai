@@ -3,6 +3,36 @@ use std::process::Command;
 use super::{TerminalSessionGuard, terminal_cursor::CursorStyle};
 
 #[test]
+fn background_panics_are_reported_without_leaving_the_ui() {
+    const CHILD: &str = "KRAAI_BACKGROUND_PANIC_TEST";
+    if std::env::var_os(CHILD).is_some() {
+        let guard = TerminalSessionGuard::new();
+        let panics = guard.install_panic_hook();
+        let worker = std::thread::spawn(|| panic!("intentional background panic"));
+        assert!(worker.join().is_err());
+        assert_eq!(
+            panics.try_recv().as_deref(),
+            Ok("intentional background panic")
+        );
+        std::process::exit(0);
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "terminal_session_tests::background_panics_are_reported_without_leaving_the_ui",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(!stdout.contains('\x1b'), "{stdout}");
+    assert!(!stderr.contains("panic"), "{stderr}");
+}
+
+#[test]
 fn restores_saved_cursor_on_normal_exit_error_and_panic() {
     const MODE: &str = "KRAAI_CURSOR_CLEANUP_TEST";
     const STYLE: &str = "KRAAI_CURSOR_CLEANUP_STYLE";

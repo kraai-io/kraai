@@ -19,6 +19,10 @@ impl App {
             self.state.exit = true;
         }
         let mut changed = false;
+        while let Ok(message) = self.background_panics.try_recv() {
+            self.set_error(format!("Background task panicked: {message}"));
+            changed = true;
+        }
         let batch_started = Instant::now();
         while !self.state.exit && batch_started.elapsed() < TERMINAL_EVENT_BATCH_BUDGET {
             let Ok(event) = self.input.receiver().try_recv() else {
@@ -35,6 +39,7 @@ impl App {
         select.recv(&self.event_rx);
         select.recv(&self.runtime_rx);
         select.recv(&self.hangup);
+        select.recv(&self.background_panics);
         match timeout {
             Some(timeout) => {
                 let _ = select.ready_timeout(timeout);

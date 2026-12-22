@@ -68,6 +68,7 @@ pub struct App {
     runtime_rx: Receiver<RuntimeResponse>,
     input: input::TerminalInput,
     hangup: Receiver<()>,
+    background_panics: Receiver<String>,
     clipboard: Option<arboard::Clipboard>,
     startup_options: StartupOptions,
     persist_workspace_preferences: bool,

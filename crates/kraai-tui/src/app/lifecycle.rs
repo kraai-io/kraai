@@ -68,6 +68,7 @@ impl App {
             runtime_rx,
             input: input::TerminalInput::default(),
             hangup: crossbeam_channel::never(),
+            background_panics: crossbeam_channel::never(),
             clipboard: None,
             startup_options,
             persist_workspace_preferences: true,
@@ -89,6 +90,10 @@ impl App {
 
     pub fn request_cursor_preferences(&mut self) {
         self.state.cursor_preferences.request();
+    }
+
+    pub fn set_background_panics(&mut self, panics: crossbeam_channel::Receiver<String>) {
+        self.background_panics = panics;
     }
 
     pub fn set_sandbox_check(&mut self, check: fn() -> Option<String>) {

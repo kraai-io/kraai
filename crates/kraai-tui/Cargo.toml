@@ -18,6 +18,7 @@ arboard = { workspace = true, features = [
 base64 = { workspace = true }
 clap = { workspace = true }
 color-eyre = { workspace = true }
+comrak = { workspace = true }
 crossbeam-channel = { workspace = true }
 crossterm = { workspace = true }
 futures = { workspace = true }
@@ -30,7 +31,6 @@ kraai-runtime = { workspace = true }
 kraai-sandbox = { workspace = true }
 kraai-script-protocol = { workspace = true }
 kraai-types = { workspace = true }
-markdown.workspace = true
 ratatui = { workspace = true }
 regex = { workspace = true }
 serde_json = { workspace = true }
