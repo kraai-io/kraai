@@ -80,6 +80,7 @@ directory = "fixture"
 
 [runner]
 network = "{network}"
+max_requests = 4
 timeout_seconds = {timeout}
 
 [[grader.commands]]
@@ -97,7 +98,6 @@ timeout_seconds = {timeout}
             "upstream-secret",
         )
         .unwrap(),
-        4,
     );
     let eval = root.join("eval");
     fs::create_dir_all(&eval).unwrap();
@@ -121,6 +121,7 @@ timeout_seconds = {timeout}
         proxy_bridge: Some(PathBuf::from(env!("CARGO_BIN_EXE_kraai-eval"))),
         kraai_provider: None,
         progress: None,
+        max_reruns: 0,
     })
     .unwrap();
     let artifacts = eval.join(&result.artifact_path);
@@ -140,6 +141,7 @@ timeout_seconds = {timeout}
             == Some(1),
         "the proxy did not record the runner request"
     );
+    assert!(result.model_proxy.as_ref().map(|proxy| proxy.max_requests) == Some(4));
 }
 
 fn serve_upstream(listener: &TcpListener) {

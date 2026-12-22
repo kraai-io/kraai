@@ -6,7 +6,8 @@ use kraai_eval::EvalRoot;
 
 use super::{Benchmark, Prepared, RunArgs, exit_code, print_json};
 
-const DATASET: &str = "terminal-bench/terminal-bench@4.0.0";
+const DATASET: &str = "terminal-bench/terminal-bench@4.1.0";
+const MAX_REQUESTS: u64 = 1000;
 
 pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitCode> {
     let Prepared {
@@ -20,6 +21,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
     let Some(tasks) = args.tasks else {
         color_eyre::eyre::bail!("terminal-bench needs --tasks N");
     };
+    let concurrency = args.concurrency.unwrap_or(1);
     let job_dir = directory.path.join("harbor");
     let project = project_directory()?;
     if args.dry_run {
@@ -28,6 +30,8 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             "dataset": DATASET,
             "tasks": args.tasks,
             "attempts": args.attempts,
+            "concurrency": concurrency,
+            "max_reruns": args.max_reruns,
             "harness": harness.name,
             "program": harness.program,
             "args": harness.args,
@@ -55,7 +59,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
         String::from("--advertise-host"),
         proxy_host.clone(),
         String::from("--max-requests"),
-        profile.max_requests.to_string(),
+        MAX_REQUESTS.to_string(),
         String::from("--model"),
         harness.model.clone(),
     ];
@@ -74,7 +78,15 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
     )?;
     let mut command = harbor_command(&root, &project, &job_dir)?;
     command
-        .args(["--attempts", &args.attempts.to_string(), "--spec"])
+        .args([
+            "--attempts",
+            &args.attempts.to_string(),
+            "--concurrency",
+            &concurrency.to_string(),
+            "--max-reruns",
+            &args.max_reruns.to_string(),
+            "--spec",
+        ])
         .arg(spec)
         .args([
             "--model",
@@ -179,17 +191,20 @@ fn format_summary(summary: &serde_json::Value, results: &Path) -> String {
         }
     }
     let [passed, failed, errors, remaining] = totals;
-    let leaks = summary
-        .get("leaks")
-        .and_then(serde_json::Value::as_array)
-        .map_or(0, Vec::len);
-    let leaks = match leaks {
+    let listed = |key: &str| {
+        summary
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len)
+    };
+    let leaks = match listed("leaks") {
         0 => String::new(),
         1 => String::from("\n1 attempt saw benchmark source URLs; summary.json lists it"),
         leaks => format!("\n{leaks} attempts saw benchmark source URLs; summary.json lists them"),
     };
+    let discarded = super::display::discarded_notice(listed("discarded"));
     format!(
-        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining{leaks}\nResults folder: {}",
+        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining{leaks}{discarded}\nResults folder: {}",
         results.display()
     )
 }
@@ -202,3 +217,6 @@ fn project_directory() -> Result<PathBuf> {
         "Harbor integration is unavailable; run from the repository or set KRAAI_EVAL_HARBOR",
     )
 }
+
+#[cfg(test)]
+mod tests;

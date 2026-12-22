@@ -6,14 +6,14 @@ from harbor.models.job.lock import JobLock, build_job_lock
 from harbor.models.trial.config import TrialConfig
 from harbor.tasks.client import TaskClient
 
-from kraai_harbor.datasets import TERMINAL_BENCH, harbor_task_name, order_tasks
+from kraai_harbor.datasets import harbor_task_name, local_task_name, order_tasks
 from kraai_harbor.state import completed_trials, write_json
 
 
-def attempt_targets(job, selected, attempts, dataset):
+def attempt_targets(job, selected, attempts, dataset, max_reruns):
     targets = Counter(
-        (result["task_name"].removeprefix("terminal-bench/") if dataset == TERMINAL_BENCH else result["task_name"])
-        for result in completed_trials(job)
+        local_task_name(dataset, result["task_name"])
+        for result in completed_trials(job, max_reruns)
     )
     for name in selected:
         targets[name] = max(targets[name], attempts)
@@ -26,7 +26,6 @@ async def resolve_tasks(args, names):
         name=name,
         ref=version if "/" in name else None,
         version=version if "/" not in name else None,
-        registry_path=args.registry_path,
         task_names=[harbor_task_name(args.dataset, task) for task in names],
     )
     resolved = await dataset.get_task_configs()
@@ -46,13 +45,14 @@ async def prepare_initial_config(args, selected):
 
 async def reconcile_job(args, selected):
     job = args.job_dir.resolve()
-    targets = attempt_targets(job, selected, args.attempts, args.dataset)
+    targets = attempt_targets(job, selected, args.attempts, args.dataset, args.max_reruns)
     config_path = job / "config.json"
     config = JobConfig.model_validate_json(config_path.read_text())
     names = order_tasks(args.dataset, list(targets))
     resolved = await resolve_tasks(args, names)
     config.datasets = []
     config.n_attempts = 1
+    config.n_concurrent_trials = args.concurrency
     config.tasks = [
         task for name, task in zip(names, resolved) for _ in range(targets[name])
     ]

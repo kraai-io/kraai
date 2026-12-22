@@ -39,6 +39,8 @@ impl ExperimentIdentity {
     }
 }
 
+pub(crate) const DISCARDED_PREFIX: &str = "discarded-";
+
 pub struct ResultStore {
     staging_root: PathBuf,
     relative_dir: PathBuf,
@@ -66,9 +68,40 @@ impl ResultStore {
         load_run_result(&path).map(Some)
     }
 
+    pub fn discarded(&self) -> Result<u64> {
+        let Some(parent) = self.final_dir.parent().filter(|parent| parent.is_dir()) else {
+            return Ok(0);
+        };
+        let mut discarded = 0;
+        for entry in fs::read_dir(parent)? {
+            if entry?
+                .file_name()
+                .to_string_lossy()
+                .starts_with(DISCARDED_PREFIX)
+            {
+                discarded += 1;
+            }
+        }
+        Ok(discarded)
+    }
+
     pub fn discard(&self) -> Result<()> {
-        fs::remove_dir_all(&self.final_dir)
-            .wrap_err_with(|| format!("remove {}", self.final_dir.display()))
+        let (Some(parent), Some(name)) = (self.final_dir.parent(), self.final_dir.file_name())
+        else {
+            bail!("result directory has no parent");
+        };
+        let archived = parent.join(format!(
+            "{DISCARDED_PREFIX}{}-{}",
+            name.to_string_lossy(),
+            ulid::Ulid::generate()
+        ));
+        fs::rename(&self.final_dir, &archived).wrap_err_with(|| {
+            format!(
+                "move {} to {}",
+                self.final_dir.display(),
+                archived.display()
+            )
+        })
     }
 
     pub(crate) fn begin(&self) -> Result<TemporaryDirectory> {

@@ -78,7 +78,7 @@ impl Benchmark {
         match self {
             Self::InHouse => "in-house",
             Self::Testing => "testing",
-            Self::TerminalBench => "terminal-bench-4.0.0",
+            Self::TerminalBench => "terminal-bench-4.1.0",
         }
     }
 
@@ -121,9 +121,21 @@ struct RunArgs {
     attempts: u64,
     #[arg(
         long,
-        help = "Terminal-Bench only: controller IP reachable from benchmark containers; defaults to the local Docker bridge gateway"
+        help = "Terminal-Bench only: IP address where benchmark containers can reach this machine; detected from Podman or Docker by default"
     )]
     proxy_host: Option<String>,
+    #[arg(
+        long,
+        value_parser = clap::value_parser!(u64).range(1..),
+        help = "Terminal-Bench only: number of trials to run at once [default: 1]"
+    )]
+    concurrency: Option<u64>,
+    #[arg(
+        long,
+        default_value_t = 0,
+        help = "How many attempts of each task may be discarded and run again after a provider or eval failure ends them"
+    )]
+    max_reruns: u64,
     #[command(flatten)]
     pricing: pricing::PricingArgs,
     #[arg(long, help = "Print the resolved plan without calling a model")]
@@ -184,6 +196,10 @@ fn prepare(args: &RunArgs, eval_dir: &std::path::Path) -> Result<Prepared> {
     ensure!(
         args.benchmark == Benchmark::TerminalBench || args.proxy_host.is_none(),
         "--proxy-host only applies to terminal-bench"
+    );
+    ensure!(
+        args.benchmark == Benchmark::TerminalBench || args.concurrency.is_none(),
+        "--concurrency only applies to terminal-bench"
     );
     if args.benchmark == Benchmark::TerminalBench {
         ensure!(

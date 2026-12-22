@@ -38,6 +38,16 @@ pub struct SuiteResult {
     pub total_tokens: TokenSummary,
     pub used_context_tokens: TokenSummary,
     pub runs: Vec<SuiteRunResult>,
+    #[serde(default)]
+    pub discarded: Vec<DiscardedAttempt>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscardedAttempt {
+    pub task_id: String,
+    pub attempt: u64,
+    pub artifact_path: PathBuf,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone)]
@@ -239,6 +249,7 @@ pub fn run_suite(request: &SuiteRequest) -> Result<SuiteOutcome> {
         total_tokens,
         used_context_tokens,
         runs,
+        discarded: discarded_attempts(&request.eval_root, &request.harness_dir)?,
     };
     fs::write(
         artifact_dir.join("summary.json"),
@@ -288,6 +299,39 @@ fn saved_results(
         }
     }
     Ok((results, unreadable))
+}
+
+fn discarded_attempts(root: &Path, harness_dir: &Path) -> Result<Vec<DiscardedAttempt>> {
+    let mut discarded = Vec::new();
+    for task in fs::read_dir(root.join(harness_dir))? {
+        let task = task?;
+        if !task.file_type()?.is_dir() {
+            continue;
+        }
+        for attempt in fs::read_dir(task.path())? {
+            let attempt = attempt?;
+            if !attempt
+                .file_name()
+                .to_string_lossy()
+                .starts_with(crate::cache::DISCARDED_PREFIX)
+            {
+                continue;
+            }
+            let Ok(result) = crate::load_run_result(&attempt.path().join("result.json")) else {
+                continue;
+            };
+            if let Some(reason) = result.discard_reason() {
+                discarded.push(DiscardedAttempt {
+                    task_id: result.task_id,
+                    attempt: result.attempt,
+                    artifact_path: harness_dir.join(task.file_name()).join(attempt.file_name()),
+                    reason: reason.to_owned(),
+                });
+            }
+        }
+    }
+    discarded.sort_by(|left, right| left.artifact_path.cmp(&right.artifact_path));
+    Ok(discarded)
 }
 
 fn count_statuses(runs: &[SuiteRunResult], predicate: impl Fn(&RunStatus) -> bool) -> u64 {

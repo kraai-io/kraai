@@ -44,6 +44,22 @@ impl RunResult {
             }
         }
     }
+
+    pub fn discard_reason(&self) -> Option<&'static str> {
+        match self.status {
+            RunStatus::ControllerFailed => Some("controller"),
+            RunStatus::RunnerFailed
+                if self
+                    .metrics
+                    .proxy
+                    .as_ref()
+                    .is_some_and(|proxy| proxy.ended_on_provider_failure) =>
+            {
+                Some("provider")
+            }
+            RunStatus::Passed | RunStatus::Failed | RunStatus::RunnerFailed => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,3 +107,6 @@ pub struct ProcessRecord {
     pub output_limit_exceeded: bool,
     pub duration_ms: u128,
 }
+
+#[cfg(test)]
+mod tests;

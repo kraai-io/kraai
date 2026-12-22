@@ -9,6 +9,9 @@ pub(crate) struct ResponseUsage {
 
 pub(super) fn usage_from_response_body(body: &[u8]) -> Option<ResponseUsage> {
     let text = std::str::from_utf8(body).ok()?;
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        return usage_from_json(&value);
+    }
     let mut usage = None;
     for line in text.lines() {
         let payload = line.strip_prefix("data:").map(str::trim).unwrap_or(line);
@@ -73,6 +76,20 @@ pub(super) fn anthropic_usage_from_response_body(body: &[u8]) -> Option<Response
             cache_write_tokens,
         },
         reported_cost: None,
+    })
+}
+
+pub(super) fn stream_failed(body: &[u8]) -> bool {
+    std::str::from_utf8(body).is_ok_and(|text| {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|payload| serde_json::from_str::<serde_json::Value>(payload.trim()).ok())
+            .any(|event| {
+                matches!(
+                    event.get("type").and_then(serde_json::Value::as_str),
+                    Some("error" | "response.failed")
+                )
+            })
     })
 }
 

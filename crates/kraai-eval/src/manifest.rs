@@ -16,7 +16,6 @@ pub struct TaskManifest {
     #[serde(default)]
     pub order: u32,
     pub source: SourceSpec,
-    #[serde(default)]
     pub runner: RunnerPolicy,
     pub grader: GraderSpec,
     #[serde(default = "default_max_submission_bytes")]
@@ -78,23 +77,10 @@ pub struct RunnerPolicy {
     pub max_processes: u64,
     #[serde(default = "default_cpu_quota_percent")]
     pub cpu_quota_percent: u64,
+    pub max_requests: u64,
     /// Only Kraai provider configs can lower the context limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_context: Option<u64>,
-}
-
-impl Default for RunnerPolicy {
-    fn default() -> Self {
-        Self {
-            timeout_seconds: default_runner_timeout(),
-            network: NetworkPolicy::Disabled,
-            rust_toolchain: false,
-            max_memory_bytes: default_max_memory_bytes(),
-            max_processes: default_max_processes(),
-            cpu_quota_percent: default_cpu_quota_percent(),
-            max_context: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,9 +137,12 @@ impl TaskManifest {
             || self.runner.max_memory_bytes == 0
             || self.runner.max_processes == 0
             || self.runner.cpu_quota_percent == 0
+            || self.runner.max_requests == 0
             || self.max_submission_bytes == 0
         {
-            bail!("timeouts, resource limits, and max_submission_bytes must be greater than zero");
+            bail!(
+                "timeouts, resource limits, max_requests, and max_submission_bytes must be greater than zero"
+            );
         }
         if let Some(limit) = self.runner.max_context
             && (limit == 0 || i64::try_from(limit).is_err())

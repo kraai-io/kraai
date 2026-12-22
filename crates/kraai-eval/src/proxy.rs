@@ -35,7 +35,9 @@ use forwarding::{forward_request, rejection, write_error};
 use recording::RequestRecord;
 use request::{ParsedRequest, read_request_head};
 use telemetry::{CacheState, write_event};
-use usage::{ResponseUsage, anthropic_usage_from_response_body, usage_from_response_body};
+use usage::{
+    ResponseUsage, anthropic_usage_from_response_body, stream_failed, usage_from_response_body,
+};
 
 const PROXY_TRANSPORT_REVISION: u32 = 1;
 const MAX_RESPONSE_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -107,7 +109,6 @@ impl BoundListener {
 #[derive(Debug, Clone)]
 pub struct ModelProxyRequest {
     credentials: ProxyCredentialRequest,
-    max_requests: u64,
     model: Option<String>,
 }
 
@@ -123,34 +124,27 @@ pub struct ModelProxyIdentity {
 }
 
 impl ModelProxyRequest {
-    pub fn openai(upstream: EvalUpstream, max_requests: u64) -> Self {
-        Self::new(
-            ProxyCredentialRequest::ApiKey {
-                format: ApiFormat::OpenAi,
-                upstream,
-            },
-            max_requests,
-        )
+    pub fn openai(upstream: EvalUpstream) -> Self {
+        Self::new(ProxyCredentialRequest::ApiKey {
+            format: ApiFormat::OpenAi,
+            upstream,
+        })
     }
 
-    pub fn anthropic(upstream: EvalUpstream, max_requests: u64) -> Self {
-        Self::new(
-            ProxyCredentialRequest::ApiKey {
-                format: ApiFormat::Anthropic,
-                upstream,
-            },
-            max_requests,
-        )
+    pub fn anthropic(upstream: EvalUpstream) -> Self {
+        Self::new(ProxyCredentialRequest::ApiKey {
+            format: ApiFormat::Anthropic,
+            upstream,
+        })
     }
 
-    pub fn codex_subscription(max_requests: u64) -> Self {
-        Self::new(ProxyCredentialRequest::CodexSubscription, max_requests)
+    pub fn codex_subscription() -> Self {
+        Self::new(ProxyCredentialRequest::CodexSubscription)
     }
 
-    fn new(credentials: ProxyCredentialRequest, max_requests: u64) -> Self {
+    fn new(credentials: ProxyCredentialRequest) -> Self {
         Self {
             credentials,
-            max_requests,
             model: None,
         }
     }
@@ -176,7 +170,7 @@ impl ModelProxyRequest {
         }
     }
 
-    pub(crate) fn identity(&self) -> Result<ModelProxyIdentity> {
+    pub(crate) fn identity(&self, max_requests: u64) -> Result<ModelProxyIdentity> {
         let resolved = self.credentials.resolve()?;
         Ok(ModelProxyIdentity {
             transport_revision: PROXY_TRANSPORT_REVISION,
@@ -185,12 +179,17 @@ impl ModelProxyRequest {
             allowed_paths: resolved.allowed_paths().into_iter().collect(),
             credential_source: resolved.credential_source(),
             credential_sha256: resolved.fingerprint(),
-            max_requests: self.max_requests,
+            max_requests,
         })
     }
 
-    pub(crate) fn start(&self, log_path: PathBuf, listen: ProxyListen) -> Result<ModelProxy> {
-        if self.max_requests == 0 {
+    pub(crate) fn start(
+        &self,
+        log_path: PathBuf,
+        listen: ProxyListen,
+        max_requests: u64,
+    ) -> Result<ModelProxy> {
+        if max_requests == 0 {
             bail!("model proxy max_requests must be greater than zero");
         }
         let credentials = self.credentials.resolve()?;
@@ -202,7 +201,7 @@ impl ModelProxyRequest {
             base_path: credentials.base_path().to_string(),
             credentials,
             log_path,
-            max_requests: self.max_requests,
+            max_requests,
             model: self.model.clone(),
             shutdown_drain_timeout: SHUTDOWN_DRAIN_TIMEOUT,
             limits: ConnectionLimits::default(),
@@ -368,6 +367,7 @@ enum DownstreamDelivery {
 }
 
 struct ForwardOutcome {
+    counted: bool,
     status: Option<u16>,
     delivery: DownstreamDelivery,
     usage: Option<UsageMetrics>,
@@ -382,6 +382,7 @@ struct ForwardOutcome {
 impl ForwardOutcome {
     fn pending() -> Self {
         Self {
+            counted: false,
             status: None,
             delivery: DownstreamDelivery::Incomplete,
             usage: None,
@@ -401,6 +402,29 @@ impl ForwardOutcome {
             stage: "response_headers",
             ..Self::pending()
         }
+    }
+
+    fn provider_failed(&self, request: &ParsedRequest) -> bool {
+        if !self.counted || self.delivery == DownstreamDelivery::ClientDisconnected {
+            return false;
+        }
+        match self.status {
+            _ if self.error.is_some() => true,
+            None | Some(429 | 500..) => true,
+            Some(200..300) => {
+                request.method == "POST"
+                    && !request.path.ends_with("/count_tokens")
+                    && (self.usage.is_none() || stream_failed(&self.body))
+            }
+            Some(_) => false,
+        }
+    }
+
+    fn uses_request_cap(&self) -> bool {
+        self.usage.is_some()
+            || self
+                .status
+                .is_some_and(|status| (400..500).contains(&status) && status != 429)
     }
 }
 
@@ -640,6 +664,7 @@ fn record_usage_metrics(state: &ProxyState, body: &[u8]) -> Result<Option<Respon
 fn record_request_metrics(
     state: &ProxyState,
     outcome: &ForwardOutcome,
+    provider_failed: bool,
     duration: Duration,
 ) -> Result<()> {
     let mut metrics = state
@@ -660,6 +685,7 @@ fn record_request_metrics(
         metrics.client_disconnects = metrics.client_disconnects.saturating_add(1);
     }
     metrics.duration_ms = metrics.duration_ms.saturating_add(duration.as_millis());
+    metrics.ended_on_provider_failure = provider_failed;
     drop(metrics);
     Ok(())
 }

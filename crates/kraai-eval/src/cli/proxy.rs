@@ -29,7 +29,7 @@ pub(super) struct ProxyArgs {
         help = "Write a Kraai provider config of this type for the harness"
     )]
     kraai_provider: Option<String>,
-    #[arg(long, default_value_t = 64, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     max_requests: u64,
     #[arg(long)]
     model: String,
@@ -39,15 +39,15 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
     let (proxy, model_proxy) = match args.proxy.as_str() {
         "openai" => (
             ProxyKind::Openai,
-            ModelProxyRequest::openai(EvalUpstream::from_environment()?, args.max_requests),
+            ModelProxyRequest::openai(EvalUpstream::from_environment()?),
         ),
         "anthropic" => (
             ProxyKind::Anthropic,
-            ModelProxyRequest::anthropic(EvalUpstream::from_environment()?, args.max_requests),
+            ModelProxyRequest::anthropic(EvalUpstream::from_environment()?),
         ),
         "codex_subscription" => (
             ProxyKind::CodexSubscription,
-            ModelProxyRequest::codex_subscription(args.max_requests),
+            ModelProxyRequest::codex_subscription(),
         ),
         other => bail!("unknown proxy {other}"),
     };
@@ -71,6 +71,7 @@ pub(super) fn execute(args: ProxyArgs) -> Result<ExitCode> {
     }
     kraai_eval::serve_model_proxy(ProxyServiceRequest {
         model_proxy: model_proxy.with_model(&args.model),
+        max_requests: args.max_requests,
         state_dir: args.state_dir,
         listen_address: args.listen,
         advertise_host: args.advertise_host,

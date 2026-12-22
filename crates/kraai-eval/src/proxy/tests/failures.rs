@@ -111,6 +111,7 @@ async fn truncated_http_response_records_original_status_and_error_chain() {
         metrics.requests == 1 && metrics.failed_requests == 1 && metrics.successful_requests == 0
     );
     assert!(metrics.unrecorded_requests == 0);
+    assert!(metrics.ended_on_provider_failure);
     drop(state);
     fs::remove_dir_all(root).unwrap();
 }
@@ -120,6 +121,7 @@ async fn timeout_and_shutdown_preserve_partial_usage_without_counting_twice() {
     for cancelled in [false, true] {
         let (root, state, request) = fixture();
         let mut record = RequestRecord::new(&state, &request, Instant::now());
+        record.outcome.counted = true;
         record.outcome.status = Some(200);
         record.outcome.delivery = DownstreamDelivery::Complete;
         let payload = b"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"total_tokens\":30,\"input_tokens\":20,\"output_tokens\":10}}}\n\n".to_vec();
@@ -171,7 +173,76 @@ async fn timeout_and_shutdown_preserve_partial_usage_without_counting_twice() {
                 && metrics.failed_requests == 1
                 && metrics.usage.total_tokens == 30
         );
+        assert!(metrics.ended_on_provider_failure != cancelled);
         drop(state);
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn only_failed_upstream_answers_count_as_provider_failures() {
+    let (root, _, request) = fixture();
+    let usage = UsageMetrics {
+        total_tokens: 30,
+        input_tokens: 20,
+        output_tokens: 10,
+        ..UsageMetrics::default()
+    };
+    let upstream =
+        |status: Option<u16>, usage: Option<UsageMetrics>, error: Option<&str>| ForwardOutcome {
+            counted: true,
+            status,
+            delivery: DownstreamDelivery::Complete,
+            usage,
+            error: error.map(str::to_owned),
+            ..ForwardOutcome::pending()
+        };
+    let variant = |method: &str, path: &str| ParsedRequest {
+        method: method.to_owned(),
+        target: path.to_owned(),
+        path: path.to_owned(),
+        headers: Vec::new(),
+        body: request.body.clone(),
+    };
+    let count_tokens = variant("POST", "/v1/messages/count_tokens");
+    let models = variant("GET", "/v1/models");
+    for (outcome, request, failed) in [
+        (
+            upstream(Some(200), Some(usage.clone()), None),
+            &request,
+            false,
+        ),
+        (upstream(Some(200), None, None), &request, true),
+        (upstream(Some(200), None, None), &count_tokens, false),
+        (upstream(Some(200), None, None), &models, false),
+        (upstream(Some(400), None, None), &request, false),
+        (upstream(Some(429), None, None), &request, true),
+        (upstream(Some(503), None, None), &request, true),
+        (upstream(Some(502), None, Some("connect")), &request, true),
+        (
+            ForwardOutcome {
+                body: b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n".to_vec(),
+                ..upstream(Some(200), Some(usage.clone()), None)
+            },
+            &request,
+            true,
+        ),
+        (
+            upstream(Some(200), Some(usage), Some("reset")),
+            &request,
+            true,
+        ),
+        (ForwardOutcome::rejected(429), &request, false),
+        (
+            ForwardOutcome {
+                delivery: DownstreamDelivery::ClientDisconnected,
+                ..upstream(Some(200), None, Some("disconnected"))
+            },
+            &request,
+            false,
+        ),
+    ] {
+        assert!(outcome.provider_failed(request) == failed);
+    }
+    fs::remove_dir_all(root).unwrap();
 }

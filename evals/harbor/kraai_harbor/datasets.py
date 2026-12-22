@@ -3,18 +3,27 @@ import json
 from pathlib import Path
 
 
-TERMINAL_BENCH = "terminal-bench/terminal-bench@4.0.0"
-
-
-def default_registry(dataset: str) -> Path | None:
-    if dataset == TERMINAL_BENCH:
-        return Path(__file__).parent / "datasets/terminal-bench-4.0.0.json"
-    return None
+TERMINAL_BENCH = "terminal-bench/terminal-bench@4.1.0"
+SOURCE_REPOSITORIES = {TERMINAL_BENCH: {"github.com/harbor-framework/terminal-bench"}}
+DISABLED_TASKS = {
+    TERMINAL_BENCH: {
+        "hof-topology-interpenetration": "Temporarily disabled: web search exposes benchmark solutions and expected answers",
+        "fp8-rmsnorm-gemm": "Requires an H100 GPU; disabled for local evaluation",
+        "jax-speedrun-gpu": "Requires an H100 GPU; disabled for local evaluation",
+        "math-eval-grader": "Requires an H100 GPU; disabled for local evaluation",
+        "protein-autointerp-disulfide": "Temporarily disabled: the reference solution's RCSB download (12GC.pdb) returns 404",
+        "live-database-cutover": "Temporarily disabled: the reference solution fails stage A with transport errors under rootless Podman",
+        "wal-recovery-ordering": "Temporarily disabled: the reference solution's worker gets connection refused under rootless Podman",
+    }
+}
 
 
 def disabled_tasks(dataset: str) -> dict[str, str]:
-    path = default_registry(dataset)
-    return json.loads(path.read_text())[0]["disabled_tasks"] if path else {}
+    return DISABLED_TASKS.get(dataset, {})
+
+
+def source_repositories(dataset: str) -> set[str]:
+    return SOURCE_REPOSITORIES.get(dataset, set())
 
 
 def eligible_tasks(dataset: str, available: set[str], requested: list[str]) -> set[str]:
@@ -38,19 +47,17 @@ def select_tasks(dataset: str, tasks: list[str], count: int) -> list[str]:
 def order_tasks(dataset: str, tasks: list[str]) -> list[str]:
     if dataset != TERMINAL_BENCH:
         return list(tasks)
-    path = Path(__file__).parent / "datasets/terminal-bench-4.0.0-priority.json"
+    path = Path(__file__).parent / "datasets/terminal-bench-4.1.0-priority.json"
     stats = json.loads(path.read_text())["tasks"]
-
-    def priority(task):
-        if task not in stats:
-            return (1, 0, 0, task)
-        result = stats[task]
-        seconds = result["mean_trial_seconds"]
-        rate = result["passes"] / result["attempts"]
-        return (0, -rate / seconds, seconds, task)
-
-    return sorted(tasks, key=priority)
+    unknown = sorted(set(tasks) - stats.keys())
+    if unknown:
+        raise ValueError(f"Tasks missing from {path.name}: " + ", ".join(unknown))
+    return sorted(tasks, key=lambda task: (stats[task]["mean_cost_usd"], task))
 
 
 def harbor_task_name(dataset: str, task: str) -> str:
     return f"terminal-bench/{task}" if dataset == TERMINAL_BENCH else task
+
+
+def local_task_name(dataset: str, task: str) -> str:
+    return task.removeprefix("terminal-bench/") if dataset == TERMINAL_BENCH else task

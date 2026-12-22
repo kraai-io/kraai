@@ -8,6 +8,7 @@ schema_version = 1
 directory = "fixture"
 
 [runner]
+max_requests = 40
 rust_toolchain = true
 timeout_seconds = 600
 

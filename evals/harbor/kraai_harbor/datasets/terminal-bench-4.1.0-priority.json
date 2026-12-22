@@ -1,0 +1,541 @@
+{
+  "leaderboard_id": "947c0b13-1d0f-43e0-bd7b-7e5d8c16187a",
+  "leaderboard_row_id": "4dea6dbd-2b7a-4805-844d-819d0b86187e",
+  "job_id": "4b30c4e8-e97e-5c34-9e4f-05dfc27246f6",
+  "agent": "codex",
+  "agent_version": "0.177.1",
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "cost": "Harbor Hub trial cost; for the 40 trials without one, each request's tokens at LiteLLM's gpt-6.3-astra prices",
+  "ranking": "mean_cost_usd ascending, ties by task name",
+  "tasks": {
+    "atrx-vep-crispr": {
+      "attempts": 5,
+      "passes": 4,
+      "mean_cost_usd": 2.4098,
+      "mean_uncached_input_tokens": 97377,
+      "mean_cached_input_tokens": 689589,
+      "mean_output_tokens": 31799
+    },
+    "batched-eval-parity": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 4.108,
+      "mean_uncached_input_tokens": 113268,
+      "mean_cached_input_tokens": 1533020,
+      "mean_output_tokens": 59563
+    },
+    "biped-contact-dynamics": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 4.939,
+      "mean_uncached_input_tokens": 131456,
+      "mean_cached_input_tokens": 2611986,
+      "mean_output_tokens": 64954
+    },
+    "bun-sourcemap-leak": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 2.196,
+      "mean_uncached_input_tokens": 63997,
+      "mean_cached_input_tokens": 729968,
+      "mean_output_tokens": 32134
+    },
+    "cad-model": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.148,
+      "mean_uncached_input_tokens": 51016,
+      "mean_cached_input_tokens": 460314,
+      "mean_output_tokens": 11938
+    },
+    "cargo-flight-dispatch": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 2.0272,
+      "mean_uncached_input_tokens": 69573,
+      "mean_cached_input_tokens": 447599,
+      "mean_output_tokens": 31388
+    },
+    "coq-block-bound": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.756,
+      "mean_uncached_input_tokens": 57555,
+      "mean_cached_input_tokens": 573220,
+      "mean_output_tokens": 24283
+    },
+    "ctr-optimization": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 13.186,
+      "mean_uncached_input_tokens": 352875,
+      "mean_cached_input_tokens": 17697549,
+      "mean_output_tokens": 64926
+    },
+    "cumulative-layout-shift": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 16.056,
+      "mean_uncached_input_tokens": 349278,
+      "mean_cached_input_tokens": 20407228,
+      "mean_output_tokens": 110528
+    },
+    "data-anonymization": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 3.49,
+      "mean_uncached_input_tokens": 89603,
+      "mean_cached_input_tokens": 2011058,
+      "mean_output_tokens": 44996
+    },
+    "distributed-dedup": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 9.5066,
+      "mean_uncached_input_tokens": 163886,
+      "mean_cached_input_tokens": 8497375,
+      "mean_output_tokens": 111978
+    },
+    "embedding-drift-monitor": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.87,
+      "mean_uncached_input_tokens": 58953,
+      "mean_cached_input_tokens": 506789,
+      "mean_output_tokens": 27513
+    },
+    "fin-saccr-rwa": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 4.3946,
+      "mean_uncached_input_tokens": 197374,
+      "mean_cached_input_tokens": 2296853,
+      "mean_output_tokens": 45031
+    },
+    "foodstuff-beta-activity": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 1.0727,
+      "mean_uncached_input_tokens": 56439,
+      "mean_cached_input_tokens": 246143,
+      "mean_output_tokens": 13524
+    },
+    "formal-crypto": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 8.0907,
+      "mean_uncached_input_tokens": 161879,
+      "mean_cached_input_tokens": 8214837,
+      "mean_output_tokens": 80036
+    },
+    "fp8-rmsnorm-gemm": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 12.4867,
+      "mean_uncached_input_tokens": 251309,
+      "mean_cached_input_tokens": 15616792,
+      "mean_output_tokens": 93837
+    },
+    "freecad-impeller": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 2.53,
+      "mean_uncached_input_tokens": 72385,
+      "mean_cached_input_tokens": 1277737,
+      "mean_output_tokens": 32899
+    },
+    "freecad-platform-drawing": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.552,
+      "mean_uncached_input_tokens": 59002,
+      "mean_cached_input_tokens": 433989,
+      "mean_output_tokens": 20268
+    },
+    "freecad-spring-clip": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.83,
+      "mean_uncached_input_tokens": 60996,
+      "mean_cached_input_tokens": 633507,
+      "mean_output_tokens": 24721
+    },
+    "freight-dispatch-shift": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 4.692,
+      "mean_uncached_input_tokens": 116913,
+      "mean_cached_input_tokens": 1349075,
+      "mean_output_tokens": 75000
+    },
+    "glycan-ms2-elucidation": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 0.658,
+      "mean_uncached_input_tokens": 35738,
+      "mean_cached_input_tokens": 159460,
+      "mean_output_tokens": 6457
+    },
+    "gsea-proteomics": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 1.512,
+      "mean_uncached_input_tokens": 71556,
+      "mean_cached_input_tokens": 835141,
+      "mean_output_tokens": 12880
+    },
+    "heat-pump-warranty": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 2.282,
+      "mean_uncached_input_tokens": 122365,
+      "mean_cached_input_tokens": 1381587,
+      "mean_output_tokens": 13217
+    },
+    "hof-topology-interpenetration": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.7329,
+      "mean_uncached_input_tokens": 92557,
+      "mean_cached_input_tokens": 905199,
+      "mean_output_tokens": 13783
+    },
+    "html-js-filter": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 5.0345,
+      "mean_uncached_input_tokens": 112144,
+      "mean_cached_input_tokens": 1489803,
+      "mean_output_tokens": 83217
+    },
+    "interleaved-vigenere": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 3.246,
+      "mean_uncached_input_tokens": 89611,
+      "mean_cached_input_tokens": 1820841,
+      "mean_output_tokens": 40967
+    },
+    "intrastat-meldung": {
+      "attempts": 5,
+      "passes": 2,
+      "mean_cost_usd": 3.86,
+      "mean_uncached_input_tokens": 123013,
+      "mean_cached_input_tokens": 3098544,
+      "mean_output_tokens": 35082
+    },
+    "jax-speedrun-gpu": {
+      "attempts": 5,
+      "passes": 3,
+      "mean_cost_usd": 6.4834,
+      "mean_uncached_input_tokens": 127567,
+      "mean_cached_input_tokens": 7412515,
+      "mean_output_tokens": 56311
+    },
+    "ks-solver-cpp": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 5.9839,
+      "mean_uncached_input_tokens": 120100,
+      "mean_cached_input_tokens": 3986662,
+      "mean_output_tokens": 80001
+    },
+    "kv-live-surgery": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 5.24,
+      "mean_uncached_input_tokens": 142253,
+      "mean_cached_input_tokens": 4286115,
+      "mean_output_tokens": 53097
+    },
+    "lake-temp-glm": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 14.8906,
+      "mean_uncached_input_tokens": 318171,
+      "mean_cached_input_tokens": 19105063,
+      "mean_output_tokens": 102078
+    },
+    "layout-config-recreation": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 10.3307,
+      "mean_uncached_input_tokens": 245004,
+      "mean_cached_input_tokens": 12481776,
+      "mean_output_tokens": 72427
+    },
+    "layout-config-recreation2": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.1981,
+      "mean_uncached_input_tokens": 57300,
+      "mean_cached_input_tokens": 511738,
+      "mean_output_tokens": 11441
+    },
+    "legacy-utility-triage": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 4.706,
+      "mean_uncached_input_tokens": 104387,
+      "mean_cached_input_tokens": 7622266,
+      "mean_output_tokens": 15571
+    },
+    "live-database-cutover": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 10.248,
+      "mean_uncached_input_tokens": 195444,
+      "mean_cached_input_tokens": 9556583,
+      "mean_output_tokens": 112337
+    },
+    "math-eval-grader": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 4.526,
+      "mean_uncached_input_tokens": 109986,
+      "mean_cached_input_tokens": 2467556,
+      "mean_output_tokens": 61135
+    },
+    "medical-claims-processing": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 4.088,
+      "mean_uncached_input_tokens": 155095,
+      "mean_cached_input_tokens": 2847514,
+      "mean_output_tokens": 35975
+    },
+    "mp-checkpoint-consolidation": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 4.302,
+      "mean_uncached_input_tokens": 113541,
+      "mean_cached_input_tokens": 4016912,
+      "mean_output_tokens": 39868
+    },
+    "music-harmony": {
+      "attempts": 5,
+      "passes": 3,
+      "mean_cost_usd": 5.226,
+      "mean_uncached_input_tokens": 149541,
+      "mean_cached_input_tokens": 3791150,
+      "mean_output_tokens": 55487
+    },
+    "mvcc-lsm-compaction": {
+      "attempts": 5,
+      "passes": 2,
+      "mean_cost_usd": 0.912,
+      "mean_uncached_input_tokens": 41049,
+      "mean_cached_input_tokens": 215983,
+      "mean_output_tokens": 10853
+    },
+    "nextjs-performance": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 7.3113,
+      "mean_uncached_input_tokens": 146940,
+      "mean_cached_input_tokens": 6258571,
+      "mean_output_tokens": 83862
+    },
+    "ontology-kg-querying": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 5.792,
+      "mean_uncached_input_tokens": 160361,
+      "mean_cached_input_tokens": 2742367,
+      "mean_output_tokens": 77826
+    },
+    "payments-pipeline-fix": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 5.304,
+      "mean_uncached_input_tokens": 118459,
+      "mean_cached_input_tokens": 3613640,
+      "mean_output_tokens": 67207
+    },
+    "photonic-waveguide-routing": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 2.906,
+      "mean_uncached_input_tokens": 79657,
+      "mean_cached_input_tokens": 1244177,
+      "mean_output_tokens": 40752
+    },
+    "pretrain-shard-corruption": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.556,
+      "mean_uncached_input_tokens": 68845,
+      "mean_cached_input_tokens": 855558,
+      "mean_output_tokens": 13680
+    },
+    "production-planning": {
+      "attempts": 5,
+      "passes": 4,
+      "mean_cost_usd": 2.254,
+      "mean_uncached_input_tokens": 82375,
+      "mean_cached_input_tokens": 619739,
+      "mean_output_tokens": 30115
+    },
+    "protein-autointerp-disulfide": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 3.941,
+      "mean_uncached_input_tokens": 97140,
+      "mean_cached_input_tokens": 2664050,
+      "mean_output_tokens": 48711
+    },
+    "react-lead-form": {
+      "attempts": 5,
+      "passes": 3,
+      "mean_cost_usd": 5.3455,
+      "mean_uncached_input_tokens": 112604,
+      "mean_cached_input_tokens": 2213581,
+      "mean_output_tokens": 83488
+    },
+    "retro-console-soc": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 6.6341,
+      "mean_uncached_input_tokens": 165613,
+      "mean_cached_input_tokens": 4795161,
+      "mean_output_tokens": 76773
+    },
+    "risk-scorer-replay": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 3.12,
+      "mean_uncached_input_tokens": 96661,
+      "mean_cached_input_tokens": 1358667,
+      "mean_output_tokens": 40787
+    },
+    "roy-polymorph-cn": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 0.658,
+      "mean_uncached_input_tokens": 35550,
+      "mean_cached_input_tokens": 118992,
+      "mean_output_tokens": 6974
+    },
+    "rs-archive-clone": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 7.716,
+      "mean_uncached_input_tokens": 159843,
+      "mean_cached_input_tokens": 8770679,
+      "mean_output_tokens": 65416
+    },
+    "satb-audio-transcription": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.2681,
+      "mean_uncached_input_tokens": 59168,
+      "mean_cached_input_tokens": 565970,
+      "mean_output_tokens": 12633
+    },
+    "session-window-debug": {
+      "attempts": 5,
+      "passes": 4,
+      "mean_cost_usd": 2.252,
+      "mean_uncached_input_tokens": 63742,
+      "mean_cached_input_tokens": 365477,
+      "mean_output_tokens": 37215
+    },
+    "sglang-qwen-burst": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 15.4737,
+      "mean_uncached_input_tokens": 352283,
+      "mean_cached_input_tokens": 19211353,
+      "mean_output_tokens": 107159
+    },
+    "shadow-relay": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 0.6582,
+      "mean_uncached_input_tokens": 39907,
+      "mean_cached_input_tokens": 177170,
+      "mean_output_tokens": 5657
+    },
+    "sound-change-cascade": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 1.48,
+      "mean_uncached_input_tokens": 65281,
+      "mean_cached_input_tokens": 441739,
+      "mean_output_tokens": 16825
+    },
+    "takens-embedding-lean": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 7.858,
+      "mean_uncached_input_tokens": 178758,
+      "mean_cached_input_tokens": 10104973,
+      "mean_output_tokens": 51225
+    },
+    "telecom-entity-resolution": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 4.956,
+      "mean_uncached_input_tokens": 158542,
+      "mean_cached_input_tokens": 4474934,
+      "mean_output_tokens": 40106
+    },
+    "uefi-bootkit": {
+      "attempts": 5,
+      "passes": 4,
+      "mean_cost_usd": 3.2,
+      "mean_uncached_input_tokens": 124518,
+      "mean_cached_input_tokens": 2783042,
+      "mean_output_tokens": 21626
+    },
+    "vba-userform-port": {
+      "attempts": 5,
+      "passes": 1,
+      "mean_cost_usd": 9.771,
+      "mean_uncached_input_tokens": 279797,
+      "mean_cached_input_tokens": 7549238,
+      "mean_output_tokens": 99037
+    },
+    "vf2-speedup-networkx": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 6.94,
+      "mean_uncached_input_tokens": 138094,
+      "mean_cached_input_tokens": 4271232,
+      "mean_output_tokens": 96688
+    },
+    "vllm-deepseek-streaming": {
+      "attempts": 5,
+      "passes": 0,
+      "mean_cost_usd": 12.3623,
+      "mean_uncached_input_tokens": 255651,
+      "mean_cached_input_tokens": 12116698,
+      "mean_output_tokens": 124451
+    },
+    "vpp-loss-divergence": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 2.364,
+      "mean_uncached_input_tokens": 102223,
+      "mean_cached_input_tokens": 2161277,
+      "mean_output_tokens": 12315
+    },
+    "wal-recovery-ordering": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 2.49,
+      "mean_uncached_input_tokens": 72671,
+      "mean_cached_input_tokens": 546190,
+      "mean_output_tokens": 39119
+    },
+    "wdm-design": {
+      "attempts": 5,
+      "passes": 5,
+      "mean_cost_usd": 7.052,
+      "mean_uncached_input_tokens": 136771,
+      "mean_cached_input_tokens": 8733941,
+      "mean_output_tokens": 54910
+    }
+  }
+}

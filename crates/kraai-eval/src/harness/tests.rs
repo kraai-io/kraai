@@ -181,10 +181,6 @@ fn rejects_invalid_profiles_and_models_before_program_resolution() {
             ..profile.clone()
         },
         HarnessProfile {
-            max_requests: 0,
-            ..profile.clone()
-        },
-        HarnessProfile {
             proxy: ProxyKind::CodexSubscription,
             ..profile.clone()
         },

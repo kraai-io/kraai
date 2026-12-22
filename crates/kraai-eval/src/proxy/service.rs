@@ -11,6 +11,7 @@ use crate::KraaiProviderConfig;
 
 pub struct ProxyServiceRequest {
     pub model_proxy: ModelProxyRequest,
+    pub max_requests: u64,
     pub state_dir: PathBuf,
     pub listen_address: SocketAddr,
     pub advertise_host: String,
@@ -40,6 +41,7 @@ pub fn serve_model_proxy(request: ProxyServiceRequest) -> Result<()> {
     let proxy = request.model_proxy.start(
         state_dir.join("proxy.events.jsonl"),
         super::ProxyListen::Tcp(request.listen_address),
+        request.max_requests,
     )?;
     let mut identity = serde_json::to_value(proxy.record())?;
     if let Some(identity) = identity.as_object_mut() {
