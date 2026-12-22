@@ -44,7 +44,7 @@ fn directory_sources_hash_executable_bits_and_copy_readonly_files_as_writable() 
     fs::write(&input, "input\n").unwrap();
     fs::set_permissions(&input, fs::Permissions::from_mode(0o444)).unwrap();
     let mut task: crate::TaskManifest = toml::from_str(
-        "schema_version = 1\nid = 'directory'\nprompt = 'Repair input.'\n[source]\ndirectory = 'fixture'\n[[grader.commands]]\ncommand = ['true']\n",
+        "schema_version = 1\nid = 'directory'\nprompt = 'Repair input.'\n[source]\ndirectory = 'fixture'\n[runner]\nmax_requests = 8\n[[grader.commands]]\ncommand = ['true']\n",
     ).unwrap();
     task.validate(&root).unwrap();
     let initial = task.public_digest(&root).unwrap();

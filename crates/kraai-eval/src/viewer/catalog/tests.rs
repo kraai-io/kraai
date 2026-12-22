@@ -431,7 +431,7 @@ fn harbor_attempts_count_from_one_per_task() {
         fixture.write(&format!("{JOB}/{trial}/result.json"), &result);
     }
     fixture.write(
-        "benchmark/model/2026-01-01-codex-0123abcd/interrupted/task__c/result.json",
+        "benchmark/model/2026-01-01-codex-0123abcd/discarded/task__c/result.json",
         &harbor_result(),
     );
     let catalog = Catalog::load(&fixture.0).unwrap();

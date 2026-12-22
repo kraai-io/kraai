@@ -659,7 +659,7 @@ async fn client_disconnect_still_records_usage_metrics_and_event() {
         outcome.delivery == DownstreamDelivery::ClientDisconnected,
         "closed downstream was not detected"
     );
-    record_request_metrics(&state, &outcome, Duration::from_millis(5)).unwrap();
+    record_request_metrics(&state, &outcome, false, Duration::from_millis(5)).unwrap();
     write_event(
         &state,
         &request,

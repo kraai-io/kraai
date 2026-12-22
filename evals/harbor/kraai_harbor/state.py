@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -81,57 +82,74 @@ def load_saved_result(path: Path) -> dict:
 
 def provider_failed(trial: Path) -> bool:
     try:
-        lines = (trial / "kraai-controller" / "proxy.events.jsonl").read_text().splitlines()
-    except OSError:
+        metrics = json.loads((trial / "kraai-controller" / "proxy-metrics.json").read_text())
+    except (OSError, ValueError):
         return False
-    for line in reversed(lines):
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            return False
-        if not isinstance(event, dict):
-            return False
-        status = event.get("status")
-        if event.get("error") is not None:
-            return True
-        if status == 429:
-            # The proxy answers its own request cap with an empty 429.
-            return event.get("response_bytes") != 0
-        if status == 200:
-            # A streamed response that failed partway ends without usage.
-            return event.get("path") == "/v1/responses" and event.get("usage") is None
-        return isinstance(status, int) and status >= 500
-    return False
+    return isinstance(metrics, dict) and metrics.get("ended_on_provider_failure") is True
 
 
-def needs_rerun(trial: Path, result: dict) -> bool:
+def interrupted(result: dict) -> bool:
     exception = result.get("exception_info") or {}
-    return (
-        not result.get("finished_at")
-        or exception.get("exception_type") == "CancelledError"
-        or (bool(exception) and (not result.get("agent_setup") or provider_failed(trial)))
+    return not result.get("finished_at") or exception.get("exception_type") == "CancelledError"
+
+
+def failed_outside_agent(trial: Path, result: dict) -> bool:
+    return bool(result.get("exception_info")) and (
+        not result.get("agent_setup") or provider_failed(trial)
     )
 
 
-def completed_trials(job: Path) -> list[dict]:
-    results = []
-    for path in sorted(job.glob("*/result.json")):
-        result = load_saved_result(path)
-        if not needs_rerun(path.parent, result):
-            results.append(result)
-    return results
+def discarded_trials(job: Path) -> list[dict]:
+    discarded = []
+    for path in sorted((job.parent / "discarded").glob("*/result.json")):
+        try:
+            result = load_saved_result(path)
+        except ValueError:
+            continue
+        if interrupted(result):
+            continue
+        discarded.append(
+            {
+                "trial": result.get("trial_name"),
+                "task": result["task_name"],
+                "reason": "provider" if result.get("agent_setup") else "environment",
+            }
+        )
+    return discarded
 
 
-def progress(job: Path, dataset: str, tasks: list[str], attempts: int) -> dict:
+def sort_trials(job: Path, max_reruns: int) -> tuple[list[dict], list[Path], list[Path]]:
+    used = Counter(trial["task"] for trial in discarded_trials(job))
+    completed, unfinished, discarded = [], [], []
+    for trial in sorted(job.iterdir()) if job.is_dir() else []:
+        if not trial.is_dir() or not any(
+            (trial / name).exists() for name in ("config.json", "lock.json", "result.json")
+        ):
+            continue
+        path = trial / "result.json"
+        result = load_saved_result(path) if path.exists() else None
+        if result is None or interrupted(result):
+            unfinished.append(trial)
+        elif failed_outside_agent(trial, result) and used[result["task_name"]] < max_reruns:
+            used[result["task_name"]] += 1
+            discarded.append(trial)
+        else:
+            completed.append(result)
+    return completed, unfinished, discarded
+
+
+def completed_trials(job: Path, max_reruns: int) -> list[dict]:
+    return sort_trials(job, max_reruns)[0]
+
+
+def progress(job: Path, dataset: str, tasks: list[str], attempts: int, max_reruns: int) -> dict:
     counts = {
-        task: {"completed": 0, "passed": 0, "failed": 0, "errors": 0, "leaked": 0}
+        task: {"completed": 0, "passed": 0, "failed": 0, "errors": 0, "leaked": 0, "discarded": 0}
         for task in tasks
     }
     known = source_repositories(dataset)
     leaks = []
-    for result in completed_trials(job):
+    for result in completed_trials(job, max_reruns):
         task = local_task_name(dataset, result["task_name"])
         if task not in counts:
             continue
@@ -153,6 +171,12 @@ def progress(job: Path, dataset: str, tasks: list[str], attempts: int) -> dict:
             count["passed"] += 1
         else:
             count["failed"] += 1
+    discarded = [
+        {**trial, "task": local_task_name(dataset, trial["task"])} for trial in discarded_trials(job)
+    ]
+    for trial in discarded:
+        if trial["task"] in counts:
+            counts[trial["task"]]["discarded"] += 1
     for count in counts.values():
         count["remaining"] = max(0, attempts - count["completed"])
     return {
@@ -161,20 +185,14 @@ def progress(job: Path, dataset: str, tasks: list[str], attempts: int) -> dict:
         "remaining": sum(count["remaining"] for count in counts.values()),
         "tasks": counts,
         "leaks": leaks,
+        "discarded": discarded,
     }
 
 
-def archive_interrupted(job: Path) -> None:
-    for trial in sorted(job.iterdir()):
-        if not trial.is_dir() or not any(
-            (trial / name).exists() for name in ("config.json", "lock.json")
-        ):
-            continue
-        path = trial / "result.json"
-        result = load_saved_result(path) if path.exists() else None
-        if result and not needs_rerun(trial, result):
-            continue
-        archive = job.parent / "interrupted"
+def discard_trials(job: Path, max_reruns: int) -> None:
+    _, unfinished, discarded = sort_trials(job, max_reruns)
+    archive = job.parent / "discarded"
+    for trial in unfinished + discarded:
         archive.mkdir(exist_ok=True)
         trial.rename(archive / f"{trial.name}-{uuid.uuid4().hex}")
 
@@ -198,6 +216,6 @@ def prepare_run(args, tasks: list[str]) -> dict:
     manifest["attempts"] = args.attempts
     if args.spec:
         write_json(job / "kraai-eval-spec.json", identity["spec"])
-    summary = progress(job, args.dataset, tasks, args.attempts)
+    summary = progress(job, args.dataset, tasks, args.attempts, args.max_reruns)
     write_json(manifest_path, manifest)
     return summary

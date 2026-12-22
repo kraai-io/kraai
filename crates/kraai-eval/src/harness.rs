@@ -30,8 +30,6 @@ pub struct HarnessProfile {
     pub proxy: ProxyKind,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    #[serde(default = "default_max_requests")]
-    pub max_requests: u64,
     #[serde(default)]
     pub kraai_provider: Option<KraaiProviderKind>,
 }
@@ -166,17 +164,11 @@ impl HarnessProfile {
     pub fn model_proxy(&self) -> Result<Option<ModelProxyRequest>> {
         Ok(match self.proxy {
             ProxyKind::None => None,
-            ProxyKind::Openai => Some(ModelProxyRequest::openai(
-                EvalUpstream::from_environment()?,
-                self.max_requests,
-            )),
+            ProxyKind::Openai => Some(ModelProxyRequest::openai(EvalUpstream::from_environment()?)),
             ProxyKind::Anthropic => Some(ModelProxyRequest::anthropic(
                 EvalUpstream::from_environment()?,
-                self.max_requests,
             )),
-            ProxyKind::CodexSubscription => {
-                Some(ModelProxyRequest::codex_subscription(self.max_requests))
-            }
+            ProxyKind::CodexSubscription => Some(ModelProxyRequest::codex_subscription()),
         })
     }
 
@@ -246,9 +238,6 @@ impl HarnessProfile {
         {
             bail!("{path} is in both files and reasoning_files");
         }
-        if self.max_requests == 0 {
-            bail!("harness max_requests must be greater than zero");
-        }
         if let Some(kind) = self.kraai_provider
             && self.proxy != kind.proxy()
         {
@@ -311,10 +300,6 @@ fn template_value<'a>(name: &str, value: &'a str) -> Result<&'a str> {
         bail!("harness {name} must not contain braces, quotes or backslashes");
     }
     Ok(value)
-}
-
-fn default_max_requests() -> u64 {
-    64
 }
 
 fn valid_environment_name(name: &str) -> bool {

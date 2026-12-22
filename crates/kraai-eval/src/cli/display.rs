@@ -210,7 +210,7 @@ pub(super) fn format_suite_summary(
         |cost| format!("~{cost} at the model's saved price"),
     );
     let mut output = format!(
-        "Attempts: {} total, {} evaluated\nResults: {} passed, {} failed, {} controller failures, {} launch failures\nSuccess rate: {}\nTest score: {}\nElapsed: {}\nTokens: {} total, {} mean per measured run\nEstimated cost: {}\nResults folder: {}",
+        "Attempts: {} total, {} evaluated\nResults: {} passed, {} failed, {} controller failures, {} launch failures\nSuccess rate: {}\nTest score: {}\nElapsed: {}\nTokens: {} total, {} mean per measured run\nEstimated cost: {}{}\nResults folder: {}",
         result.requested_runs,
         result.evaluated_runs,
         result.passed_runs,
@@ -223,6 +223,7 @@ pub(super) fn format_suite_summary(
         result.total_tokens.total,
         token_mean,
         cost,
+        discarded_notice(result.discarded.len()),
         cache_dir.join(&result.artifact_path).display(),
     );
     for run in &result.runs {
@@ -240,6 +241,18 @@ pub(super) fn format_suite_summary(
         }
     }
     output
+}
+
+pub(super) fn discarded_notice(discarded: usize) -> String {
+    match discarded {
+        0 => String::new(),
+        1 => String::from(
+            "\n1 attempt was discarded after a provider or eval failure and run again; summary.json lists it",
+        ),
+        discarded => format!(
+            "\n{discarded} attempts were discarded after provider or eval failures and run again; summary.json lists them"
+        ),
+    }
 }
 
 fn format_duration_ms(milliseconds: u128) -> String {

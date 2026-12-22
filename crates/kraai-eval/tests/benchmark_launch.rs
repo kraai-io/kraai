@@ -71,7 +71,11 @@ fn more_tasks_and_attempts_reuse_the_same_results_folder() {
     let root = temporary("benchmark-folder");
     let runner = std::env::current_exe().unwrap();
     let mut folders = Vec::new();
-    for (count, attempts, concurrency) in [("5", "1", "1"), ("10", "1", "4"), ("10", "2", "8")] {
+    for (count, attempts, concurrency, reruns) in [
+        ("5", "1", "1", "0"),
+        ("10", "1", "4", "2"),
+        ("10", "2", "8", "3"),
+    ] {
         let plan = dry_run(
             &root,
             &runner,
@@ -84,6 +88,8 @@ fn more_tasks_and_attempts_reuse_the_same_results_folder() {
                 attempts,
                 "--concurrency",
                 concurrency,
+                "--max-reruns",
+                reruns,
             ],
         )
         .unwrap();
@@ -94,6 +100,10 @@ fn more_tasks_and_attempts_reuse_the_same_results_folder() {
         assert!(
             plan.get("concurrency").and_then(serde_json::Value::as_u64)
                 == Some(concurrency.parse().unwrap())
+        );
+        assert!(
+            plan.get("max_reruns").and_then(serde_json::Value::as_u64)
+                == Some(reruns.parse().unwrap())
         );
         assert!(
             plan.get("tasks").and_then(serde_json::Value::as_u64) == Some(count.parse().unwrap())

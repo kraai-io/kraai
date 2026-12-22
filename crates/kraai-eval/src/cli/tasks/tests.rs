@@ -8,7 +8,7 @@ fn selection_rejects_duplicate_task_ids_and_accepts_paths_without_a_catalog() {
     let path = root.join("task.toml");
     fs::write(
         &path,
-        "schema_version = 1\nid = 'example'\nprompt = 'Repair the input.'\n[source]\ndirectory = 'fixture'\n[[grader.commands]]\ncommand = ['true']\n",
+        "schema_version = 1\nid = 'example'\nprompt = 'Repair the input.'\n[source]\ndirectory = 'fixture'\n[runner]\nmax_requests = 8\n[[grader.commands]]\ncommand = ['true']\n",
     ).unwrap();
     let selector = path.to_string_lossy().into_owned();
     let tasks = select(&root.join("missing"), std::slice::from_ref(&selector)).unwrap();
@@ -28,7 +28,7 @@ fn discovery_orders_tasks_by_order_then_id() {
         fs::write(
             root.join(format!("{id}.toml")),
             format!(
-                "schema_version = 1\nid = '{id}'\norder = {order}\nprompt = 'Repair the input.'\n[source]\ndirectory = 'fixture'\n[[grader.commands]]\ncommand = ['true']\n"
+                "schema_version = 1\nid = '{id}'\norder = {order}\nprompt = 'Repair the input.'\n[source]\ndirectory = 'fixture'\n[runner]\nmax_requests = 8\n[[grader.commands]]\ncommand = ['true']\n"
             ),
         )
         .unwrap();

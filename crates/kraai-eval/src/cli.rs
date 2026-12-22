@@ -121,7 +121,7 @@ struct RunArgs {
     attempts: u64,
     #[arg(
         long,
-        help = "Terminal-Bench only: controller IP reachable from benchmark containers; defaults to the local Docker bridge gateway"
+        help = "Terminal-Bench only: IP address where benchmark containers can reach this machine; detected from Podman or Docker by default"
     )]
     proxy_host: Option<String>,
     #[arg(
@@ -130,6 +130,12 @@ struct RunArgs {
         help = "Terminal-Bench only: number of trials to run at once [default: 1]"
     )]
     concurrency: Option<u64>,
+    #[arg(
+        long,
+        default_value_t = 0,
+        help = "How many attempts of each task may be discarded and run again after a provider or eval failure ends them"
+    )]
+    max_reruns: u64,
     #[command(flatten)]
     pricing: pricing::PricingArgs,
     #[arg(long, help = "Print the resolved plan without calling a model")]

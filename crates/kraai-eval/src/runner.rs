@@ -33,6 +33,7 @@ pub struct RunRequest {
     pub proxy_bridge: Option<PathBuf>,
     pub kraai_provider: Option<KraaiProviderConfig>,
     pub progress: Option<ProgressReporter>,
+    pub max_reruns: u64,
 }
 
 impl RunRequest {
@@ -122,12 +123,12 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         .transpose()?;
     let identity = ExperimentIdentity {
         schema_version: 6,
-        task_sha256: task_sha256.clone(),
-        grader_sha256: grader_sha256.clone(),
-        runner_artifact_sha256: runner_artifact_sha256.clone(),
+        task_sha256,
+        grader_sha256,
+        runner_artifact_sha256,
         runner_version: request.runner_version.clone(),
-        harness_name: harness_name.clone(),
-        model_label: model_label.clone(),
+        harness_name,
+        model_label,
         attempt: request.attempt,
         runner_args: request.runner_args.clone(),
         runner_files: request.runner_files.clone(),
@@ -136,10 +137,10 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         model_proxy: request
             .model_proxy
             .as_ref()
-            .map(ModelProxyRequest::identity)
+            .map(|proxy| proxy.identity(task.runner.max_requests))
             .transpose()?,
-        provider_config_sha256: provider_config_sha256.clone(),
-        rust_environment_programs: rust_environment_programs.clone(),
+        provider_config_sha256,
+        rust_environment_programs,
     };
     let experiment_id = identity.digest()?;
     let cache_dir = request.eval_root.join(".cache");
@@ -148,103 +149,142 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         &request.staging_dir,
         &request.artifact_path,
     );
-    if let Some(result) = store.load_result()? {
-        if result.status != RunStatus::ControllerFailed {
-            return Ok(result);
-        }
-        store.discard()?;
-    }
-
-    let run_root = std::env::temp_dir().join("kraai-eval").join(format!(
-        "{}-{}",
-        task.id,
-        ulid::Ulid::generate()
-    ));
-    fs::create_dir_all(&run_root)?;
-    let workspace = TemporaryDirectory::new(run_root.clone());
-    let staging = store.begin()?;
-    let artifact_dir = staging.path();
-    let started = Instant::now();
-    let started_at_ms = unix_timestamp_ms()?;
-    let result = execution::execute(execution::Execution {
+    let attempt = Attempt {
         request,
         task: &task,
         task_dir,
         cache_dir: &cache_dir,
-        run_root: &run_root,
-        experiment_id: &experiment_id,
         identity: &identity,
+        experiment_id: &experiment_id,
         rust_environment: rust_environment.as_ref(),
-        artifact_path: store.relative_dir(),
-        artifact_dir,
-        started,
-        started_at_ms,
-    });
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => {
-            let phase = request.progress.as_ref().map_or_else(
-                || String::from("evaluation controller"),
-                |progress| progress.snapshot().phase,
-            );
-            let error = format!("{error:#}");
-            fs::write(
-                artifact_dir.join("controller-error.log"),
-                format!("{error}\n"),
-            )?;
-            EventLog::append(artifact_dir.join("events.jsonl"))?.write(
-                "controller_failed",
-                serde_json::json!({"phase": phase, "error": error}),
-            )?;
-            RunResult {
-                schema_version: 7,
-                experiment_id,
-                artifact_path: store.relative_dir().to_path_buf(),
-                task_id: task.id.clone(),
-                harness_name,
-                model_label,
-                attempt: request.attempt,
-                runner_version: request.runner_version.clone(),
-                runner_artifact_sha256,
-                task_sha256,
-                grader_sha256,
-                sandbox: SandboxRecord {
-                    backend: String::from("bubblewrap+systemd-cgroup-v2"),
-                    network: task.runner.network.clone(),
-                    environment_cleared: true,
-                    max_memory_bytes: task.runner.max_memory_bytes,
-                    max_processes: task.runner.max_processes,
-                    cpu_quota_percent: task.runner.cpu_quota_percent,
-                },
-                status: RunStatus::ControllerFailed,
-                runner: None,
-                graders: Vec::new(),
-                tests: None,
-                submission_sha256: None,
-                started_at_ms,
-                completed_at_ms: unix_timestamp_ms()?,
-                duration_ms: started.elapsed().as_millis(),
-                model_proxy: None,
-                metrics: EvaluationMetrics::default(),
-                controller_failure: Some(ControllerFailure {
-                    phase,
-                    error,
-                    retained_work_path: run_root,
-                }),
-                provider_config_sha256,
-                rust_environment_programs,
-            }
-        }
+        store: &store,
     };
-    store.commit(
-        artifact_dir,
-        &identity_json(request, &task, &result)?,
-        &result,
-    )?;
-    if result.status == RunStatus::ControllerFailed {
-        workspace.keep();
+    let mut saved = store.load_result()?;
+    loop {
+        if let Some(result) = saved {
+            if result.discard_reason().is_none() || store.discarded()? >= request.max_reruns {
+                return Ok(result);
+            }
+            store.discard()?;
+        }
+        saved = Some(attempt.run()?);
     }
-    Ok(result)
+}
+
+struct Attempt<'a> {
+    request: &'a RunRequest,
+    task: &'a TaskManifest,
+    task_dir: &'a Path,
+    cache_dir: &'a Path,
+    identity: &'a ExperimentIdentity,
+    experiment_id: &'a str,
+    rust_environment: Option<&'a sandbox::RustEnvironment>,
+    store: &'a ResultStore,
+}
+
+impl Attempt<'_> {
+    fn run(&self) -> Result<RunResult> {
+        let Self {
+            request,
+            task,
+            task_dir,
+            cache_dir,
+            identity,
+            experiment_id,
+            rust_environment,
+            store,
+        } = *self;
+        let run_root = std::env::temp_dir().join("kraai-eval").join(format!(
+            "{}-{}",
+            task.id,
+            ulid::Ulid::generate()
+        ));
+        fs::create_dir_all(&run_root)?;
+        let workspace = TemporaryDirectory::new(run_root.clone());
+        let staging = store.begin()?;
+        let artifact_dir = staging.path();
+        let started = Instant::now();
+        let started_at_ms = unix_timestamp_ms()?;
+        let result = execution::execute(execution::Execution {
+            request,
+            task,
+            task_dir,
+            cache_dir,
+            run_root: &run_root,
+            experiment_id,
+            identity,
+            rust_environment,
+            artifact_path: store.relative_dir(),
+            artifact_dir,
+            started,
+            started_at_ms,
+        });
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let phase = request.progress.as_ref().map_or_else(
+                    || String::from("evaluation controller"),
+                    |progress| progress.snapshot().phase,
+                );
+                let error = format!("{error:#}");
+                fs::write(
+                    artifact_dir.join("controller-error.log"),
+                    format!("{error}\n"),
+                )?;
+                EventLog::append(artifact_dir.join("events.jsonl"))?.write(
+                    "controller_failed",
+                    serde_json::json!({"phase": phase, "error": error}),
+                )?;
+                RunResult {
+                    schema_version: 7,
+                    experiment_id: experiment_id.to_owned(),
+                    artifact_path: store.relative_dir().to_path_buf(),
+                    task_id: task.id.clone(),
+                    harness_name: identity.harness_name.clone(),
+                    model_label: identity.model_label.clone(),
+                    attempt: request.attempt,
+                    runner_version: request.runner_version.clone(),
+                    runner_artifact_sha256: identity.runner_artifact_sha256.clone(),
+                    task_sha256: identity.task_sha256.clone(),
+                    grader_sha256: identity.grader_sha256.clone(),
+                    sandbox: SandboxRecord {
+                        backend: String::from("bubblewrap+systemd-cgroup-v2"),
+                        network: task.runner.network.clone(),
+                        environment_cleared: true,
+                        max_memory_bytes: task.runner.max_memory_bytes,
+                        max_processes: task.runner.max_processes,
+                        cpu_quota_percent: task.runner.cpu_quota_percent,
+                    },
+                    status: RunStatus::ControllerFailed,
+                    runner: None,
+                    graders: Vec::new(),
+                    tests: None,
+                    submission_sha256: None,
+                    started_at_ms,
+                    completed_at_ms: unix_timestamp_ms()?,
+                    duration_ms: started.elapsed().as_millis(),
+                    model_proxy: None,
+                    metrics: EvaluationMetrics::default(),
+                    controller_failure: Some(ControllerFailure {
+                        phase,
+                        error,
+                        retained_work_path: run_root,
+                    }),
+                    provider_config_sha256: identity.provider_config_sha256.clone(),
+                    rust_environment_programs: identity.rust_environment_programs.clone(),
+                }
+            }
+        };
+        store.commit(
+            artifact_dir,
+            &identity_json(request, task, &result)?,
+            &result,
+        )?;
+        if result.status == RunStatus::ControllerFailed {
+            workspace.keep();
+        }
+        Ok(result)
+    }
 }
 
 pub(crate) fn set_progress(request: &RunRequest, phase: impl Into<String>) {

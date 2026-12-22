@@ -42,7 +42,7 @@ class IncrementalPlanTests(unittest.IsolatedAsyncioTestCase):
         from harbor.models.trial.result import AgentInfo
         from datetime import datetime, timezone
         from kraai_harbor.plan import prepare_initial_config, reconcile_job
-        from kraai_harbor.state import archive_interrupted
+        from kraai_harbor.state import discard_trials
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -97,10 +97,10 @@ class IncrementalPlanTests(unittest.IsolatedAsyncioTestCase):
                 "task_name": "task-0", "finished_at": None,
                 "exception_info": {"exception_type": "CancelledError"},
             }))
-            archive_interrupted(job.job_dir)
+            discard_trials(job.job_dir, 0)
             self.assertFalse(interrupted.exists())
             args = argparse.Namespace(
-                job_dir=job.job_dir, dataset="fixture@1", attempts=1, concurrency=1,
+                job_dir=job.job_dir, dataset="fixture@1", attempts=1, concurrency=1, max_reruns=0,
             )
             for count, attempts, remaining in [(10, 1, 5), (10, 2, 10), (10, 2, 0), (5, 1, 0), (5, 3, 5)]:
                 args.attempts = attempts
@@ -142,9 +142,9 @@ class NamespacedResolutionTests(unittest.IsolatedAsyncioTestCase):
         results = [{"task_name": name, "verifier_result": {"rewards": {"reward": 1}}}
                    for name in ["org-a/task", "org-b/task"]]
         with patch("kraai_harbor.plan.completed_trials", return_value=results):
-            targets = attempt_targets(Path("unused"), ["org-a/task"], 2, "org/dataset@v1")
+            targets = attempt_targets(Path("unused"), ["org-a/task"], 2, "org/dataset@v1", 0)
         self.assertEqual(dict(targets), {"org-a/task": 2, "org-b/task": 1})
         with patch("kraai_harbor.state.completed_trials", return_value=results):
-            counts = progress(Path("unused"), "org/dataset@v1", ["org-a/task", "org-b/task"], 2)
+            counts = progress(Path("unused"), "org/dataset@v1", ["org-a/task", "org-b/task"], 2, 0)
         self.assertEqual(counts["tasks"]["org-a/task"]["remaining"], 1)
         self.assertEqual(counts["tasks"]["org-b/task"]["remaining"], 1)

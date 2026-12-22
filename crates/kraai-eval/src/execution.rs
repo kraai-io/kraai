@@ -110,6 +110,7 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
                     proxy::ProxyListen::loopback,
                     sandbox::ProxyBridge::proxy_listen,
                 ),
+                task.runner.max_requests,
             )
         })
         .transpose()?;

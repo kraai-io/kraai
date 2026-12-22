@@ -10,10 +10,10 @@ from kraai_harbor.datasets import harbor_task_name, local_task_name, order_tasks
 from kraai_harbor.state import completed_trials, write_json
 
 
-def attempt_targets(job, selected, attempts, dataset):
+def attempt_targets(job, selected, attempts, dataset, max_reruns):
     targets = Counter(
         local_task_name(dataset, result["task_name"])
-        for result in completed_trials(job)
+        for result in completed_trials(job, max_reruns)
     )
     for name in selected:
         targets[name] = max(targets[name], attempts)
@@ -45,7 +45,7 @@ async def prepare_initial_config(args, selected):
 
 async def reconcile_job(args, selected):
     job = args.job_dir.resolve()
-    targets = attempt_targets(job, selected, args.attempts, args.dataset)
+    targets = attempt_targets(job, selected, args.attempts, args.dataset, args.max_reruns)
     config_path = job / "config.json"
     config = JobConfig.model_validate_json(config_path.read_text())
     names = order_tasks(args.dataset, list(targets))

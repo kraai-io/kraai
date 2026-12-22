@@ -42,6 +42,7 @@ pub(super) fn run(
             "benchmark": args.benchmark,
             "tasks": tasks.iter().map(|task| &task.manifest.id).collect::<Vec<_>>(),
             "attempts": args.attempts,
+            "max_reruns": args.max_reruns,
             "harness": harness.name,
             "program": harness.program,
             "args": harness.args,
@@ -88,6 +89,7 @@ pub(super) fn run(
                 proxy_bridge: Some(proxy_bridge.clone()),
                 kraai_provider: harness.kraai_provider.clone(),
                 progress: Some(progress.clone()),
+                max_reruns: args.max_reruns,
             });
         }
     }

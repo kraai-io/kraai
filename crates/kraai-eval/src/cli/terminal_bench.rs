@@ -31,6 +31,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             "tasks": args.tasks,
             "attempts": args.attempts,
             "concurrency": concurrency,
+            "max_reruns": args.max_reruns,
             "harness": harness.name,
             "program": harness.program,
             "args": harness.args,
@@ -82,6 +83,8 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             &args.attempts.to_string(),
             "--concurrency",
             &concurrency.to_string(),
+            "--max-reruns",
+            &args.max_reruns.to_string(),
             "--spec",
         ])
         .arg(spec)
@@ -188,17 +191,20 @@ fn format_summary(summary: &serde_json::Value, results: &Path) -> String {
         }
     }
     let [passed, failed, errors, remaining] = totals;
-    let leaks = summary
-        .get("leaks")
-        .and_then(serde_json::Value::as_array)
-        .map_or(0, Vec::len);
-    let leaks = match leaks {
+    let listed = |key: &str| {
+        summary
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len)
+    };
+    let leaks = match listed("leaks") {
         0 => String::new(),
         1 => String::from("\n1 attempt saw benchmark source URLs; summary.json lists it"),
         leaks => format!("\n{leaks} attempts saw benchmark source URLs; summary.json lists them"),
     };
+    let discarded = super::display::discarded_notice(listed("discarded"));
     format!(
-        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining{leaks}\nResults folder: {}",
+        "Attempts: {passed} passed, {failed} failed, {errors} errors, {remaining} remaining{leaks}{discarded}\nResults folder: {}",
         results.display()
     )
 }
@@ -211,3 +217,6 @@ fn project_directory() -> Result<PathBuf> {
         "Harbor integration is unavailable; run from the repository or set KRAAI_EVAL_HARBOR",
     )
 }
+
+#[cfg(test)]
+mod tests;

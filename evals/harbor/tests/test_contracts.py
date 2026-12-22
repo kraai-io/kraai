@@ -284,6 +284,7 @@ class DriverTests(Fixture):
             "job_dir": self.root / "job",
             "attempts": 2,
             "concurrency": 1,
+            "max_reruns": 0,
             "task_name": ["hello-world"],
             "full_dataset": False,
             "model": None,

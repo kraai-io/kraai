@@ -28,6 +28,8 @@ fn proxy_service_exposes_only_ephemeral_credentials_and_flushes_on_stdin_close()
     let child = Command::new(env!("CARGO_BIN_EXE_kraai-eval"))
         .args([
             "proxy",
+            "--max-requests",
+            "4",
             "--proxy",
             "openai",
             "--kraai-provider",
@@ -152,7 +154,15 @@ fn api_key_proxies_need_the_upstream_variables() {
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kraai-eval"));
         command
-            .args(["proxy", "--model", "test-model", "--proxy", proxy])
+            .args([
+                "proxy",
+                "--max-requests",
+                "4",
+                "--model",
+                "test-model",
+                "--proxy",
+                proxy,
+            ])
             .args(
                 kraai_provider
                     .map(|kind| ["--kraai-provider", kind])

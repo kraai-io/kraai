@@ -17,10 +17,11 @@ from kraai_harbor.datasets import (
     select_tasks,
 )
 from kraai_harbor.state import (
-    archive_interrupted,
+    discard_trials,
     prepare_run,
     progress,
     run_lock,
+    sort_trials,
     write_json,
 )
 
@@ -60,6 +61,8 @@ def build_command(
         raise ValueError("Attempts must be positive")
     if args.concurrency < 1:
         raise ValueError("Concurrency must be positive")
+    if args.max_reruns < 0:
+        raise ValueError("Max reruns must not be negative")
     count = getattr(args, "task_count", None)
     if count is not None and count < 1:
         raise ValueError("Task count must be positive")
@@ -124,6 +127,22 @@ def build_command(
     return command
 
 
+def run_harbor(command: list[str], lock) -> tuple[int, bool]:
+    child = subprocess.Popen(command, pass_fds=(lock.fileno(),), start_new_session=True)
+    stopped = []
+
+    def stop(*_):
+        stopped.append(True)
+        child.send_signal(signal.SIGINT)
+
+    previous = {event: signal.signal(event, stop) for event in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        return child.wait(), bool(stopped)
+    finally:
+        for event, handler in previous.items():
+            signal.signal(event, handler)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--spec", type=Path)
@@ -135,6 +154,7 @@ def main() -> None:
     parser.add_argument("--full-dataset", action="store_true")
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--max-reruns", type=int, default=0)
     parser.add_argument("--model")
     parser.add_argument("--task-count", type=int)
     parser.add_argument("--docker-compose", action="append", type=Path, default=[])
@@ -172,34 +192,28 @@ def main() -> None:
             command = build_command(selected)
             if not summary["remaining"]:
                 return
-            archive_interrupted(args.job_dir)
-            if (args.job_dir / "config.json").exists():
-                asyncio.run(reconcile_job(args, tasks))
-                command = [
-                    sys.executable,
-                    "-m",
-                    "kraai_harbor.cli",
-                    "jobs",
-                    "resume",
-                    "--job-path",
-                    str(args.job_dir.resolve()),
-                ]
-            else:
-                task_config = asyncio.run(prepare_initial_config(selected, tasks))
-                command = build_command(selected, task_config)
-            child = subprocess.Popen(
-                command, pass_fds=(lock.fileno(),), start_new_session=True
-            )
-            previous = {
-                event: signal.signal(event, lambda *_: child.send_signal(signal.SIGINT))
-                for event in (signal.SIGINT, signal.SIGTERM)
-            }
             try:
-                code = child.wait()
+                while True:
+                    discard_trials(args.job_dir, args.max_reruns)
+                    if (args.job_dir / "config.json").exists():
+                        asyncio.run(reconcile_job(args, tasks))
+                        command = [
+                            sys.executable,
+                            "-m",
+                            "kraai_harbor.cli",
+                            "jobs",
+                            "resume",
+                            "--job-path",
+                            str(args.job_dir.resolve()),
+                        ]
+                    else:
+                        task_config = asyncio.run(prepare_initial_config(selected, tasks))
+                        command = build_command(selected, task_config)
+                    code, stopped = run_harbor(command, lock)
+                    if code or stopped or not sort_trials(args.job_dir, args.max_reruns)[2]:
+                        break
             finally:
-                for event, handler in previous.items():
-                    signal.signal(event, handler)
-                summary = progress(args.job_dir, args.dataset, tasks, args.attempts)
+                summary = progress(args.job_dir, args.dataset, tasks, args.attempts, args.max_reruns)
                 write_json(args.job_dir.parent / "summary.json", summary)
             raise SystemExit(code)
     except (ValueError, OSError) as error:

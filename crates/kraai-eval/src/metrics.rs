@@ -40,6 +40,8 @@ pub struct ProxyMetrics {
     pub usage: UsageMetrics,
     #[serde(default)]
     pub unrecorded_requests: u64,
+    #[serde(default)]
+    pub ended_on_provider_failure: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounting: Option<crate::RequestAccounting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -31,6 +31,10 @@ impl<'a> RequestRecord<'a> {
     }
 
     pub(super) fn finish(&mut self, result: Result<()>) -> Result<()> {
+        self.complete(result, false)
+    }
+
+    fn complete(&mut self, result: Result<()>, cancelled: bool) -> Result<()> {
         self.finished = true;
         if let Err(error) = &result {
             self.outcome.error = Some(format!("{error:#}"));
@@ -47,7 +51,8 @@ impl<'a> RequestRecord<'a> {
             self.state.request_count.fetch_sub(1, Ordering::Relaxed);
         }
         let elapsed = self.started.elapsed();
-        record_request_metrics(self.state, &self.outcome, elapsed)?;
+        let provider_failed = !cancelled && self.outcome.provider_failed(self.request);
+        record_request_metrics(self.state, &self.outcome, provider_failed, elapsed)?;
         write_event(
             self.state,
             self.request,
@@ -62,9 +67,10 @@ impl<'a> RequestRecord<'a> {
 impl Drop for RequestRecord<'_> {
     fn drop(&mut self) {
         if !self.finished
-            && let Err(error) = self.finish(Err(eyre!(
-                "proxy request cancelled before forwarding completed"
-            )))
+            && let Err(error) = self.complete(
+                Err(eyre!("proxy request cancelled before forwarding completed")),
+                true,
+            )
         {
             tracing_fallback(&format!("request {}: {error:#}", self.request_id));
         }

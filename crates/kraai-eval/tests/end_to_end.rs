@@ -32,6 +32,8 @@ id = "cli-profile"
 prompt = "Repair answer.txt."
 [source]
 directory = "fixture"
+[runner]
+max_requests = 8
 [[grader.commands]]
 command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
 "#,
@@ -53,7 +55,6 @@ command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
         files: std::collections::BTreeMap::new(),
         reasoning_files: std::collections::BTreeMap::new(),
         env: std::collections::BTreeMap::new(),
-        max_requests: 64,
         kraai_provider: None,
     };
     fs::write(&profile, toml::to_string(&harness).unwrap()).unwrap();
@@ -240,6 +241,7 @@ revision = "{}"
 [runner]
 timeout_seconds = {timeout}
 network = "disabled"
+max_requests = 8
 rust_toolchain = true
 
 [grader]
@@ -291,6 +293,7 @@ timeout_seconds = {timeout}
         proxy_bridge: None,
         kraai_provider: None,
         progress: None,
+        max_reruns: 0,
     };
     let result = kraai_eval::run(&request).unwrap();
     let result_artifacts = eval.join(&result.artifact_path);
@@ -374,6 +377,7 @@ timeout_seconds = {timeout}
         proxy_bridge: None,
         kraai_provider: None,
         progress: None,
+        max_reruns: 0,
     })
     .unwrap();
     assert!(
@@ -405,6 +409,7 @@ timeout_seconds = {timeout}
         proxy_bridge: None,
         kraai_provider: None,
         progress: None,
+        max_reruns: 0,
     })
     .unwrap();
     assert!(
@@ -417,25 +422,28 @@ timeout_seconds = {timeout}
             && controller_artifact.join("controller-error.log").is_file(),
         "controller failure artifacts were not committed"
     );
-    let retried = kraai_eval::run(&RunRequest {
-        task_path: task_dir.join("task.toml"),
-        runner_program: shell,
-        runner_args: vec![String::from("{base_url}")],
-        runner_files: Default::default(),
-        runner_env: Default::default(),
-        runner_version: String::from("controller-failure-test-shell"),
-        harness_name: Some(String::from("fixture-shell")),
-        model_label: Some(String::from("deterministic-fixture")),
-        attempt: 3,
-        eval_root: eval.clone(),
-        artifact_path: attempt(3),
-        staging_dir: staging.clone(),
-        model_proxy: None,
-        proxy_bridge: None,
-        kraai_provider: None,
-        progress: None,
-    })
-    .unwrap();
+    let rerun = |max_reruns| {
+        kraai_eval::run(&RunRequest {
+            task_path: task_dir.join("task.toml"),
+            runner_program: shell.clone(),
+            runner_args: vec![String::from("{base_url}")],
+            runner_files: Default::default(),
+            runner_env: Default::default(),
+            runner_version: String::from("controller-failure-test-shell"),
+            harness_name: Some(String::from("fixture-shell")),
+            model_label: Some(String::from("deterministic-fixture")),
+            attempt: 3,
+            eval_root: eval.clone(),
+            artifact_path: attempt(3),
+            staging_dir: staging.clone(),
+            model_proxy: None,
+            proxy_bridge: None,
+            kraai_provider: None,
+            progress: None,
+            max_reruns,
+        })
+        .unwrap()
+    };
     let work = |result: &kraai_eval::RunResult| {
         result
             .controller_failure
@@ -443,11 +451,32 @@ timeout_seconds = {timeout}
             .map(|failure| failure.retained_work_path.clone())
     };
     assert!(
+        work(&rerun(0)) == work(&controller_failed),
+        "a controller failure was discarded without a rerun budget"
+    );
+    let retried = rerun(1);
+    assert!(
         retried.status == RunStatus::ControllerFailed
             && work(&retried).is_some()
             && work(&retried) != work(&controller_failed),
-        "a controller failure was reused instead of retried"
+        "a controller failure was reused instead of discarded"
     );
+    assert!(
+        work(&rerun(1)) == work(&retried),
+        "a task discarded attempts past its limit"
+    );
+    let discarded = fs::read_dir(eval.join("fixture/hidden-grader"))
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("discarded-attempt-3-")
+        })
+        .count();
+    assert!(discarded == 1, "the discarded attempt was not kept");
     for failure in [&controller_failed, &retried].into_iter().filter_map(work) {
         fs::remove_dir_all(failure).unwrap();
     }
@@ -465,6 +494,14 @@ timeout_seconds = {timeout}
             && suite.controller_failures == 1
             && suite.success_rate == Some(0.5),
         "suite did not summarize every saved attempt"
+    );
+    assert!(
+        suite.discarded.len() == 1
+            && suite
+                .discarded
+                .first()
+                .is_some_and(|attempt| attempt.reason == "controller"),
+        "suite did not list the discarded attempt"
     );
     assert!(
         suite.total_tokens.total == 30 && eval.join("fixture/summary.json").is_file(),
@@ -487,6 +524,7 @@ timeout_seconds = {timeout}
         proxy_bridge: None,
         kraai_provider: None,
         progress: None,
+        max_reruns: 0,
     });
     assert!(launch_error.is_err(), "invalid task unexpectedly launched");
     assert!(
