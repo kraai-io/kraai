@@ -20,6 +20,8 @@ use crate::config::{ServerConfig, TransportConfig};
 
 mod http;
 
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(crate) struct Server {
     pub(crate) config: ServerConfig,
     pub(crate) auth: Option<Arc<crate::auth::Auth>>,
@@ -288,21 +290,24 @@ impl Server {
         if let Some(auth) = &self.auth {
             auth.shutdown().await;
         }
-        self.invalidate().await;
+        if let Some(mut connection) = self.disconnect().await {
+            let _ = connection.close_with_timeout(SHUTDOWN_TIMEOUT).await;
+        }
     }
 
     pub(crate) async fn invalidate(&self) {
-        let connection = {
-            let mut state = self.state.lock().await;
-            let connection = state.connection.take();
-            *state = State::default();
-            self.generation.fetch_add(1, Ordering::AcqRel);
-            drop(state);
-            connection
-        };
-        if let Some(connection) = connection {
+        if let Some(connection) = self.disconnect().await {
             connection.cancellation_token().cancel();
         }
+    }
+
+    async fn disconnect(&self) -> Option<RunningService<RoleClient, Handler>> {
+        let mut state = self.state.lock().await;
+        let connection = state.connection.take();
+        *state = State::default();
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        drop(state);
+        connection
     }
 }
 
