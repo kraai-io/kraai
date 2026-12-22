@@ -7,7 +7,7 @@ use kraai_types::{
     AssistantItem, ChatRole, ConversationItem, Message, MessageId, MessageStatus, ScriptCall,
 };
 
-use crate::components::{ChatHistory, RenderedLine};
+use crate::components::{ChatHistory, RenderedLines, StreamedText};
 
 use super::state::AppState;
 
@@ -80,7 +80,8 @@ impl AppState {
             if let Some(live) = live {
                 live.base = base;
             }
-            let lines = self.build_card_message_lines(message, completed, cache.width);
+            let lines =
+                self.build_card_message_lines(message, completed, cache.width, &mut cache.streams);
             if !replace_section(cache, section, id.as_str(), fingerprint, lines) {
                 return false;
             }
@@ -109,7 +110,12 @@ impl AppState {
             {
                 continue;
             }
-            let lines = self.build_card_message_lines(message, &cache.completed, cache.width);
+            let lines = self.build_card_message_lines(
+                message,
+                &cache.completed,
+                cache.width,
+                &mut cache.streams,
+            );
             if !replace_section(cache, section, &key, fingerprint, lines) {
                 return false;
             }
@@ -141,13 +147,20 @@ impl AppState {
         msg: &Message,
         completed: &HashSet<String>,
         width: u16,
-    ) -> Arc<Vec<RenderedLine>> {
+        streams: &mut HashMap<MessageId, Vec<StreamedText>>,
+    ) -> Arc<RenderedLines> {
         let writing = matches!(msg.status, MessageStatus::Streaming { .. });
         let card = |call_id: &str| self.script_card(call_id, writing);
+        let streamed = if writing {
+            Some(streams.entry(msg.id.clone()).or_default())
+        } else {
+            streams.get_mut(&msg.id)
+        };
         Arc::new(ChatHistory::build_message_lines(
             &without_completed_calls(msg, completed),
             width,
             &card,
+            streamed,
         ))
     }
 
@@ -176,6 +189,7 @@ impl AppState {
             }
         }
         let mut cache = self.chat.render_cache.borrow_mut();
+        let cache = &mut *cache;
         let mut prior_entries = std::mem::take(&mut cache.message_cache);
         if cache.width != width {
             prior_entries.clear();
@@ -214,7 +228,7 @@ impl AppState {
                 fingerprint = hasher.finish();
                 match prior_entries.remove(&key) {
                     Some(entry) if entry.fingerprint == fingerprint => entry.lines,
-                    _ => Arc::new(ChatHistory::build_script_group_lines(
+                    _ => Arc::new(RenderedLines::from(ChatHistory::build_script_group_lines(
                         &super::executions::group_summary(group.iter().filter_map(|message| {
                             if let ConversationItem::ScriptResult {
                                 outcome, output, ..
@@ -226,7 +240,7 @@ impl AppState {
                             }
                         })),
                         width,
-                    )),
+                    ))),
                 }
             } else if let ConversationItem::ScriptResult {
                 call_id,
@@ -243,7 +257,7 @@ impl AppState {
                     Some(entry) if entry.fingerprint == fingerprint => entry.lines,
                     _ => {
                         let images = output.image_labels().collect::<Vec<_>>().join("\n");
-                        Arc::new(ChatHistory::build_script_lines(
+                        Arc::new(RenderedLines::from(ChatHistory::build_script_lines(
                             &super::executions::script_view(
                                 *outcome,
                                 &output.text_only(),
@@ -251,7 +265,7 @@ impl AppState {
                                 source,
                             ),
                             width,
-                        ))
+                        )))
                     }
                 }
             } else {
@@ -262,7 +276,7 @@ impl AppState {
                 }
                 match prior_entries.remove(&key) {
                     Some(entry) if entry.fingerprint == fingerprint => entry.lines,
-                    _ => self.build_card_message_lines(msg, &completed, width),
+                    _ => self.build_card_message_lines(msg, &completed, width, &mut cache.streams),
                 }
             };
 
@@ -271,11 +285,9 @@ impl AppState {
             }
 
             if !sections.is_empty() {
-                sections.push(Arc::clone(
-                    cache
-                        .separator
-                        .get_or_insert_with(|| Arc::new(vec![ChatHistory::separator_line()])),
-                ));
+                sections.push(Arc::clone(cache.separator.get_or_insert_with(|| {
+                    Arc::new(vec![ChatHistory::separator_line()].into())
+                })));
                 total_lines = total_lines.saturating_add(1);
             }
 
@@ -294,6 +306,12 @@ impl AppState {
             next_entries.insert(key, CachedMessageRender { fingerprint, lines });
         }
 
+        cache.streams.retain(|id, _| {
+            self.chat
+                .history
+                .get(id)
+                .is_some_and(|message| matches!(message.status, MessageStatus::Streaming { .. }))
+        });
         cache.sections = sections;
         cache.total_lines = total_lines;
         cache.message_cache = next_entries;
@@ -311,14 +329,15 @@ impl AppState {
 pub(super) struct ChatRenderCache {
     pub(super) width: u16,
     pub(super) epoch: u64,
-    pub(super) sections: Vec<Arc<Vec<RenderedLine>>>,
+    pub(super) sections: Vec<Arc<RenderedLines>>,
     pub(super) total_lines: usize,
     cards_epoch: u64,
     message_cache: HashMap<String, CachedMessageRender>,
     message_sections: HashMap<MessageId, usize>,
     completed: HashSet<String>,
     streamed: BTreeSet<MessageId>,
-    separator: Option<Arc<Vec<RenderedLine>>>,
+    streams: HashMap<MessageId, Vec<StreamedText>>,
+    separator: Option<Arc<RenderedLines>>,
     live: Vec<LiveCards>,
 }
 
@@ -330,7 +349,7 @@ impl ChatRenderCache {
 
 struct CachedMessageRender {
     fingerprint: u64,
-    lines: Arc<Vec<RenderedLine>>,
+    lines: Arc<RenderedLines>,
 }
 
 struct LiveCards {
@@ -344,7 +363,7 @@ fn replace_section(
     section: usize,
     key: &str,
     fingerprint: u64,
-    lines: Arc<Vec<RenderedLine>>,
+    lines: Arc<RenderedLines>,
 ) -> bool {
     let Some(current) = cache.sections.get_mut(section) else {
         return false;

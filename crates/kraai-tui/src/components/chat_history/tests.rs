@@ -147,7 +147,7 @@ fn wraps_wide_assistant_content_without_omitting_graphemes() {
 #[test]
 fn keeps_wide_markdown_graphemes_within_narrow_chat_width() {
     let assistant = message("1", ChatRole::Assistant, "> 你");
-    let lines = ChatHistory::build_message_lines(&assistant, 6, &|_| ScriptCard::Waiting);
+    let lines = ChatHistory::build_message_lines(&assistant, 6, &|_| ScriptCard::Waiting, None);
 
     assert!(
         lines
@@ -250,7 +250,7 @@ fn renders_mixed_assistant_text_and_script_call() {
 #[test]
 fn tool_delimiters_inside_scripts_and_prose_are_not_parsed() {
     let script = script_message("", "# timeout=1sec\nprint '</tool_call>'\nprint 'tail'", "");
-    let lines = ChatHistory::build_message_lines(&script, 120, &|_| ScriptCard::Waiting);
+    let lines = ChatHistory::build_message_lines(&script, 120, &|_| ScriptCard::Waiting, None);
     let text = lines
         .iter()
         .map(ChatHistory::line_text)
@@ -263,7 +263,7 @@ fn tool_delimiters_inside_scripts_and_prose_are_not_parsed() {
         ChatRole::Assistant,
         "Example: <tool_call>hello</tool_call>",
     );
-    let lines = ChatHistory::build_message_lines(&prose, 120, &|_| ScriptCard::Waiting);
+    let lines = ChatHistory::build_message_lines(&prose, 120, &|_| ScriptCard::Waiting, None);
     assert!(
         !lines
             .iter()
@@ -287,7 +287,7 @@ fn renders_user_messages_with_one_cell_horizontal_padding() {
     history.render(area, &mut buffer);
     let row: String = (0..7).map(|x| buffer[(x, 1)].symbol()).collect();
     assert_eq!(row, " hello ");
-    let wrapped = ChatHistory::build_message_lines(&user, 6, &|_| ScriptCard::Waiting);
+    let wrapped = ChatHistory::build_message_lines(&user, 6, &|_| ScriptCard::Waiting, None);
     assert_eq!(
         wrapped
             .iter()
@@ -334,7 +334,7 @@ fn wraps_assistant_messages_with_single_first_line_indicator() {
 #[test]
 fn script_cards_trim_outer_blank_lines_without_losing_internal_spacing() {
     let assistant = script_message("before\n\n", "# timeout=1sec\n\nls\n\n  pwd\n\n   ", "");
-    let lines = ChatHistory::build_message_lines(&assistant, 80, &|_| ScriptCard::Waiting);
+    let lines = ChatHistory::build_message_lines(&assistant, 80, &|_| ScriptCard::Waiting, None);
     assert_eq!(
         lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>(),
         [
@@ -381,12 +381,13 @@ fn marks_cancelled_and_failed_assistant_messages_with_a_dim_line() {
     ] {
         let mut assistant = message("1", ChatRole::Assistant, "partial");
         assistant.status = status;
-        let lines = ChatHistory::build_message_lines(&assistant, 40, &|_| ScriptCard::Waiting);
+        let lines =
+            ChatHistory::build_message_lines(&assistant, 40, &|_| ScriptCard::Waiting, None);
         let texts: Vec<String> = lines.iter().map(ChatHistory::line_text).collect();
         match marker {
             Some(marker) => {
                 assert_eq!(texts, [" • partial", marker]);
-                let last = lines.last().unwrap();
+                let last = lines.iter().last().unwrap();
                 assert!(
                     last.spans
                         .iter()
