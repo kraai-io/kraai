@@ -8,6 +8,7 @@ mod context;
 mod database;
 mod executions;
 mod history;
+mod ids;
 mod images;
 mod keyed_locks;
 mod leases;
@@ -26,6 +27,7 @@ mod usage;
 pub use compaction::{CompactionCheckpoint, SqliteCompactionStore};
 pub use database::Database as SqliteDatabase;
 pub use history::{HistoryCursor, history_by_id};
+pub use ids::next_id;
 pub use images::FileImageStore;
 pub use leases::{
     ForeignSessionActivity, LEASE_DURATION, LEASE_RENEWAL_INTERVAL, SessionObservation,

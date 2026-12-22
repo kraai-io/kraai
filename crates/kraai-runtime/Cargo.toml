@@ -31,7 +31,6 @@ toml.workspace = true
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
-ulid.workspace = true
 
 
 [features]
@@ -52,6 +51,7 @@ kraai-providers.workspace = true
 kraai-test-support = { workspace = true }
 kraai-workspace-fs.workspace = true
 rusqlite.workspace = true
+ulid.workspace = true
 
 [lints]
 workspace = true

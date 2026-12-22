@@ -83,3 +83,20 @@ fn a_directory_that_cannot_be_removed_keeps_its_lock_file() {
     assert_eq!(path.exists(), path.with_extension(LOCK_EXTENSION).exists());
     let _ = std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o700));
 }
+
+#[test]
+fn creating_directories_succeeds_while_other_threads_sweep() {
+    let base = Base::new("concurrent-sweep");
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    SWEPT.lock().expect("swept lock").remove(&base.0);
+                    let created =
+                        PrivateTempDir::create(Some(&base.0)).expect("create private temp");
+                    assert!(created.path().with_extension(LOCK_EXTENSION).exists());
+                }
+            });
+        }
+    });
+}

@@ -11,7 +11,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use ulid::Ulid;
 
 const UNSETTLED_FOR_SESSION: &str = "SELECT data FROM records
     WHERE kind = 'execution' AND session_id = ?1 AND json_valid(data)
@@ -164,8 +163,8 @@ impl SqliteScriptExecutionStore {
                     read_record::<ScriptExecutionRecord>(transaction, "execution", &id)?
                         .ok_or_else(|| eyre!("Execution not found: {id}"))?;
                 assert_owner(transaction, leases, &record.session_id)?;
-                update(transaction, &mut record)?;
                 record.updated_at_millis = now_millis();
+                update(transaction, &mut record)?;
                 write_record(
                     transaction,
                     "execution",
@@ -188,7 +187,7 @@ impl SqliteScriptExecutionStore {
             require_phase(record, &expected)?;
             record.phase = target;
             if target == ScriptExecutionPhase::Running {
-                record.started_at_millis = Some(now_millis());
+                record.started_at_millis = Some(record.updated_at_millis);
             }
             Ok(())
         })
@@ -231,7 +230,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                 let timestamp = now_millis();
                 let record = ScriptExecutionRecord {
                     id: execution.id,
-                    result_message_id: MessageId::new(Ulid::generate()),
+                    result_message_id: MessageId::new(crate::next_id()),
                     images: Default::default(),
                     session_id: execution.session_id,
                     source_message_id: execution.source_message_id,

@@ -15,6 +15,7 @@ while IFS= read -r line; do
         *tools/call*) tool=changed; printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'; printf 'called\n' >> "$MCP_RECORD"; printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"fixture result"}],"structuredContent":{"ok":true}}}\n' "$id" ;;
     esac
 done
+printf 'stopped\n' >> "$MCP_RECORD"
 "#;
 
 #[tokio::test]
@@ -71,10 +72,14 @@ async fn stdio_negotiates_legacy_and_reuses_the_process() {
     .await
     .unwrap();
     assert_eq!(
-        tokio::fs::read_to_string(record).await.unwrap(),
+        tokio::fs::read_to_string(&record).await.unwrap(),
         "started\ncalled\ncalled\n"
     );
     manager.shutdown().await;
+    assert_eq!(
+        tokio::fs::read_to_string(&record).await.unwrap(),
+        "started\ncalled\ncalled\nstopped\n"
+    );
 }
 
 const ONE_SHOT_FIXTURE: &str = r#"

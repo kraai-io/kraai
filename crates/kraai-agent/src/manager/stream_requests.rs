@@ -82,7 +82,7 @@ impl AgentManager {
             users: users
                 .into_iter()
                 .map(|content| kraai_persistence::NewMessage {
-                    id: MessageId::new(Ulid::generate()),
+                    id: MessageId::new(kraai_persistence::next_id()),
                     content: ConversationItem::User { content },
                     status: MessageStatus::Complete,
                     agent_profile_id: Some(profile.id.clone()),
