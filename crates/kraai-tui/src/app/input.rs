@@ -1,8 +1,9 @@
 use std::io;
+use std::panic::AssertUnwindSafe;
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use ratatui::crossterm::event::{Event, EventStream};
 use tokio::sync::oneshot;
 
@@ -42,7 +43,8 @@ impl TerminalInput {
         let reader = std::thread::Builder::new()
             .name(String::from("kraai-input"))
             .spawn(move || {
-                runtime.block_on(async move {
+                let panicked = tx.clone();
+                let read = AssertUnwindSafe(async move {
                     let mut events = EventStream::new();
                     loop {
                         let event = tokio::select! {
@@ -58,6 +60,9 @@ impl TerminalInput {
                         }
                     }
                 });
+                if runtime.block_on(read.catch_unwind()).is_err() {
+                    let _ = panicked.send(Err(io::Error::other("terminal input reader panicked")));
+                }
             })?;
         self.reader = Some((stop_tx, reader));
         Ok(())

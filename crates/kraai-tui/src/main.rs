@@ -30,14 +30,27 @@ impl TerminalSessionGuard {
         }
     }
 
-    fn install_panic_hook(&self) {
+    fn install_panic_hook(&self) -> crossbeam_channel::Receiver<String> {
         let cursor = self.cursor.clone();
+        let ui_thread = std::thread::current().id();
+        let (background_panics, receiver) = crossbeam_channel::unbounded();
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let _ = ratatui::try_restore();
-            let _ = cursor.restore();
-            previous(info);
+            if std::thread::current().id() == ui_thread {
+                let _ = ratatui::try_restore();
+                let _ = cursor.restore();
+                previous(info);
+                return;
+            }
+            let message = info.payload_as_str().unwrap_or("unknown panic");
+            let _ = background_panics.send(message.to_string());
+            tracing::error!(
+                location = info.location().map(tracing::field::display),
+                backtrace = %std::backtrace::Backtrace::capture(),
+                "Background task panicked: {message}"
+            );
         }));
+        receiver
     }
 
     fn restore(&mut self) -> std::io::Result<()> {
@@ -106,7 +119,7 @@ fn main() -> Result<()> {
     app.request_cursor_preferences();
     let mut terminal = ratatui::init();
     let mut terminal_guard = TerminalSessionGuard::new();
-    terminal_guard.install_panic_hook();
+    app.set_background_panics(terminal_guard.install_panic_hook());
     terminal_features::enable()?;
 
     let result = app.run(&mut terminal, &terminal_guard.cursor);
