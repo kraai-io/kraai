@@ -2,7 +2,8 @@ use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource};
 use kraai_types::MessageId;
 
 /// Says how full the context is after `latest`. Each request adds its own, so it starts out
-/// superseded and the next cleanup past it removes it. `None` when compaction is already due.
+/// superseded, and a cleanup that runs for another reason removes it. `None` when compaction is
+/// already due.
 pub(crate) fn usage_entry(
     used: usize,
     compaction_point: usize,

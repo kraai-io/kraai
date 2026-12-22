@@ -744,3 +744,30 @@ fn dropping_unsent_reads_of_open_files_can_avoid_compaction() {
     );
     assert!(pressured(&unsent(0), &priced, 5_000, estimate()).compact);
 }
+
+#[test]
+fn a_cleanup_never_runs_only_to_remove_context_usage() {
+    let rates = rates(1.0, 4.0, Some(0.1), None);
+    let price = |usage: &TokenUsage| rates.estimate(usage);
+    let priced = economics(Some(&price));
+    let usage = |anchor| ContextEntry {
+        source: ContextSource::Usage,
+        ..file("usage", Superseded, Some(anchor))
+    };
+    let case = Case {
+        tokens: vec![100, 5_000, 20, 400, 20, 400],
+        slots: slots(6, &[(2, 0), (4, 1)]),
+        entries: vec![usage("m1"), usage("m2")],
+        reusable: 5,
+        opaque_reasoning: None,
+        drops: Vec::new(),
+    };
+    assert_eq!(case.plan(&priced).cut, 5);
+
+    let with_stale_file = Case {
+        slots: slots(6, &[(1, 0), (2, 1), (4, 2)]),
+        entries: vec![file("a", Superseded, Some("m0")), usage("m1"), usage("m2")],
+        ..case
+    };
+    assert_eq!(with_stale_file.plan(&priced).cut, 1);
+}

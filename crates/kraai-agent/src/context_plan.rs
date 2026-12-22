@@ -97,7 +97,9 @@ pub(crate) fn plan(
         .entries
         .iter()
         .zip(&positions)
-        .filter(|(entry, _)| entry.state == ContextEntryState::Superseded)
+        .filter(|(entry, _)| {
+            entry.state == ContextEntryState::Superseded && entry.source != ContextSource::Usage
+        })
         .filter_map(|(_, position)| *position)
         .chain(dropped)
         .filter(|position| *position < reusable)
