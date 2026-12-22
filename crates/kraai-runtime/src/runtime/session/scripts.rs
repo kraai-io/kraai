@@ -7,7 +7,6 @@ use kraai_persistence::{NewScriptExecution, ScriptExecutionCompletion};
 use kraai_script_protocol::{InvalidScriptBlock, ProtocolError, ScriptBlock};
 use kraai_types::{MessageId, ToolCallId};
 use tokio_util::sync::CancellationToken;
-use ulid::Ulid;
 
 use super::super::script_environment::{configured_runtime_roots, script_environment};
 use super::super::script_execution::{
@@ -133,7 +132,7 @@ impl SessionActor {
         kraai_io::fs::create_dir_all_async(&output_dir).await?;
         runtime_roots.push(output_dir);
         let request = EffectiveScriptRequest {
-            id: ScriptExecutionId::new(Ulid::generate()),
+            id: ScriptExecutionId::new(kraai_persistence::next_id()),
             session_id: self.session_id.clone(),
             source_message_id,
             call_id,
@@ -200,7 +199,7 @@ impl SessionActor {
             .runtime
             .agent_manager
             .script_turn_context(&self.session_id)?;
-        let id = ScriptExecutionId::new(Ulid::generate());
+        let id = ScriptExecutionId::new(kraai_persistence::next_id());
         let effective_capabilities = turn.profile.permissions.capabilities().clone();
         self.runtime
             .execution_store

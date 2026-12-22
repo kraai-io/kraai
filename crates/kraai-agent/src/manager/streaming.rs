@@ -150,7 +150,7 @@ impl AgentManager {
         let started_users = !input.users.is_empty();
         let mut messages = input.users;
         messages.push(kraai_persistence::NewMessage {
-            id: MessageId::new(Ulid::generate()),
+            id: MessageId::new(kraai_persistence::next_id()),
             content: ConversationItem::Assistant { items: Vec::new() },
             status: MessageStatus::Streaming { stream_id },
             agent_profile_id,

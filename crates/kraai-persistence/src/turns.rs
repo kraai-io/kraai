@@ -4,7 +4,6 @@ use color_eyre::eyre::{Result, eyre};
 use kraai_types::{
     ConversationItem, Message, MessageGeneration, MessageId, MessageStatus, SessionId,
 };
-use ulid::Ulid;
 
 use crate::commit::complete_commit;
 use crate::{MessageStore, SessionStore};
@@ -31,7 +30,7 @@ impl ConversationStore {
     }
 
     pub async fn append_message(&self, request: AppendMessageRequest) -> Result<AppendedMessage> {
-        self.append_new_message(MessageId::new(Ulid::generate()), request)
+        self.append_new_message(MessageId::new(crate::next_id()), request)
             .await
     }
 
