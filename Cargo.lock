@@ -3442,19 +3442,16 @@ dependencies = [
 name = "kraai-perf"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "clap",
  "color-eyre",
- "futures",
- "kraai-agent",
  "kraai-execution-types",
  "kraai-nushell-runtime",
  "kraai-persistence",
- "kraai-provider-core",
  "kraai-providers",
  "kraai-runtime",
  "kraai-sandbox",
  "kraai-test-support",
+ "kraai-tui",
  "kraai-types",
  "nix 0.32.0",
  "rustix 1.1.6",

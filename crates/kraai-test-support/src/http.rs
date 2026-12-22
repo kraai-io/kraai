@@ -141,7 +141,7 @@ pub async fn scripted(
     Ok((url, task))
 }
 
-async fn read_request(stream: &mut TcpStream) -> io::Result<String> {
+pub async fn read_request(stream: &mut TcpStream) -> io::Result<String> {
     let mut bytes = Vec::new();
     loop {
         let mut buffer = [0_u8; 4096];

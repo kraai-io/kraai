@@ -41,6 +41,7 @@ fn report(profiles: &Value, name: &str) -> Report {
             )
             .unwrap(),
         ],
+        Vec::new(),
     )
     .unwrap()
 }

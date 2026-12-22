@@ -68,6 +68,10 @@
           inputs = [pkgs.bubblewrap];
           vm = true;
         };
+        kraai-perf = {
+          inputs = [pkgs.bubblewrap];
+          vm = true;
+        };
         kraai-sandbox = {
           inputs = [pkgs.bubblewrap];
           vm = true;

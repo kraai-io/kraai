@@ -121,6 +121,7 @@ kraai-runtime = { path = "crates/kraai-runtime" }
 kraai-sandbox = { path = "crates/kraai-sandbox" }
 kraai-script-protocol = { path = "crates/kraai-script-protocol" }
 kraai-test-support = { path = "crates/kraai-test-support" }
+kraai-tui = { path = "crates/kraai-tui" }
 kraai-types = { path = "crates/kraai-types" }
 kraai-web = { path = "crates/kraai-web" }
 kraai-workspace-fs = { path = "crates/kraai-workspace-fs" }

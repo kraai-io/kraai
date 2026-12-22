@@ -18,18 +18,20 @@ impl Benchmark for Case {
 
     const NAME: &'static str = "nushell-execution";
     const OPERATIONS: u64 = 1;
-    const DESCRIPTION: &'static str = "Start a Nushell host without the OS sandbox, map 4096 integers and return their sum through the private transport";
+    const DESCRIPTION: &'static str = "Start a sandboxed Nushell host, the first in the process, map 4096 integers and return their sum through the private transport";
+    const FIXTURES: &'static [&'static [u8]] = &[include_bytes!("../fixtures/runtime.rs")];
 
     async fn setup(context: &Context) -> Result<Self::Fixture> {
         let execution_id = ScriptExecutionId::new("performance-script");
         let output_files =
             kraai_nushell_runtime::OutputFiles::new(&context.directory, &execution_id);
+        let host = std::env::current_exe()?;
         let mut plan = ScriptExecutionPlan::new(
             execution_id,
-            std::env::current_exe()?,
+            host.clone(),
             b"1..4096 | each {|number| $number * 2 } | math sum | to json --raw".to_vec(),
             context.directory.clone(),
-            SandboxCapabilities::new([SandboxCapability::NoSandbox]),
+            SandboxCapabilities::new([SandboxCapability::WorkspaceRead]),
             Duration::from_secs(10),
             output_files,
         );
@@ -37,6 +39,8 @@ impl Benchmark for Case {
             plan.startup_timeout = Duration::from_secs(60);
             plan.timeout = Duration::from_secs(60);
         }
+        plan.runtime_roots = crate::fixtures::runtime::script_runtime_roots();
+        plan.runtime_roots.push(host);
         plan.host_arguments.push(INTERNAL_HOST_ARGUMENT.into());
         plan.environment.insert("TERM".into(), "dumb".into());
         Ok(Some(plan))

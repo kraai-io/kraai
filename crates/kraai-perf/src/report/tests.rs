@@ -35,6 +35,7 @@ fn report(samples: Vec<Sample>) -> Report {
             warmups: 1,
         },
         vec![workload(samples)],
+        Vec::new(),
     )
     .unwrap()
 }
@@ -380,4 +381,27 @@ fn implementation_provenance_and_sample_counts_may_differ() {
     assert!(comparison.baseline_provenance == original.metadata.provenance);
     assert!(comparison.candidate_provenance == candidate.metadata.provenance);
     assert!(comparison.changed_workloads.is_empty());
+}
+
+#[test]
+fn a_failed_workload_is_reported_as_failed_instead_of_removed() {
+    let baseline = report(vec![sample(1, 1, 1, 1)]);
+    let candidate = Report::new(
+        baseline.metadata.clone(),
+        Vec::new(),
+        vec![FailedWorkload {
+            name: "fixture".into(),
+            error: "did not run".into(),
+        }],
+    )
+    .unwrap();
+    for (before, after) in [(&baseline, &candidate), (&candidate, &baseline)] {
+        let comparison = compare(before, after, Some(0.0)).unwrap();
+        assert_eq!(comparison.failed_workloads, ["fixture"]);
+        assert!(comparison.workloads.is_empty());
+        assert!(comparison.removed_workloads.is_empty());
+        assert!(comparison.added_workloads.is_empty());
+        assert!(!comparison.regressed);
+    }
+    assert!(Report::new(baseline.metadata, Vec::new(), Vec::new()).is_err());
 }

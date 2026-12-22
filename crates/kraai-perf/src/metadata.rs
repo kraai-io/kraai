@@ -21,7 +21,6 @@ pub fn collect(work_dir: &Path, warmups: u32) -> Result<Metadata> {
             "logical_cpus".into(),
             std::thread::available_parallelism()?.to_string(),
         ),
-        ("work_dir".into(), work_dir.to_string_lossy().into_owned()),
     ]);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
@@ -92,6 +91,7 @@ pub fn collect(work_dir: &Path, warmups: u32) -> Result<Metadata> {
         ),
     ]);
     let mut provenance = BTreeMap::from([
+        ("work_dir".into(), work_dir.to_string_lossy().into_owned()),
         (
             "workspace_profiles".into(),
             env!("KRAAI_PERF_PROFILES").into(),
@@ -139,7 +139,7 @@ fn measurement_schema() -> String {
         include_bytes!("process.rs"),
     ]);
     format!(
-        "v2: wall and CPU cover only the benchmark run phase, excluding setup, verification and fixture cleanup; CPU includes children reaped during run; peak_rss_bytes is the worker lifetime peak through the end of run, including setup; children_peak_rss_bytes is the largest reaped child lifetime peak through the end of run, including setup, not concurrent process-tree memory; instrumentation_sha256={fingerprint}"
+        "v3: wall and CPU cover only the benchmark run phase, excluding setup, verification and fixture cleanup; CPU includes the lifetime of children reaped during run or directly after it; peak_rss_bytes is the worker lifetime peak through the end of run, including setup; children_peak_rss_bytes is the largest reaped child lifetime peak through the end of run, including setup, not concurrent process-tree memory; instrumentation_sha256={fingerprint}"
     )
 }
 

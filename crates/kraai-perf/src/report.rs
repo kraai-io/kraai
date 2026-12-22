@@ -7,7 +7,7 @@ mod comparison;
 
 pub use comparison::compare;
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +76,14 @@ pub struct Report {
     pub schema_version: u32,
     pub metadata: Metadata,
     pub workloads: Vec<WorkloadReport>,
+    pub failed_workloads: Vec<FailedWorkload>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailedWorkload {
+    pub name: String,
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,14 +116,20 @@ pub struct Comparison {
     pub added_workloads: Vec<WorkloadSpec>,
     pub removed_workloads: Vec<WorkloadSpec>,
     pub changed_workloads: Vec<ChangedWorkload>,
+    pub failed_workloads: Vec<String>,
 }
 
 impl Report {
-    pub fn new(metadata: Metadata, workloads: Vec<WorkloadReport>) -> Result<Self> {
+    pub fn new(
+        metadata: Metadata,
+        workloads: Vec<WorkloadReport>,
+        failed_workloads: Vec<FailedWorkload>,
+    ) -> Result<Self> {
         let report = Self {
             schema_version: SCHEMA_VERSION,
             metadata,
             workloads,
+            failed_workloads,
         };
         report.validate()?;
         Ok(report)
@@ -133,8 +147,18 @@ impl Report {
         );
         ensure!(!self.metadata.host.is_empty(), "missing host metadata");
         ensure!(!self.metadata.build.is_empty(), "missing build metadata");
-        ensure!(!self.workloads.is_empty(), "report has no workloads");
+        ensure!(
+            !self.workloads.is_empty() || !self.failed_workloads.is_empty(),
+            "report has no workloads"
+        );
         let mut names = BTreeSet::new();
+        for failed in &self.failed_workloads {
+            ensure!(
+                names.insert(&failed.name),
+                "duplicate workload {}",
+                failed.name
+            );
+        }
         for workload in &self.workloads {
             ensure!(
                 names.insert(&workload.spec.name),
