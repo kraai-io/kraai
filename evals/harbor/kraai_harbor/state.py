@@ -63,21 +63,22 @@ def load_saved_result(path: Path) -> dict:
         finished = result.get("finished_at")
         if finished is not None and (not isinstance(finished, str) or not finished.strip()):
             raise ValueError("expected a timestamp or null for finished_at")
-        for field in ("exception_info", "verifier_result"):
-            value = result.get(field)
-            if value is not None and not isinstance(value, dict):
-                raise ValueError(f"expected an object or null for {field}")
-        exception_type = (result.get("exception_info") or {}).get("exception_type")
-        if exception_type is not None and not isinstance(exception_type, str):
-            raise ValueError("expected a string for exception_type")
-        rewards = (result.get("verifier_result") or {}).get("rewards")
-        if rewards is not None and not isinstance(rewards, dict):
-            raise ValueError("expected an object or null for rewards")
         steps = result.get("step_results")
         if steps is not None and (
             not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps)
         ):
             raise ValueError("expected a list of objects or null for step_results")
+        for phase in [result, *(steps or [])]:
+            for field in ("exception_info", "agent_execution", "verifier_result"):
+                value = phase.get(field)
+                if value is not None and not isinstance(value, dict):
+                    raise ValueError(f"expected an object or null for {field}")
+            exception_type = (phase.get("exception_info") or {}).get("exception_type")
+            if exception_type is not None and not isinstance(exception_type, str):
+                raise ValueError("expected a string for exception_type")
+            rewards = (phase.get("verifier_result") or {}).get("rewards")
+            if rewards is not None and not isinstance(rewards, dict):
+                raise ValueError("expected an object or null for rewards")
         return result
     except (ValueError, OSError) as error:
         raise ValueError(

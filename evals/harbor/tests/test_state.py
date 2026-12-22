@@ -239,12 +239,17 @@ class StateTests(Fixture):
         path = self.trial("one", "one") / "result.json"
         valid = json.loads(path.read_text())
         invalid = [None, [], 1, "result", {}, {"finished_at": "2026-09-20"}]
+        phase_fields = {
+            "exception_info": [[], "error", False, {"exception_type": []}],
+            "agent_execution": [[], "execution", False],
+            "verifier_result": [[], "result", False, {"rewards": []}, {"rewards": 0}],
+        }
+        steps = [[{field: value}] for field, values in phase_fields.items() for value in values]
         for field, values in {
             "task_name": [None, 1, [], "", "tasks/"],
             "finished_at": [False, 1, {}, ""],
-            "exception_info": [[], "error", False, {"exception_type": []}],
-            "verifier_result": [[], "result", False, {"rewards": []}, {"rewards": 0}],
-            "step_results": [{}, "steps", False, ["step"]],
+            **phase_fields,
+            "step_results": [{}, "steps", False, ["step"], *steps],
         }.items():
             invalid.extend({**valid, field: value} for value in values)
         for result in invalid:
