@@ -164,8 +164,8 @@ impl SqliteScriptExecutionStore {
                     read_record::<ScriptExecutionRecord>(transaction, "execution", &id)?
                         .ok_or_else(|| eyre!("Execution not found: {id}"))?;
                 assert_owner(transaction, leases, &record.session_id)?;
-                update(transaction, &mut record)?;
                 record.updated_at_millis = now_millis();
+                update(transaction, &mut record)?;
                 write_record(
                     transaction,
                     "execution",
@@ -188,7 +188,7 @@ impl SqliteScriptExecutionStore {
             require_phase(record, &expected)?;
             record.phase = target;
             if target == ScriptExecutionPhase::Running {
-                record.started_at_millis = Some(now_millis());
+                record.started_at_millis = Some(record.updated_at_millis);
             }
             Ok(())
         })
