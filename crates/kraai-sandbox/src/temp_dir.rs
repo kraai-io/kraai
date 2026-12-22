@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,11 +35,16 @@ impl PrivateTempDir {
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(failed(error)),
             };
-            let created = lock
-                .try_lock()
-                .map_err(std::io::Error::from)
-                .and_then(|()| create_private_dir(&path));
-            match created {
+            match lock.try_lock() {
+                Ok(()) if lock_path.exists() => {}
+                Ok(()) | Err(TryLockError::WouldBlock) => continue,
+                Err(TryLockError::Error(error)) => {
+                    drop(lock);
+                    let _ = std::fs::remove_file(&lock_path);
+                    return Err(failed(error));
+                }
+            }
+            match create_private_dir(&path) {
                 Ok(()) => return Ok(Self { path, _lock: lock }),
                 Err(error) => {
                     drop(lock);
