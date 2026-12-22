@@ -73,6 +73,11 @@ def load_saved_result(path: Path) -> dict:
         rewards = (result.get("verifier_result") or {}).get("rewards")
         if rewards is not None and not isinstance(rewards, dict):
             raise ValueError("expected an object or null for rewards")
+        steps = result.get("step_results")
+        if steps is not None and (
+            not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps)
+        ):
+            raise ValueError("expected a list of objects or null for step_results")
         return result
     except (ValueError, OSError) as error:
         raise ValueError(
@@ -99,10 +104,13 @@ def agent_ran(result: dict) -> bool:
     )
 
 
+def ended_with_exception(result: dict) -> bool:
+    last_step = (result.get("step_results") or [])[-1:]
+    return any(phase.get("exception_info") for phase in [result, *last_step])
+
+
 def failed_outside_agent(trial: Path, result: dict) -> bool:
-    return bool(result.get("exception_info")) and (
-        not agent_ran(result) or provider_failed(trial)
-    )
+    return ended_with_exception(result) and (not agent_ran(result) or provider_failed(trial))
 
 
 def discarded_trials(job: Path) -> list[dict]:
@@ -171,7 +179,7 @@ def progress(job: Path, dataset: str, tasks: list[str], attempts: int, max_rerun
             count["leaked"] += 1
             leaks.append({"trial": trial, "task": task, "urls": urls})
         reward = (result.get("verifier_result") or {}).get("rewards") or {}
-        if result.get("exception_info"):
+        if ended_with_exception(result):
             count["errors"] += 1
         elif reward.get("reward") == 1:
             count["passed"] += 1

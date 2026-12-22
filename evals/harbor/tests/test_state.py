@@ -94,6 +94,31 @@ class StateTests(Fixture):
             ],
         )
 
+    def test_exceptions_recorded_on_the_last_step_count_as_the_trial_failing(self):
+        self.args.max_reruns = 1
+        prepare_run(self.args, self.tasks)
+        ran = {"agent_execution": {"started_at": "2026-09-20T00:00:00Z"}}
+        failed = {**ran, "exception_info": {"exception_type": "NonZeroAgentExitCodeError"}}
+        setup_failed = {"exception_info": {"exception_type": "RuntimeError"}}
+        for task, steps, provider_failed, outcome in [
+            ("provider", [ran, failed], True, "discarded"),
+            ("setup", [setup_failed], False, "discarded"),
+            ("agent-bug", [ran, failed], False, "errors"),
+            ("recovered", [failed, ran], True, "passed"),
+        ]:
+            with self.subTest(task=task):
+                trial = self.trial(task, task, steps=True)
+                path = trial / "result.json"
+                path.write_text(json.dumps({**json.loads(path.read_text()), "step_results": steps}))
+                (trial / "kraai-controller").mkdir()
+                (trial / "kraai-controller/proxy-metrics.json").write_text(
+                    json.dumps({"ended_on_provider_failure": provider_failed})
+                )
+                discard_trials(self.args.job_dir, self.args.max_reruns)
+                summary = progress(self.args.job_dir, self.args.dataset, [task], 1, self.args.max_reruns)
+                self.assertEqual(summary["tasks"][task][outcome], 1)
+                self.assertEqual(summary["remaining"], int(outcome == "discarded"))
+
     def test_discards_stop_at_the_limit_and_later_failures_count_as_errors(self):
         prepare_run(self.args, self.tasks)
         self.trial("first", "one", reward=0, error="RuntimeError", agent_started=False)
@@ -219,6 +244,7 @@ class StateTests(Fixture):
             "finished_at": [False, 1, {}, ""],
             "exception_info": [[], "error", False, {"exception_type": []}],
             "verifier_result": [[], "result", False, {"rewards": []}, {"rewards": 0}],
+            "step_results": [{}, "steps", False, ["step"]],
         }.items():
             invalid.extend({**valid, field: value} for value in values)
         for result in invalid:
