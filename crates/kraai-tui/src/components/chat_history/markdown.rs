@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use comrak::{
     Arena, Options,
@@ -41,7 +42,7 @@ pub(super) struct Piece {
     pub(super) separated: bool,
     /// What must go before the text from here on for it to parse the same without the text
     /// before it, or `None` when the parse depends on that text.
-    pub(super) restart: Option<String>,
+    pub(super) restart: Option<Rc<str>>,
 }
 
 impl Piece {
@@ -84,16 +85,17 @@ pub(super) fn pieces(content: &str, width: usize, normal: Style) -> Option<(Vec<
                 line,
                 lines: code_label(code, width, normal),
                 separated: true,
-                restart: Some(String::new()),
+                restart: Some(Rc::default()),
             });
-            let opening = source.get(line).copied().unwrap_or_default();
+            let opening: Rc<str> =
+                format!("{}\n", source.get(line).copied().unwrap_or_default()).into();
             let code_lines = without_final_newline(&code.literal).split('\n');
             let line_count = code_lines.clone().count();
             pieces.extend(code_lines.enumerate().map(|(index, source)| Piece {
                 line: line + 1 + index,
                 lines: code_line(source, width, normal),
                 separated: false,
-                restart: Some(format!("{opening}\n")),
+                restart: Some(opening.clone()),
             }));
             if settled {
                 final_pieces = pieces.len();
@@ -105,11 +107,14 @@ pub(super) fn pieces(content: &str, width: usize, normal: Style) -> Option<(Vec<
                 .checked_sub(1)
                 .and_then(|previous| source.get(previous))
                 .is_some_and(|previous| previous.trim().is_empty());
+            let byte_order_mark = source
+                .get(line)
+                .is_some_and(|source| source.starts_with('\u{feff}'));
             pieces.push(Piece {
                 line,
                 lines: blocks(node, width, normal),
                 separated: true,
-                restart: after_blank.then(String::new),
+                restart: (after_blank && !byte_order_mark).then(Rc::default),
             });
             if settled {
                 final_pieces = pieces.len();

@@ -29,7 +29,8 @@ const SIZE: Winsize = Winsize {
 pub(crate) struct Terminal {
     controller: File,
     child: Child,
-    unread: Vec<u8>,
+    drawn: Vec<u8>,
+    waited: usize,
 }
 
 impl Terminal {
@@ -60,7 +61,8 @@ impl Terminal {
         Ok(Self {
             controller: controller.into(),
             child,
-            unread: Vec::new(),
+            drawn: Vec::new(),
+            waited: 0,
         })
     }
 
@@ -71,17 +73,17 @@ impl Terminal {
     pub(crate) fn wait_for(&mut self, text: &str) -> Result<()> {
         let started = Instant::now();
         let mut buffer = [0; 16 * 1024];
+        let mut searched = self.waited;
         loop {
             if let Some(start) = self
-                .unread
+                .drawn_since(searched)
                 .windows(text.len())
                 .position(|window| window == text.as_bytes())
             {
-                self.unread.drain(..start + text.len());
+                self.waited = searched + start + text.len();
                 return Ok(());
             }
-            let kept = self.unread.len().min(text.len() - 1);
-            self.unread.drain(..self.unread.len() - kept);
+            searched = searched.max((self.drawn.len() + 1).saturating_sub(text.len()));
             let remaining = Timespec::try_from(DRAW_TIMEOUT.saturating_sub(started.elapsed()))?;
             let mut readable = [PollFd::new(&self.controller, PollFlags::IN)];
             ensure!(
@@ -93,9 +95,17 @@ impl Terminal {
                 .read(&mut buffer)
                 .wrap_err("read the terminal")?;
             ensure!(read > 0, "The TUI closed its terminal");
-            self.unread
+            self.drawn
                 .extend_from_slice(buffer.get(..read).unwrap_or_default());
         }
+    }
+
+    pub(crate) fn waited(&self) -> usize {
+        self.waited
+    }
+
+    pub(crate) fn drawn_since(&self, start: usize) -> &[u8] {
+        self.drawn.get(start..).unwrap_or_default()
     }
 
     pub(crate) fn type_and_wait(&mut self, key: char) -> Result<()> {

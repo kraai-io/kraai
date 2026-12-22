@@ -80,7 +80,7 @@ impl StreamedText {
             self.finished.push(lines);
             self.finished_bytes +=
                 line_start(unfinished, rest.first()?.line.checked_sub(opening_lines)?);
-            self.opening = opening;
+            self.opening = opening.to_string();
             pieces = rest;
         }
 

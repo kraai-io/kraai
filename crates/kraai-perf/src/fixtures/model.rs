@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use color_eyre::eyre::Result;
@@ -30,7 +29,6 @@ pub(crate) enum Reply {
 
 pub(crate) struct ModelServer {
     pub url: String,
-    words_sent: Arc<AtomicUsize>,
     resume: Arc<Notify>,
     _task: AbortOnDropHandle<()>,
 }
@@ -41,24 +39,16 @@ impl ModelServer {
         let url = listener.url()?;
         let replies: VecDeque<_> = replies.into_iter().map(Rendered::new).collect();
         let replies = Arc::new(Mutex::new(replies));
-        let words_sent = Arc::new(AtomicUsize::new(0));
-        let sent = words_sent.clone();
         let resume = Arc::new(Notify::new());
         let resumed = resume.clone();
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
-                connections.spawn(serve(
-                    stream,
-                    replies.clone(),
-                    sent.clone(),
-                    resumed.clone(),
-                ));
+                connections.spawn(serve(stream, replies.clone(), resumed.clone()));
             }
         });
         Ok(Self {
             url,
-            words_sent,
             resume,
             _task: AbortOnDropHandle::new(task),
         })
@@ -66,10 +56,6 @@ impl ModelServer {
 
     pub(crate) fn resume(&self) {
         self.resume.notify_one();
-    }
-
-    pub(crate) fn words_sent(&self) -> usize {
-        self.words_sent.load(Ordering::Relaxed)
     }
 }
 
@@ -116,7 +102,6 @@ impl Rendered {
 async fn serve(
     mut stream: TcpStream,
     replies: Arc<Mutex<VecDeque<Rendered>>>,
-    words_sent: Arc<AtomicUsize>,
     resume: Arc<Notify>,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
@@ -142,7 +127,6 @@ async fn serve(
             let mut event = String::new();
             push_text(&mut event, &next_word(index));
             stream.write_all(event.as_bytes()).await?;
-            words_sent.fetch_add(1, Ordering::Relaxed);
         }
     }
     Ok(stream.shutdown().await?)

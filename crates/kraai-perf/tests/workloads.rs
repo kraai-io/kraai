@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 const SANDBOXED: [&str; 2] = ["nushell-execution", "script-turn"];
+const SANDBOX_ERRORS: [&str; 2] = ["sandbox unavailable:", "SandboxUnavailable"];
 
 fn kraai_perf(directory: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kraai-perf"))
@@ -23,11 +24,9 @@ fn every_workload_runs_and_verifies() {
     let directory = tempfile::tempdir().unwrap();
     let listed = kraai_perf(directory.path(), &["list"]);
     let catalog: Vec<Value> = serde_json::from_slice(&listed.stdout).unwrap();
-    let sandbox = kraai_sandbox::availability_warning().is_none();
     let names: Vec<&str> = catalog
         .iter()
         .filter_map(|workload| workload.get("name")?.as_str())
-        .filter(|name| sandbox || !SANDBOXED.contains(name))
         .collect();
     assert!(!names.is_empty(), "no workloads are listed");
 
@@ -36,11 +35,14 @@ fn every_workload_runs_and_verifies() {
             let directory = directory.path();
             scope.spawn(move || {
                 let output = kraai_perf(directory, &["sample", name]);
-                assert!(
-                    output.status.success(),
-                    "{name} failed: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
+                let error = String::from_utf8_lossy(&output.stderr);
+                if cfg!(target_os = "linux")
+                    && SANDBOXED.contains(&name)
+                    && SANDBOX_ERRORS.iter().any(|text| error.contains(text))
+                {
+                    return;
+                }
+                assert!(output.status.success(), "{name} failed: {error}");
                 let sample: Value = serde_json::from_slice(&output.stdout).unwrap();
                 assert!(
                     sample.get("wall_ns").and_then(Value::as_u64) > Some(0),

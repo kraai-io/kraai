@@ -1,4 +1,5 @@
 pub(crate) const SOURCE: &[u8] = include_bytes!("text.rs");
+pub(crate) const WORD: &str = "word";
 
 pub(crate) fn markdown(bytes: usize) -> String {
     let mut text = String::new();
@@ -25,7 +26,7 @@ pub(crate) fn markdown_word(index: usize) -> String {
     } else {
         " "
     };
-    format!("word{end}")
+    format!("{WORD}{end}")
 }
 
 pub(crate) fn code(bytes: usize) -> String {
@@ -45,5 +46,5 @@ fn code_line(line: usize) -> String {
 
 pub(crate) fn code_word(index: usize) -> String {
     let end = if index % 8 == 7 { "\n" } else { " " };
-    format!("word{end}")
+    format!("{WORD}{end}")
 }

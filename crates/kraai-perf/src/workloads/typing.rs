@@ -2,8 +2,8 @@ use color_eyre::eyre::{Result, ensure};
 
 use crate::benchmark::Context;
 use crate::fixtures::model::{ModelServer, Reply};
-use crate::fixtures::runtime;
 use crate::fixtures::terminal::Terminal;
+use crate::fixtures::{runtime, text};
 
 pub(super) const KEYS: u32 = 64;
 pub(super) const REPLY_BYTES: usize = 64 * 1024;
@@ -20,8 +20,8 @@ const FIRST_KEY: char = 'А';
 
 pub(super) struct Fixture {
     terminal: Terminal,
-    server: ModelServer,
-    words_before: usize,
+    halfway: usize,
+    _server: ModelServer,
 }
 
 pub(super) async fn setup(
@@ -40,15 +40,18 @@ pub(super) async fn setup(
     server.resume();
     Ok(Fixture {
         terminal,
-        words_before: server.words_sent(),
-        server,
+        halfway: 0,
+        _server: server,
     })
 }
 
 pub(super) async fn run(fixture: Fixture) -> Result<Fixture> {
     tokio::task::spawn_blocking(move || {
         let mut fixture = fixture;
-        for key in (FIRST_KEY..).take(KEYS as usize) {
+        for (index, key) in (FIRST_KEY..).take(KEYS as usize).enumerate() {
+            if index == KEYS as usize / 2 {
+                fixture.halfway = fixture.terminal.waited();
+            }
             fixture.terminal.type_and_wait(key)?;
         }
         Ok(fixture)
@@ -58,8 +61,12 @@ pub(super) async fn run(fixture: Fixture) -> Result<Fixture> {
 
 pub(super) fn verify(mut fixture: Fixture) -> Result<()> {
     ensure!(
-        fixture.server.words_sent() > fixture.words_before,
-        "The reply stopped streaming before typing finished"
+        fixture
+            .terminal
+            .drawn_since(fixture.halfway)
+            .windows(text::WORD.len())
+            .any(|drawn| drawn == text::WORD.as_bytes()),
+        "The reply stopped being drawn before typing finished"
     );
     fixture.terminal.kill()
 }

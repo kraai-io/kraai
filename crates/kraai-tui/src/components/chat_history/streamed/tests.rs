@@ -17,6 +17,8 @@ const DOCUMENTS: &[&str] = &[
     "note[^1]\n\nmiddle\n\nmore\n\n[^1]: the note\n\nend",
     "\n\n#\n\n\n\ntext\n\nmore\n\nlast",
     "tab\there\r\n\r\n\tcode\u{7}\r\n\r\nnext\r\n\r\n```\r\na\tb\r\nc\r\nd\r\ne\r\n```\r\n",
+    "\u{feff}# title\n\nmiddle\n\n\u{feff}# not a title\n\nmore\n\nend",
+    "\u{feff}```\na\nb\nc\nd\n```\n\nmiddle\n\n\u{feff}```\nnot code\n\nend",
 ];
 
 const LINES: &[&str] = &[
@@ -46,6 +48,8 @@ const LINES: &[&str] = &[
     "-->",
     "[docs] in text",
     "你好",
+    "\u{feff}# not always a title",
+    "\u{feff}```",
 ];
 
 fn style() -> Style {

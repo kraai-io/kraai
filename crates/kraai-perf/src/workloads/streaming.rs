@@ -16,6 +16,12 @@ pub(super) struct Fixture {
     _server: ModelServer,
 }
 
+fn reply() -> String {
+    let mut text = text::markdown(REPLY_BYTES);
+    text.truncate(REPLY_BYTES);
+    text
+}
+
 impl Benchmark for Case {
     type Fixture = Fixture;
     type Output = ();
@@ -26,7 +32,7 @@ impl Benchmark for Case {
     const FIXTURES: &[&[u8]] = runtime::SOURCES;
 
     async fn setup(context: &Context) -> Result<Self::Fixture> {
-        let server = ModelServer::start(vec![Reply::Text(text::markdown(REPLY_BYTES))]).await?;
+        let server = ModelServer::start(vec![Reply::Text(reply())]).await?;
         runtime::prepare(&context.directory, &server.url)?;
         let handle = runtime::start(&context.directory).await?;
         let session = runtime::create_session(&handle, &context.directory).await?;
@@ -51,7 +57,7 @@ impl Benchmark for Case {
             messages
                 .last()
                 .is_some_and(|reply| reply.status == MessageStatus::Complete
-                    && reply.content.display_text() == text::markdown(REPLY_BYTES)),
+                    && reply.content.display_text() == self::reply()),
             "The stored reply does not match the streamed text"
         );
         runtime::shutdown(fixture.handle).await
