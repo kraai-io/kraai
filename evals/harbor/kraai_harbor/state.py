@@ -93,9 +93,15 @@ def interrupted(result: dict) -> bool:
     return not result.get("finished_at") or exception.get("exception_type") == "CancelledError"
 
 
+def agent_ran(result: dict) -> bool:
+    return any(
+        phase.get("agent_execution") for phase in [result, *(result.get("step_results") or [])]
+    )
+
+
 def failed_outside_agent(trial: Path, result: dict) -> bool:
     return bool(result.get("exception_info")) and (
-        not result.get("agent_setup") or provider_failed(trial)
+        not agent_ran(result) or provider_failed(trial)
     )
 
 
@@ -112,7 +118,7 @@ def discarded_trials(job: Path) -> list[dict]:
             {
                 "trial": result.get("trial_name"),
                 "task": result["task_name"],
-                "reason": "provider" if result.get("agent_setup") else "environment",
+                "reason": "provider" if agent_ran(result) else "environment",
             }
         )
     return discarded

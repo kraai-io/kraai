@@ -102,13 +102,29 @@ async fn connections_past_the_cap_wait_for_a_free_slot() {
     fs::remove_dir_all(root).unwrap();
 }
 
+async fn recorded_requests(root: &std::path::Path, count: usize) {
+    kraai_test_support::hang_guard(async {
+        while fs::read_to_string(root.join("proxy.events.jsonl"))
+            .unwrap()
+            .lines()
+            .count()
+            < count
+        {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn only_answered_model_turns_and_client_errors_use_up_the_request_cap() {
     let root = std::env::temp_dir().join(format!("kraai-proxy-cap-{}", ulid::Ulid::generate()));
     fs::create_dir(&root).unwrap();
     let mut upstream = http::Listener::bind("/v1/").await.unwrap();
     let upstream_address = upstream.local_addr().unwrap();
-    let answered = r#"{"usage":{"total_tokens":3,"input_tokens":2,"output_tokens":1}}"#;
+    let answered =
+        "{\n  \"usage\": {\"total_tokens\": 3, \"input_tokens\": 2, \"output_tokens\": 1}\n}";
     let upstream_task = tokio::spawn(async move {
         for (status, body) in [
             ("503 Service Unavailable", "{}"),
@@ -169,6 +185,7 @@ async fn only_answered_model_turns_and_client_errors_use_up_the_request_cap() {
         };
         let response = request.bearer_auth(&proxy.token).send().await.unwrap();
         statuses.push(response.status().as_u16());
+        recorded_requests(&root, statuses.len()).await;
     }
     assert_eq!(statuses, [503, 429, 200, 200, 400, 200, 429]);
     upstream_task.await.unwrap().unwrap();

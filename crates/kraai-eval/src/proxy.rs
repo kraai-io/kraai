@@ -35,7 +35,9 @@ use forwarding::{forward_request, rejection, write_error};
 use recording::RequestRecord;
 use request::{ParsedRequest, read_request_head};
 use telemetry::{CacheState, write_event};
-use usage::{ResponseUsage, anthropic_usage_from_response_body, usage_from_response_body};
+use usage::{
+    ResponseUsage, anthropic_usage_from_response_body, stream_failed, usage_from_response_body,
+};
 
 const PROXY_TRANSPORT_REVISION: u32 = 1;
 const MAX_RESPONSE_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -412,7 +414,7 @@ impl ForwardOutcome {
             Some(200..300) => {
                 request.method == "POST"
                     && !request.path.ends_with("/count_tokens")
-                    && self.usage.is_none()
+                    && (self.usage.is_none() || stream_failed(&self.body))
             }
             Some(_) => false,
         }

@@ -33,7 +33,8 @@ class StateTests(Fixture):
         )
         self.tasks = ["one", "two"]
 
-    def trial(self, name, task, reward=1, error=None, finished=True, agent_started=True):
+    def trial(self, name, task, reward=1, error=None, finished=True, agent_started=True, steps=False):
+        execution = {"started_at": "2026-09-20T00:00:00Z"}
         path = self.args.job_dir / name
         path.mkdir(parents=True)
         (path / "config.json").write_text("{}")
@@ -45,7 +46,9 @@ class StateTests(Fixture):
                     "finished_at": "2026-09-20T00:00:00Z" if finished else None,
                     "verifier_result": {"rewards": {"reward": reward}},
                     "exception_info": {"exception_type": error} if error else None,
-                    "agent_setup": {"started_at": "2026-09-20T00:00:00Z"} if agent_started else None,
+                    "agent_setup": {"started_at": "2026-09-20T00:00:00Z"},
+                    "agent_execution": None if steps or not agent_started else execution,
+                    "step_results": [{"agent_execution": execution}] if steps else None,
                 }
             )
         )
@@ -66,16 +69,17 @@ class StateTests(Fixture):
                 json.dumps({"ended_on_provider_failure": provider_failed})
             )
         self.trial("environment-failed", "two", reward=0, error="RuntimeError", agent_started=False)
+        self.trial("later-step-failed", "two", reward=0, error="RuntimeError", steps=True)
         self.trial("cancelled", "two", error="CancelledError")
         summary = progress(self.args.job_dir, self.args.dataset, self.tasks, 2, self.args.max_reruns)
         self.assertEqual(summary["tasks"]["one"]["errors"], 1)
         self.assertEqual(summary["tasks"]["one"]["remaining"], 1)
         self.assertEqual(summary["tasks"]["two"]["passed"], 1)
-        self.assertEqual(summary["tasks"]["two"]["errors"], 0)
+        self.assertEqual(summary["tasks"]["two"]["errors"], 1)
         discard_trials(self.args.job_dir, self.args.max_reruns)
         self.assertEqual(
             sorted(path.name for path in self.args.job_dir.iterdir() if path.is_dir()),
-            ["agent-bug", "passed-after-retries"],
+            ["agent-bug", "later-step-failed", "passed-after-retries"],
         )
         self.assertEqual(len(list(self.root.glob("discarded/*"))), 4)
         summary = progress(self.args.job_dir, self.args.dataset, self.tasks, 2, self.args.max_reruns)

@@ -220,6 +220,14 @@ fn only_failed_upstream_answers_count_as_provider_failures() {
         (upstream(Some(503), None, None), &request, true),
         (upstream(Some(502), None, Some("connect")), &request, true),
         (
+            ForwardOutcome {
+                body: b"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n".to_vec(),
+                ..upstream(Some(200), Some(usage.clone()), None)
+            },
+            &request,
+            true,
+        ),
+        (
             upstream(Some(200), Some(usage), Some("reset")),
             &request,
             true,
