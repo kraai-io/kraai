@@ -8,6 +8,7 @@ use color_eyre::eyre::{Result, WrapErr, ensure};
 use kraai_tui::StartupOptions;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags};
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 
@@ -33,7 +34,8 @@ pub(crate) struct Terminal {
 
 impl Terminal {
     pub(crate) fn spawn(directory: &Path, message: Option<&str>) -> Result<Self> {
-        let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
+        let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+        fcntl_setfd(&controller, FdFlags::CLOEXEC)?;
         grantpt(&controller)?;
         unlockpt(&controller)?;
         let path = ptsname(&controller, Vec::new())?;
