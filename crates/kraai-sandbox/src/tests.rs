@@ -272,24 +272,25 @@ fn bwrap_probe_network_namespace_failure_is_actionable() {
 #[tokio::test]
 #[cfg(target_os = "linux")]
 async fn bwrap_probe_times_out_instead_of_hanging() {
-    use std::os::unix::fs::PermissionsExt;
-
     let workspace = temp_dir("probe-timeout");
     std::fs::create_dir_all(&workspace).expect("create fake bwrap dir");
     let fake_bwrap = workspace.join("bwrap");
-    std::fs::write(
-        &fake_bwrap,
-        format!("#!/bin/sh\nexec sleep {}\n", (HANG_TIMEOUT * 2).as_secs()),
-    )
-    .expect("write fake bwrap");
-    let mut permissions = std::fs::metadata(&fake_bwrap)
-        .expect("fake bwrap metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&fake_bwrap, permissions).expect("make executable");
+    // A child writes it because a process forked by another test would inherit our writable
+    // handle, and running the file would then fail with ETXTBSY.
+    let written = std::process::Command::new("sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+        .arg(&fake_bwrap)
+        .arg(format!(
+            "#!/bin/sh\nexec sleep {}\n",
+            (HANG_TIMEOUT * 2).as_secs()
+        ))
+        .status()
+        .expect("write fake bwrap");
+    assert!(written.success());
 
     let result = run_bwrap_sandbox_probe(&fake_bwrap, false, Duration::from_millis(10)).await;
-    assert!(matches!(result, Err(message) if message.contains("timed out")));
+    let message = result.expect_err("probe outlived its timeout");
+    assert!(message.contains("timed out"), "{message}");
     let _ = std::fs::remove_dir_all(workspace);
 }
 
