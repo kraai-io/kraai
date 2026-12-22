@@ -492,6 +492,7 @@ fn files_that_change_least_per_token_come_first() {
         .map(|entry| match &entry.source {
             ContextSource::File { path, .. } => path.display().to_string(),
             ContextSource::Instruction { key, .. } => key.clone(),
+            ContextSource::Usage => "usage".into(),
         })
         .collect();
     assert_eq!(order, ["large stable", "old churn", "small stable", "busy"]);

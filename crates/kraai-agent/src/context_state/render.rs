@@ -32,9 +32,9 @@ pub(crate) fn render_entries(entries: &[ContextEntry]) -> Vec<Option<String>> {
                 {
                     format!("{label} was added.\n\n{}", entry.text)
                 }
-                ContextSource::File { .. } | ContextSource::Instruction { .. } => {
-                    entry.text.clone()
-                }
+                ContextSource::File { .. }
+                | ContextSource::Instruction { .. }
+                | ContextSource::Usage => entry.text.clone(),
             })
         })
         .collect()

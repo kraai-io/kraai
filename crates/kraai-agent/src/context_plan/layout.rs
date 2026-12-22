@@ -49,7 +49,7 @@ pub(crate) fn request_hashes(request: &ProviderRequest) -> Vec<u64> {
     hashes
 }
 
-fn item_hash(item: &ConversationItem) -> u64 {
+pub(crate) fn item_hash(item: &ConversationItem) -> u64 {
     let mut hash = Fnv::new();
     let serialized = hash.value(item);
     unmatched_unless(serialized, hash.0)

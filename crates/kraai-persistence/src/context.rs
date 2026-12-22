@@ -335,8 +335,16 @@ pub struct ContextEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ContextSource {
-    File { path: PathBuf, opened_event: String },
-    Instruction { key: String, label: String },
+    File {
+        path: PathBuf,
+        opened_event: String,
+    },
+    Instruction {
+        key: String,
+        label: String,
+    },
+    /// How full the context was when a request was sent.
+    Usage,
 }
 
 impl ContextSource {
@@ -344,8 +352,8 @@ impl ContextSource {
         match (self, other) {
             (Self::File { path, .. }, Self::File { path: other, .. }) => path == other,
             (Self::Instruction { key, .. }, Self::Instruction { key: other, .. }) => key == other,
-            (Self::File { .. }, Self::Instruction { .. })
-            | (Self::Instruction { .. }, Self::File { .. }) => false,
+            (Self::Usage, Self::Usage) => true,
+            (Self::File { .. } | Self::Instruction { .. } | Self::Usage, _) => false,
         }
     }
 }

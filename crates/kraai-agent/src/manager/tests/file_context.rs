@@ -502,8 +502,9 @@ async fn under_pressure_a_viable_cleanup_beats_compaction_without_known_prices()
     let context = build_with(&manager, &session, pressured(16_000)).await;
     assert!(!context.compact_first);
     let contexts = file_contexts(&context.request);
-    assert_eq!(contexts.len(), 1);
+    assert_eq!(contexts.len(), 2);
     assert!(contexts[0].contains("1|new") && !contexts[0].contains(FILE_REPLACED));
+    assert!(contexts[1].starts_with("Context: "));
     submit(&manager, &session, "mock-model", &context).await;
     say(&manager, &session, ChatRole::Assistant, "work").await;
     say(&manager, &session, ChatRole::User, "next").await;

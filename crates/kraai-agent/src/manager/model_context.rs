@@ -282,11 +282,13 @@ impl AgentManager {
             projected: candidate.request.input_tokens(),
         });
         let output_tokens = last_output_tokens(history, selection);
-        let opaque_reasoning = candidate.request.messages.iter().rposition(|item| {
-            let ConversationItem::Assistant { items } = item else {
+        let own_opaque_reasoning = |message: &Message| {
+            let ConversationItem::Assistant { items } = &message.content else {
                 return false;
             };
-            items.iter().any(|item| {
+            message.generation.as_ref().is_none_or(|generation| {
+                generation.provider_id == *provider_id && generation.model_id == *model_id
+            }) && items.iter().any(|item| {
                 matches!(
                     item,
                     kraai_types::AssistantItem::Reasoning {
@@ -299,7 +301,13 @@ impl AgentManager {
                             && providers.reasoning_is_opaque(provider_id, payload)
                 )
             })
-        });
+        };
+        let opaque_reasoning = history
+            .iter()
+            .zip(&candidate.indices)
+            .rev()
+            .find(|(message, _)| own_opaque_reasoning(message))
+            .map(|(_, position)| *position);
         let (drops, savings) =
             drop_open_reads(history, &candidate, &tokens, opaque_reasoning, &shown);
         let compaction_estimate = (!history.is_empty()).then(|| {
@@ -347,7 +355,7 @@ impl AgentManager {
             .iter()
             .map(|section| section.key)
             .collect();
-        let entries = context_plan::rebuild(
+        let mut entries = context_plan::rebuild(
             update.entries.clone(),
             plan.cut,
             &Rebuild {
@@ -365,7 +373,7 @@ impl AgentManager {
             .map(|(_, drop)| drop)
             .collect();
         let all_dropped: Vec<_> = document.dropped.iter().chain(&dropped).cloned().collect();
-        let (mut request, items, digests, indices, slots) =
+        let (mut request, mut items, mut digests, indices, mut slots) =
             if entries == update.entries && dropped.is_empty() {
                 (
                     candidate.request,
@@ -387,6 +395,25 @@ impl AgentManager {
                 )
             };
         request.measured = measurements.measured(&request, &indices);
+        if !plan.compact
+            && let Some(entry) = compaction_point.and_then(|compaction_point| {
+                crate::context_state::usage_entry(
+                    request.input_tokens(),
+                    compaction_point,
+                    history.last().map(|message| message.id.clone()),
+                    sequence,
+                )
+            })
+        {
+            let item = ConversationItem::FileContext {
+                text: entry.text.clone(),
+            };
+            items.push(context_plan::item_hash(&item));
+            digests = context_plan::prefix_digests(&items);
+            request.messages.push(item);
+            slots.push(Some(entries.len()));
+            entries.push(entry);
+        }
         let measured_through = measurements.measured_through(&request, &indices, &digests);
         let Some(saved) = context_store
             .save_refresh(
