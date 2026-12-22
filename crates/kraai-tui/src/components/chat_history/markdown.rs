@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
 
-use markdown::{
-    ParseOptions,
-    mdast::{Link, Node},
+use comrak::{
+    Arena, Options,
+    nodes::{ListType, Node, NodeValue},
 };
 use ratatui::style::{Color, Modifier, Style};
 
@@ -13,58 +13,35 @@ mod table;
 use crate::theme::ACCENT;
 
 pub(super) fn render_message(content: &str, width: usize, normal: Style) -> Vec<RenderedLine> {
-    let Ok(mut root) = markdown::to_mdast(content, &ParseOptions::gfm()) else {
-        return ChatHistory::wrap_with_prefix(content, width, "", "")
-            .into_iter()
-            .map(|text| ChatHistory::single_span_line(text, normal))
-            .collect();
-    };
-    let mut definitions = HashMap::new();
-    collect_definitions(&root, &mut definitions);
-    resolve_references(&mut root, &definitions);
-    blocks(&root, width, normal)
+    let arena = Arena::new();
+    blocks(
+        comrak::parse_document(&arena, content, &options()),
+        width,
+        normal,
+    )
 }
 
-fn collect_definitions(node: &Node, definitions: &mut HashMap<String, (String, Option<String>)>) {
-    if let Node::Definition(definition) = node {
-        definitions
-            .entry(definition.identifier.clone())
-            .or_insert_with(|| (definition.url.clone(), definition.title.clone()));
-    }
-    if let Some(children) = node.children() {
-        for child in children {
-            collect_definitions(child, definitions);
-        }
-    }
+fn options() -> Options<'static> {
+    let mut options = Options::default();
+    options.extension.autolink = true;
+    options.extension.footnotes = true;
+    options.extension.strikethrough = true;
+    options.extension.table = true;
+    options.extension.tasklist = true;
+    options.parse.leave_footnote_definitions = true;
+    options
 }
 
-fn resolve_references(node: &mut Node, definitions: &HashMap<String, (String, Option<String>)>) {
-    if let Node::LinkReference(reference) = node
-        && let Some((url, title)) = definitions.get(&reference.identifier)
-    {
-        *node = Node::Link(Link {
-            children: std::mem::take(&mut reference.children),
-            position: reference.position.take(),
-            url: url.clone(),
-            title: title.clone(),
-        });
-    }
-    if let Some(children) = node.children_mut() {
-        for child in children {
-            resolve_references(child, definitions);
-        }
-    }
-}
-
-fn blocks(node: &Node, width: usize, normal: Style) -> Vec<RenderedLine> {
+fn blocks(node: Node<'_>, width: usize, normal: Style) -> Vec<RenderedLine> {
     let mut lines = Vec::new();
+    let data = node.data();
     #[expect(
         clippy::wildcard_enum_match_arm,
-        reason = "any other node renders its children as blocks, or its plain text when it has none"
+        reason = "any other node renders its children as blocks"
     )]
-    match node {
-        Node::Heading(_) | Node::Paragraph(_) => {
-            let style = if matches!(node, Node::Heading(_)) {
+    match &data.value {
+        NodeValue::Heading(_) | NodeValue::Paragraph => {
+            let style = if matches!(data.value, NodeValue::Heading(_)) {
                 normal.fg(ACCENT).add_modifier(Modifier::BOLD)
             } else {
                 normal
@@ -85,10 +62,10 @@ fn blocks(node: &Node, width: usize, normal: Style) -> Vec<RenderedLine> {
             }
             super::wrapping::push_prose(&mut lines, &part, width, style);
         }
-        Node::Code(code) => {
-            let label = code.lang.as_deref().unwrap_or("code");
+        NodeValue::CodeBlock(code) => {
+            let label = code.info.split_whitespace().next().unwrap_or("code");
             ChatHistory::push_wrapped_lines(&mut lines, label, width, normal.fg(ACCENT), "", "");
-            for source in code.value.split('\n') {
+            for source in without_final_newline(&code.literal).split('\n') {
                 let mut row = Vec::new();
                 ChatHistory::push_wrapped_spans(
                     &mut row,
@@ -104,60 +81,68 @@ fn blocks(node: &Node, width: usize, normal: Style) -> Vec<RenderedLine> {
                 lines.extend(prefixed(row, "│ ", "│ ", normal.fg(Color::DarkGray), width));
             }
         }
-        Node::Table(table) => lines = table::render(table, width, normal),
-        Node::List(list) => {
-            for (index, item) in list.children.iter().enumerate() {
-                let mut marker = if list.ordered {
-                    format!("{}. ", list.start.unwrap_or(1).saturating_add(index as u32))
-                } else {
-                    String::from("• ")
+        NodeValue::HtmlBlock(html) => ChatHistory::push_wrapped_lines(
+            &mut lines,
+            without_final_newline(&html.literal),
+            width,
+            normal,
+            "",
+            "",
+        ),
+        NodeValue::Table(table) => lines = table::render(node, &table.alignments, width, normal),
+        NodeValue::List(list) => {
+            for (index, item) in node.children().enumerate() {
+                let mut marker = match list.list_type {
+                    ListType::Ordered => format!("{}. ", list.start.saturating_add(index)),
+                    ListType::Bullet => String::from("• "),
                 };
-                if let Node::ListItem(item) = item
-                    && let Some(checked) = item.checked
-                {
+                let task = if let NodeValue::TaskItem(task) = &item.data().value {
+                    Some(task.symbol.is_some())
+                } else {
+                    None
+                };
+                if let Some(checked) = task {
                     marker.push_str(if checked { "[x] " } else { "[ ] " });
                 }
                 let indent = " ".repeat(crate::components::display_width(&marker));
-                let child = blocks(item, width.saturating_sub(indent.len()), normal);
+                let mut child = child_blocks(item, width.saturating_sub(indent.len()), normal);
+                if child.is_empty() && task.is_some() {
+                    child.push(ChatHistory::single_span_line(String::new(), normal));
+                }
                 lines.extend(prefixed(child, &marker, &indent, normal, width));
             }
         }
-        Node::Blockquote(_) => {
-            let mut child = Vec::new();
-            for node in node.children().into_iter().flatten() {
-                append_block(
-                    &mut child,
-                    blocks(node, width.saturating_sub(2), normal),
-                    normal,
-                );
-            }
+        NodeValue::FootnoteDefinition(footnote) => {
+            let marker = format!("[^{}]: ", footnote.name);
+            let indent = " ".repeat(crate::components::display_width(&marker));
+            let child = child_blocks(node, width.saturating_sub(indent.len()), normal);
+            lines = prefixed(child, &marker, &indent, normal, width);
+        }
+        NodeValue::BlockQuote => {
+            let child = child_blocks(node, width.saturating_sub(2), normal);
             lines = prefixed(child, "│ ", "│ ", normal.fg(Color::DarkGray), width);
         }
-        Node::ThematicBreak(_) => {
+        NodeValue::ThematicBreak(_) => {
             lines.push(ChatHistory::single_span_line(
                 "─".repeat(width.min(32)),
                 normal.fg(Color::DarkGray),
             ));
         }
-        Node::Definition(_) => {}
-        _ => {
-            if let Some(children) = node.children() {
-                for child in children {
-                    append_block(&mut lines, blocks(child, width, normal), normal);
-                }
-            } else {
-                ChatHistory::push_wrapped_lines(
-                    &mut lines,
-                    &node.to_string(),
-                    width,
-                    normal,
-                    "",
-                    "",
-                );
-            }
-        }
+        _ => lines = child_blocks(node, width, normal),
     }
     lines
+}
+
+fn child_blocks(node: Node<'_>, width: usize, normal: Style) -> Vec<RenderedLine> {
+    let mut lines = Vec::new();
+    for child in node.children() {
+        append_block(&mut lines, blocks(child, width, normal), normal);
+    }
+    lines
+}
+
+fn without_final_newline(text: &str) -> &str {
+    text.strip_suffix('\n').unwrap_or(text)
 }
 
 pub(super) fn append_block(lines: &mut Vec<RenderedLine>, next: Vec<RenderedLine>, normal: Style) {
@@ -196,41 +181,37 @@ fn prefixed(
         .collect()
 }
 
-fn inline(node: &Node, style: Style) -> Vec<RenderedSpan> {
+fn inline(node: Node<'_>, style: Style) -> Vec<RenderedSpan> {
+    let data = node.data();
+    let mut spans = Vec::new();
     #[expect(
         clippy::wildcard_enum_match_arm,
-        reason = "any other node keeps the surrounding style"
+        reason = "any other node renders its children in the surrounding style"
     )]
-    let style = match node {
-        Node::Strong(_) => style.add_modifier(Modifier::BOLD),
-        Node::Emphasis(_) => style.add_modifier(Modifier::ITALIC),
-        Node::Delete(_) => style.add_modifier(Modifier::CROSSED_OUT),
-        Node::InlineCode(_) => style.fg(ACCENT),
-        Node::Link(_) => style.add_modifier(Modifier::UNDERLINED),
-        _ => style,
-    };
-    let mut spans = Vec::new();
-    if let Some(children) = node.children() {
-        for child in children {
-            spans.extend(inline(child, style));
+    let (text, style) = match &data.value {
+        NodeValue::Strong(_) => (None, style.add_modifier(Modifier::BOLD)),
+        NodeValue::Emph(_) => (None, style.add_modifier(Modifier::ITALIC)),
+        NodeValue::Strikethrough(_) => (None, style.add_modifier(Modifier::CROSSED_OUT)),
+        NodeValue::Link(_) => (None, style.add_modifier(Modifier::UNDERLINED)),
+        NodeValue::Text(text) => (Some(Cow::Borrowed(text.as_ref())), style),
+        NodeValue::Code(code) => (Some(Cow::Borrowed(code.literal.as_str())), style.fg(ACCENT)),
+        NodeValue::HtmlInline(html) => (Some(Cow::Borrowed(html.as_str())), style),
+        NodeValue::SoftBreak | NodeValue::LineBreak => (Some(Cow::Borrowed("\n")), style),
+        NodeValue::FootnoteReference(footnote) => {
+            (Some(Cow::Owned(format!("[^{}]", footnote.name))), style)
         }
-    } else {
-        #[expect(
-            clippy::wildcard_enum_match_arm,
-            reason = "any other leaf node renders as its plain text"
-        )]
-        let text = match node {
-            Node::Break(_) => String::from("\n"),
-            Node::Image(image) => image.alt.clone(),
-            Node::ImageReference(image) => image.alt.clone(),
-            _ => node.to_string(),
-        };
+        _ => (None, style),
+    };
+    if let Some(text) = text {
         spans.push(RenderedSpan {
             text: crate::components::normalize_terminal_text(&text).into_owned(),
             style,
         });
     }
-    if let Node::Link(link) = node {
+    for child in node.children() {
+        spans.extend(inline(child, style));
+    }
+    if let NodeValue::Link(link) = &data.value {
         let label: String = spans.iter().map(|span| span.text.as_str()).collect();
         if label != link.url {
             spans.push(RenderedSpan {

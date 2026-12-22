@@ -1,20 +1,18 @@
-use markdown::mdast::{AlignKind, Table};
+use comrak::nodes::{Node, TableAlignment};
 use ratatui::style::{Color, Modifier, Style};
 
 use super::{ChatHistory, RenderedLine, RenderedSpan, inline};
 use crate::components::display_width;
 
-pub(super) fn render(table: &Table, width: usize, normal: Style) -> Vec<RenderedLine> {
+pub(super) fn render(
+    table: Node<'_>,
+    alignments: &[TableAlignment],
+    width: usize,
+    normal: Style,
+) -> Vec<RenderedLine> {
     let rows: Vec<Vec<Vec<RenderedSpan>>> = table
-        .children
-        .iter()
-        .map(|row| {
-            row.children()
-                .into_iter()
-                .flatten()
-                .map(|cell| inline(cell, normal))
-                .collect()
-        })
+        .children()
+        .map(|row| row.children().map(|cell| inline(cell, normal)).collect())
         .collect();
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     if columns == 0 || width == 0 {
@@ -78,9 +76,9 @@ pub(super) fn render(table: &Table, width: usize, normal: Style) -> Vec<Rendered
                     .unwrap_or_default();
                 let used: usize = content.iter().map(|span| display_width(&span.text)).sum();
                 let padding = size.saturating_sub(used);
-                let left = match table.align.get(column) {
-                    Some(AlignKind::Right) => padding,
-                    Some(AlignKind::Center) => padding / 2,
+                let left = match alignments.get(column) {
+                    Some(TableAlignment::Right) => padding,
+                    Some(TableAlignment::Center) => padding / 2,
                     _ => 0,
                 };
                 spans.push(RenderedSpan {
