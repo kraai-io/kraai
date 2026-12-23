@@ -89,6 +89,11 @@ impl Benchmark for Case {
             })
             .take(SCRIPTS)
             .collect();
+        ensure!(
+            outputs.len() == SCRIPTS,
+            "The chat has {} script results",
+            outputs.len()
+        );
         for (script, (status, output)) in (0..SCRIPTS).rev().zip(&outputs) {
             ensure!(
                 *status == ScriptExecutionStatus::Completed && output.contains(&source(script)),
