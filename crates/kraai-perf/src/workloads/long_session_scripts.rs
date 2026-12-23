@@ -77,6 +77,7 @@ impl Benchmark for Case {
         let outputs: Vec<_> = messages
             .iter()
             .rev()
+            .take_while(|message| !matches!(message.content, ConversationItem::User { .. }))
             .filter_map(|message| {
                 if let ConversationItem::ScriptResult {
                     outcome, output, ..
@@ -87,11 +88,10 @@ impl Benchmark for Case {
                     None
                 }
             })
-            .take(SCRIPTS)
             .collect();
         ensure!(
             outputs.len() == SCRIPTS,
-            "The chat has {} script results",
+            "The turn has {} script results",
             outputs.len()
         );
         for (script, (status, output)) in (0..SCRIPTS).rev().zip(&outputs) {

@@ -64,10 +64,13 @@ pub(crate) fn is_whole_in(request: &str) -> Result<bool> {
     let found = messages.iter().flat_map(markers);
     let expected = (0..EXCHANGES).flat_map(|exchange| {
         let mark = mark(exchange).to_string();
-        let scripts = (0..SCRIPTS).flat_map(move |step| {
-            let id = call_id(exchange, step).to_string();
-            [("assistant", id.clone()), ("tool", id)]
-        });
+        let scripts = outputs(exchange)
+            .into_iter()
+            .enumerate()
+            .flat_map(move |(step, output)| {
+                let id = call_id(exchange, step).to_string();
+                [("assistant", id.clone()), ("tool", id), ("tool", output)]
+            });
         iter::once(("user", mark.clone()))
             .chain(scripts)
             .chain([("assistant", mark)])
@@ -85,25 +88,32 @@ fn markers(message: &Value) -> Vec<(&str, String)> {
         .chars()
         .filter(|character| (FIRST_MARK..=mark(EXCHANGES - 1)).contains(character))
         .map(String::from);
-    let calls = text
+    let calls: Vec<_> = text
         .split(CALL_PREFIX)
         .skip(1)
         .filter_map(|rest| rest.split_once('"'))
-        .map(|(id, _)| format!("{CALL_PREFIX}{id}"));
-    marks.chain(calls).map(|marker| (role, marker)).collect()
+        .map(|(id, _)| format!("{CALL_PREFIX}{id}"))
+        .collect();
+    let output = message
+        .get("content")
+        .and_then(Value::as_str)
+        .filter(|_| role == "tool" && !calls.is_empty())
+        .map(str::to_owned);
+    marks
+        .chain(calls)
+        .chain(output)
+        .map(|marker| (role, marker))
+        .collect()
 }
 
 fn exchange(index: usize) -> Vec<ConversationItem> {
     let module = format!("src/module_{index}.rs");
-    let listing = module_source(index);
+    let [listing, saved, tests] = outputs(index);
     let read = format!("# timeout=30sec\nopen --raw {module}");
     let edit = format!(
         "# timeout=30sec permissions=workspace-write\nopen --raw {module}\n| str replace 'offset + 1' 'offset + {index}'\n| save --force {module}"
     );
     let test = format!("# timeout=5min permissions=workspace-write\ncargo test module_{index}");
-    let tests: String = (0..12)
-        .map(|test| format!("test module_{index}::tests::case_{test} ... ok\n"))
-        .collect();
     vec![
         ConversationItem::User {
             content: format!(
@@ -113,11 +123,11 @@ fn exchange(index: usize) -> Vec<ConversationItem> {
             .into(),
         },
         call(index, 0, "I'll read the module first.", read),
-        result(index, 0, &listing),
+        result(index, 0, listing),
         call(index, 1, "", edit),
-        result(index, 1, ""),
+        result(index, 1, saved),
         call(index, 2, "The edit is in place, so I'm running its tests.", test),
-        result(index, 2, &tests),
+        result(index, 2, tests),
         ConversationItem::Assistant {
             items: vec![AssistantItem::Text {
                 phase: AssistantPhase::FinalAnswer,
@@ -130,6 +140,29 @@ fn exchange(index: usize) -> Vec<ConversationItem> {
             }],
         },
     ]
+}
+
+fn outputs(exchange: usize) -> [String; SCRIPTS] {
+    let tests: String = (0..12)
+        .map(|test| format!("test module_{exchange}::tests::case_{test} ... ok\n"))
+        .collect();
+    [
+        output(0, &module_source(exchange)),
+        output(1, ""),
+        output(2, &tests),
+    ]
+}
+
+fn output(step: usize, stdout: &str) -> String {
+    let body = if stdout.is_empty() {
+        String::new()
+    } else {
+        format!("\n<stdout>{stdout}</stdout>\n")
+    };
+    format!(
+        "<tool_call_result status=\"completed\" exit_code=\"0\" elapsed_ms=\"{}\">{body}</tool_call_result>",
+        80 + step * 700
+    )
 }
 
 pub(crate) fn module_source(index: usize) -> String {
@@ -162,19 +195,10 @@ fn call(exchange: usize, step: usize, commentary: &str, input: String) -> Conver
     }
 }
 
-fn result(exchange: usize, step: usize, stdout: &str) -> ConversationItem {
-    let body = if stdout.is_empty() {
-        String::new()
-    } else {
-        format!("\n<stdout>{stdout}</stdout>\n")
-    };
+fn result(exchange: usize, step: usize, output: String) -> ConversationItem {
     ConversationItem::ScriptResult {
         call_id: call_id(exchange, step),
-        output: format!(
-            "<tool_call_result status=\"completed\" exit_code=\"0\" elapsed_ms=\"{}\">{body}</tool_call_result>",
-            80 + step * 700
-        )
-        .into(),
+        output: output.into(),
         outcome: ScriptExecutionOutcome {
             status: ScriptExecutionStatus::Completed,
             exit_code: Some(0),
