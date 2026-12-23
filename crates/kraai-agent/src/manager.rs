@@ -41,7 +41,7 @@ mod usage;
 
 pub use history_changes::{HistoryChange, HistoryObserver, StreamedItem};
 pub use rereads::AbridgedStdout;
-pub use snapshot::{SessionSnapshotData, SessionSnapshotReader};
+pub use snapshot::{SNAPSHOT_HISTORY_LIMIT, SessionSnapshotData, SessionSnapshotReader};
 pub use streaming::ScriptResultOutput;
 
 #[cfg(test)]

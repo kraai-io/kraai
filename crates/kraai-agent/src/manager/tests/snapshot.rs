@@ -279,3 +279,50 @@ async fn snapshot_reports_missing_history_instead_of_returning_partial_state() {
     assert!(manager.capture_session_snapshot(&session_id).await.is_err());
     cleanup_dir(data_dir).await;
 }
+
+#[tokio::test]
+async fn a_long_session_reports_usage_from_messages_its_snapshot_leaves_out() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    let mut ids = Vec::new();
+    for index in 0..SNAPSHOT_HISTORY_LIMIT + 4 {
+        let role = if index < 2 {
+            ChatRole::Assistant
+        } else {
+            ChatRole::User
+        };
+        let id = manager
+            .add_message(&session, role, format!("message {index}").into(), None)
+            .await
+            .unwrap();
+        if index < 3 {
+            let mut message = manager.message_store.get(&id).await.unwrap().unwrap();
+            message.generation = Some(MessageGeneration {
+                options: Default::default(),
+                provider_id: ProviderId::new("mock"),
+                model_id: ModelId::new("mock-model"),
+                max_context: Some(100),
+                usage: Some(TokenUsage {
+                    total_tokens: index + 1,
+                    ..Default::default()
+                }),
+                request_digest: None,
+            });
+            manager.message_store.save(&message).await.unwrap();
+        }
+        ids.push(id);
+    }
+    let snapshot = manager
+        .capture_session_snapshot(&session)
+        .await
+        .unwrap()
+        .load()
+        .await
+        .unwrap();
+    let (older, latest) = ids.split_at(4);
+    assert!(snapshot.history.keys().eq(latest));
+    assert!(snapshot.requests.keys().eq(&older[..3]));
+    assert_eq!(snapshot.context_usage.unwrap().usage.total_tokens, 2);
+    assert!(!snapshot.stored_streaming);
+    cleanup_dir(data_dir).await;
+}

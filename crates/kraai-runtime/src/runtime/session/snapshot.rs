@@ -1,9 +1,9 @@
 use color_eyre::eyre::Result;
-use kraai_agent::SessionSnapshotReader;
+use kraai_agent::{SNAPSHOT_HISTORY_LIMIT, SessionSnapshotReader};
 use std::collections::BTreeMap;
 
 use kraai_execution_types::ScriptExecutionPhase;
-use kraai_types::{Message, MessageId, MessageStatus};
+use kraai_types::{Message, MessageId};
 
 use super::super::client_view::client_message;
 use super::super::session_maintenance::stored_turn_timer;
@@ -93,8 +93,6 @@ impl SessionActor {
     }
 }
 
-pub(crate) const SNAPSHOT_HISTORY_LIMIT: usize = 200;
-
 fn latest_history(
     mut history: BTreeMap<MessageId, Message>,
     tip: Option<&MessageId>,
@@ -147,13 +145,7 @@ async fn finish_snapshot(
     let foreign_script = foreign_records
         .iter()
         .any(|record| record.phase == ScriptExecutionPhase::Running);
-    let streaming = active_stream
-        || data.streaming
-        || (foreign_owner
-            && data
-                .history
-                .values()
-                .any(|message| matches!(message.status, MessageStatus::Streaming { .. })));
+    let streaming = active_stream || data.streaming || (foreign_owner && data.stored_streaming);
     let activity = if pending_script.is_some() || foreign_approval {
         SessionActivity::AwaitingApproval
     } else if executing_script || foreign_script {

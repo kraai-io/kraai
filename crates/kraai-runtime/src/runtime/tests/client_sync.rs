@@ -144,7 +144,7 @@ async fn a_turn_reaches_clients_as_item_events_and_message_upserts() {
 async fn snapshots_carry_the_latest_history_and_pages_reach_the_first_message() {
     let harness = RuntimeTestHarness::new(Vec::new()).await;
     let session_id = create_session_with_profile(&harness.handle, "test-profile").await;
-    let total = crate::runtime::session::SNAPSHOT_HISTORY_LIMIT + 5;
+    let total = kraai_agent::SNAPSHOT_HISTORY_LIMIT + 5;
     let mut first = None;
     for index in 0..total {
         let message_id = MessageId::new(ulid::Ulid::generate());
@@ -171,10 +171,7 @@ async fn snapshots_carry_the_latest_history_and_pages_reach_the_first_message() 
         .get_session_snapshot(session_id.clone())
         .await
         .unwrap();
-    assert_eq!(
-        snapshot.history.len(),
-        crate::runtime::session::SNAPSHOT_HISTORY_LIMIT
-    );
+    assert_eq!(snapshot.history.len(), kraai_agent::SNAPSHOT_HISTORY_LIMIT);
     let older = snapshot.older_history.expect("older history");
     let page = harness
         .handle

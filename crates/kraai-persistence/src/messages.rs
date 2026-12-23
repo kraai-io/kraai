@@ -1,9 +1,10 @@
 use crate::SessionMeta;
 use crate::database::{Database, assert_owner, list_records, record_session};
-use crate::history::read_history_chain;
+use crate::history::HistoryChain;
 use crate::message_references::{
     assert_message_owners, delete_message_record, write_message_record,
 };
+use crate::outline::MessageOutline;
 use crate::stream_deltas::read_message;
 use color_eyre::eyre::{Result, ensure};
 use kraai_types::{Message, MessageId, SessionId};
@@ -12,6 +13,8 @@ use std::path::Path;
 pub struct ConversationSnapshot {
     pub session: SessionMeta,
     pub history: BTreeMap<MessageId, Message>,
+    /// The messages before `history`, latest first.
+    pub older: Vec<MessageOutline>,
     pub requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
 }
 
@@ -20,8 +23,13 @@ pub trait MessageStore: Send + Sync {
     async fn read_conversation(
         &self,
         _session_id: &SessionId,
+        _limit: usize,
     ) -> Result<Option<ConversationSnapshot>> {
         Ok(None)
+    }
+
+    async fn check_history(&self, from: &MessageId) -> Result<()> {
+        self.read_history(from, usize::MAX).await.map(drop)
     }
 
     fn sqlite_database(&self) -> Option<crate::SqliteDatabase> {
@@ -89,9 +97,21 @@ impl SqliteMessageStore {
 
 #[async_trait::async_trait]
 impl MessageStore for SqliteMessageStore {
+    async fn check_history(&self, from: &MessageId) -> Result<()> {
+        let from = from.clone();
+        self.database
+            .read(move |connection, _| {
+                HistoryChain::new(connection, Some(from))
+                    .outlines()
+                    .map(drop)
+            })
+            .await
+    }
+
     async fn read_conversation(
         &self,
         session_id: &SessionId,
+        limit: usize,
     ) -> Result<Option<ConversationSnapshot>> {
         let session_id = session_id.clone();
         self.database
@@ -99,12 +119,9 @@ impl MessageStore for SqliteMessageStore {
                 let Some(session) = crate::sessions::read_session(connection, &session_id)? else {
                     return Ok(None);
                 };
-                let history = match &session.tip_id {
-                    Some(tip) => {
-                        crate::history_by_id(read_history_chain(connection, tip, usize::MAX)?)
-                    }
-                    None => BTreeMap::new(),
-                };
+                let mut chain = HistoryChain::new(connection, session.tip_id.clone());
+                let history = crate::history_by_id(chain.messages(limit)?);
+                let older = chain.outlines()?;
                 let requests = list_records::<kraai_types::RequestUsage>(
                     connection,
                     "usage",
@@ -116,6 +133,7 @@ impl MessageStore for SqliteMessageStore {
                 Ok(Some(ConversationSnapshot {
                     session,
                     history,
+                    older,
                     requests,
                 }))
             })
@@ -136,7 +154,7 @@ impl MessageStore for SqliteMessageStore {
     async fn read_history(&self, from: &MessageId, limit: usize) -> Result<Vec<Message>> {
         let from = from.clone();
         self.database
-            .read(move |connection, _| read_history_chain(connection, &from, limit))
+            .read(move |connection, _| HistoryChain::new(connection, Some(from)).messages(limit))
             .await
     }
 

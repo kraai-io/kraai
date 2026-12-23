@@ -259,7 +259,7 @@ async fn usage_only_updates_reach_observers_and_reopened_storage() {
     let reopened = open_persistence(&data_dir).await;
     let reopened = reopened
         .messages()
-        .read_conversation(&session)
+        .read_conversation(&session, usize::MAX)
         .await
         .unwrap()
         .expect("reopened conversation missing");
@@ -387,7 +387,7 @@ async fn a_failing_session_does_not_stop_other_sessions_from_persisting() {
     let reopened = open_persistence(&data_dir).await;
     let saved = reopened
         .messages()
-        .read_conversation(healthy_session)
+        .read_conversation(healthy_session, usize::MAX)
         .await
         .unwrap()
         .unwrap();

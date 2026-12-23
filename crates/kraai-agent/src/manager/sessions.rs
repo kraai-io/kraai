@@ -235,9 +235,9 @@ impl AgentManager {
         &self,
         session: &SessionMeta,
     ) -> AgentResult<()> {
-        HistoryCursor::new(self.message_store.as_ref(), session.tip_id.clone())
-            .read_to_root()
-            .await?;
+        if let Some(tip) = &session.tip_id {
+            self.message_store.check_history(tip).await?;
+        }
         Ok(())
     }
 

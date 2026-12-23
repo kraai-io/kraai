@@ -2,10 +2,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
-use kraai_persistence::{HistoryCursor, MessageStore, SessionMeta};
-use kraai_types::{AgentProfilesState, ChatRole, Message, MessageId, MessageStatus, SessionId};
+use kraai_persistence::{HistoryCursor, MessageOutline, MessageStore, SessionMeta};
+use kraai_types::{
+    AgentProfilesState, ChatRole, Message, MessageGeneration, MessageId, MessageStatus, SessionId,
+};
 
 use super::{AgentManager, AgentResult, SessionContextUsage};
+
+pub const SNAPSHOT_HISTORY_LIMIT: usize = 200;
 
 /// Completion or cancellation can replace or delete in-flight messages, so they are copied here.
 pub struct SessionSnapshotReader {
@@ -16,14 +20,17 @@ pub struct SessionSnapshotReader {
     storage_root: std::path::PathBuf,
     in_flight: HashMap<MessageId, Message>,
     requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
-    persisted_history: Option<BTreeMap<MessageId, Message>>,
+    history: BTreeMap<MessageId, Message>,
+    older: Vec<MessageOutline>,
 }
 
 pub struct SessionSnapshotData {
     pub session: SessionMeta,
     pub profile_locked: bool,
     pub streaming: bool,
+    pub stored_streaming: bool,
     pub requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
+    /// The latest [`SNAPSHOT_HISTORY_LIMIT`] messages and the ones being streamed.
     pub history: BTreeMap<MessageId, Message>,
     pub context_usage: Option<SessionContextUsage>,
     pub profiles: AgentProfilesState,
@@ -34,12 +41,21 @@ impl AgentManager {
         &self,
         session_id: &SessionId,
     ) -> AgentResult<SessionSnapshotReader> {
-        let persisted = self.message_store.read_conversation(session_id).await?;
-        let (session, persisted_history, requests) = match persisted {
-            Some(snapshot) => (snapshot.session, Some(snapshot.history), snapshot.requests),
+        let persisted = self
+            .message_store
+            .read_conversation(session_id, SNAPSHOT_HISTORY_LIMIT)
+            .await?;
+        let (session, history, older, requests) = match persisted {
+            Some(snapshot) => (
+                snapshot.session,
+                snapshot.history,
+                snapshot.older,
+                snapshot.requests,
+            ),
             None => (
                 self.require_session(session_id).await?,
-                None,
+                BTreeMap::new(),
+                Vec::new(),
                 self.usage_store.load(session_id).await?,
             ),
         };
@@ -52,7 +68,8 @@ impl AgentManager {
             storage_root: self.storage_root.clone(),
             in_flight,
             requests,
-            persisted_history,
+            history,
+            older,
         })
     }
 
@@ -115,7 +132,7 @@ impl AgentManager {
 
 impl SessionSnapshotReader {
     pub async fn load(self) -> Result<SessionSnapshotData> {
-        let mut history = self.persisted_history.unwrap_or_default();
+        let mut history = self.history;
         if history.is_empty() && self.session.tip_id.is_some() {
             history = kraai_persistence::history_by_id(
                 HistoryCursor::new(self.messages.as_ref(), self.session.tip_id.clone())
@@ -135,13 +152,24 @@ impl SessionSnapshotReader {
             cursor = message.parent_id.clone();
         }
 
+        let context_usage =
+            context_usage.or_else(|| self.older.iter().find_map(outline_context_usage));
+
         let mut requests = self.requests;
-        for message in history.values() {
-            if let Some(generation) = &message.generation {
+        let generations = history
+            .values()
+            .map(|message| (&message.id, &message.generation))
+            .chain(
+                self.older
+                    .iter()
+                    .map(|message| (&message.id, &message.generation)),
+            );
+        for (id, generation) in generations {
+            if let Some(generation) = generation {
                 requests
-                    .entry(message.id.clone())
+                    .entry(id.clone())
                     .or_insert_with(|| kraai_types::RequestUsage {
-                        message_id: message.id.clone(),
+                        message_id: id.clone(),
                         provider_id: generation.provider_id.clone(),
                         model_id: generation.model_id.clone(),
                         started_at: 0,
@@ -151,6 +179,11 @@ impl SessionSnapshotReader {
                     });
             }
         }
+        let stored_streaming = history
+            .values()
+            .map(|message| &message.status)
+            .chain(self.older.iter().map(|message| &message.status))
+            .any(|status| matches!(status, MessageStatus::Streaming { .. }));
 
         let workspace = self.session.workspace_dir.clone();
         let storage_root = self.storage_root;
@@ -176,6 +209,7 @@ impl SessionSnapshotReader {
             session: self.session,
             profile_locked: self.profile_locked,
             streaming: self.streaming,
+            stored_streaming,
             requests,
             history,
             context_usage,
@@ -185,16 +219,35 @@ impl SessionSnapshotReader {
 }
 
 pub(super) fn message_context_usage(message: &Message) -> Option<SessionContextUsage> {
-    (message.role() == ChatRole::Assistant
-        && !matches!(message.status, MessageStatus::Streaming { .. }))
-    .then_some(message.generation.as_ref())
-    .flatten()
-    .and_then(|generation| {
-        generation.usage.as_ref().map(|usage| SessionContextUsage {
-            provider_id: generation.provider_id.clone(),
-            model_id: generation.model_id.clone(),
-            max_context: generation.max_context,
-            usage: usage.clone(),
-        })
+    reported_usage(
+        &message.role(),
+        &message.status,
+        message.generation.as_ref(),
+    )
+}
+
+fn outline_context_usage(message: &MessageOutline) -> Option<SessionContextUsage> {
+    reported_usage(
+        &message.role(),
+        &message.status,
+        message.generation.as_ref(),
+    )
+}
+
+fn reported_usage(
+    role: &ChatRole,
+    status: &MessageStatus,
+    generation: Option<&MessageGeneration>,
+) -> Option<SessionContextUsage> {
+    if *role != ChatRole::Assistant || matches!(status, MessageStatus::Streaming { .. }) {
+        return None;
+    }
+    let generation = generation?;
+    let usage = generation.usage.clone()?;
+    Some(SessionContextUsage {
+        provider_id: generation.provider_id.clone(),
+        model_id: generation.model_id.clone(),
+        max_context: generation.max_context,
+        usage,
     })
 }
