@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use color_eyre::eyre::{Context, Result, ensure, eyre};
 use kraai_types::SessionId;
 use rusqlite::{
-    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
-    types::ValueRef,
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
+    params, types::ValueRef,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
@@ -124,6 +124,9 @@ impl Database {
         let connection = Connection::open(&self.path)
             .with_context(|| format!("Failed to open database {}", self.path.display()))?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
+        // Otherwise SQLite parses a cached statement again whenever a parameter that its query
+        // planner compared with a literal is bound.
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         Ok(connection)
     }
 
@@ -296,11 +299,8 @@ pub(crate) fn assert_owner(
     session: &SessionId,
 ) -> Result<()> {
     let ownership: Option<(bool, i64)> = connection
-        .query_row(
-            "SELECT lease_active, lease_token FROM sessions WHERE id = ?1",
-            [session.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        .prepare_cached("SELECT lease_active, lease_token FROM sessions WHERE id = ?1")?
+        .query_row([session.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     if let Some((active, token)) = ownership {
         if let Some(expected) = leases.get(session) {
@@ -328,10 +328,9 @@ pub(crate) fn assert_owner(
 }
 
 pub(crate) fn bump_revision(connection: &Connection, session: &SessionId) -> Result<()> {
-    connection.execute(
-        "UPDATE sessions SET revision = revision + 1 WHERE id = ?1",
-        [session.as_str()],
-    )?;
+    connection
+        .prepare_cached("UPDATE sessions SET revision = revision + 1 WHERE id = ?1")?
+        .execute([session.as_str()])?;
     Ok(())
 }
 
@@ -364,11 +363,8 @@ pub(crate) fn record_session(
     id: &str,
 ) -> Result<Option<SessionId>> {
     connection
-        .query_row(
-            "SELECT session_id FROM records WHERE kind = ?1 AND id = ?2",
-            params![kind, id],
-            |row| row.get::<_, Option<String>>(0),
-        )
+        .prepare_cached("SELECT session_id FROM records WHERE kind = ?1 AND id = ?2")?
+        .query_row(params![kind, id], |row| row.get::<_, Option<String>>(0))
         .optional()?
         .flatten()
         .map(parse_session_id)
@@ -383,12 +379,13 @@ pub(crate) fn write_record(
     value: &impl Serialize,
 ) -> Result<()> {
     let json = serde_json::to_string(value)?;
-    connection.execute(
-        "INSERT INTO records(kind, id, session_id, data) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data,
-         session_id = COALESCE(records.session_id, excluded.session_id)",
-        params![kind, id, session.map(SessionId::as_str), json],
-    )?;
+    connection
+        .prepare_cached(
+            "INSERT INTO records(kind, id, session_id, data) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data,
+             session_id = COALESCE(records.session_id, excluded.session_id)",
+        )?
+        .execute(params![kind, id, session.map(SessionId::as_str), json])?;
     if let Some(session) = session {
         bump_revision(connection, session)?;
     }
@@ -400,7 +397,7 @@ pub(crate) fn list_records<T: DeserializeOwned>(
     kind: &str,
     session: Option<&SessionId>,
 ) -> Result<Vec<T>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT data FROM records WHERE kind = ?1 AND (?2 IS NULL OR session_id = ?2) ORDER BY id",
     )?;
     let rows = statement.query_map(params![kind, session.map(SessionId::as_str)], |row| {

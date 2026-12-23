@@ -15,6 +15,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const UNSETTLED_FOR_SESSION: &str = "SELECT data FROM records
     WHERE kind = 'execution' AND session_id = ?1 AND json_valid(data)
     AND json_extract(data, '$.settled') IS NOT 1 ORDER BY id";
+const INSERT_OUTPUT: &str =
+    "INSERT INTO execution_output(execution_id, stream, bytes) VALUES (?1, ?2, ?3)";
 
 #[derive(Debug, Clone)]
 pub struct NewScriptExecution {
@@ -252,10 +254,11 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                     output_bytes: OutputByteCounts::default(),
                     settled: false,
                 };
-                transaction.execute(
-                    "INSERT INTO execution_sources(execution_id, source) VALUES (?1, ?2)",
-                    params![record.id.as_str(), execution.source],
-                )?;
+                transaction
+                    .prepare_cached(
+                        "INSERT INTO execution_sources(execution_id, source) VALUES (?1, ?2)",
+                    )?
+                    .execute(params![record.id.as_str(), execution.source])?;
                 write_record(
                     transaction,
                     "execution",
@@ -302,11 +305,9 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
         let id = id.to_string();
         self.database
             .read(move |connection, _| {
-                Ok(connection.query_row(
-                    "SELECT source FROM execution_sources WHERE execution_id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )?)
+                Ok(connection
+                    .prepare_cached("SELECT source FROM execution_sources WHERE execution_id = ?1")?
+                    .query_row([id], |row| row.get(0))?)
             })
             .await
     }
@@ -315,7 +316,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
         self.database.read(move |connection, _| {
             ensure!(read_record::<ScriptExecutionRecord>(connection, "execution", &id)?.is_some(), "Execution not found: {id}");
             let mut output = PersistedScriptOutput { stdout: Vec::new(), stderr: Vec::new() };
-            let mut statement = connection.prepare("SELECT stream, bytes FROM execution_output WHERE execution_id = ?1 ORDER BY sequence")?;
+            let mut statement = connection.prepare_cached("SELECT stream, bytes FROM execution_output WHERE execution_id = ?1 ORDER BY sequence")?;
             for row in statement.query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)))? {
                 let (stream, bytes) = row?;
                 match stream.as_str() {
@@ -400,12 +401,13 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
         self.database
             .transaction(move |transaction, leases| {
                 let (session, phase) = transaction
-                    .query_row(
+                    .prepare_cached(
                         "SELECT session_id, json_extract(data, '$.phase') FROM records
                          WHERE kind = 'execution' AND id = ?1",
-                        [&id],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                    )
+                    )?
+                    .query_row([&id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
                     .optional()?
                     .ok_or_else(|| eyre!("Execution not found: {id}"))?;
                 assert_owner(transaction, leases, &parse_session_id(session)?)?;
@@ -416,9 +418,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                     "Execution {id} has status {phase:?}; expected one of {:?}",
                     [ScriptExecutionPhase::Running]
                 );
-                let mut insert = transaction.prepare_cached(
-                    "INSERT INTO execution_output(execution_id, stream, bytes) VALUES (?1, ?2, ?3)",
-                )?;
+                let mut insert = transaction.prepare_cached(INSERT_OUTPUT)?;
                 for (stream, bytes) in chunks {
                     let stream = match stream {
                         ScriptOutputStream::Stdout => "stdout",
@@ -437,10 +437,16 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
     ) -> Result<ScriptExecutionRecord> {
         self.update(id, move |connection, record| {
             require_completion_transition(record.phase, completion.status, &record.id)?;
-            connection.execute("DELETE FROM execution_output WHERE execution_id = ?1", [record.id.as_str()])?;
+            connection
+                .prepare_cached("DELETE FROM execution_output WHERE execution_id = ?1")?
+                .execute([record.id.as_str()])?;
             for (stream, bytes) in [("stdout", completion.stdout), ("stderr", completion.stderr)] {
                 if !bytes.is_empty() {
-                    connection.execute("INSERT INTO execution_output(execution_id, stream, bytes) VALUES (?1, ?2, ?3)", params![record.id.as_str(), stream, bytes])?;
+                    connection.prepare_cached(INSERT_OUTPUT)?.execute(params![
+                        record.id.as_str(),
+                        stream,
+                        bytes
+                    ])?;
                 }
             }
             record.phase = ScriptExecutionPhase::Finished;
@@ -451,7 +457,8 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
             record.error = completion.error;
             record.output_bytes = completion.output_bytes;
             Ok(())
-        }).await
+        })
+        .await
     }
     async fn mark_settled(&self, id: &ScriptExecutionId) -> Result<()> {
         let id = id.to_string();

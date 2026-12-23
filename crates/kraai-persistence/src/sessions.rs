@@ -152,8 +152,9 @@ impl SqliteSessionStore {
             }
             save_session(transaction, &session)?;
             if let Some(tip) = &session.tip_id {
-                transaction.execute("UPDATE records SET session_id = COALESCE(session_id, ?1) WHERE kind = 'message' AND id = ?2",
-                    params![session.id.as_str(), tip.as_str()])?;
+                transaction
+                    .prepare_cached("UPDATE records SET session_id = COALESCE(session_id, ?1) WHERE kind = 'message' AND id = ?2")?
+                    .execute(params![session.id.as_str(), tip.as_str()])?;
             }
             Ok(true)
         }).await
@@ -182,11 +183,8 @@ pub(crate) fn assert_session_revision(
 
 pub(crate) fn read_session(connection: &Connection, id: &SessionId) -> Result<Option<SessionMeta>> {
     let row: Option<(String, i64)> = connection
-        .query_row(
-            "SELECT data, metadata_revision FROM sessions WHERE id = ?1",
-            [id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        .prepare_cached("SELECT data, metadata_revision FROM sessions WHERE id = ?1")?
+        .query_row([id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     row.map(|(json, revision)| {
         let mut session: SessionMeta = serde_json::from_str(&json)?;
@@ -197,9 +195,9 @@ pub(crate) fn read_session(connection: &Connection, id: &SessionId) -> Result<Op
 }
 
 pub(crate) fn save_session(connection: &Connection, session: &SessionMeta) -> Result<()> {
-    connection.execute("INSERT INTO sessions(id, data, tip_id, revision, metadata_revision) VALUES (?1, ?2, ?3, 1, 1)
-        ON CONFLICT(id) DO UPDATE SET data = excluded.data, tip_id = excluded.tip_id, revision = sessions.revision + 1, metadata_revision = sessions.metadata_revision + 1",
-        params![session.id.as_str(), serde_json::to_string(session)?, session.tip_id.as_ref().map(MessageId::as_str)])?;
+    connection.prepare_cached("INSERT INTO sessions(id, data, tip_id, revision, metadata_revision) VALUES (?1, ?2, ?3, 1, 1)
+        ON CONFLICT(id) DO UPDATE SET data = excluded.data, tip_id = excluded.tip_id, revision = sessions.revision + 1, metadata_revision = sessions.metadata_revision + 1")?
+        .execute(params![session.id.as_str(), serde_json::to_string(session)?, session.tip_id.as_ref().map(MessageId::as_str)])?;
     Ok(())
 }
 

@@ -23,10 +23,9 @@ pub(crate) fn consume_queued_messages(
     session: &SessionId,
     through: i64,
 ) -> Result<()> {
-    connection.execute(
-        "DELETE FROM queued_messages WHERE session_id = ?1 AND sequence <= ?2",
-        params![session.as_str(), through],
-    )?;
+    connection
+        .prepare_cached("DELETE FROM queued_messages WHERE session_id = ?1 AND sequence <= ?2")?
+        .execute(params![session.as_str(), through])?;
     Ok(())
 }
 
@@ -81,11 +80,11 @@ impl SqliteSessionStore {
         let session = session_id.clone();
         self.database
             .read(move |connection, _| {
-                Ok(connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM queued_messages WHERE session_id = ?1)",
-                    [session.as_str()],
-                    |row| row.get(0),
-                )?)
+                Ok(connection
+                    .prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM queued_messages WHERE session_id = ?1)",
+                    )?
+                    .query_row([session.as_str()], |row| row.get(0))?)
             })
             .await
     }

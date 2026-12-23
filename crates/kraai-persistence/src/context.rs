@@ -530,12 +530,13 @@ fn execution_source(
     execution_id: &ScriptExecutionId,
 ) -> Result<Option<MessageId>> {
     connection
-        .query_row(
+        .prepare_cached(
             "SELECT json_extract(data, '$.source_message_id') FROM records
              WHERE kind = 'execution' AND id = ?1",
-            [execution_id.as_str()],
-            |row| row.get::<_, Option<String>>(0),
-        )
+        )?
+        .query_row([execution_id.as_str()], |row| {
+            row.get::<_, Option<String>>(0)
+        })
         .optional()?
         .flatten()
         .map(|id| MessageId::try_new(id).map_err(|error| eyre!(error)))
