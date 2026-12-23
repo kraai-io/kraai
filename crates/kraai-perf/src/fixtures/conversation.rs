@@ -50,12 +50,6 @@ pub(crate) fn mark(exchange: usize) -> char {
     (FIRST_MARK..).nth(exchange).unwrap_or(FIRST_MARK)
 }
 
-pub(crate) fn exchanges_in(text: &str) -> usize {
-    (0..EXCHANGES)
-        .filter(|exchange| text.contains(mark(*exchange)))
-        .count()
-}
-
 #[derive(Deserialize)]
 struct Request {
     messages: Vec<Value>,

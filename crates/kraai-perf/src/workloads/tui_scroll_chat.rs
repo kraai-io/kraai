@@ -11,6 +11,12 @@ const EXCHANGES_PASSED: usize = 12;
 
 pub(super) struct Case;
 
+fn exchanges_in(text: &str) -> usize {
+    (0..conversation::EXCHANGES)
+        .filter(|exchange| text.contains(conversation::mark(*exchange)))
+        .count()
+}
+
 impl Benchmark for Case {
     type Fixture = chat::Fixture;
     type Output = usize;
@@ -41,7 +47,7 @@ impl Benchmark for Case {
         start: Self::Output,
     ) -> Result<()> {
         let drawn = String::from_utf8_lossy(fixture.terminal.drawn_since(start));
-        let passed = conversation::exchanges_in(&drawn);
+        let passed = exchanges_in(&drawn);
         ensure!(
             passed >= EXCHANGES_PASSED,
             "Scrolling drew only {passed} exchanges"
