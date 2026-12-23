@@ -4,6 +4,8 @@ use kraai_types::{
 };
 use serde_json::{Value, json};
 
+#[cfg(unix)]
+use crate::mcp::fixture::{self as mcp, StdioFixture};
 use crate::support::Harness;
 
 async fn stored(harness: &Harness, session: &str) -> (Persistence, SessionMeta) {
@@ -33,6 +35,37 @@ async fn store_history(harness: &Harness, session: &str, contents: Vec<Conversat
         metadata.tip_id = Some(message.id);
     }
     persistence.sessions().save(&metadata).await.unwrap();
+}
+
+async fn store_prompts(harness: &Harness, session: &str) {
+    let contents = (0..=200)
+        .map(|index| ConversationItem::User {
+            content: format!("message {index}").into(),
+        })
+        .collect();
+    store_history(harness, session, contents).await;
+}
+
+fn make_oldest_unreadable(harness: &Harness) {
+    let database = harness.root.path().join("state/data/kraai.sqlite3");
+    let changed = rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "UPDATE records SET data = json_remove(data, '$.content.content') WHERE kind = 'message' AND id = 'replay-0'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+async fn load_fails(harness: &mut Harness, session: &str) {
+    let loaded = harness.load_session(session, 2).await;
+    assert!(
+        loaded
+            .last()
+            .is_some_and(|value| value.get("error").is_some()),
+        "{loaded:?}"
+    );
 }
 
 #[tokio::test]
@@ -91,38 +124,19 @@ async fn reading_client_loads_history_larger_than_output_capacity() {
 }
 
 #[tokio::test]
-async fn a_load_that_cannot_read_the_history_leaves_the_session_as_it_was() {
+async fn a_load_that_cannot_read_the_history_keeps_the_selected_model() {
     let mut harness = Harness::new(vec![]).await;
     harness.initialize().await;
     let session = harness.session().await;
     harness.stop().await;
-    let contents = (0..=200)
-        .map(|index| ConversationItem::User {
-            content: format!("message {index}").into(),
-        })
-        .collect();
-    store_history(&harness, &session, contents).await;
-    let database = harness.root.path().join("state/data/kraai.sqlite3");
-    let changed = rusqlite::Connection::open(database)
-        .unwrap()
-        .execute(
-            "UPDATE records SET data = json_remove(data, '$.content.content') WHERE kind = 'message' AND id = 'replay-0'",
-            [],
-        )
-        .unwrap();
-    assert_eq!(changed, 1);
+    store_prompts(&harness, &session).await;
+    make_oldest_unreadable(&harness);
 
     harness
         .restart_with_selection(Some("mock"), Some("mock-alternate"))
         .await;
     harness.initialize().await;
-    let loaded = harness.load_session(&session, 2).await;
-    assert!(
-        loaded
-            .last()
-            .is_some_and(|value| value.get("error").is_some()),
-        "{loaded:?}"
-    );
+    load_fails(&mut harness, &session).await;
     harness.stop().await;
 
     let (_, metadata) = stored(&harness, &session).await;
@@ -132,4 +146,27 @@ async fn a_load_that_cannot_read_the_history_leaves_the_session_as_it_was() {
             .map(|model| model.model_id.to_string()),
         Some(String::from("mock-model"))
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_load_that_cannot_read_the_history_keeps_the_attached_mcp_servers() {
+    let mut harness = Harness::new(vec!["done".into()]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    harness.stop().await;
+    store_prompts(&harness, &session).await;
+    harness.restart().await;
+    harness.initialize().await;
+    let server = StdioFixture::new(&harness);
+    mcp::load(&mut harness, &session, json!([server.config()])).await;
+    mcp::execute(&mut harness, &session).await;
+    let pid = server.pid().await;
+    make_oldest_unreadable(&harness);
+
+    load_fails(&mut harness, &session).await;
+
+    assert!(server.is_running(&pid).await);
+    harness.stop().await;
+    server.wait_for_exit(&pid).await;
 }

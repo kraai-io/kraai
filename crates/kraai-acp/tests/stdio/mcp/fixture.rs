@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{
@@ -145,7 +147,60 @@ pub fn tool_status(values: &[Value], status: &str) -> bool {
 }
 
 #[cfg(unix)]
-pub const STDIO: &str = r#"
+pub struct StdioFixture {
+    shell: PathBuf,
+    pub record: PathBuf,
+    pid: PathBuf,
+}
+
+#[cfg(unix)]
+impl StdioFixture {
+    pub fn new(harness: &Harness) -> Self {
+        let shell = std::env::split_paths(&std::env::var_os("PATH").expect("PATH missing"))
+            .map(|directory| directory.join("sh"))
+            .find(|path| path.is_file())
+            .expect("sh unavailable");
+        Self {
+            shell,
+            record: harness.root.path().join("mcp-record"),
+            pid: harness.root.path().join("mcp-pid"),
+        }
+    }
+
+    pub fn config(&self) -> Value {
+        json!({"name":"attached","command":self.shell,"args":["-c",STDIO],"env":[{"name":"ACP_MCP_RECORD","value":self.record},{"name":"ACP_MCP_PID","value":self.pid},{"name":"ACP_MCP_VALUE","value":"stdio env received"}]})
+    }
+
+    pub async fn pid(&self) -> String {
+        tokio::fs::read_to_string(&self.pid)
+            .await
+            .unwrap()
+            .trim()
+            .into()
+    }
+
+    pub async fn is_running(&self, pid: &str) -> bool {
+        tokio::process::Command::new(&self.shell)
+            .args(["-c", "kill -0 \"$1\" 2>/dev/null", "fixture", pid])
+            .status()
+            .await
+            .unwrap()
+            .success()
+    }
+
+    pub async fn wait_for_exit(&self, pid: &str) {
+        kraai_test_support::hang_guard(async {
+            while self.is_running(pid).await {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+}
+
+#[cfg(unix)]
+const STDIO: &str = r#"
 printf '%s\n' "$$" > "$ACP_MCP_PID"
 printf '%s\n' "$PWD" "$ACP_MCP_VALUE" > "$ACP_MCP_RECORD"
 while IFS= read -r line; do
