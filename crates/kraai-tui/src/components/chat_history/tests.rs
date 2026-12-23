@@ -126,7 +126,7 @@ fn styled_wrapping_retains_empty_prefix_and_overwide_grapheme_behavior() {
 fn wraps_wide_assistant_content_without_omitting_graphemes() {
     let assistant = message("1", ChatRole::Assistant, "你好你好");
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let rendered = history
         .build_rendered_lines(7)
         .iter()
@@ -164,7 +164,7 @@ fn normalizes_control_characters_before_rendering_chat_history() {
         "\tlet value = 1;\n\u{1b}[31mred\u{7}",
     );
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(80);
     let rendered = lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>();
 
@@ -197,7 +197,7 @@ fn filters_system_messages_from_rendered_lines() {
     let assistant = message("2", ChatRole::Assistant, "visible");
     let refs = [&system, &assistant];
 
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(40);
 
     assert_eq!(lines.len(), 1);
@@ -212,7 +212,7 @@ fn renders_assistant_script_call_in_pretty_format() {
         "",
     );
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(120);
 
     let rendered = lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>();
@@ -230,7 +230,7 @@ fn renders_assistant_script_call_in_pretty_format() {
 fn renders_mixed_assistant_text_and_script_call() {
     let assistant = script_message("before\n", "# timeout=1sec\nls", "\nafter");
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(120);
     let rendered = lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>();
 
@@ -275,7 +275,7 @@ fn tool_delimiters_inside_scripts_and_prose_are_not_parsed() {
 fn renders_user_messages_with_one_cell_horizontal_padding() {
     let user = message("1", ChatRole::User, "hello");
     let refs = [&user];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(7);
 
     assert_eq!(lines.len(), 3);
@@ -305,7 +305,7 @@ fn renders_basic_markdown_blocks_for_assistant_messages() {
         "# Title\n- **one**\n1. [two](https://example.com)\n> quote\n\n`inline`",
     );
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(120);
     let rendered = lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>();
 
@@ -324,7 +324,7 @@ fn renders_basic_markdown_blocks_for_assistant_messages() {
 fn wraps_assistant_messages_with_single_first_line_indicator() {
     let assistant = message("1", ChatRole::Assistant, "abcdefghijk");
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(8);
     let rendered = lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>();
 
@@ -356,7 +356,7 @@ fn skips_whitespace_only_tail_after_assistant_script_call() {
         "\n       \n\n          \n          ",
     );
     let refs = [&assistant];
-    let history = ChatHistory::new(&refs, 0, true);
+    let history = ChatHistory::new(&refs);
     let lines = history.build_rendered_lines(120);
     let rendered = lines.iter().map(ChatHistory::line_text).collect::<Vec<_>>();
 

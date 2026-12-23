@@ -1,12 +1,19 @@
+use std::borrow::Cow;
+
 use kraai_types::{
-    AssistantPhase, MessageGeneration, ModelId, ProviderId, StreamId, TokenUsage, ToolCallId,
+    AssistantItem, AssistantPhase, ConversationItem, Message, MessageGeneration, ModelId,
+    ProviderId, ScriptCall, StreamId, TokenUsage, ToolCallId,
 };
 
+use super::fingerprint::message_fingerprint;
+use super::sections::without_completed_calls;
 use super::*;
 use crate::app::state::ChatView;
 use crate::app::types::OptimisticMessage;
 
-fn message(id: &str, parent: Option<&str>, content: ConversationItem) -> Message {
+mod reuse;
+
+pub(super) fn message(id: &str, parent: Option<&str>, content: ConversationItem) -> Message {
     Message {
         id: MessageId::new(id),
         parent_id: parent.map(MessageId::new),
@@ -17,14 +24,14 @@ fn message(id: &str, parent: Option<&str>, content: ConversationItem) -> Message
     }
 }
 
-fn text_item(text: &str) -> AssistantItem {
+pub(super) fn text_item(text: &str) -> AssistantItem {
     AssistantItem::Text {
         phase: AssistantPhase::FinalAnswer,
         text: text.to_string(),
     }
 }
 
-fn call_item(id: &str, input: &str) -> AssistantItem {
+pub(super) fn call_item(id: &str, input: &str) -> AssistantItem {
     AssistantItem::ScriptCall(ScriptCall {
         call_id: ToolCallId::new(id),
         name: String::from("nushell"),
@@ -34,14 +41,30 @@ fn call_item(id: &str, input: &str) -> AssistantItem {
     })
 }
 
-fn rendered_lines(state: &AppState) -> Vec<String> {
-    state
-        .chat
-        .render_cache
-        .borrow()
-        .sections
-        .iter()
-        .flat_map(|section| section.iter().map(ChatHistory::line_text))
+pub(super) fn script_result(call: &str, stdout: &str) -> ConversationItem {
+    ConversationItem::ScriptResult {
+        outcome: kraai_execution_types::ScriptExecutionOutcome {
+            status: kraai_execution_types::ScriptExecutionStatus::Completed,
+            exit_code: Some(0),
+        },
+        call_id: ToolCallId::new(call),
+        output: format!(
+            "<tool_call_result elapsed_ms=\"300\">\n<stdout>{stdout}</stdout>\n</tool_call_result>"
+        )
+        .into(),
+        abridged: None,
+    }
+}
+
+fn rendered_lines(state: &AppState, width: u16) -> Vec<String> {
+    let area = Rect::new(0, 0, width, 200);
+    state.draw_chat(area, &mut Buffer::empty(area));
+    let cache = state.chat.render_cache.borrow();
+    assert_eq!(cache.laid_out.len(), cache.sections.len());
+    cache
+        .laid_out
+        .values()
+        .flat_map(|section| section.lines.iter().map(ChatHistory::line_text))
         .collect()
 }
 
@@ -91,8 +114,7 @@ fn completed_calls_preserve_mixed_text_pending_calls_and_queued_messages() {
         ..AppState::default()
     };
 
-    state.refresh_chat_render_cache(100);
-    let collapsed = rendered_lines(&state);
+    let collapsed = rendered_lines(&state, 100);
     assert!(collapsed.iter().any(|line| line == " • before"));
     assert!(collapsed.iter().any(|line| line == "   after"));
     assert!(collapsed.iter().any(|line| line.contains("pending-source")));
@@ -113,9 +135,8 @@ fn completed_calls_preserve_mixed_text_pending_calls_and_queued_messages() {
     );
 
     state.chat.scripts_expanded = true;
-    state.chat.epoch += 1;
-    state.refresh_chat_render_cache(100);
-    let expanded = rendered_lines(&state);
+    state.chat.invalidate();
+    let expanded = rendered_lines(&state, 100);
     assert!(expanded.iter().any(|line| line.contains("hidden-source")));
     assert!(expanded.iter().any(|line| line.contains("hidden-output")));
     for line in [" • before", "   after", " next question [queued]"] {
@@ -124,93 +145,8 @@ fn completed_calls_preserve_mixed_text_pending_calls_and_queued_messages() {
     assert!(expanded.iter().any(|line| line.contains("pending-source")));
 
     state.chat.scripts_expanded = false;
-    state.chat.epoch += 1;
-    state.refresh_chat_render_cache(100);
-    assert_eq!(rendered_lines(&state), collapsed);
-}
-
-#[test]
-fn streaming_refresh_reuses_unchanged_messages_and_rebuilds_after_resize() {
-    let user = message(
-        "user",
-        None,
-        ConversationItem::User {
-            content: String::from("question").into(),
-        },
-    );
-    let assistant = message(
-        "assistant",
-        Some("user"),
-        ConversationItem::Assistant {
-            items: vec![text_item("first")],
-        },
-    );
-    let mut state = AppState {
-        chat: ChatView {
-            history: [(user.id.clone(), user), (assistant.id.clone(), assistant)]
-                .into_iter()
-                .collect(),
-            tip_id: Some(String::from("assistant")),
-            ..ChatView::default()
-        },
-        ..AppState::default()
-    };
-    state.refresh_chat_render_cache(80);
-    let user_lines = Arc::clone(
-        &state
-            .chat
-            .render_cache
-            .borrow()
-            .message_cache
-            .get("user")
-            .expect("user render")
-            .lines,
-    );
-
-    state
-        .chat
-        .history
-        .get_mut(&MessageId::new("assistant"))
-        .expect("assistant message")
-        .content = ConversationItem::Assistant {
-        items: vec![text_item("first second")],
-    };
-    state.chat.epoch += 1;
-    state.refresh_chat_render_cache(80);
-    assert!(Arc::ptr_eq(
-        &user_lines,
-        &state
-            .chat
-            .render_cache
-            .borrow()
-            .message_cache
-            .get("user")
-            .expect("user render")
-            .lines,
-    ));
-    assert!(
-        rendered_lines(&state)
-            .iter()
-            .any(|line| line == " • first second")
-    );
-
-    state.refresh_chat_render_cache(40);
-    assert!(!Arc::ptr_eq(
-        &user_lines,
-        &state
-            .chat
-            .render_cache
-            .borrow()
-            .message_cache
-            .get("user")
-            .expect("resized user render")
-            .lines,
-    ));
-    assert!(
-        rendered_lines(&state)
-            .iter()
-            .any(|line| line == " • first second")
-    );
+    state.chat.invalidate();
+    assert_eq!(rendered_lines(&state, 100), collapsed);
 }
 
 #[test]
@@ -326,8 +262,7 @@ fn duplicate_completed_call_sources_use_last_item_and_update_cached_result() {
         },
         ..AppState::default()
     };
-    state.refresh_chat_render_cache(100);
-    let initial = rendered_lines(&state);
+    let initial = rendered_lines(&state, 100);
     assert!(initial.iter().any(|line| line.contains("final-source")));
     assert!(!initial.iter().any(|line| line.contains("first-source")));
     assert!(!initial.iter().any(|line| line.contains("second-source")));
@@ -343,9 +278,8 @@ fn duplicate_completed_call_sources_use_last_item_and_update_cached_result() {
             },
         ),
     );
-    state.chat.epoch += 1;
-    state.refresh_chat_render_cache(100);
-    let updated = rendered_lines(&state);
+    state.chat.invalidate();
+    let updated = rendered_lines(&state, 100);
     assert!(updated.iter().any(|line| line.contains("replaced-source")));
     assert!(!updated.iter().any(|line| line.contains("final-source")));
 }
@@ -390,8 +324,7 @@ fn consecutive_scripts_group_across_hidden_calls_but_not_visible_messages() {
         },
         ..AppState::default()
     };
-    state.refresh_chat_render_cache(100);
-    let lines = rendered_lines(&state);
+    let lines = rendered_lines(&state, 100);
     assert_eq!(
         lines
             .iter()
@@ -410,22 +343,20 @@ fn consecutive_scripts_group_across_hidden_calls_but_not_visible_messages() {
         .chat
         .history
         .insert(MessageId::new("b"), result("b", Some("call"), 0));
-    state.chat.epoch += 1;
-    state.refresh_chat_render_cache(100);
+    state.chat.invalidate();
     assert!(
-        rendered_lines(&state)
+        rendered_lines(&state, 100)
             .iter()
             .any(|line| line.contains("2 scripts · 0.6s"))
     );
     assert!(
-        !rendered_lines(&state)
+        !rendered_lines(&state, 100)
             .iter()
             .any(|line| line.contains("failed"))
     );
     state.chat.scripts_expanded = true;
-    state.chat.epoch += 1;
-    state.refresh_chat_render_cache(100);
-    let lines = rendered_lines(&state);
+    state.chat.invalidate();
+    let lines = rendered_lines(&state, 100);
     assert!(!lines.iter().any(|line| line.contains("[ctrl+o]")));
     assert!(lines.iter().any(|line| line.contains("source-b")));
     for id in ["a", "b", "c"] {
@@ -476,9 +407,8 @@ fn a_changed_outcome_redraws_a_script_whose_text_stayed_the_same() {
                 .chat
                 .history
                 .insert(MessageId::new("result"), result(exit_code));
-            state.chat.epoch += 1;
-            state.refresh_chat_render_cache(80);
-            let lines = rendered_lines(&state);
+            state.chat.invalidate();
+            let lines = rendered_lines(&state, 80);
             assert!(
                 lines.iter().any(|line| line.contains(expected)),
                 "{lines:?}"
@@ -532,8 +462,7 @@ fn a_result_with_images_reads_its_sections_and_lists_the_images_after_them() {
         },
         ..AppState::default()
     };
-    state.refresh_chat_render_cache(80);
-    let lines = rendered_lines(&state);
+    let lines = rendered_lines(&state, 80);
     assert!(lines.iter().any(|line| line.contains("0.3s")), "{lines:?}");
     assert!(
         lines.iter().any(|line| line.contains("drew a chart")),
@@ -547,221 +476,4 @@ fn a_result_with_images_reads_its_sections_and_lists_the_images_after_them() {
         !lines.iter().any(|line| line.contains("tool_call_result")),
         "{lines:?}"
     );
-}
-
-#[test]
-fn a_changed_card_rebuilds_only_the_messages_with_running_scripts() {
-    let user = message(
-        "user",
-        None,
-        ConversationItem::User {
-            content: String::from("question").into(),
-        },
-    );
-    let assistant = message(
-        "assistant",
-        Some("user"),
-        ConversationItem::Assistant {
-            items: vec![text_item("checking"), call_item("call", "cargo build")],
-        },
-    );
-    let mut state = AppState {
-        chat: ChatView {
-            history: [(user.id.clone(), user), (assistant.id.clone(), assistant)]
-                .into_iter()
-                .collect(),
-            tip_id: Some(String::from("assistant")),
-            ..ChatView::default()
-        },
-        ..AppState::default()
-    };
-    let started = std::time::Instant::now();
-    state.turn.running_scripts.insert(
-        String::from("call"),
-        crate::app::types::RunningScript {
-            started,
-            timeout: std::time::Duration::from_secs(300),
-            tail: Vec::new(),
-        },
-    );
-    state.turn.script_clock = Some(started);
-    state.refresh_chat_render_cache(80);
-    let user_section = state.chat.render_cache.borrow().sections.first().cloned();
-
-    if let Some(script) = state.turn.running_scripts.get_mut("call") {
-        script.tail = vec![kraai_runtime::ScriptOutputLine {
-            stream: kraai_execution_types::ScriptOutputStream::Stdout,
-            text: String::from("Compiling kraai"),
-        }];
-    }
-    if let Some(user) = state.chat.history.get_mut(&MessageId::new("user")) {
-        user.content = ConversationItem::User {
-            content: String::from("changed without a new epoch").into(),
-        };
-    }
-    state.chat.cards_epoch += 1;
-    state.refresh_chat_render_cache(80);
-
-    let lines = rendered_lines(&state);
-    assert!(lines.iter().any(|line| line.contains("Compiling kraai")));
-    assert!(lines.iter().any(|line| line.contains("question")));
-    assert!(!lines.iter().any(|line| line.contains("changed without")));
-    let cache = state.chat.render_cache.borrow();
-    assert!(matches!(
-        (&user_section, cache.sections.first()),
-        (Some(before), Some(after)) if Arc::ptr_eq(before, after)
-    ));
-    assert_eq!(
-        cache.total_lines,
-        cache
-            .sections
-            .iter()
-            .map(|section| section.len())
-            .sum::<usize>()
-    );
-}
-
-#[test]
-fn streamed_text_rerenders_only_its_own_section() {
-    let user = message(
-        "user",
-        None,
-        ConversationItem::User {
-            content: String::from("question").into(),
-        },
-    );
-    let mut assistant = message(
-        "assistant",
-        Some("user"),
-        ConversationItem::Assistant {
-            items: vec![text_item("first"), call_item("call", "cargo test")],
-        },
-    );
-    assistant.status = MessageStatus::Streaming {
-        stream_id: StreamId::new("stream"),
-    };
-    let mut next = message(
-        "next",
-        Some("assistant"),
-        ConversationItem::Assistant {
-            items: vec![text_item("")],
-        },
-    );
-    next.status = assistant.status.clone();
-    let mut state = AppState {
-        chat: ChatView {
-            history: [
-                (user.id.clone(), user),
-                (assistant.id.clone(), assistant),
-                (next.id.clone(), next),
-            ]
-            .into_iter()
-            .collect(),
-            tip_id: Some(String::from("next")),
-            ..ChatView::default()
-        },
-        ..AppState::default()
-    };
-    state.refresh_chat_render_cache(80);
-    let user_section = state.chat.render_cache.borrow().sections.first().cloned();
-    let set_text = |state: &mut AppState, id: &str, text: &str| {
-        if let Some(ConversationItem::Assistant { items }) = state
-            .chat
-            .history
-            .get_mut(&MessageId::new(id))
-            .map(|message| &mut message.content)
-            && let Some(AssistantItem::Text { text: current, .. }) = items.first_mut()
-        {
-            *current = text.to_string();
-        }
-        state
-            .chat
-            .render_cache
-            .get_mut()
-            .mark_streamed(MessageId::new(id));
-    };
-
-    set_text(&mut state, "assistant", "first second");
-    state.refresh_chat_render_cache(80);
-    {
-        let cache = state.chat.render_cache.borrow();
-        assert!(matches!(
-            (&user_section, cache.sections.first()),
-            (Some(before), Some(after)) if Arc::ptr_eq(before, after)
-        ));
-        assert_eq!(cache.sections.len(), 3);
-        assert_eq!(
-            cache.total_lines,
-            cache
-                .sections
-                .iter()
-                .map(|section| section.len())
-                .sum::<usize>()
-        );
-    }
-    let lines = rendered_lines(&state);
-    assert!(lines.iter().any(|line| line == " • first second"));
-    assert!(lines.iter().any(|line| line.contains("cargo test")));
-
-    set_text(&mut state, "next", "later");
-    state.refresh_chat_render_cache(80);
-    assert_eq!(state.chat.render_cache.borrow().sections.len(), 5);
-    assert!(rendered_lines(&state).iter().any(|line| line == " • later"));
-}
-
-#[test]
-fn a_settled_stream_redraws_with_its_interruption_marker() {
-    let user = message(
-        "user",
-        None,
-        ConversationItem::User {
-            content: String::from("question").into(),
-        },
-    );
-    let mut assistant = message(
-        "assistant",
-        Some("user"),
-        ConversationItem::Assistant {
-            items: vec![text_item("partial")],
-        },
-    );
-    assistant.status = MessageStatus::Streaming {
-        stream_id: StreamId::new("stream"),
-    };
-    let id = assistant.id.clone();
-    let mut state = AppState {
-        chat: ChatView {
-            history: [(user.id.clone(), user), (id.clone(), assistant)]
-                .into_iter()
-                .collect(),
-            tip_id: Some(String::from("assistant")),
-            ..ChatView::default()
-        },
-        ..AppState::default()
-    };
-    state.refresh_chat_render_cache(80);
-    let user_section = state.chat.render_cache.borrow().sections.first().cloned();
-    assert!(
-        !rendered_lines(&state)
-            .iter()
-            .any(|line| line.contains("Cancelled"))
-    );
-
-    for (status, marker) in [
-        (MessageStatus::Cancelled, "   Cancelled"),
-        (MessageStatus::Failed, "   Interrupted by an error"),
-    ] {
-        if let Some(message) = state.chat.history.get_mut(&id) {
-            message.status = status;
-        }
-        state.chat.invalidate();
-        state.refresh_chat_render_cache(80);
-        let lines = rendered_lines(&state);
-        assert_eq!(lines.last().map(String::as_str), Some(marker));
-        let cache = state.chat.render_cache.borrow();
-        assert!(matches!(
-            (&user_section, cache.sections.first()),
-            (Some(before), Some(after)) if Arc::ptr_eq(before, after)
-        ));
-    }
 }

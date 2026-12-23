@@ -13,48 +13,10 @@ const RUNTIME_EVENT_BATCH_BUDGET: Duration = Duration::from_millis(2);
 const RUNTIME_EVENT_BATCH_ROUNDS: usize = 64;
 
 impl App {
-    pub(super) fn update_chat_viewport(&mut self, height: u16) {
-        self.state.chat.viewport_height = height;
-        self.clamp_chat_scroll();
-    }
-
-    pub(super) fn effective_chat_scroll(&self) -> usize {
-        let max_scroll = self.state.chat.max_scroll();
-        if self.state.chat.auto_scroll {
-            max_scroll
-        } else {
-            self.state.chat.scroll.min(max_scroll)
-        }
-    }
-
-    pub(super) fn clamp_chat_scroll(&mut self) {
-        self.state.chat.scroll = self.effective_chat_scroll();
-    }
-
-    pub(super) fn scroll_chat_by(&mut self, delta: i16) {
-        let max_scroll = self.state.chat.max_scroll();
-        let next_scroll = self
-            .effective_chat_scroll()
-            .saturating_add_signed(isize::from(delta))
-            .min(max_scroll);
-        self.state.chat.scroll = next_scroll;
-        self.state.chat.auto_scroll = delta > 0 && next_scroll == max_scroll;
-    }
-
-    pub(super) fn scroll_chat_to_top(&mut self) {
-        self.state.chat.auto_scroll = false;
-        self.state.chat.scroll = 0;
-    }
-
-    pub(super) fn page_chat(&mut self, down: bool) {
-        let lines = self.state.chat.viewport_height.saturating_sub(2).max(1);
-        let lines = i16::try_from(lines).unwrap_or(i16::MAX);
-        self.scroll_chat_by(if down { lines } else { -lines });
-    }
-
-    pub(super) fn scroll_chat_to_bottom(&mut self) {
-        self.state.chat.auto_scroll = true;
-        self.state.chat.scroll = self.state.chat.max_scroll();
+    pub(super) fn page_chat(&self, down: bool) {
+        let height = self.state.chat.render_cache.borrow().height();
+        let rows = isize::try_from(height.saturating_sub(2).max(1)).unwrap_or(isize::MAX);
+        self.state.scroll_chat(if down { rows } else { -rows });
     }
 
     pub fn new(runtime: RuntimeHandle, startup_options: StartupOptions) -> Self {
@@ -164,12 +126,6 @@ impl App {
 
             terminal.draw(|frame| {
                 let area = frame.area();
-                if self.state.mode == UiMode::Chat {
-                    let [chat_area, _, _] = ui::chat_layout(&self.state, area);
-                    self.state.refresh_chat_render_cache(chat_area.width);
-                    self.update_chat_viewport(chat_area.height);
-                }
-
                 frame.render_widget(&self.state, area);
 
                 cursor.position = None;

@@ -1,4 +1,5 @@
 use super::App;
+use super::chat_render::ChatScroll;
 use super::commands::active_command_prefix;
 use super::types::{ProvidersView, RuntimeRequest, ScriptPhase, UiMode};
 use super::{palette, terminal_reply};
@@ -9,7 +10,7 @@ use ratatui::crossterm::event::{
 };
 use std::time::{Duration, Instant};
 
-const WHEEL_SCROLL_LINES: i16 = 3;
+const WHEEL_SCROLL_ROWS: isize = 3;
 const TERMINAL_EVENT_BATCH_BUDGET: Duration = Duration::from_millis(1);
 
 impl App {
@@ -146,10 +147,10 @@ impl App {
         }
         match mouse_event.kind {
             MouseEventKind::ScrollUp => {
-                self.scroll_chat_by(-WHEEL_SCROLL_LINES);
+                self.state.scroll_chat(-WHEEL_SCROLL_ROWS);
             }
             MouseEventKind::ScrollDown => {
-                self.scroll_chat_by(WHEEL_SCROLL_LINES);
+                self.state.scroll_chat(WHEEL_SCROLL_ROWS);
             }
             MouseEventKind::Down(_)
             | MouseEventKind::Up(_)
@@ -292,10 +293,10 @@ impl App {
                 self.page_chat(true);
             }
             KeyCode::Home => {
-                self.scroll_chat_to_top();
+                self.state.chat.scroll_to(ChatScroll::Top);
             }
             KeyCode::End => {
-                self.scroll_chat_to_bottom();
+                self.state.chat.scroll_to(ChatScroll::End);
             }
             _ => {}
         }

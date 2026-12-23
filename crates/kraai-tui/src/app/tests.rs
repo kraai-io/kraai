@@ -2,51 +2,6 @@ use super::types::{ScriptApprovalAction, ScriptPhase, UiMode};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use std::collections::HashMap;
 
-#[test]
-fn wheel_scrolling_moves_three_lines_and_resumes_following_at_bottom() {
-    let mut harness = test_harness();
-    harness.app.state.chat.render_cache.borrow_mut().total_lines = 100;
-    harness.app.state.chat.viewport_height = 20;
-    let wheel = |kind| MouseEvent {
-        kind,
-        column: 0,
-        row: 0,
-        modifiers: KeyModifiers::NONE,
-    };
-
-    harness
-        .app
-        .handle_mouse_event(wheel(MouseEventKind::ScrollUp));
-    assert_eq!(harness.app.state.chat.scroll, 77);
-    assert!(!harness.app.state.chat.auto_scroll);
-    harness
-        .app
-        .handle_mouse_event(wheel(MouseEventKind::ScrollUp));
-    assert_eq!(harness.app.state.chat.scroll, 74);
-    harness
-        .app
-        .handle_mouse_event(wheel(MouseEventKind::ScrollDown));
-    assert_eq!(harness.app.state.chat.scroll, 77);
-    harness
-        .app
-        .handle_mouse_event(wheel(MouseEventKind::ScrollDown));
-    assert_eq!(harness.app.state.chat.scroll, 80);
-    assert!(harness.app.state.chat.auto_scroll);
-
-    harness.app.scroll_chat_to_top();
-    harness
-        .app
-        .handle_mouse_event(wheel(MouseEventKind::ScrollUp));
-    assert_eq!(harness.app.state.chat.scroll, 0);
-    assert!(!harness.app.state.chat.auto_scroll);
-
-    harness.app.state.mode = UiMode::Model;
-    harness
-        .app
-        .handle_mouse_event(wheel(MouseEventKind::ScrollDown));
-    assert_eq!(harness.app.state.chat.scroll, 0);
-}
-
 use crossbeam_channel::{Receiver, unbounded};
 use kraai_runtime::{
     AgentProfilesState, Event, PendingScriptInfo, RuntimeEvent, Session, SessionActivity,
@@ -193,6 +148,48 @@ fn composer(harness: &TestHarness) -> String {
 fn spaced(left: &str, right: &str, width: usize) -> String {
     let used = left.chars().count() + right.chars().count() + 1;
     format!("{left}{}{right}", " ".repeat(width.saturating_sub(used)))
+}
+
+fn show_numbered_chat(harness: &mut TestHarness, rows: usize) {
+    let id = MessageId::new("numbered");
+    let text: Vec<_> = (1..rows - 1).map(|row| format!("row {row}")).collect();
+    harness.app.state.chat.history = [(
+        id.clone(),
+        Message {
+            id,
+            parent_id: None,
+            content: kraai_types::ConversationItem::User {
+                content: text.join("\n").into(),
+            },
+            status: MessageStatus::Complete,
+            agent_profile_id: None,
+            generation: None,
+        },
+    )]
+    .into_iter()
+    .collect();
+    harness.app.state.chat.invalidate();
+}
+
+fn chat_rows(harness: &TestHarness, height: u16) -> Vec<String> {
+    let area = ratatui::layout::Rect::new(0, 0, 40, height);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    harness.app.state.draw_chat(area, &mut buffer);
+    buffer
+        .content()
+        .chunks(usize::from(area.width))
+        .map(|row| {
+            let row: String = row.iter().map(|cell| cell.symbol()).collect();
+            row.trim().to_owned()
+        })
+        .collect()
+}
+
+fn top_row(harness: &TestHarness, height: u16) -> String {
+    chat_rows(harness, height)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 impl TestHarness {
@@ -499,6 +496,7 @@ fn switching_back_installs_runtime_timer_from_session_snapshot() {
 
 mod approval_overflow;
 mod approval_response;
+mod chat_scrolling;
 mod cost;
 mod enhancements;
 mod host_failure;
