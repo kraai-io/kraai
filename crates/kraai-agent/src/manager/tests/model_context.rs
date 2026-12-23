@@ -128,8 +128,8 @@ async fn model_switches_use_current_context_limits_after_restarting() {
             .set_streaming_message_usage(
                 &request.message_id,
                 TokenUsage {
-                    input_tokens: 8_000,
-                    total_tokens: 8_000,
+                    input_tokens: 8_500,
+                    total_tokens: 8_500,
                     ..Default::default()
                 },
                 digest,

@@ -10,8 +10,10 @@ use crate::rereads::drops::OpenText;
 
 mod notices;
 pub(crate) mod render;
+mod usage;
 pub(crate) use notices::{SectionChange, notifications};
 pub(crate) use render::render_entries;
+pub(crate) use usage::usage_entry;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstructionSection {
@@ -156,6 +158,10 @@ pub(crate) fn update_entries(
         changed_at: sequence,
         added: false,
     };
+    let withdrawal = |source: &ContextSource| {
+        withdrawn(source, workspace)
+            .map(|text| new_entry(source.clone(), text, 0, ContextEntryState::Withdrawal))
+    };
     let current = |entries: &[ContextEntry], source: &ContextSource| {
         entries
             .iter()
@@ -246,12 +252,7 @@ pub(crate) fn update_entries(
             && !open_paths.contains(path)
         {
             retire(index, entry);
-            appended.push(new_entry(
-                entry.source.clone(),
-                withdrawn(&entry.source, workspace),
-                0,
-                ContextEntryState::Withdrawal,
-            ));
+            appended.extend(withdrawal(&entry.source));
         }
     }
     let mut position = 0;
@@ -274,12 +275,7 @@ pub(crate) fn update_entries(
             update
                 .sections
                 .push(SectionChange::removed(key.clone(), label.clone()));
-            appended.push(new_entry(
-                entry.source.clone(),
-                withdrawn(&entry.source, workspace),
-                0,
-                ContextEntryState::Withdrawal,
-            ));
+            appended.extend(withdrawal(&entry.source));
         }
     }
     for section in instructions {
@@ -326,14 +322,7 @@ pub(crate) fn update_entries(
             entry.state == ContextEntryState::Superseded
                 && newest.get(&Subject::from(&entry.source)) == Some(index)
         })
-        .map(|(_, entry)| {
-            new_entry(
-                entry.source.clone(),
-                withdrawn(&entry.source, workspace),
-                0,
-                ContextEntryState::Withdrawal,
-            )
-        })
+        .filter_map(|(_, entry)| withdrawal(&entry.source))
         .collect();
     entries.extend(appended);
     entries.extend(orphaned);
@@ -351,15 +340,16 @@ pub(crate) fn update_entries(
 
 const FILE_WITHDRAWN: &str = "earlier snapshots of it are outdated.";
 
-fn withdrawn(source: &ContextSource, workspace: &Path) -> String {
+fn withdrawn(source: &ContextSource, workspace: &Path) -> Option<String> {
     match source {
-        ContextSource::File { path, .. } => format!(
+        ContextSource::File { path, .. } => Some(format!(
             "{} was closed; {FILE_WITHDRAWN}",
             display_path(path, workspace)
-        ),
-        ContextSource::Instruction { label, .. } => {
-            format!("{label} was removed; its instructions no longer apply.")
-        }
+        )),
+        ContextSource::Instruction { label, .. } => Some(format!(
+            "{label} was removed; its instructions no longer apply."
+        )),
+        ContextSource::Usage => None,
     }
 }
 
@@ -368,6 +358,7 @@ fn withdrawn(source: &ContextSource, workspace: &Path) -> String {
 pub(crate) enum Subject<'a> {
     File(&'a Path),
     Instruction(&'a str),
+    Usage,
 }
 
 impl<'a> From<&'a ContextSource> for Subject<'a> {
@@ -375,6 +366,7 @@ impl<'a> From<&'a ContextSource> for Subject<'a> {
         match source {
             ContextSource::File { path, .. } => Self::File(path),
             ContextSource::Instruction { key, .. } => Self::Instruction(key),
+            ContextSource::Usage => Self::Usage,
         }
     }
 }

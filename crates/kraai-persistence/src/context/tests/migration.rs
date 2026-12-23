@@ -559,3 +559,45 @@ async fn version_5_documents_drop_the_sections_the_system_prompt_holds_again() {
     assert_eq!(text_sessions(&root), ["session", "session"]);
     fs::remove_dir_all(root).await.unwrap();
 }
+
+#[tokio::test]
+async fn version_7_documents_open_and_can_store_context_usage() {
+    let root = std::env::temp_dir().join(format!("context-migration-{}", Ulid::generate()));
+    fs::create_dir(&root).await.unwrap();
+    let session = SessionId::new("session");
+    let file = file_entry(Path::new("/a"), "e1", ContextEntryState::Current, "a");
+    SqliteContextStateStore::new(&root)
+        .save_refresh(&session, 0, refresh(vec![file], vec![]), &HashSet::new())
+        .await
+        .unwrap()
+        .unwrap();
+    rusqlite::Connection::open(root.join("kraai.sqlite3"))
+        .unwrap()
+        .pragma_update(None, "user_version", 7)
+        .unwrap();
+
+    let store = SqliteContextStateStore::new(&root);
+    let migrated = store.load(&session).await.unwrap();
+    assert_eq!(schema_version(&root), crate::database::SCHEMA_VERSION);
+    let mut entries = migrated.entries;
+    assert_eq!(entries.len(), 1);
+    entries.push(ContextEntry {
+        id: None,
+        source: ContextSource::Usage,
+        state: ContextEntryState::Superseded,
+        text: "usage".into(),
+        ..entries[0].clone()
+    });
+    let saved = store
+        .save_refresh(
+            &session,
+            migrated.generation,
+            refresh(entries, vec![]),
+            &HashSet::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.load(&session).await.unwrap().entries, saved.entries);
+    fs::remove_dir_all(root).await.unwrap();
+}

@@ -26,6 +26,10 @@ impl Provider for MockProvider {
         "mock"
     }
 
+    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
+        payload.get("encrypted_content").is_some()
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         ["mock-model", "new-model"]
             .into_iter()

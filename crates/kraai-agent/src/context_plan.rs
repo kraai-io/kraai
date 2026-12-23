@@ -11,7 +11,7 @@ mod layout;
 
 pub(crate) use cost::{Economics, PriceFn};
 pub(crate) use layout::{
-    prefix_digests, request_digest, request_hashes, request_layout, reusable_items,
+    item_hash, prefix_digests, request_digest, request_hashes, request_layout, reusable_items,
 };
 
 /// The append-only request, before any cleanup.
@@ -23,8 +23,8 @@ pub(crate) struct Candidate<'a> {
     pub(crate) drops: &'a [usize],
     /// Leading items that the previous request for this model already sent.
     pub(crate) reusable: usize,
-    /// The last item replaying reasoning the provider may discard once anything before it
-    /// changes.
+    /// The last item replaying reasoning of this model that the provider may discard once
+    /// anything before it changes.
     pub(crate) opaque_reasoning: Option<usize>,
 }
 
@@ -97,7 +97,9 @@ pub(crate) fn plan(
         .entries
         .iter()
         .zip(&positions)
-        .filter(|(entry, _)| entry.state == ContextEntryState::Superseded)
+        .filter(|(entry, _)| {
+            entry.state == ContextEntryState::Superseded && entry.source != ContextSource::Usage
+        })
         .filter_map(|(_, position)| *position)
         .chain(dropped)
         .filter(|position| *position < reusable)
@@ -361,8 +363,9 @@ pub(crate) fn rebuild(
                 ContextEntryState::Withdrawal
                 | ContextEntryState::Notice
                 | ContextEntryState::Edited,
-                ContextSource::File { .. } | ContextSource::Instruction { .. },
-            ) => kept.push(entry),
+                _,
+            )
+            | (ContextEntryState::Current, ContextSource::Usage) => kept.push(entry),
         }
     }
     for (entry, hidden) in edited {
@@ -452,7 +455,7 @@ fn arrange(
             .iter()
             .position(|known| known == key)
             .unwrap_or(usize::MAX),
-        ContextSource::File { .. } => usize::MAX,
+        ContextSource::File { .. } | ContextSource::Usage => usize::MAX,
     });
     order_by_stability(&mut files, sequence);
     (sections, files)
@@ -470,7 +473,7 @@ fn order_by_stability(files: &mut [ContextEntry], sequence: u64) {
     };
     let path = |entry: &ContextEntry| match &entry.source {
         ContextSource::File { path, .. } => Some(path.clone()),
-        ContextSource::Instruction { .. } => None,
+        ContextSource::Instruction { .. } | ContextSource::Usage => None,
     };
     files.sort_by(|left, right| {
         let (left_changes, left_age, left_tokens) = weight(left);
