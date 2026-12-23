@@ -692,3 +692,55 @@ async fn clients_opening_a_new_or_old_database_together_all_succeed() {
         }
     }
 }
+
+#[tokio::test]
+async fn opening_a_current_database_writes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = open_persistence(directory.path())
+        .await
+        .unwrap()
+        .sessions()
+        .sqlite_database();
+    database.close().await.unwrap();
+    let path = directory.path().join("kraai.sqlite3");
+    let before = std::fs::read(&path).unwrap();
+    let mut connection = rusqlite::Connection::open(&path).unwrap();
+    let writing = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+
+    let opened = open_persistence(directory.path()).await.unwrap();
+
+    assert!(opened.sessions().list().await.unwrap().is_empty());
+    let wal = std::fs::metadata(directory.path().join("kraai.sqlite3-wal")).unwrap();
+    assert_eq!(wal.len(), 0);
+    writing.rollback().unwrap();
+    drop(connection);
+    opened.sessions().sqlite_database().close().await.unwrap();
+    assert!(std::fs::read(&path).unwrap() == before);
+}
+
+#[test]
+fn a_schema_change_comes_with_a_new_version() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(include_str!("../schema.sql"))
+        .unwrap();
+    let names: Vec<String> = connection
+        .prepare("SELECT name FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        (database::SCHEMA_VERSION, names.join(" ").as_str()),
+        (
+            8,
+            "context_texts execution_output execution_output_id execution_sources model_lists \
+             queued_messages records records_message_parent records_session \
+             records_unsettled_executions records_user_messages sessions sessions_tip stream_deltas"
+        ),
+        "A database at the current version never runs schema.sql again, so raise SCHEMA_VERSION"
+    );
+}

@@ -84,6 +84,13 @@ impl Database {
         let mut connection = self.connect()?;
         enable_wal(&connection)?;
         connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+        if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {
+            self.update_schema(&mut connection)?;
+        }
+        Ok(connection)
+    }
+
+    fn update_schema(&self, connection: &mut Connection) -> Result<()> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
         ensure!(
@@ -104,7 +111,7 @@ impl Database {
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
-        Ok(connection)
+        Ok(())
     }
 
     fn open_reader(&self) -> Result<Connection> {
