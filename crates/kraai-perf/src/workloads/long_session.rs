@@ -1,5 +1,4 @@
 use color_eyre::eyre::{Result, ensure};
-use kraai_persistence::Persistence;
 use kraai_runtime::{RuntimeHandle, SessionSnapshot};
 use kraai_types::SessionId;
 
@@ -35,15 +34,10 @@ impl Benchmark for Case {
     async fn setup(context: &Context) -> Result<Self::Fixture> {
         let server = ModelServer::start(vec![Reply::Text(REPLY.into())]).await?;
         runtime::prepare(&context.directory, &server.url)?;
-        let persistence =
-            Persistence::open(&runtime::storage(&context.directory).join("data")).await?;
-        let session =
-            history::create_session(&persistence, &runtime::workspace(&context.directory)).await?;
         let contents = (0..MESSAGES)
             .map(|index| history::content(index, MESSAGE_BYTES))
             .collect();
-        history::append(&persistence, &session, contents).await?;
-        drop(persistence);
+        let session = history::store(&context.directory, contents, None).await?;
         let handle = runtime::start(&context.directory).await?;
         Ok(Fixture {
             handle,

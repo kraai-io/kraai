@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-const SANDBOXED: [&str; 2] = ["nushell-execution", "script-turn"];
+const SANDBOXED: [&str; 3] = ["nushell-execution", "script-turn", "long-session-scripts"];
 const SANDBOX_ERRORS: [&str; 2] = ["sandbox unavailable:", "SandboxUnavailable"];
 
 fn kraai_perf(directory: &Path, args: &[&str]) -> Output {

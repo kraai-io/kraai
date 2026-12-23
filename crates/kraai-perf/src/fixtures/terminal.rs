@@ -23,9 +23,11 @@ pub(crate) const COMMAND: &str = "terminal";
 const ENTER_ALTERNATE_SCREEN: &str = "\x1b[?1049h";
 const DRAW_TIMEOUT: Duration = Duration::from_secs(20);
 const INTERRUPT_CHECK: Duration = Duration::from_millis(50);
+pub(crate) const COLUMNS: u16 = 120;
+pub(crate) const FIRST_KEY: char = 'А';
 const SIZE: Winsize = Winsize {
     ws_row: 40,
-    ws_col: 120,
+    ws_col: COLUMNS,
     ws_xpixel: 0,
     ws_ypixel: 0,
 };
@@ -122,11 +124,29 @@ impl Terminal {
         self.drawn.get(start..).unwrap_or_default()
     }
 
+    pub(crate) fn press(&mut self, keys: &str) -> Result<()> {
+        Ok(self.controller.write_all(keys.as_bytes())?)
+    }
+
     pub(crate) fn type_and_wait(&mut self, key: char) -> Result<()> {
-        let mut encoded = [0; 4];
-        let encoded = key.encode_utf8(&mut encoded);
-        self.controller.write_all(encoded.as_bytes())?;
-        self.wait_for(encoded)
+        self.press_and_type("", key)
+    }
+
+    /// The composer is drawn below the chat, so once `key` shows, whatever `keys` did to the chat
+    /// is on screen too.
+    pub(crate) fn press_and_type(&mut self, keys: &str, key: char) -> Result<()> {
+        self.press(&format!("{keys}{key}"))?;
+        self.wait_for(key.encode_utf8(&mut [0; 4]))
+    }
+
+    pub(crate) fn resize(&self, columns: u16) -> Result<()> {
+        Ok(tcsetwinsize(
+            &self.controller,
+            Winsize {
+                ws_col: columns,
+                ..SIZE
+            },
+        )?)
     }
 
     pub(crate) fn terminate(&mut self) -> Result<()> {

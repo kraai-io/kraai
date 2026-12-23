@@ -29,8 +29,11 @@ impl Benchmark for Case {
     const FIXTURES: &[&[u8]] = runtime::SOURCES;
 
     async fn setup(context: &Context) -> Result<Self::Fixture> {
-        let server =
-            ModelServer::start(vec![Reply::Script(SCRIPT), Reply::Text(REPLY.into())]).await?;
+        let server = ModelServer::start(vec![
+            Reply::Script(SCRIPT.into()),
+            Reply::Text(REPLY.into()),
+        ])
+        .await?;
         runtime::prepare(&context.directory, &server.url)?;
         std::fs::write(
             runtime::workspace(&context.directory).join("note.txt"),

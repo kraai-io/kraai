@@ -20,7 +20,7 @@ const WORD_INTERVAL: Duration = Duration::from_millis(1);
 
 pub(crate) enum Reply {
     Text(String),
-    Script(&'static str),
+    Script(String),
     Unfinished {
         text: String,
         next_word: fn(usize) -> String,
@@ -29,6 +29,7 @@ pub(crate) enum Reply {
 
 pub(crate) struct ModelServer {
     pub url: String,
+    prompts: Arc<Mutex<Vec<String>>>,
     resume: Arc<Notify>,
     _task: AbortOnDropHandle<()>,
 }
@@ -39,19 +40,31 @@ impl ModelServer {
         let url = listener.url()?;
         let replies: VecDeque<_> = replies.into_iter().map(Rendered::new).collect();
         let replies = Arc::new(Mutex::new(replies));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let received = prompts.clone();
         let resume = Arc::new(Notify::new());
         let resumed = resume.clone();
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
-                connections.spawn(serve(stream, replies.clone(), resumed.clone()));
+                connections.spawn(serve(
+                    stream,
+                    replies.clone(),
+                    received.clone(),
+                    resumed.clone(),
+                ));
             }
         });
         Ok(Self {
             url,
+            prompts,
             resume,
             _task: AbortOnDropHandle::new(task),
         })
+    }
+
+    pub(crate) async fn prompts(&self) -> Vec<String> {
+        self.prompts.lock().await.clone()
     }
 
     pub(crate) fn resume(&self) {
@@ -102,6 +115,7 @@ impl Rendered {
 async fn serve(
     mut stream: TcpStream,
     replies: Arc<Mutex<VecDeque<Rendered>>>,
+    prompts: Arc<Mutex<Vec<String>>>,
     resume: Arc<Notify>,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
@@ -112,6 +126,7 @@ async fn serve(
             .await?;
         return Ok(stream.shutdown().await?);
     }
+    prompts.lock().await.push(request);
     let reply = replies.lock().await.pop_front();
     let Some(Rendered { events, next_word }) = reply else {
         stream
