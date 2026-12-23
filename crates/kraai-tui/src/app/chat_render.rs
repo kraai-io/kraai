@@ -78,15 +78,13 @@ impl<'a> ChatLayout<'a> {
         let cards_changed = self.cache.cards_epoch != chat.cards_epoch;
         if regroup || cards_changed || !self.cache.streamed.is_empty() {
             self.cache.anchor_clamped_view();
-        }
-        let rebuild = regroup || !self.refresh_streamed_messages();
-        if rebuild {
-            self.rebuild_sections();
-        } else if cards_changed {
-            self.refresh_script_cards();
-        }
-        if rebuild || cards_changed {
-            self.cache.forget_changed_text();
+            let text_above = self.cache.text_above_saved_place();
+            if regroup || !self.refresh_streamed_messages() {
+                self.rebuild_sections();
+            } else if cards_changed {
+                self.refresh_script_cards();
+            }
+            self.forget_moved_place(text_above);
         }
         if self.cache.width != width {
             self.resize(width);

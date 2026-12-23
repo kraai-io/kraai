@@ -448,6 +448,59 @@ fn a_streaming_reply_moves_only_a_view_at_the_end() {
 }
 
 #[test]
+fn a_streamed_link_target_does_not_move_the_view_on_a_resize() {
+    let mut text = format!("{}\n\n{}", "[docs] ".repeat(12), words("after", 200));
+    let mut state = AppState::default();
+    add(
+        &mut state,
+        chained(0, vec![reply(&text)])
+            .into_iter()
+            .map(streaming)
+            .collect(),
+    );
+    drawn(&state, WIDTH, HEIGHT);
+    state.scroll_chat(-8);
+    drawn(&state, WIDTH - 7, HEIGHT);
+    text.push_str("\n\n[docs]: https://example.com/a\n");
+    stream(&mut state, &id(0), &text);
+    let word = first_word(&drawn(&state, WIDTH - 7, HEIGHT)).expect("a word on the top row");
+    assert!(word.starts_with("after"), "{word}");
+    for width in [WIDTH - 8, WIDTH, WIDTH + 20, WIDTH - 7] {
+        let view = drawn(&state, width, HEIGHT);
+        assert!(
+            starts_on_the_top_row(&view, &word),
+            "{word} at {width} columns: {:?}",
+            texts(&view)
+        );
+    }
+}
+
+#[test]
+fn resizing_back_while_a_reply_streams_returns_to_the_same_row() {
+    let mut text = words("start", 200);
+    let mut state = AppState::default();
+    add(
+        &mut state,
+        chained(0, vec![reply(&text)])
+            .into_iter()
+            .map(streaming)
+            .collect(),
+    );
+    drawn(&state, WIDTH, HEIGHT);
+    for step in 0..6 {
+        state.scroll_chat(-1);
+        let before = screen(&state);
+        for width in [WIDTH - 7, WIDTH - 19, WIDTH + 11] {
+            drawn(&state, width, HEIGHT);
+            text.push_str(&format!(" r{step}w{width}"));
+            stream(&mut state, &id(0), &text);
+            drawn(&state, width, HEIGHT);
+        }
+        assert_eq!(screen(&state), before);
+    }
+}
+
+#[test]
 fn a_script_card_above_the_view_changes_without_moving_it() {
     let mut contents: Vec<_> = (0..2).flat_map(exchange).collect();
     contents.push(ConversationItem::Assistant {

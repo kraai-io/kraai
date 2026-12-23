@@ -76,12 +76,13 @@ impl ChatRenderCache {
         }
     }
 
-    pub(super) fn forget_changed_text(&mut self) {
-        if let ChatScroll::At(anchor) = &mut self.scroll
-            && !self.laid_out.contains_key(&anchor.section)
-        {
-            anchor.text = None;
-        }
+    pub(super) fn text_above_saved_place(&self) -> Option<TextPlace> {
+        let ChatScroll::At(anchor) = &self.scroll else {
+            return None;
+        };
+        anchor.text?;
+        let laid_out = self.laid_out.get(&anchor.section)?;
+        Some(laid_out.lines.place_of(anchor.row))
     }
 
     pub(super) fn move_anchor(&mut self, to: AnchoredSection, regrouped: bool) {
@@ -111,6 +112,18 @@ impl ChatRenderCache {
 }
 
 impl ChatLayout<'_> {
+    pub(super) fn forget_moved_place(&mut self, text_above: Option<TextPlace>) {
+        let (section, row) = match &self.cache.scroll {
+            ChatScroll::At(anchor) if anchor.text.is_some() => (anchor.section, anchor.row),
+            ChatScroll::At(_) | ChatScroll::End | ChatScroll::Top => return,
+        };
+        if Some(self.lines(section).place_of(row)) != text_above
+            && let ChatScroll::At(anchor) = &mut self.cache.scroll
+        {
+            anchor.text = None;
+        }
+    }
+
     pub(super) fn resize(&mut self, width: u16) {
         let anchored = if let ChatScroll::At(anchor) = &self.cache.scroll {
             let (section, row, text) = (anchor.section, anchor.row, anchor.text);
