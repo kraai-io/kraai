@@ -1,10 +1,39 @@
-use kraai_persistence::{Persistence, SessionStore};
+use kraai_persistence::{Persistence, SessionMeta, SessionStore};
 use kraai_types::{
-    AssistantItem, AssistantPhase, ConversationItem, Message, MessageId, MessageStatus,
+    AssistantItem, AssistantPhase, ConversationItem, Message, MessageId, MessageStatus, SessionId,
 };
 use serde_json::{Value, json};
 
 use crate::support::Harness;
+
+async fn stored(harness: &Harness, session: &str) -> (Persistence, SessionMeta) {
+    let state = harness.root.path().join("state/data");
+    let persistence = Persistence::open(&state).await.unwrap();
+    let metadata = persistence
+        .sessions()
+        .get(&SessionId::new(session))
+        .await
+        .unwrap()
+        .expect("missing persisted session");
+    (persistence, metadata)
+}
+
+async fn store_history(harness: &Harness, session: &str, contents: Vec<ConversationItem>) {
+    let (persistence, mut metadata) = stored(harness, session).await;
+    for (index, content) in contents.into_iter().enumerate() {
+        let message = Message {
+            id: MessageId::new(format!("replay-{index}")),
+            parent_id: metadata.tip_id.take(),
+            content,
+            status: MessageStatus::Complete,
+            agent_profile_id: None,
+            generation: None,
+        };
+        persistence.messages().save(&message).await.unwrap();
+        metadata.tip_id = Some(message.id);
+    }
+    persistence.sessions().save(&metadata).await.unwrap();
+}
 
 #[tokio::test]
 async fn reading_client_loads_history_larger_than_output_capacity() {
@@ -14,42 +43,24 @@ async fn reading_client_loads_history_larger_than_output_capacity() {
     harness.initialize().await;
     let session = harness.session().await;
     harness.stop().await;
-    let state = harness.root.path().join("state/data");
-    let persistence = Persistence::open(&state).await.unwrap();
-    let mut parent_id = None;
-    for index in 0..MESSAGES {
-        let text = format!("{index:03}:{}", "x".repeat(TEXT_BYTES));
-        let content = if index % 2 == 0 {
-            ConversationItem::User {
-                content: text.into(),
+    let contents = (0..MESSAGES)
+        .map(|index| {
+            let text = format!("{index:03}:{}", "x".repeat(TEXT_BYTES));
+            if index % 2 == 0 {
+                ConversationItem::User {
+                    content: text.into(),
+                }
+            } else {
+                ConversationItem::Assistant {
+                    items: vec![AssistantItem::Text {
+                        phase: AssistantPhase::FinalAnswer,
+                        text,
+                    }],
+                }
             }
-        } else {
-            ConversationItem::Assistant {
-                items: vec![AssistantItem::Text {
-                    phase: AssistantPhase::FinalAnswer,
-                    text,
-                }],
-            }
-        };
-        let message = Message {
-            id: MessageId::new(format!("replay-{index}")),
-            parent_id,
-            content,
-            status: MessageStatus::Complete,
-            agent_profile_id: None,
-            generation: None,
-        };
-        persistence.messages().save(&message).await.unwrap();
-        parent_id = Some(message.id);
-    }
-    let mut metadata = persistence
-        .sessions()
-        .get(&kraai_types::SessionId::new(session.as_str()))
-        .await
-        .unwrap()
-        .expect("missing persisted session");
-    metadata.tip_id = parent_id;
-    persistence.sessions().save(&metadata).await.unwrap();
+        })
+        .collect();
+    store_history(&harness, &session, contents).await;
     harness.restart().await;
     harness.initialize().await;
     harness.send(json!({"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":session,"cwd":harness.root.path(),"mcpServers":[]}})).await;
@@ -77,4 +88,48 @@ async fn reading_client_loads_history_larger_than_output_capacity() {
     assert_eq!(received, MESSAGES);
     harness.session().await;
     harness.stop().await
+}
+
+#[tokio::test]
+async fn a_load_that_cannot_read_the_history_leaves_the_session_as_it_was() {
+    let mut harness = Harness::new(vec![]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    harness.stop().await;
+    let contents = (0..=200)
+        .map(|index| ConversationItem::User {
+            content: format!("message {index}").into(),
+        })
+        .collect();
+    store_history(&harness, &session, contents).await;
+    let database = harness.root.path().join("state/data/kraai.sqlite3");
+    let changed = rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "UPDATE records SET data = json_remove(data, '$.content.content') WHERE kind = 'message' AND id = 'replay-0'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+
+    harness
+        .restart_with_selection(Some("mock"), Some("mock-alternate"))
+        .await;
+    harness.initialize().await;
+    let loaded = harness.load_session(&session, 2).await;
+    assert!(
+        loaded
+            .last()
+            .is_some_and(|value| value.get("error").is_some()),
+        "{loaded:?}"
+    );
+    harness.stop().await;
+
+    let (_, metadata) = stored(&harness, &session).await;
+    assert_eq!(
+        metadata
+            .selected_model
+            .map(|model| model.model_id.to_string()),
+        Some(String::from("mock-model"))
+    );
 }

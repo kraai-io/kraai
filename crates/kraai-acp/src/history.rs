@@ -8,10 +8,9 @@ use crate::{content, error};
 
 const HISTORY_PAGE: usize = 200;
 
-pub(crate) async fn replay(
+pub(crate) async fn read(
     runtime: &RuntimeHandle,
     snapshot: &SessionSnapshot,
-    connection: &crate::transport::Connection,
 ) -> Result<Vec<kraai_types::Message>> {
     let mut tip = snapshot
         .session
@@ -41,15 +40,23 @@ pub(crate) async fn replay(
         messages.push(message);
     }
     messages.reverse();
-    let session_id = acp::SessionId::new(snapshot.session.id.to_string());
-    for message in &messages {
+    Ok(messages)
+}
+
+pub(crate) async fn replay(
+    runtime: &RuntimeHandle,
+    session_id: &acp::SessionId,
+    messages: &[kraai_types::Message],
+    connection: &crate::transport::Connection,
+) -> Result<()> {
+    for message in messages {
         for update in updates(runtime, message).await? {
             connection
                 .send_notification_wait(acp::SessionNotification::new(session_id.clone(), update))
                 .await?;
         }
     }
-    Ok(messages)
+    Ok(())
 }
 
 async fn updates(

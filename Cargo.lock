@@ -3236,6 +3236,7 @@ dependencies = [
  "kraai-runtime",
  "kraai-test-support",
  "kraai-types",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

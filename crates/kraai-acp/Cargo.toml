@@ -34,6 +34,7 @@ axum.workspace = true
 image.workspace = true
 kraai-persistence.workspace = true
 kraai-test-support = { workspace = true }
+rusqlite.workspace = true
 tempfile.workspace = true
 
 [lints]
