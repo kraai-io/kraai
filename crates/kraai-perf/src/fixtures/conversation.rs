@@ -1,4 +1,4 @@
-use std::iter;
+use std::collections::HashSet;
 use std::path::Path;
 
 use color_eyre::eyre::{Result, eyre};
@@ -8,7 +8,7 @@ use kraai_types::{
     ScriptCall, SessionId, TokenUsage, ToolCallId,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::{history, model, text};
 
@@ -18,9 +18,6 @@ pub(crate) const EXCHANGES: usize = 100;
 /// drawn shows the width the reply was laid out for.
 pub(crate) const RULE: char = '═';
 
-/// In each exchange.
-const SCRIPTS: usize = 3;
-const CALL_PREFIX: &str = "performance-call-";
 const FIRST_MARK: char = '\u{2801}';
 const RULE_LENGTH: usize = 200;
 const REPLY_BYTES: usize = 1536;
@@ -55,65 +52,71 @@ struct Request {
     messages: Vec<Value>,
 }
 
-/// Whether the request holds every prompt, script call, result and final reply once and in order.
+/// Whether the request holds every stored message once, unchanged and in order.
 pub(crate) fn is_whole_in(request: &str) -> Result<bool> {
     let (_, body) = request
         .split_once("\r\n\r\n")
         .ok_or_else(|| eyre!("The request has no body"))?;
     let Request { messages } = serde_json::from_str(body)?;
-    let found = messages.iter().flat_map(markers);
-    let expected = (0..EXCHANGES).flat_map(|exchange| {
-        let mark = mark(exchange).to_string();
-        let scripts = outputs(exchange)
-            .into_iter()
-            .enumerate()
-            .flat_map(move |(step, output)| {
-                let id = call_id(exchange, step).to_string();
-                [("assistant", id.clone()), ("tool", id), ("tool", output)]
-            });
-        iter::once(("user", mark.clone()))
-            .chain(scripts)
-            .chain([("assistant", mark)])
-    });
-    Ok(found.eq(expected))
+    let stored: Vec<_> = (0..EXCHANGES)
+        .flat_map(exchange)
+        .map(request_message)
+        .collect();
+    let known: HashSet<_> = stored.iter().collect();
+    Ok(messages
+        .iter()
+        .filter(|message| known.contains(message))
+        .eq(&stored))
 }
 
-fn markers(message: &Value) -> Vec<(&str, String)> {
-    let role = message
-        .get("role")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let text = message.to_string();
-    let marks = text
-        .chars()
-        .filter(|character| (FIRST_MARK..=mark(EXCHANGES - 1)).contains(character))
-        .map(String::from);
-    let calls: Vec<_> = text
-        .split(CALL_PREFIX)
-        .skip(1)
-        .filter_map(|rest| rest.split_once('"'))
-        .map(|(id, _)| format!("{CALL_PREFIX}{id}"))
-        .collect();
-    let output = message
-        .get("content")
-        .and_then(Value::as_str)
-        .filter(|_| role == "tool" && !calls.is_empty())
-        .map(str::to_owned);
-    marks
-        .chain(calls)
-        .chain(output)
-        .map(|marker| (role, marker))
-        .collect()
+fn request_message(item: ConversationItem) -> Value {
+    match item {
+        ConversationItem::User { content } => {
+            json!({"role": "user", "content": content.display_text()})
+        }
+        ConversationItem::Assistant { items } => {
+            let mut message = Map::from_iter([
+                ("role".into(), "assistant".into()),
+                ("content".into(), Value::Null),
+            ]);
+            for item in items {
+                let (field, value) = match item {
+                    AssistantItem::Text { text, .. } => ("content", text.into()),
+                    AssistantItem::ScriptCall(call) => {
+                        let arguments = json!({"input": call.input}).to_string();
+                        let function = json!({"name": call.name, "arguments": arguments});
+                        let call =
+                            json!({"id": call.call_id, "type": "function", "function": function});
+                        ("tool_calls", json!([call]))
+                    }
+                    AssistantItem::Reasoning { .. } => return Value::Null,
+                };
+                message.insert(field.into(), value);
+            }
+            message.into()
+        }
+        ConversationItem::ScriptResult {
+            call_id, output, ..
+        } => {
+            json!({"role": "tool", "tool_call_id": call_id, "content": output.display_text()})
+        }
+        ConversationItem::System { .. }
+        | ConversationItem::FileContext { .. }
+        | ConversationItem::Compaction { .. } => Value::Null,
+    }
 }
 
 fn exchange(index: usize) -> Vec<ConversationItem> {
     let module = format!("src/module_{index}.rs");
-    let [listing, saved, tests] = outputs(index);
+    let listing = module_source(index);
     let read = format!("# timeout=30sec\nopen --raw {module}");
     let edit = format!(
         "# timeout=30sec permissions=workspace-write\nopen --raw {module}\n| str replace 'offset + 1' 'offset + {index}'\n| save --force {module}"
     );
     let test = format!("# timeout=5min permissions=workspace-write\ncargo test module_{index}");
+    let tests: String = (0..12)
+        .map(|test| format!("test module_{index}::tests::case_{test} ... ok\n"))
+        .collect();
     vec![
         ConversationItem::User {
             content: format!(
@@ -123,11 +126,11 @@ fn exchange(index: usize) -> Vec<ConversationItem> {
             .into(),
         },
         call(index, 0, "I'll read the module first.", read),
-        result(index, 0, listing),
+        result(index, 0, &listing),
         call(index, 1, "", edit),
-        result(index, 1, saved),
+        result(index, 1, ""),
         call(index, 2, "The edit is in place, so I'm running its tests.", test),
-        result(index, 2, tests),
+        result(index, 2, &tests),
         ConversationItem::Assistant {
             items: vec![AssistantItem::Text {
                 phase: AssistantPhase::FinalAnswer,
@@ -140,29 +143,6 @@ fn exchange(index: usize) -> Vec<ConversationItem> {
             }],
         },
     ]
-}
-
-fn outputs(exchange: usize) -> [String; SCRIPTS] {
-    let tests: String = (0..12)
-        .map(|test| format!("test module_{exchange}::tests::case_{test} ... ok\n"))
-        .collect();
-    [
-        output(0, &module_source(exchange)),
-        output(1, ""),
-        output(2, &tests),
-    ]
-}
-
-fn output(step: usize, stdout: &str) -> String {
-    let body = if stdout.is_empty() {
-        String::new()
-    } else {
-        format!("\n<stdout>{stdout}</stdout>\n")
-    };
-    format!(
-        "<tool_call_result status=\"completed\" exit_code=\"0\" elapsed_ms=\"{}\">{body}</tool_call_result>",
-        80 + step * 700
-    )
 }
 
 pub(crate) fn module_source(index: usize) -> String {
@@ -195,10 +175,19 @@ fn call(exchange: usize, step: usize, commentary: &str, input: String) -> Conver
     }
 }
 
-fn result(exchange: usize, step: usize, output: String) -> ConversationItem {
+fn result(exchange: usize, step: usize, stdout: &str) -> ConversationItem {
+    let body = if stdout.is_empty() {
+        String::new()
+    } else {
+        format!("\n<stdout>{stdout}</stdout>\n")
+    };
     ConversationItem::ScriptResult {
         call_id: call_id(exchange, step),
-        output: output.into(),
+        output: format!(
+            "<tool_call_result status=\"completed\" exit_code=\"0\" elapsed_ms=\"{}\">{body}</tool_call_result>",
+            80 + step * 700
+        )
+        .into(),
         outcome: ScriptExecutionOutcome {
             status: ScriptExecutionStatus::Completed,
             exit_code: Some(0),
@@ -208,5 +197,5 @@ fn result(exchange: usize, step: usize, output: String) -> ConversationItem {
 }
 
 fn call_id(exchange: usize, step: usize) -> ToolCallId {
-    ToolCallId::new(format!("{CALL_PREFIX}{exchange}-{step}"))
+    ToolCallId::new(format!("performance-call-{exchange}-{step}"))
 }
