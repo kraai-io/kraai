@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use color_eyre::eyre::{Result, ensure};
 
@@ -36,15 +36,25 @@ pub fn compare(
         baseline.metadata.warmups == candidate.metadata.warmups,
         "reports use different warmup counts"
     );
+    let failed: BTreeSet<&str> = baseline
+        .failed_workloads
+        .iter()
+        .chain(&candidate.failed_workloads)
+        .map(|failed| failed.name.as_str())
+        .collect();
     let mut candidates: BTreeMap<_, _> = candidate
         .workloads
         .iter()
+        .filter(|workload| !failed.contains(workload.spec.name.as_str()))
         .map(|workload| (workload.spec.name.as_str(), workload))
         .collect();
     let mut workloads = Vec::new();
     let mut removed_workloads = Vec::new();
     let mut changed_workloads = Vec::new();
     for original in &baseline.workloads {
+        if failed.contains(original.spec.name.as_str()) {
+            continue;
+        }
         let Some(updated) = candidates.remove(original.spec.name.as_str()) else {
             removed_workloads.push(original.spec.clone());
             continue;
@@ -77,6 +87,7 @@ pub fn compare(
         added_workloads,
         removed_workloads,
         changed_workloads,
+        failed_workloads: failed.into_iter().map(String::from).collect(),
     })
 }
 

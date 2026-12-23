@@ -41,7 +41,7 @@ Each agent's terminal UI, started fresh in the same repo and left idle:
 <!-- Remeasure with `just resources`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Idle terminal UI memory and CPU for Kraai, Codex, Claude Code, Pi, OpenCode. 5.4× less memory: Kraai at 24.5 MB, Codex 0.172.0 at 212.9 MB, Claude Code 2.1.332 at 248.6 MB, Pi 1.7.0 at 132.7 MB, OpenCode 2.4.1 at 380.9 MB. 8.6× less CPU at startup: Kraai at 0.09 s, Codex 0.172.0 at 1.20 s, Claude Code 2.1.332 at 2.66 s, Pi 1.7.0 at 0.77 s, OpenCode 2.4.1 at 6.40 s. 0.05% CPU at idle: Kraai at 0.05%, Codex 0.172.0 at 0.12%, Claude Code 2.1.332 at 0.38%, Pi 1.7.0 at &lt;0.02%, OpenCode 2.4.1 at 1.13%." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Idle terminal UI memory and CPU for Kraai, Codex, Claude Code, Pi, OpenCode. 5.7× less memory: Kraai at 23.0 MB, Codex 0.175.0 at 218.2 MB, Claude Code 2.1.345 at 150.2 MB, Pi 1.10.0 at 131.5 MB, OpenCode 2.5.0 at 355.3 MB. 7.7× less CPU at startup: Kraai at 0.10 s, Codex 0.175.0 at 1.10 s, Claude Code 2.1.345 at 0.79 s, Pi 1.10.0 at 0.77 s, OpenCode 2.5.0 at 5.65 s. 0.03% CPU at idle: Kraai at 0.03%, Codex 0.175.0 at 0.13%, Claude Code 2.1.345 at 0.17%, Pi 1.10.0 at &lt;0.02%, OpenCode 2.5.0 at 1.08%." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
 Each number is the median of three runs on Linux in a 200×50 tmux pane.

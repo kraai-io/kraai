@@ -1,8 +1,9 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use comrak::{
     Arena, Options,
-    nodes::{ListType, Node, NodeValue},
+    nodes::{ListType, Node, NodeCodeBlock, NodeValue},
 };
 use ratatui::style::{Color, Modifier, Style};
 
@@ -29,7 +30,105 @@ fn options() -> Options<'static> {
     options.extension.table = true;
     options.extension.tasklist = true;
     options.parse.leave_footnote_definitions = true;
+    options.parse.leave_link_reference_definitions = true;
     options
+}
+
+/// Part of a text's layout that starts on its own source line.
+pub(super) struct Piece {
+    /// Source lines before this piece.
+    pub(super) line: usize,
+    pub(super) lines: Vec<RenderedLine>,
+    pub(super) separated: bool,
+    /// What must go before the text from here on for it to parse the same without the text
+    /// before it, or `None` when the parse depends on that text.
+    pub(super) restart: Option<Rc<str>>,
+}
+
+impl Piece {
+    pub(super) fn has_text(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|line| !ChatHistory::line_text(line).is_empty())
+    }
+}
+
+/// Splits a text into its top-level blocks and the lines of its fenced code, and counts how many
+/// leading pieces stay the same whatever is appended. `None` when definitions tie the text
+/// together.
+///
+/// Complete lines settle every block but the last. The partial line after them can extend that
+/// block, start another, or split a table off its end.
+pub(super) fn pieces(content: &str, width: usize, normal: Style) -> Option<(Vec<Piece>, usize)> {
+    let arena = Arena::new();
+    let root = comrak::parse_document(&arena, content, &options());
+    if root.descendants().any(is_definition) {
+        return None;
+    }
+    let source: Vec<&str> = content.split('\n').collect();
+    let children: Vec<Node<'_>> = root.children().collect();
+    let mut pieces = Vec::new();
+    let mut final_pieces = 0;
+    for (index, node) in children.iter().enumerate() {
+        let data = node.data();
+        let line = data.sourcepos.start.line.checked_sub(1)?;
+        let following = children.len() - index - 1;
+        let settled = following > 1
+            || (following == 1
+                && children
+                    .last()
+                    .is_some_and(|last| last.data().sourcepos.start.line + 2 <= source.len()));
+        if let NodeValue::CodeBlock(code) = &data.value
+            && code.fenced
+        {
+            pieces.push(Piece {
+                line,
+                lines: code_label(code, width, normal),
+                separated: true,
+                restart: Some(Rc::default()),
+            });
+            let opening: Rc<str> =
+                format!("{}\n", source.get(line).copied().unwrap_or_default()).into();
+            let code_lines = without_final_newline(&code.literal).split('\n');
+            let line_count = code_lines.clone().count();
+            pieces.extend(code_lines.enumerate().map(|(index, source)| Piece {
+                line: line + 1 + index,
+                lines: code_line(source, width, normal),
+                separated: false,
+                restart: Some(opening.clone()),
+            }));
+            if settled {
+                final_pieces = pieces.len();
+            } else if line_count > 2 {
+                final_pieces = pieces.len() - 2;
+            }
+        } else {
+            let after_blank = line
+                .checked_sub(1)
+                .and_then(|previous| source.get(previous))
+                .is_some_and(|previous| previous.trim().is_empty());
+            let byte_order_mark = source
+                .get(line)
+                .is_some_and(|source| source.starts_with('\u{feff}'));
+            pieces.push(Piece {
+                line,
+                lines: blocks(node, width, normal),
+                separated: true,
+                restart: (after_blank && !byte_order_mark).then(Rc::default),
+            });
+            if settled {
+                final_pieces = pieces.len();
+            }
+        }
+    }
+    Some((pieces, final_pieces))
+}
+
+fn is_definition(node: Node<'_>) -> bool {
+    matches!(
+        node.data().value,
+        NodeValue::LinkReferenceDefinition(_) | NodeValue::FootnoteDefinition(_)
+    )
 }
 
 fn blocks(node: Node<'_>, width: usize, normal: Style) -> Vec<RenderedLine> {
@@ -63,22 +162,9 @@ fn blocks(node: Node<'_>, width: usize, normal: Style) -> Vec<RenderedLine> {
             super::wrapping::push_prose(&mut lines, &part, width, style);
         }
         NodeValue::CodeBlock(code) => {
-            let label = code.info.split_whitespace().next().unwrap_or("code");
-            ChatHistory::push_wrapped_lines(&mut lines, label, width, normal.fg(ACCENT), "", "");
+            lines = code_label(code, width, normal);
             for source in without_final_newline(&code.literal).split('\n') {
-                let mut row = Vec::new();
-                ChatHistory::push_wrapped_spans(
-                    &mut row,
-                    &[RenderedSpan {
-                        text: source.to_string(),
-                        style: normal,
-                    }],
-                    width.saturating_sub(2),
-                    normal,
-                    "",
-                    "",
-                );
-                lines.extend(prefixed(row, "│ ", "│ ", normal.fg(Color::DarkGray), width));
+                lines.extend(code_line(source, width, normal));
             }
         }
         NodeValue::HtmlBlock(html) => ChatHistory::push_wrapped_lines(
@@ -151,6 +237,29 @@ fn child_blocks(node: Node<'_>, width: usize, normal: Style) -> Vec<RenderedLine
         append_block(&mut lines, blocks(child, width, normal), normal);
     }
     lines
+}
+
+fn code_label(code: &NodeCodeBlock, width: usize, normal: Style) -> Vec<RenderedLine> {
+    let label = code.info.split_whitespace().next().unwrap_or("code");
+    let mut lines = Vec::new();
+    ChatHistory::push_wrapped_lines(&mut lines, label, width, normal.fg(ACCENT), "", "");
+    lines
+}
+
+fn code_line(source: &str, width: usize, normal: Style) -> Vec<RenderedLine> {
+    let mut row = Vec::new();
+    ChatHistory::push_wrapped_spans(
+        &mut row,
+        &[RenderedSpan {
+            text: source.to_string(),
+            style: normal,
+        }],
+        width.saturating_sub(2),
+        normal,
+        "",
+        "",
+    );
+    prefixed(row, "│ ", "│ ", normal.fg(Color::DarkGray), width)
 }
 
 fn without_final_newline(text: &str) -> &str {

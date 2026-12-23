@@ -3,8 +3,8 @@ mod terminal_text;
 mod text_input;
 
 pub use chat_history::ChatHistory;
-pub(crate) use chat_history::RenderedLine;
 pub(crate) use chat_history::wrap_words;
+pub(crate) use chat_history::{RenderedLines, StreamedText};
 pub(crate) use chat_history::{
     RunningCard, ScriptCard, ScriptMark, ScriptSection, ScriptView, running_dot,
 };

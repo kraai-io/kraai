@@ -9,13 +9,17 @@ use std::sync::Arc;
 
 use super::{display_width, fitting_prefix, normalize_terminal_text};
 
+mod lines;
 mod markdown;
 mod scripts;
+mod streamed;
 mod wrapping;
 
+pub(crate) use lines::RenderedLines;
 pub(crate) use scripts::{
     RunningCard, ScriptCard, ScriptMark, ScriptSection, ScriptView, running_dot,
 };
+pub(crate) use streamed::StreamedText;
 pub(crate) use wrapping::wrap_words;
 
 const MESSAGE_GUTTER_WIDTH: usize = 3;
@@ -26,6 +30,7 @@ pub struct ChatHistory<'a> {
     auto_scroll: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct RenderedLine {
     spans: Vec<RenderedSpan>,
     bg: Option<Color>,
@@ -237,41 +242,60 @@ impl<'a> ChatHistory<'a> {
         items: &[kraai_types::AssistantItem],
         width: usize,
         card: &dyn Fn(&str) -> ScriptCard,
-    ) -> Vec<RenderedLine> {
-        let mut lines = Vec::new();
+        mut streamed: Option<&mut Vec<StreamedText>>,
+    ) -> RenderedLines {
+        let mut lines = RenderedLines::default();
         let style = Style::default().fg(Color::White);
+        let content_width = width.saturating_sub(MESSAGE_GUTTER_WIDTH);
         let mut marker = Some('•');
-        for item in items {
+        for (index, item) in items.iter().enumerate() {
             let block = match item {
                 kraai_types::AssistantItem::Reasoning { .. } => continue,
                 kraai_types::AssistantItem::Text { text, .. } => {
                     if text.trim().is_empty() {
                         continue;
                     }
-                    Self::add_message_gutter(
-                        markdown::render_message(
-                            &normalize_terminal_text(text),
-                            width.saturating_sub(MESSAGE_GUTTER_WIDTH),
-                            style,
-                        ),
-                        marker,
-                    )
+                    if let Some(streamed) = streamed.as_deref_mut() {
+                        if streamed.len() <= index {
+                            streamed.resize_with(index + 1, StreamedText::default);
+                        }
+                        streamed
+                            .get_mut(index)
+                            .map(|streamed| streamed.render(text, content_width, style, marker))
+                            .unwrap_or_default()
+                    } else {
+                        Self::add_message_gutter(
+                            markdown::render_message(
+                                &normalize_terminal_text(text),
+                                content_width,
+                                style,
+                            ),
+                            marker,
+                        )
+                        .into()
+                    }
                 }
                 kraai_types::AssistantItem::ScriptCall(ScriptCall { call_id, input, .. }) => {
-                    Self::build_script_card_lines(input, &card(call_id.as_str()), width)
+                    Self::build_script_card_lines(input, &card(call_id.as_str()), width).into()
                 }
             };
             if block.is_empty() {
                 continue;
             }
             if !lines.is_empty() {
-                lines.push(Self::single_span_line(Self::gutter_prefix(None), style));
+                lines.push(vec![Self::single_span_line(
+                    Self::gutter_prefix(None),
+                    style,
+                )]);
             }
             lines.extend(block);
             marker = None;
         }
         if lines.is_empty() {
-            lines.push(Self::single_span_line(Self::gutter_prefix(marker), style));
+            lines.push(vec![Self::single_span_line(
+                Self::gutter_prefix(marker),
+                style,
+            )]);
         }
         lines
     }
@@ -341,14 +365,9 @@ impl<'a> ChatHistory<'a> {
         msg: &Message,
         width: u16,
         card: &dyn Fn(&str) -> ScriptCard,
-    ) -> Vec<RenderedLine> {
+        streamed: Option<&mut Vec<StreamedText>>,
+    ) -> RenderedLines {
         let width = width as usize;
-        if msg.role() == ChatRole::System {
-            return Vec::new();
-        }
-
-        let display_text = msg.display_text();
-        let content = normalize_terminal_text(&display_text);
         let content_width = width.saturating_sub(MESSAGE_GUTTER_WIDTH);
         match msg.role() {
             ChatRole::User => {
@@ -356,7 +375,7 @@ impl<'a> ChatHistory<'a> {
 
                 let mut lines = vec![Self::single_span_line(String::new(), user_style)];
 
-                for source in content.lines() {
+                for source in normalize_terminal_text(&msg.display_text()).lines() {
                     wrapping::push_prose(
                         &mut lines,
                         &[RenderedSpan {
@@ -378,35 +397,36 @@ impl<'a> ChatHistory<'a> {
                 }
 
                 lines.push(Self::single_span_line(String::new(), user_style));
-                lines
+                lines.into()
             }
             ChatRole::Assistant => {
                 let kraai_types::ConversationItem::Assistant { items } = &msg.content else {
-                    return Vec::new();
+                    return RenderedLines::default();
                 };
-                let mut lines = Self::render_assistant_message(items, width, card);
+                let mut lines = Self::render_assistant_message(items, width, card, streamed);
                 let label = match msg.status {
                     MessageStatus::Cancelled => Some("Cancelled"),
                     MessageStatus::Failed => Some("Interrupted by an error"),
                     MessageStatus::Complete | MessageStatus::Streaming { .. } => None,
                 };
                 if let Some(label) = label {
-                    lines.push(Self::single_span_line(
+                    lines.push(vec![Self::single_span_line(
                         Self::fit_to_width(&format!("{}{label}", Self::gutter_prefix(None)), width),
                         Style::default().fg(Color::DarkGray),
-                    ));
+                    )]);
                 }
                 lines
             }
             ChatRole::ToolCallResult => Self::add_message_gutter(
                 markdown::render_message(
-                    &content,
+                    &normalize_terminal_text(&msg.display_text()),
                     content_width,
                     Style::default().fg(Color::White),
                 ),
                 Some('•'),
-            ),
-            ChatRole::System => Vec::new(),
+            )
+            .into(),
+            ChatRole::System => RenderedLines::default(),
         }
     }
 
@@ -417,7 +437,7 @@ impl<'a> ChatHistory<'a> {
     ) -> Vec<RenderedLine> {
         let mut rendered = Vec::new();
         for msg in messages {
-            let mut message_lines = Self::build_message_lines(msg, width, card);
+            let message_lines = Self::build_message_lines(msg, width, card, None);
             if message_lines.is_empty() {
                 continue;
             }
@@ -425,7 +445,7 @@ impl<'a> ChatHistory<'a> {
             if !rendered.is_empty() {
                 rendered.push(Self::separator_line());
             }
-            rendered.append(&mut message_lines);
+            rendered.extend(message_lines.iter().cloned());
         }
         rendered
     }
@@ -460,7 +480,7 @@ impl<'a> ChatHistory<'a> {
     }
 
     pub(crate) fn render_prebuilt_sections(
-        sections: &[Arc<Vec<RenderedLine>>],
+        sections: &[Arc<RenderedLines>],
         total_lines: usize,
         area: Rect,
         buf: &mut Buffer,

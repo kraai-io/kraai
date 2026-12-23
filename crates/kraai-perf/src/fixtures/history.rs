@@ -1,0 +1,70 @@
+use std::path::Path;
+
+use color_eyre::eyre::Result;
+use kraai_persistence::{AppendMessageRequest, Persistence, SessionMeta, SessionStore};
+use kraai_types::{
+    AssistantItem, AssistantPhase, ConversationItem, MessageId, MessageStatus, SessionId,
+};
+
+pub(crate) const SOURCE: &[u8] = include_bytes!("history.rs");
+
+pub(crate) async fn create_session(
+    persistence: &Persistence,
+    workspace: &Path,
+) -> Result<SessionId> {
+    let session = SessionId::new("performance-history");
+    persistence
+        .sessions()
+        .save(&SessionMeta {
+            revision: 0,
+            id: session.clone(),
+            tip_id: None,
+            workspace_dir: workspace.to_path_buf(),
+            created_at: 1,
+            updated_at: 1,
+            title: Some("Performance history".into()),
+            selected_profile_id: Some(super::runtime::PROFILE.into()),
+            selected_model: None,
+        })
+        .await?;
+    Ok(session)
+}
+
+pub(crate) fn content(index: usize, bytes: usize) -> ConversationItem {
+    let text = "0123456789abcde\n".repeat(bytes / 16);
+    if index.is_multiple_of(2) {
+        ConversationItem::User {
+            content: text.into(),
+        }
+    } else {
+        ConversationItem::Assistant {
+            items: vec![AssistantItem::Text {
+                phase: AssistantPhase::FinalAnswer,
+                text,
+            }],
+        }
+    }
+}
+
+pub(crate) async fn append(
+    persistence: &Persistence,
+    session: &SessionId,
+    contents: Vec<ConversationItem>,
+) -> Result<Vec<MessageId>> {
+    let mut ids = Vec::with_capacity(contents.len());
+    for content in contents {
+        let appended = persistence
+            .conversations()
+            .append_message(AppendMessageRequest {
+                session_id: session.clone(),
+                content,
+                status: MessageStatus::Complete,
+                agent_profile_id: None,
+                generation: None,
+                title_if_first_message: None,
+            })
+            .await?;
+        ids.push(appended.message.id);
+    }
+    Ok(ids)
+}

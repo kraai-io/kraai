@@ -9,7 +9,7 @@ use color_eyre::eyre::{Context, Result, ensure};
 
 use crate::benchmark::Workload;
 use crate::process::{self, Interrupt, IsolatedWorkspace};
-use crate::report::{Sample, WorkloadReport, WorkloadSpec};
+use crate::report::{FailedWorkload, Sample, WorkloadReport, WorkloadSpec};
 
 pub fn run(
     workloads: &[Workload],
@@ -17,33 +17,37 @@ pub fn run(
     warmups: u32,
     work_dir: &Path,
     timeout_seconds: u32,
-) -> Result<Vec<WorkloadReport>> {
+) -> Result<(Vec<WorkloadReport>, Vec<FailedWorkload>)> {
     let interrupted = Interrupt::new()?;
     let mut reports = Vec::new();
+    let mut failed = Vec::new();
     for workload in workloads {
-        let mut measured = Vec::new();
-        for _ in 0..warmups {
-            sample(&workload.name, work_dir, timeout_seconds, &interrupted.flag)?;
-        }
-        for _ in 0..samples {
-            measured.push(sample(
-                &workload.name,
-                work_dir,
-                timeout_seconds,
-                &interrupted.flag,
-            )?);
-        }
-        reports.push(WorkloadReport::new(
-            WorkloadSpec {
+        let measured = (|| {
+            for _ in 0..warmups {
+                sample(&workload.name, work_dir, timeout_seconds, &interrupted.flag)?;
+            }
+            (0..samples)
+                .map(|_| sample(&workload.name, work_dir, timeout_seconds, &interrupted.flag))
+                .collect::<Result<Vec<_>>>()
+        })();
+        match measured {
+            Ok(measured) => reports.push(WorkloadReport::new(
+                WorkloadSpec {
+                    name: workload.name.clone(),
+                    operations: workload.operations,
+                    fingerprint: workload.fingerprint.clone(),
+                    parameters: serde_json::json!({"description": workload.description}),
+                },
+                measured,
+            )?),
+            Err(error) if interrupted.flag.load(Ordering::Relaxed) => return Err(error),
+            Err(error) => failed.push(FailedWorkload {
                 name: workload.name.clone(),
-                operations: workload.operations,
-                fingerprint: workload.fingerprint.clone(),
-                parameters: serde_json::json!({"description": workload.description}),
-            },
-            measured,
-        )?);
+                error: format!("{error:#}"),
+            }),
+        }
     }
-    Ok(reports)
+    Ok((reports, failed))
 }
 
 fn sample(

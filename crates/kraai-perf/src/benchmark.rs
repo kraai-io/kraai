@@ -24,6 +24,9 @@ pub(crate) trait Benchmark {
         context: &Context,
         fixture: &mut Self::Fixture,
     ) -> impl Future<Output = Result<Self::Output>> + Send;
+    fn reap(_output: &mut Self::Output) -> Result<()> {
+        Ok(())
+    }
     fn verify(
         context: &Context,
         fixture: Self::Fixture,
@@ -89,21 +92,25 @@ fn execute<B: Benchmark>(profiling: bool) -> Result<Sample> {
 
 async fn execute_phases<B: Benchmark>(context: &Context) -> Result<Sample> {
     let mut fixture = B::setup(context).await?;
-    let (output, sample) = crate::measurement::measure_async(async {
-        let output = B::run(context, std::hint::black_box(&mut fixture)).await?;
-        Ok(std::hint::black_box(output))
-    })
+    let (output, sample) = crate::measurement::measure_async(
+        async {
+            let output = B::run(context, std::hint::black_box(&mut fixture)).await?;
+            Ok(std::hint::black_box(output))
+        },
+        B::reap,
+    )
     .await?;
     B::verify(context, fixture, output).await?;
     Ok(sample)
 }
 
 macro_rules! register_workloads {
-    ($($module:ident),+ $(,)?) => {
-        $(mod $module;)+
+    ($($(#[$attribute:meta])* $module:ident),+ $(,)?) => {
+        $($(#[$attribute])* mod $module;)+
 
         pub(crate) fn catalog() -> color_eyre::eyre::Result<Vec<crate::benchmark::Workload>> {
             crate::benchmark::validate_catalog(vec![$(
+                $(#[$attribute])*
                 crate::benchmark::Workload::new::<$module::Case>(include_bytes!(concat!(
                     "workloads/", stringify!($module), ".rs"
                 )))

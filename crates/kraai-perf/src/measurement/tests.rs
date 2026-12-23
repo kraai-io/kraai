@@ -157,13 +157,21 @@ fn async_scope_fixture() {
         .build()
         .unwrap();
     let dropped = Arc::new(AtomicBool::new(false));
-    let operation = measure_async(async {
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        Ok(DropGuard::new(dropped.clone(), |dropped| {
-            dropped.store(true, Ordering::Relaxed);
-        }))
-    });
+    let mut reaping = None;
+    let operation = measure_async(
+        async {
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            Ok(DropGuard::new(dropped.clone(), |dropped| {
+                dropped.store(true, Ordering::Relaxed);
+            }))
+        },
+        |_| {
+            reaping = Some(Instant::now());
+            run_fixture(module_path!(), "child_workload_fixture");
+            Ok(())
+        },
+    );
 
     let setup = measure(|| {
         consume_resources();
@@ -174,7 +182,10 @@ fn async_scope_fixture() {
     let outer_before = getrusage(UsageWho::RUSAGE_SELF).unwrap();
     let outer_started = Instant::now();
     let (output, sample) = runtime.block_on(operation).unwrap();
-    let outer_wall_ns = outer_started.elapsed().as_nanos();
+    let outer_wall_ns = reaping
+        .expect("children were not reaped")
+        .duration_since(outer_started)
+        .as_nanos();
     let outer_after = getrusage(UsageWho::RUSAGE_SELF).unwrap();
     drop(runtime);
     let outer_cpu_ns = cpu_delta_ns(
@@ -198,6 +209,11 @@ fn async_scope_fixture() {
     assert!(
         sample.user_cpu_ns + sample.system_cpu_ns <= outer_cpu_ns,
         "measurement included CPU work outside polling the operation"
+    );
+    assert!(
+        sample.children_user_cpu_ns + sample.children_system_cpu_ns > 0
+            && sample.children_peak_rss_bytes >= ALLOCATION_BYTES as u64,
+        "measurement missed a child reaped after the operation"
     );
     assert!(
         sample.peak_rss_bytes >= setup.peak_rss_bytes,

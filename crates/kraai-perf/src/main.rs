@@ -47,7 +47,7 @@ enum Command {
         #[arg(
             long,
             default_value = "target/kraai-perf-work",
-            help = "Filesystem used for persistence workloads; keep identical when comparing"
+            help = "Directory to run in; compared reports must use the same filesystem"
         )]
         work_dir: PathBuf,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..))]
@@ -69,14 +69,17 @@ enum Command {
     ProfileWorker { workload: String },
     #[command(hide = true)]
     Sample { workload: String },
+    #[cfg(unix)]
+    #[command(name = fixtures::terminal::COMMAND, hide = true)]
+    Terminal {
+        directory: PathBuf,
+        message: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|argument| argument == kraai_nushell_runtime::INTERNAL_HOST_ARGUMENT)
-    {
-        std::process::exit(kraai_nushell_runtime::run_host_process());
+    if let Some(exit_code) = kraai_tui::run_internal_process() {
+        std::process::exit(exit_code);
     }
     color_eyre::install()?;
     match Cli::parse().command {
@@ -104,12 +107,23 @@ fn main() -> Result<()> {
             fs::create_dir_all(&work_dir)?;
             let work_dir = fs::canonicalize(work_dir)?;
             let metadata = metadata::collect(&work_dir, warmups)?;
-            let measured = runner::run(&selected, samples, warmups, &work_dir, timeout_seconds)?;
-            let report = report::Report::new(metadata, measured)?;
+            let (measured, failed) =
+                runner::run(&selected, samples, warmups, &work_dir, timeout_seconds)?;
+            let report = report::Report::new(metadata, measured, failed)?;
             if let Some(output) = &output {
                 save_report(output, &report)?;
             }
             print_json(&report)?;
+            let failures: Vec<_> = report
+                .failed_workloads
+                .iter()
+                .map(|failed| format!("{}: {}", failed.name, failed.error))
+                .collect();
+            ensure!(
+                failures.is_empty(),
+                "some workloads failed\n{}",
+                failures.join("\n")
+            );
         }
         Command::Compare {
             baseline,
@@ -125,6 +139,8 @@ fn main() -> Result<()> {
             let sample = workloads::find(&workload)?.sample(false)?;
             print_json(&sample)?;
         }
+        #[cfg(unix)]
+        Command::Terminal { directory, message } => fixtures::terminal::run(&directory, message)?,
         Command::Profile(arguments) => profiling::run(arguments)?,
         Command::ProfileWorker { workload } => {
             workloads::find(&workload)?.sample(true)?;
