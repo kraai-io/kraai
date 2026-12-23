@@ -1,11 +1,14 @@
+use std::iter;
 use std::path::Path;
 
-use color_eyre::eyre::Result;
+use color_eyre::eyre::{Result, eyre};
 use kraai_execution_types::{ScriptExecutionOutcome, ScriptExecutionStatus};
 use kraai_types::{
     AssistantItem, AssistantPhase, ConversationItem, MessageGeneration, ModelId, ProviderId,
     ScriptCall, SessionId, TokenUsage, ToolCallId,
 };
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::{history, model, text};
 
@@ -15,6 +18,9 @@ pub(crate) const EXCHANGES: usize = 100;
 /// drawn shows the width the reply was laid out for.
 pub(crate) const RULE: char = '═';
 
+/// In each exchange.
+const SCRIPTS: usize = 3;
+const CALL_PREFIX: &str = "performance-call-";
 const FIRST_MARK: char = '\u{2801}';
 const RULE_LENGTH: usize = 200;
 const REPLY_BYTES: usize = 1536;
@@ -48,6 +54,49 @@ pub(crate) fn exchanges_in(text: &str) -> usize {
     (0..EXCHANGES)
         .filter(|exchange| text.contains(mark(*exchange)))
         .count()
+}
+
+#[derive(Deserialize)]
+struct Request {
+    messages: Vec<Value>,
+}
+
+/// Whether the request holds every prompt, script call, result and final reply once and in order.
+pub(crate) fn is_whole_in(request: &str) -> Result<bool> {
+    let (_, body) = request
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| eyre!("The request has no body"))?;
+    let Request { messages } = serde_json::from_str(body)?;
+    let found = messages.iter().flat_map(markers);
+    let expected = (0..EXCHANGES).flat_map(|exchange| {
+        let mark = mark(exchange).to_string();
+        let scripts = (0..SCRIPTS).flat_map(move |step| {
+            let id = call_id(exchange, step).to_string();
+            [("assistant", id.clone()), ("tool", id)]
+        });
+        iter::once(("user", mark.clone()))
+            .chain(scripts)
+            .chain([("assistant", mark)])
+    });
+    Ok(found.eq(expected))
+}
+
+fn markers(message: &Value) -> Vec<(&str, String)> {
+    let role = message
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let text = message.to_string();
+    let marks = text
+        .chars()
+        .filter(|character| (FIRST_MARK..=mark(EXCHANGES - 1)).contains(character))
+        .map(String::from);
+    let calls = text
+        .split(CALL_PREFIX)
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"'))
+        .map(|(id, _)| format!("{CALL_PREFIX}{id}"));
+    marks.chain(calls).map(|marker| (role, marker)).collect()
 }
 
 fn exchange(index: usize) -> Vec<ConversationItem> {
@@ -141,5 +190,5 @@ fn result(exchange: usize, step: usize, stdout: &str) -> ConversationItem {
 }
 
 fn call_id(exchange: usize, step: usize) -> ToolCallId {
-    ToolCallId::new(format!("performance-call-{exchange}-{step}"))
+    ToolCallId::new(format!("{CALL_PREFIX}{exchange}-{step}"))
 }

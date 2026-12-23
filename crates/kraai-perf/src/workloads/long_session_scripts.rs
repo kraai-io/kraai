@@ -103,12 +103,16 @@ impl Benchmark for Case {
         );
         let prompts = fixture.server.prompts().await;
         ensure!(
-            prompts.len() == SCRIPTS + 1
-                && prompts.iter().all(|prompt| {
-                    conversation::exchanges_in(prompt) == conversation::EXCHANGES
-                }),
-            "A request did not carry the whole history"
+            prompts.len() == SCRIPTS + 1,
+            "The turn took {} requests",
+            prompts.len()
         );
+        for prompt in &prompts {
+            ensure!(
+                conversation::is_whole_in(prompt)?,
+                "A request did not carry the whole history"
+            );
+        }
         runtime::shutdown(fixture.handle).await
     }
 }
