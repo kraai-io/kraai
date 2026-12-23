@@ -1,3 +1,5 @@
+use sha2::{Digest, Sha256};
+
 use super::*;
 
 #[tokio::test]
@@ -720,26 +722,53 @@ async fn opening_a_current_database_writes_nothing() {
     assert!(std::fs::read(&path).unwrap() == before);
 }
 
+#[tokio::test]
+async fn a_read_only_database_is_reported_on_opening() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = open_persistence(directory.path())
+        .await
+        .unwrap()
+        .sessions()
+        .sqlite_database();
+    database.close().await.unwrap();
+    let path = directory.path().join("kraai.sqlite3");
+    let writable = std::fs::metadata(&path).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&path, read_only).unwrap();
+
+    let error = open_persistence(directory.path()).await.err().unwrap();
+
+    std::fs::set_permissions(&path, writable).unwrap();
+    assert!(format!("{error:#}").contains("is read-only"), "{error:#}");
+}
+
 #[test]
 fn a_schema_change_comes_with_a_new_version() {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     connection
         .execute_batch(include_str!("../schema.sql"))
         .unwrap();
-    let names: Vec<String> = connection
-        .prepare("SELECT name FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+    let schema: Vec<String> = connection
+        .prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
+    let words: Vec<&str> = schema
+        .iter()
+        .flat_map(|sql| sql.split_whitespace())
+        .collect();
+    let hash = Sha256::digest(words.join(" "));
     assert_eq!(
-        (database::SCHEMA_VERSION, names.join(" ").as_str()),
+        (
+            database::SCHEMA_VERSION,
+            crate::preferences::hex_bytes(&hash).as_str()
+        ),
         (
             8,
-            "context_texts execution_output execution_output_id execution_sources model_lists \
-             queued_messages records records_message_parent records_session \
-             records_unsettled_executions records_user_messages sessions sessions_tip stream_deltas"
+            "eb5a324ef18e4aca6b08da45bcf7d98cf1cd70eb3b6269f0858d65f961a9c7c9"
         ),
         "A database at the current version never runs schema.sql again, so raise SCHEMA_VERSION"
     );

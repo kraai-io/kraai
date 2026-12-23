@@ -82,6 +82,11 @@ impl Database {
             .ok_or_else(|| eyre!("Database has no parent"))?;
         kraai_io::fs::create_dir_all(parent)?;
         let mut connection = self.connect()?;
+        ensure!(
+            !connection.is_readonly("main")?,
+            "Database {} is read-only",
+            self.path.display()
+        );
         enable_wal(&connection)?;
         connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {
