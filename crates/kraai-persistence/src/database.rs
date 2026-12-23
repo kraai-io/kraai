@@ -2,18 +2,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Context, Result, ensure, eyre};
 use kraai_types::SessionId;
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, TransactionBehavior, params, types::ValueRef,
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
+    types::ValueRef,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
 pub(crate) const SCHEMA_VERSION: i64 = 8;
 const READER_CONNECTIONS: usize = 4;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(crate) struct LeaseTokens(Mutex<BTreeMap<SessionId, i64>>);
@@ -79,12 +81,9 @@ impl Database {
             .parent()
             .ok_or_else(|| eyre!("Database has no parent"))?;
         kraai_io::fs::create_dir_all(parent)?;
-        let mut connection = Connection::open(&self.path)
-            .with_context(|| format!("Failed to open database {}", self.path.display()))?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
-        )?;
+        let mut connection = self.connect()?;
+        enable_wal(&connection)?;
+        connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
         ensure!(
@@ -109,10 +108,15 @@ impl Database {
     }
 
     fn open_reader(&self) -> Result<Connection> {
+        let connection = self.connect()?;
+        connection.execute_batch("PRAGMA query_only = ON")?;
+        Ok(connection)
+    }
+
+    fn connect(&self) -> Result<Connection> {
         let connection = Connection::open(&self.path)
             .with_context(|| format!("Failed to open database {}", self.path.display()))?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.execute_batch("PRAGMA query_only = ON")?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
         Ok(connection)
     }
 
@@ -236,6 +240,23 @@ impl Database {
             Ok(result)
         })
         .await
+    }
+}
+
+/// SQLite ignores the busy timeout here when another client is creating the same database, because
+/// the switch turns a read lock into a write lock.
+fn enable_wal(connection: &Connection) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match connection.execute_batch("PRAGMA journal_mode = WAL") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && started.elapsed() < BUSY_TIMEOUT =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return Ok(result?),
+        }
     }
 }
 

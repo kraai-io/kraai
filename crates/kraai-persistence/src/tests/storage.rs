@@ -656,3 +656,39 @@ async fn a_later_close_finishes_cleanup_that_a_cancelled_close_left() {
     drop(persistence);
     directory.close().unwrap();
 }
+
+#[tokio::test]
+async fn clients_opening_a_new_or_old_database_together_all_succeed() {
+    for version in [None, Some(3), Some(6), Some(7)] {
+        for _ in 0..10 {
+            let directory = tempfile::tempdir().unwrap();
+            if let Some(version) = version {
+                let connection =
+                    rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+                connection
+                    .execute_batch(include_str!("../schema.sql"))
+                    .unwrap();
+                connection
+                    .pragma_update(None, "user_version", version)
+                    .unwrap();
+            }
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let clients: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let runtime = tokio::runtime::Builder::new_current_thread()
+                                .build()
+                                .unwrap();
+                            start.wait();
+                            runtime.block_on(open_persistence(directory.path()))
+                        })
+                    })
+                    .collect();
+                for client in clients {
+                    client.join().unwrap().unwrap();
+                }
+            });
+        }
+    }
+}
