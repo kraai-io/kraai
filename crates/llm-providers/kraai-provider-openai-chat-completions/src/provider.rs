@@ -1,4 +1,4 @@
-use kraai_io::http::{build_streaming_http_client, finite_request};
+use kraai_io::http::{LazyClient, build_streaming_http_client, finite_request};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
@@ -12,7 +12,7 @@ use kraai_provider_core::{
     ScriptToolDefinition, send_with_retry, stream_sse_data,
 };
 use kraai_types::{ModelId, ProviderId};
-use reqwest::{Client, Response};
+use reqwest::Response;
 
 use crate::cache::{CacheHints, mark_breakpoints};
 use crate::messages::normalize_chat_messages;
@@ -22,7 +22,7 @@ use crate::wire::{ChatCompletionRequest, ChatCompletionStreamOptions, RequestMes
 
 pub struct ChatCompletionsProvider<P> {
     id: ProviderId,
-    client: Client,
+    client: LazyClient,
     base_url: String,
     auth: ApiKeyAuth,
     only_listed_models: bool,
@@ -63,6 +63,7 @@ where
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response> {
+        let client = self.client.get().await?;
         let response = send_with_retry(
             operation,
             &DEFAULT_HTTP_RETRY_POLICY,
@@ -70,7 +71,7 @@ where
             || {
                 let mut builder = self
                     .auth
-                    .apply(self.client.post(self.build_endpoint("chat/completions")))
+                    .apply(client.post(self.build_endpoint("chat/completions")))
                     .json(request);
                 for (name, value) in headers {
                     builder = builder.header(name, value);
@@ -136,17 +137,12 @@ where
     }
 
     async fn fetch_model_list(&self) -> Result<serde_json::Value> {
+        let client = self.client.get().await?;
         let response = send_with_retry(
             "list models",
             &DEFAULT_HTTP_RETRY_POLICY,
             &ProviderRequestContext::default(),
-            || {
-                finite_request(
-                    self.auth
-                        .apply(self.client.get(self.build_endpoint("models"))),
-                )
-                .send()
-            },
+            || finite_request(self.auth.apply(client.get(self.build_endpoint("models")))).send(),
         )
         .await?;
         let response = ensure_success_response("list models", response).await?;
@@ -299,7 +295,7 @@ where
         model_catalog: None,
         catalog_provider,
         id,
-        client: build_streaming_http_client()?,
+        client: LazyClient::new(build_streaming_http_client),
         base_url,
         auth,
         only_listed_models,

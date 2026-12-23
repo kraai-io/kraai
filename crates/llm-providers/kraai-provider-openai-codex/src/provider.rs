@@ -1,4 +1,4 @@
-use kraai_io::http::{finite_request, streaming_http_client_builder};
+use kraai_io::http::{LazyClient, build_streaming_http_client, finite_request};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -162,7 +162,7 @@ impl OpenAiCodexFactory {
                 .with_all_turns_reasoning(),
             id,
             auth: self.auth.clone(),
-            client: streaming_http_client_builder().build()?,
+            client: LazyClient::new(build_streaming_http_client),
             models: RwLock::new(DiscoveredModels::default()),
             model_configs: BTreeMap::new(),
             base_url,
@@ -174,7 +174,7 @@ impl OpenAiCodexFactory {
 pub struct OpenAiCodexProvider {
     id: ProviderId,
     auth: Arc<OpenAiCodexAuthController>,
-    client: Client,
+    client: LazyClient,
     models: RwLock<DiscoveredModels>,
     responses: Responses,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
@@ -210,8 +210,8 @@ impl Provider for OpenAiCodexProvider {
             .append_pair("client_version", CODEX_CLIENT_VERSION);
         let request_context = ProviderRequestContext::default();
         let response = self
-            .send_authenticated_request("list models", &request_context, |auth| {
-                self.authenticated_get(url.as_str(), auth)
+            .send_authenticated_request("list models", &request_context, |client, auth| {
+                self.authenticated_get(client, url.as_str(), auth)
             })
             .await?;
         let bytes = kraai_io::http::read_response_body(response, 32 * 1024 * 1024).await?;
@@ -280,9 +280,9 @@ impl ResponsesTransport for OpenAiCodexProvider {
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response> {
-        self.send_authenticated_request("responses", request_context, |auth| {
+        self.send_authenticated_request("responses", request_context, |client, auth| {
             let mut builder = self
-                .authenticated_post(&self.endpoint("codex/responses"), auth)
+                .authenticated_post(client, &self.endpoint("codex/responses"), auth)
                 .header(ACCEPT, responses_accept_header())
                 .json(body);
             for (name, value) in headers {
@@ -299,15 +299,25 @@ impl OpenAiCodexProvider {
         format!("{}/{}", self.base_url, path.trim_start_matches('/'))
     }
 
-    fn authenticated_get(&self, url: &str, auth: RequestAuthentication) -> RequestBuilder {
+    fn authenticated_get(
+        &self,
+        client: &Client,
+        url: &str,
+        auth: RequestAuthentication,
+    ) -> RequestBuilder {
         finite_request(
-            self.apply_chatgpt_headers(self.client.get(url), auth)
+            self.apply_chatgpt_headers(client.get(url), auth)
                 .header(ACCEPT, HeaderValue::from_static("application/json")),
         )
     }
 
-    fn authenticated_post(&self, url: &str, auth: RequestAuthentication) -> RequestBuilder {
-        self.apply_chatgpt_headers(self.client.post(url), auth)
+    fn authenticated_post(
+        &self,
+        client: &Client,
+        url: &str,
+        auth: RequestAuthentication,
+    ) -> RequestBuilder {
+        self.apply_chatgpt_headers(client.post(url), auth)
     }
 
     fn apply_chatgpt_headers(
@@ -333,25 +343,27 @@ impl OpenAiCodexProvider {
         build: F,
     ) -> Result<Response>
     where
-        F: Fn(RequestAuthentication) -> RequestBuilder + Send + Sync,
+        F: Fn(&Client, RequestAuthentication) -> RequestBuilder + Send + Sync,
     {
         if let Some(token) = &self.proxy_token {
+            let client = self.client.get().await?;
             let auth = RequestAuthentication::ProxyToken(token.clone());
             let response = send_http_with_retry(
                 operation,
                 &DEFAULT_HTTP_RETRY_POLICY,
                 request_context,
-                || build(auth.clone()).send(),
+                || build(client, auth.clone()).send(),
             )
             .await?;
             return ensure_success_response(operation, response).await;
         }
         let auth = self.auth.get_request_auth().await?;
+        let client = self.client.get().await?;
         let response = send_http_with_retry(
             operation,
             &DEFAULT_HTTP_RETRY_POLICY,
             request_context,
-            || build(RequestAuthentication::Subscription(auth.clone())).send(),
+            || build(client, RequestAuthentication::Subscription(auth.clone())).send(),
         )
         .await?;
         if response.status() != StatusCode::UNAUTHORIZED {
@@ -365,7 +377,13 @@ impl OpenAiCodexProvider {
             operation,
             &DEFAULT_HTTP_RETRY_POLICY,
             request_context,
-            || build(RequestAuthentication::Subscription(refreshed.clone())).send(),
+            || {
+                build(
+                    client,
+                    RequestAuthentication::Subscription(refreshed.clone()),
+                )
+                .send()
+            },
         )
         .await?;
         ensure_success_response(operation, response).await

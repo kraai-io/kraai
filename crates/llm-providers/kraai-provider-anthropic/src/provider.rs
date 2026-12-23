@@ -3,7 +3,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use futures::stream::BoxStream;
-use kraai_io::http::{HttpTimeouts, client_builder, finite_request};
+use kraai_io::http::{HttpTimeouts, LazyClient, client_builder, finite_request};
 use kraai_provider_core::{
     ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
     FieldDefinition, FieldValueKind, Model, ModelCatalog, ModelConfig, ModelMetadataCache,
@@ -13,7 +13,7 @@ use kraai_provider_core::{
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::header::{ACCEPT, HeaderValue};
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{RequestBuilder, Response};
 use serde_json::Value;
 
 use crate::models::{CATALOG_PROVIDER, ModelInfo, ModelList, Resolver};
@@ -131,7 +131,7 @@ fn pricing_catalog(config: &DynamicConfig) -> ProviderPricingCatalog {
 
 pub struct AnthropicProvider {
     id: ProviderId,
-    client: Client,
+    client: LazyClient,
     base_url: String,
     auth: ApiKeyAuth,
     workspace_id: Option<HeaderValue>,
@@ -146,7 +146,9 @@ impl AnthropicProvider {
     fn new(id: ProviderId, config: &DynamicConfig) -> Result<Self> {
         Ok(Self {
             id,
-            client: client_builder(HttpTimeouts::STREAMING, same_origin_redirects()).build()?,
+            client: LazyClient::new(|| {
+                client_builder(HttpTimeouts::STREAMING, same_origin_redirects()).build()
+            }),
             base_url: checked_base_url(config, DEFAULT_BASE_URL)?,
             auth: ApiKeyAuth::resolve(config, ApiKeyHeader::XApiKey)?,
             workspace_id: workspace_id(config)?,
@@ -188,9 +190,10 @@ impl AnthropicProvider {
         headers: &BTreeMap<String, String>,
         context: &ProviderRequestContext,
     ) -> Result<Response> {
+        let client = self.client.get().await?;
         let response = send_with_retry("messages", &DEFAULT_HTTP_RETRY_POLICY, context, || {
             let mut builder = self
-                .api_request(self.client.post(format!("{}/messages", self.base_url)))
+                .api_request(client.post(format!("{}/messages", self.base_url)))
                 .header(ACCEPT, HeaderValue::from_static("text/event-stream"))
                 .json(body);
             for (name, value) in headers {
@@ -287,6 +290,7 @@ impl Provider for AnthropicProvider {
     }
 
     async fn fetch_model_list(&self) -> Result<Value> {
+        let client = self.client.get().await?;
         let mut models = Vec::new();
         let mut after: Option<String> = None;
         for _ in 0..MAX_MODEL_PAGES {
@@ -300,7 +304,7 @@ impl Provider for AnthropicProvider {
                 &DEFAULT_HTTP_RETRY_POLICY,
                 &ProviderRequestContext::default(),
                 || {
-                    finite_request(self.api_request(self.client.get(url.clone())))
+                    finite_request(self.api_request(client.get(url.clone())))
                         .header(BETA_HEADER, COMPACTION_BETA)
                         .send()
                 },

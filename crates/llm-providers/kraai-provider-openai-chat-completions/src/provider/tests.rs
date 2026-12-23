@@ -1,4 +1,5 @@
 use super::*;
+use reqwest::Client;
 use std::sync::{Arc, Mutex};
 
 use futures::{StreamExt, TryStreamExt};
@@ -141,10 +142,11 @@ async fn generate_reply_stream_forwards_retry_observer_to_http_retry_layer() {
     ])
     .await;
 
-    let client = Client::builder()
-        .timeout(kraai_test_support::HANG_TIMEOUT)
-        .build()
-        .unwrap();
+    let client = LazyClient::new(|| {
+        Client::builder()
+            .timeout(kraai_test_support::HANG_TIMEOUT)
+            .build()
+    });
 
     let provider = ChatCompletionsProvider::<GenericChatCompletionsProfile> {
         id: ProviderId::new("openai-chat-completions"),
@@ -209,7 +211,7 @@ async fn successful_http_status_does_not_hide_a_streamed_provider_failure() {
     .await;
     let provider = ChatCompletionsProvider::<GenericChatCompletionsProfile> {
         id: ProviderId::new("fixture"),
-        client: Client::builder().tls_certs_only([]).build().unwrap(),
+        client: LazyClient::new(|| Client::builder().tls_certs_only([]).build()),
         base_url: url,
         auth: ApiKeyAuth::resolve(
             &BTreeMap::from([(String::from("api_key"), DynamicValue::from("test-key"))]),
@@ -267,10 +269,11 @@ async fn model_cache_replacement_preserves_selection_metadata_and_failed_refresh
             },
         ])
         .await;
-        let client = Client::builder()
-            .timeout(kraai_test_support::HANG_TIMEOUT)
-            .build()
-            .unwrap();
+        let client = LazyClient::new(|| {
+            Client::builder()
+                .timeout(kraai_test_support::HANG_TIMEOUT)
+                .build()
+        });
         let cached_models = ModelMetadataCache::default();
         cached_models
             .install(None, Vec::new(), |_, _| {

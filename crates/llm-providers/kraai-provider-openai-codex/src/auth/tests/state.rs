@@ -14,7 +14,7 @@ async fn credential_retries_finish_syncing_the_original_bootstrap_ancestor() {
     let anchor = fixture.parent().unwrap();
     let path = anchor.join("parent/credentials/auth.json");
     let options = OpenAiCodexAuthControllerOptions::new(anchor.to_path_buf(), path.clone());
-    let controller = OpenAiCodexAuthController::new_with_options(options.clone()).unwrap();
+    let controller = OpenAiCodexAuthController::new_with_options(options.clone());
     fs::set_permissions(anchor, fs::Permissions::from_mode(0o300)).unwrap();
     if fs::read_dir(anchor).is_ok() {
         fs::set_permissions(anchor, fs::Permissions::from_mode(0o700)).unwrap();
@@ -26,7 +26,7 @@ async fn credential_retries_finish_syncing_the_original_bootstrap_ancestor() {
     let retry = controller.clone().replace_auth_for_test(auth.clone()).await;
     let unchanged = controller.inner.state.lock().await.auth.is_none();
     drop(controller);
-    let controller = OpenAiCodexAuthController::new_with_options(options).unwrap();
+    let controller = OpenAiCodexAuthController::new_with_options(options);
     let independent_retry = controller.replace_auth_for_test(auth.clone()).await;
     fs::set_permissions(anchor, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(

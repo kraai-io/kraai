@@ -43,14 +43,13 @@ fn auth_controller() -> OpenAiCodexAuthController {
         auth_path.parent().unwrap().to_path_buf(),
         auth_path,
     ))
-    .unwrap()
 }
 
 fn auth_controller_with_issuer(auth_path: PathBuf, issuer: String) -> OpenAiCodexAuthController {
     let mut options =
         OpenAiCodexAuthControllerOptions::new(auth_path.parent().unwrap().to_path_buf(), auth_path);
     options.issuer = issuer;
-    OpenAiCodexAuthController::new_with_options(options).unwrap()
+    OpenAiCodexAuthController::new_with_options(options)
 }
 
 fn auth_controller_with_refresh_timeout(
@@ -63,7 +62,7 @@ fn auth_controller_with_refresh_timeout(
     options.issuer = issuer;
     let mut config = AuthConfig::from(options);
     config.refresh_timeout = refresh_timeout;
-    OpenAiCodexAuthController::with_config(config).unwrap()
+    OpenAiCodexAuthController::with_config(config)
 }
 
 fn temp_auth_path() -> PathBuf {
@@ -123,7 +122,7 @@ async fn dropping_last_controller_releases_pending_browser_listener() {
         OpenAiCodexAuthControllerOptions::new(auth_path.parent().unwrap().to_path_buf(), auth_path);
     options.default_callback_port = reservation.local_addr().unwrap().port();
     options.fallback_callback_ports.clear();
-    let controller = OpenAiCodexAuthController::new_with_options(options).unwrap();
+    let controller = OpenAiCodexAuthController::new_with_options(options);
     let weak = Arc::downgrade(&controller.inner);
     drop(reservation);
     let status = controller.start_browser_login().await.unwrap();

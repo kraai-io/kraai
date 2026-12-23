@@ -36,16 +36,15 @@ fn provider(base_url: String) -> OpenAiCodexProvider {
         id: ProviderId::new("test-codex"),
         responses: Responses::new(ProviderId::new("test-codex"), "openai-codex")
             .with_all_turns_reasoning(),
-        auth: Arc::new(
-            OpenAiCodexAuthController::new_with_options(OpenAiCodexAuthControllerOptions::new(
+        auth: Arc::new(OpenAiCodexAuthController::new_with_options(
+            OpenAiCodexAuthControllerOptions::new(
                 std::env::temp_dir(),
                 std::env::temp_dir()
                     .join(format!("codex-discovery-{}", ulid::Ulid::generate()))
                     .join("auth.json"),
-            ))
-            .unwrap(),
-        ),
-        client: streaming_http_client_builder().build().unwrap(),
+            ),
+        )),
+        client: LazyClient::new(build_streaming_http_client),
         models: RwLock::new(DiscoveredModels::default()),
         model_configs: BTreeMap::new(),
         base_url,

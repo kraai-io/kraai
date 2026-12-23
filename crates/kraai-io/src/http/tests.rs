@@ -1,5 +1,6 @@
 use super::*;
 use kraai_test_support::{HANG_TIMEOUT, http};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const TIMEOUTS: HttpTimeouts = HttpTimeouts {
@@ -133,4 +134,29 @@ async fn finite_client_times_out_waiting_for_headers() {
     let error = client.get(url).send().await.unwrap_err();
 
     assert!(error.is_timeout());
+}
+
+#[tokio::test]
+async fn a_lazy_client_reports_why_setup_failed_and_tries_again() {
+    static BUILDS: AtomicUsize = AtomicUsize::new(0);
+    let client = LazyClient::new(|| {
+        let builder = Client::builder().tls_certs_only([]);
+        match BUILDS.fetch_add(1, Ordering::Relaxed) {
+            0 => builder.user_agent("\n").build(),
+            _ => builder.build(),
+        }
+    });
+    assert_eq!(BUILDS.load(Ordering::Relaxed), 0);
+    let error = client.get().await.unwrap_err();
+    assert_eq!(error.to_string(), "Failed to set up the HTTP client");
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_builder)
+    );
+    for _ in 0..2 {
+        client.get().await.unwrap();
+    }
+    assert_eq!(BUILDS.load(Ordering::Relaxed), 2);
 }
