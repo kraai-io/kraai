@@ -53,23 +53,27 @@ const LINES: &[&str] = &[
 ];
 
 fn style() -> Style {
-    Style::default().fg(Color::White)
+    Style::default().fg(Color::White).bg(Color::DarkGray)
 }
 
-fn spans(lines: &RenderedLines) -> Vec<Vec<(String, Style)>> {
+type Line = (Option<Color>, Vec<(String, Style)>);
+
+fn contents(lines: &RenderedLines) -> Vec<Line> {
     lines
         .iter()
         .map(|line| {
-            line.spans
+            let spans = line
+                .spans
                 .iter()
                 .map(|span| (span.text.clone(), span.style))
-                .collect()
+                .collect();
+            (line.bg, spans)
         })
         .collect()
 }
 
-fn whole(text: &str, width: usize) -> Vec<Vec<(String, Style)>> {
-    spans(
+fn whole(text: &str, width: usize) -> Vec<Line> {
+    contents(
         &ChatHistory::add_message_gutter(
             markdown::render_message(&normalize_terminal_text(text), width, style()),
             Some('•'),
@@ -84,7 +88,7 @@ fn assert_streams_like_whole(text: &str, ends: impl IntoIterator<Item = usize>, 
         let prefix = text.get(..end).unwrap();
         let lines = streamed.render(prefix, width, style(), Some('•'));
         assert_eq!(
-            spans(&lines),
+            contents(&lines),
             whole(prefix, width),
             "width {width}, prefix {prefix:?}"
         );
@@ -140,7 +144,7 @@ fn replaced_text_and_a_new_width_lay_out_again() {
         ("title\n---\n\nwords that wrap\n\nnext\n\nlast", 9),
     ] {
         assert_eq!(
-            spans(&streamed.render(text, width, style(), Some('•'))),
+            contents(&streamed.render(text, width, style(), Some('•'))),
             whole(text, width),
             "{text:?}"
         );

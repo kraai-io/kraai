@@ -68,5 +68,5 @@ pub(super) fn verify(mut fixture: Fixture) -> Result<()> {
             .any(|drawn| drawn == text::WORD.as_bytes()),
         "The reply stopped being drawn before typing finished"
     );
-    fixture.terminal.kill()
+    fixture.terminal.terminate()
 }

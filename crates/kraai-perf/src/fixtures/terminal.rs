@@ -2,23 +2,27 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use color_eyre::eyre::{Result, WrapErr, ensure};
 use kraai_tui::StartupOptions;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags};
-use rustix::io::{FdFlags, fcntl_setfd};
+use rustix::io::{Errno, FdFlags, fcntl_setfd};
+use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 
 use super::runtime;
+use crate::process::Interrupt;
 
 pub(crate) const SOURCE: &[u8] = include_bytes!("terminal.rs");
 pub(crate) const COMMAND: &str = "terminal";
 
 const ENTER_ALTERNATE_SCREEN: &str = "\x1b[?1049h";
 const DRAW_TIMEOUT: Duration = Duration::from_secs(20);
+const INTERRUPT_CHECK: Duration = Duration::from_millis(50);
 const SIZE: Winsize = Winsize {
     ws_row: 40,
     ws_col: 120,
@@ -29,6 +33,7 @@ const SIZE: Winsize = Winsize {
 pub(crate) struct Terminal {
     controller: File,
     child: Child,
+    interrupt: Interrupt,
     drawn: Vec<u8>,
     waited: usize,
 }
@@ -46,6 +51,7 @@ impl Terminal {
             Mode::empty(),
         )?;
         tcsetwinsize(&tty, SIZE)?;
+        let interrupt = Interrupt::new()?;
         let child = Command::new(std::env::current_exe()?)
             .arg(COMMAND)
             .arg(directory)
@@ -61,6 +67,7 @@ impl Terminal {
         Ok(Self {
             controller: controller.into(),
             child,
+            interrupt,
             drawn: Vec::new(),
             waited: 0,
         })
@@ -84,12 +91,19 @@ impl Terminal {
                 return Ok(());
             }
             searched = searched.max((self.drawn.len() + 1).saturating_sub(text.len()));
-            let remaining = Timespec::try_from(DRAW_TIMEOUT.saturating_sub(started.elapsed()))?;
-            let mut readable = [PollFd::new(&self.controller, PollFlags::IN)];
             ensure!(
-                poll(&mut readable, Some(&remaining))? > 0,
+                !self.interrupt.flag.load(Ordering::Relaxed),
+                "Interrupted while waiting for the TUI"
+            );
+            ensure!(
+                started.elapsed() < DRAW_TIMEOUT,
                 "The TUI did not draw {text:?} in time"
             );
+            let mut readable = [PollFd::new(&self.controller, PollFlags::IN)];
+            match poll(&mut readable, Some(&Timespec::try_from(INTERRUPT_CHECK)?)) {
+                Ok(0) | Err(Errno::INTR) => continue,
+                ready => ready?,
+            };
             let read = self
                 .controller
                 .read(&mut buffer)
@@ -115,8 +129,8 @@ impl Terminal {
         self.wait_for(encoded)
     }
 
-    pub(crate) fn kill(&mut self) -> Result<()> {
-        self.child.kill()?;
+    pub(crate) fn terminate(&mut self) -> Result<()> {
+        kill_process(Pid::from_child(&self.child), Signal::TERM)?;
         self.child.wait()?;
         Ok(())
     }
@@ -124,7 +138,8 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = self.kill();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

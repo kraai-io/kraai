@@ -13,7 +13,7 @@ impl Benchmark for Case {
 
     const NAME: &str = "tui-startup";
     const OPERATIONS: u64 = 1;
-    const DESCRIPTION: &str = "Relaunch the TUI in a terminal on an existing database and type one character, until that character is drawn; child CPU covers the TUI up to its kill directly after";
+    const DESCRIPTION: &str = "Relaunch the TUI in a terminal on an existing database and type one character, until that character is drawn; child CPU covers the TUI until it is terminated directly after";
     const FIXTURES: &[&[u8]] = &[
         terminal::SOURCE,
         include_bytes!("../fixtures/runtime.rs"),
@@ -36,7 +36,7 @@ impl Benchmark for Case {
     }
 
     fn reap(terminal: &mut Self::Output) -> Result<()> {
-        terminal.kill()
+        terminal.terminate()
     }
 
     async fn verify(
