@@ -146,3 +146,17 @@ fn footnotes_keep_their_text_when_the_marker_is_too_wide() {
         }));
     }
 }
+
+#[test]
+fn footnote_references_show_their_label_as_written() {
+    assert_eq!(
+        rendered("Claim[^Note].\n\n[^note]: Detail.\n[^NOTE]: See[^Note]."),
+        [
+            "Claim[^Note].",
+            "",
+            "[^note]: Detail.",
+            "",
+            "[^NOTE]: See[^Note]."
+        ]
+    );
+}
