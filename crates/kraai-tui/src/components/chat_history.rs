@@ -5,7 +5,6 @@ use ratatui::{
     style::{Color, Style},
     widgets::Widget,
 };
-use std::sync::Arc;
 
 use super::{display_width, fitting_prefix, normalize_terminal_text};
 
@@ -13,6 +12,7 @@ mod lines;
 mod markdown;
 mod scripts;
 mod streamed;
+mod text_place;
 mod wrapping;
 
 pub(crate) use lines::RenderedLines;
@@ -20,14 +20,13 @@ pub(crate) use scripts::{
     RunningCard, ScriptCard, ScriptMark, ScriptSection, ScriptView, running_dot,
 };
 pub(crate) use streamed::StreamedText;
+pub(crate) use text_place::TextPlace;
 pub(crate) use wrapping::wrap_words;
 
 const MESSAGE_GUTTER_WIDTH: usize = 3;
 
 pub struct ChatHistory<'a> {
     messages: &'a [&'a Message],
-    scroll: usize,
-    auto_scroll: bool,
 }
 
 #[derive(Clone)]
@@ -44,12 +43,8 @@ struct RenderedSpan {
 
 impl<'a> ChatHistory<'a> {
     #[cfg(test)]
-    pub fn new(messages: &'a [&'a Message], scroll: usize, auto_scroll: bool) -> Self {
-        Self {
-            messages,
-            scroll,
-            auto_scroll,
-        }
+    pub fn new(messages: &'a [&'a Message]) -> Self {
+        Self { messages }
     }
 
     pub(crate) fn wrap_with_prefix(
@@ -450,91 +445,17 @@ impl<'a> ChatHistory<'a> {
         rendered
     }
 
-    pub(crate) fn render_prebuilt(
-        lines: &[RenderedLine],
+    pub(crate) fn render_rows<'line>(
+        rows: impl Iterator<Item = &'line RenderedLine>,
         area: Rect,
         buf: &mut Buffer,
-        scroll: usize,
-        auto_scroll: bool,
-    ) {
-        if area.width == 0 || area.height == 0 || lines.is_empty() {
-            return;
-        }
-
-        let scroll = Self::resolve_scroll(lines.len(), area.height, scroll, auto_scroll);
-
-        let start_idx = scroll;
-        let end_idx = start_idx
-            .saturating_add(area.height as usize)
-            .min(lines.len());
-
-        for (visual_idx, line) in lines
-            .get(start_idx..end_idx)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-        {
-            let y = area.y + visual_idx as u16;
+    ) -> u16 {
+        let mut y = area.y;
+        for line in rows.take(usize::from(area.height)) {
             Self::render_line(line, area, y, buf);
+            y += 1;
         }
-    }
-
-    pub(crate) fn render_prebuilt_sections(
-        sections: &[Arc<RenderedLines>],
-        total_lines: usize,
-        area: Rect,
-        buf: &mut Buffer,
-        scroll: usize,
-        auto_scroll: bool,
-    ) {
-        if area.width == 0 || area.height == 0 || total_lines == 0 {
-            return;
-        }
-
-        let scroll = Self::resolve_scroll(total_lines, area.height, scroll, auto_scroll);
-
-        let start_idx = scroll;
-        let mut consumed = 0usize;
-        let mut visual_idx = 0usize;
-
-        for section in sections {
-            if visual_idx >= area.height as usize {
-                break;
-            }
-
-            let section_len = section.len();
-            if consumed + section_len <= start_idx {
-                consumed += section_len;
-                continue;
-            }
-
-            let local_start = start_idx.saturating_sub(consumed);
-            for line in section.iter().skip(local_start) {
-                if visual_idx >= area.height as usize {
-                    break;
-                }
-
-                let y = area.y + visual_idx as u16;
-                Self::render_line(line, area, y, buf);
-
-                visual_idx += 1;
-            }
-            consumed += section_len;
-        }
-    }
-
-    pub(crate) fn resolve_scroll(
-        total_lines: usize,
-        viewport_height: u16,
-        scroll: usize,
-        auto_scroll: bool,
-    ) -> usize {
-        let max_scroll = total_lines.saturating_sub(usize::from(viewport_height));
-        if auto_scroll {
-            max_scroll
-        } else {
-            scroll.min(max_scroll)
-        }
+        y - area.y
     }
 
     fn render_line(line: &RenderedLine, area: Rect, y: u16, buf: &mut Buffer) {
@@ -570,7 +491,7 @@ impl<'a> Widget for ChatHistory<'a> {
         Self: Sized,
     {
         let lines = self.build_rendered_lines(area.width);
-        Self::render_prebuilt(&lines, area, buf, self.scroll, self.auto_scroll);
+        Self::render_rows(lines.iter(), area, buf);
     }
 }
 

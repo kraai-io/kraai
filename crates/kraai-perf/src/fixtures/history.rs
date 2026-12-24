@@ -1,12 +1,45 @@
 use std::path::Path;
 
 use color_eyre::eyre::Result;
-use kraai_persistence::{AppendMessageRequest, Persistence, SessionMeta, SessionStore};
+use kraai_persistence::{
+    AppendMessageRequest, NewMessage, Persistence, SessionMeta, SessionStore, next_id,
+};
 use kraai_types::{
-    AssistantItem, AssistantPhase, ConversationItem, MessageId, MessageStatus, SessionId,
+    AssistantItem, AssistantPhase, ConversationItem, MessageGeneration, MessageId, MessageStatus,
+    SessionId,
 };
 
+use super::runtime;
+
 pub(crate) const SOURCE: &[u8] = include_bytes!("history.rs");
+
+pub(crate) const TITLE: &str = "Performance history";
+
+pub(crate) async fn store(
+    directory: &Path,
+    contents: Vec<ConversationItem>,
+    generation: Option<&MessageGeneration>,
+) -> Result<SessionId> {
+    let persistence = Persistence::open(&runtime::storage(directory).join("data")).await?;
+    let session = create_session(&persistence, &runtime::workspace(directory)).await?;
+    let messages = contents
+        .into_iter()
+        .map(|content| NewMessage {
+            id: MessageId::new(next_id()),
+            generation: generation
+                .filter(|_| matches!(content, ConversationItem::Assistant { .. }))
+                .cloned(),
+            content,
+            status: MessageStatus::Complete,
+            agent_profile_id: None,
+        })
+        .collect();
+    persistence
+        .conversations()
+        .append_messages(&session, None, messages, None, None)
+        .await?;
+    Ok(session)
+}
 
 pub(crate) async fn create_session(
     persistence: &Persistence,
@@ -22,8 +55,8 @@ pub(crate) async fn create_session(
             workspace_dir: workspace.to_path_buf(),
             created_at: 1,
             updated_at: 1,
-            title: Some("Performance history".into()),
-            selected_profile_id: Some(super::runtime::PROFILE.into()),
+            title: Some(TITLE.into()),
+            selected_profile_id: Some(runtime::PROFILE.into()),
             selected_model: None,
         })
         .await?;

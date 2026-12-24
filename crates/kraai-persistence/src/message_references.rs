@@ -63,11 +63,10 @@ pub(crate) fn assert_message_owners(
             return Ok(sessions);
         }
         let parent: Option<Option<String>> = connection
-            .query_row(
+            .prepare_cached(
                 "SELECT json_extract(data, '$.parent_id') FROM records WHERE kind = 'message' AND id = ?1",
-                [&cursor],
-                |row| row.get(0),
-            )
+            )?
+            .query_row([&cursor], |row| row.get(0))
             .optional()?;
         let Some(parent) = parent.flatten() else {
             return Ok(sessions);

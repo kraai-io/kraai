@@ -54,7 +54,7 @@ impl Benchmark for Case {
         let snapshot = Persistence::open(&context.directory)
             .await?
             .messages()
-            .read_conversation(&session)
+            .read_conversation(&session, usize::MAX)
             .await?
             .ok_or_eyre("Appended conversation disappeared after reopening")?;
         ensure!(

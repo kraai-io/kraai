@@ -10,7 +10,7 @@ pub(super) fn record_command(raw: &Path, executable: &Path, workload: &str) -> C
     command
         .args(["record", "--event", EVENT, "--freq"])
         .arg(FREQUENCY_HZ.to_string())
-        .args(["--call-graph", CALL_GRAPH, "--output"])
+        .args(["--call-graph", CALL_GRAPH, "--user-callchains", "--output"])
         .arg(raw)
         .arg("--")
         .arg(executable)

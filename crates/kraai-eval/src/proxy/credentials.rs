@@ -224,7 +224,7 @@ fn codex_credentials() -> Result<UpstreamCredentials> {
     let auth_path = storage_root.join("data/provider-state/openai-codex/auth.json");
     let controller = OpenAiCodexAuthController::new_with_options(
         OpenAiCodexAuthControllerOptions::new(storage_root, auth_path),
-    )?;
+    );
     let worker = controller.clone();
     let thread = std::thread::spawn(move || -> Result<String> {
         let runtime = tokio::runtime::Builder::new_current_thread()

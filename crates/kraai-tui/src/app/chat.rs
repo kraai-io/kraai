@@ -1,4 +1,4 @@
-use super::chat_render::build_tip_chain;
+use super::chat_render::{ChatScroll, build_tip_chain};
 use super::types::{OptimisticMessage, RuntimeRequest, ScriptApprovalAction, ScriptPhase};
 use super::ui::copy_via_osc52;
 use super::{App, INPUT_HISTORY_LIMIT, RuntimeRequestDelivery};
@@ -369,11 +369,9 @@ impl App {
         self.state.turn.timer = kraai_runtime::TurnTimer::default();
         self.state.feedback = feedback::VisualFeedback::default();
         self.last_statusline_animation_tick = None;
-        self.state.chat.auto_scroll = true;
-        self.state.chat.scroll = 0;
+        self.state.chat.scroll_to(ChatScroll::End);
         self.state.turn.cancelled = false;
         self.state.chat.invalidate();
-        self.clamp_chat_scroll();
     }
 
     pub(super) fn start_new_chat(&mut self) {
@@ -471,7 +469,7 @@ impl App {
             self.last_statusline_animation_tick = None;
             self.state.turn.cancelled = false;
         }
-        self.state.chat.auto_scroll = true;
+        self.state.chat.scroll_to(ChatScroll::End);
         self.state.chat.tip_id = None;
         if let Some(text) = message.as_text() {
             self.remember_submitted_input(text);

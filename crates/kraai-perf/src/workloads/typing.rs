@@ -2,7 +2,7 @@ use color_eyre::eyre::{Result, ensure};
 
 use crate::benchmark::Context;
 use crate::fixtures::model::{ModelServer, Reply};
-use crate::fixtures::terminal::Terminal;
+use crate::fixtures::terminal::{FIRST_KEY, Terminal};
 use crate::fixtures::{runtime, text};
 
 pub(super) const KEYS: u32 = 64;
@@ -16,7 +16,6 @@ pub(super) const SOURCES: &[&[u8]] = &[
 ];
 
 const SHOWN: char = '◆';
-const FIRST_KEY: char = 'А';
 
 pub(super) struct Fixture {
     terminal: Terminal,

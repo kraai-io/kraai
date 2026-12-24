@@ -300,3 +300,24 @@ async fn recovery_finds_unsettled_executions_through_their_index() {
     drop(connection);
     fs::remove_dir_all(data_dir).await.unwrap();
 }
+
+#[tokio::test]
+async fn binding_a_cached_statement_again_does_not_parse_it_again() {
+    let data_dir = test_dir("cached-statement");
+    let database = Database::new(&data_dir);
+    let reparsed = database
+        .read(|connection, _| {
+            for session in ["first", "second", "third"] {
+                let mut statement = connection.prepare_cached(UNSETTLED_FOR_SESSION)?;
+                assert!(!statement.exists([session])?);
+            }
+            Ok(connection
+                .prepare_cached(UNSETTLED_FOR_SESSION)?
+                .get_status(rusqlite::StatementStatus::RePrepare))
+        })
+        .await
+        .unwrap();
+    assert_eq!(reparsed, 0);
+    database.close().await.unwrap();
+    fs::remove_dir_all(data_dir).await.unwrap();
+}

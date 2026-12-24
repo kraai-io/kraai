@@ -10,14 +10,23 @@ crate::benchmark::register_workloads!(
     tui_typing_markdown,
     #[cfg(unix)]
     tui_typing_code,
+    #[cfg(unix)]
+    tui_open_chat,
+    #[cfg(unix)]
+    tui_scroll_chat,
+    #[cfg(unix)]
+    tui_resize_chat,
     streaming,
     long_session,
     script_turn,
+    long_session_scripts,
     persistence_append,
     persistence_read,
     nushell,
 );
 
+#[cfg(unix)]
+mod chat;
 #[cfg(unix)]
 mod typing;
 

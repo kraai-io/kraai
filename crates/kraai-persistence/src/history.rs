@@ -5,6 +5,7 @@ use kraai_types::{Message, MessageId};
 use rusqlite::Connection;
 
 use crate::MessageStore;
+use crate::outline::{MessageOutline, read_outline};
 use crate::stream_deltas::read_message;
 
 pub(crate) fn missing_history_message(id: &MessageId) -> Report {
@@ -15,26 +16,55 @@ pub(crate) fn history_cycle(id: &MessageId) -> Report {
     eyre!("Corrupt message parent graph: cycle repeats message {id}")
 }
 
-pub(crate) fn read_history_chain(
-    connection: &Connection,
-    from: &MessageId,
-    limit: usize,
-) -> Result<Vec<Message>> {
-    let mut history = Vec::new();
-    let mut visited = HashSet::new();
-    let mut cursor = Some(from.clone());
-    while let Some(id) = cursor
-        && history.len() < limit
-    {
-        if !visited.insert(id.clone()) {
+pub(crate) struct HistoryChain<'a> {
+    connection: &'a Connection,
+    next: Option<MessageId>,
+    visited: HashSet<MessageId>,
+}
+
+impl<'a> HistoryChain<'a> {
+    pub(crate) fn new(connection: &'a Connection, from: Option<MessageId>) -> Self {
+        Self {
+            connection,
+            next: from,
+            visited: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn messages(&mut self, limit: usize) -> Result<Vec<Message>> {
+        let mut messages = Vec::new();
+        while messages.len() < limit
+            && let Some(message) = self.advance(read_message, |message| &message.parent_id)?
+        {
+            messages.push(message);
+        }
+        Ok(messages)
+    }
+
+    pub(crate) fn outlines(&mut self) -> Result<Vec<MessageOutline>> {
+        let mut outlines = Vec::new();
+        while let Some(outline) = self.advance(read_outline, |outline| &outline.parent_id)? {
+            outlines.push(outline);
+        }
+        Ok(outlines)
+    }
+
+    fn advance<T>(
+        &mut self,
+        read: impl FnOnce(&Connection, &str) -> Result<Option<T>>,
+        parent: impl FnOnce(&T) -> &Option<MessageId>,
+    ) -> Result<Option<T>> {
+        let Some(id) = self.next.take() else {
+            return Ok(None);
+        };
+        if !self.visited.insert(id.clone()) {
             return Err(history_cycle(&id));
         }
         let message =
-            read_message(connection, id.as_str())?.ok_or_else(|| missing_history_message(&id))?;
-        cursor = message.parent_id.clone();
-        history.push(message);
+            read(self.connection, id.as_str())?.ok_or_else(|| missing_history_message(&id))?;
+        self.next.clone_from(parent(&message));
+        Ok(Some(message))
     }
-    Ok(history)
 }
 
 /// Pages double in size, so callers that stop early read little and full walks take a

@@ -3236,6 +3236,7 @@ dependencies = [
  "kraai-runtime",
  "kraai-test-support",
  "kraai-types",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -3444,6 +3445,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "color-eyre",
+ "kraai-agent",
  "kraai-execution-types",
  "kraai-nushell-runtime",
  "kraai-persistence",

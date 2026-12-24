@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use reqwest::{Client, ClientBuilder, RequestBuilder, Response};
+use tokio::sync::OnceCell;
 
 use crate::read::ReadPrefix;
 
@@ -45,18 +46,39 @@ pub fn client_builder(
 }
 
 pub fn build_streaming_http_client() -> reqwest::Result<Client> {
-    streaming_http_client_builder().build()
-}
-
-pub fn streaming_http_client_builder() -> ClientBuilder {
     client_builder(
         HttpTimeouts::STREAMING,
         reqwest::redirect::Policy::default(),
     )
+    .build()
 }
 
 pub fn build_finite_http_client() -> reqwest::Result<Client> {
     client_builder(HttpTimeouts::FINITE, reqwest::redirect::Policy::default()).build()
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to set up the HTTP client")]
+pub struct ClientSetupError(#[from] reqwest::Error);
+
+pub struct LazyClient {
+    client: OnceCell<Client>,
+    build: fn() -> reqwest::Result<Client>,
+}
+
+impl LazyClient {
+    pub fn new(build: fn() -> reqwest::Result<Client>) -> Self {
+        Self {
+            client: OnceCell::new(),
+            build,
+        }
+    }
+
+    pub async fn get(&self) -> Result<&Client, ClientSetupError> {
+        self.client
+            .get_or_try_init(|| async { Ok((self.build)()?) })
+            .await
+    }
 }
 
 pub fn finite_request(builder: RequestBuilder) -> RequestBuilder {

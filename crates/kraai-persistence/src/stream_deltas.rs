@@ -129,9 +129,8 @@ pub(crate) fn append_stream_deltas(
 }
 
 pub(crate) fn clear_stream_deltas(connection: &Connection, message_id: &str) -> Result<()> {
-    connection.execute(
-        "DELETE FROM stream_deltas WHERE message_id = ?1",
-        [message_id],
-    )?;
+    connection
+        .prepare_cached("DELETE FROM stream_deltas WHERE message_id = ?1")?
+        .execute([message_id])?;
     Ok(())
 }

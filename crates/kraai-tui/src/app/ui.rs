@@ -9,8 +9,6 @@ use ratatui::{
     widgets::Widget,
 };
 
-use crate::components::ChatHistory;
-
 use super::AppState;
 
 mod error;
@@ -61,18 +59,7 @@ impl Widget for &AppState {
     {
         let [chat_history_area, status_area, input_area] = chat_layout(self, area);
 
-        self.refresh_chat_render_cache(chat_history_area.width);
-        {
-            let cache = self.chat.render_cache.borrow();
-            ChatHistory::render_prebuilt_sections(
-                &cache.sections,
-                cache.total_lines,
-                chat_history_area,
-                buf,
-                self.chat.scroll,
-                self.chat.auto_scroll,
-            );
-        }
+        self.draw_chat(chat_history_area, buf);
         render_status(self, status_area, buf);
 
         if self.mode == UiMode::Chat && self.has_local_script_approval() {

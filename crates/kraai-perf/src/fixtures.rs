@@ -1,3 +1,4 @@
+pub(crate) mod conversation;
 pub(crate) mod history;
 #[cfg_attr(
     not(unix),

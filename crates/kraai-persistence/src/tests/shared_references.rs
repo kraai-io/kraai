@@ -108,7 +108,7 @@ async fn shared_records_fence_and_notify_every_surviving_fork() {
         assert!(
             observer
                 .messages()
-                .read_conversation(&SessionId::new(id))
+                .read_conversation(&SessionId::new(id), usize::MAX)
                 .await
                 .unwrap()
                 .is_some()

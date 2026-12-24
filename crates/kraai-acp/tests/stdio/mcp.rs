@@ -1,4 +1,4 @@
-mod fixture;
+pub mod fixture;
 
 use serde_json::{Value, json};
 
@@ -136,10 +136,6 @@ async fn http_attachments_call_tools_with_headers_and_remain_session_scoped() {
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
-    let shell = std::env::split_paths(&std::env::var_os("PATH").expect("PATH missing"))
-        .map(|directory| directory.join("sh"))
-        .find(|path| path.is_file())
-        .expect("sh unavailable");
     let mut harness = Harness::new(vec![
         script("stdio"),
         "done".into(),
@@ -148,10 +144,8 @@ async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
     ])
     .await;
     harness.initialize().await;
-    let record = harness.root.path().join("mcp-record");
-    let pid_file = harness.root.path().join("mcp-pid");
-    let config = json!({"name":"attached","command":shell,"args":["-c",fixture::STDIO],"env":[{"name":"ACP_MCP_RECORD","value":record},{"name":"ACP_MCP_PID","value":pid_file},{"name":"ACP_MCP_VALUE","value":"stdio env received"}]});
-    let id = session(&mut harness, json!([config.clone()])).await;
+    let server = fixture::StdioFixture::new(&harness);
+    let id = session(&mut harness, json!([server.config()])).await;
     let values = execute(&mut harness, &id).await;
     assert!(tool_status(&values, "completed"));
     assert!(values.iter().any(|value| {
@@ -169,7 +163,7 @@ async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
             .is_some_and(|payload| payload.to_string().contains("ACP stdio attached echo"))
     );
     assert_eq!(
-        tokio::fs::read_to_string(&record).await.unwrap(),
+        tokio::fs::read_to_string(&server.record).await.unwrap(),
         format!(
             "{}\nstdio env received\ncalled\n",
             tokio::fs::canonicalize(harness.root.path())
@@ -178,34 +172,14 @@ async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
                 .display()
         )
     );
-    let pid = tokio::fs::read_to_string(&pid_file).await.unwrap();
+    let pid = server.pid().await;
     load(&mut harness, &id, json!([])).await;
-    wait_for_exit(&shell, pid.trim()).await;
-    load(&mut harness, &id, json!([config])).await;
+    server.wait_for_exit(&pid).await;
+    load(&mut harness, &id, json!([server.config()])).await;
     assert!(tool_status(&execute(&mut harness, &id).await, "completed"));
-    let pid = tokio::fs::read_to_string(&pid_file).await.unwrap();
+    let pid = server.pid().await;
     harness.stop().await;
-    wait_for_exit(&shell, pid.trim()).await
-}
-
-#[cfg(unix)]
-async fn wait_for_exit(shell: &std::path::Path, pid: &str) {
-    kraai_test_support::hang_guard(async {
-        loop {
-            if !tokio::process::Command::new(shell)
-                .args(["-c", "kill -0 \"$1\" 2>/dev/null", "fixture", pid])
-                .status()
-                .await
-                .unwrap()
-                .success()
-            {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap()
+    server.wait_for_exit(&pid).await
 }
 
 #[tokio::test]

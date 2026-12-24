@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
-use kraai_io::http::{build_streaming_http_client, finite_request};
+use kraai_io::http::{LazyClient, build_streaming_http_client, finite_request};
 use kraai_provider_core::{
     ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
     Model, ModelCatalog, ModelConfig, ModelListing, ModelMetadataCache, ModelOptionsProtocol,
@@ -13,8 +13,8 @@ use kraai_provider_core::{
     checked_base_url, send_with_retry, validate_base_url,
 };
 use kraai_types::{ModelId, ProviderId};
+use reqwest::Response;
 use reqwest::header::{ACCEPT, HeaderValue};
-use reqwest::{Client, Response};
 
 use crate::request::{Responses, ResponsesTransport, ensure_success_response};
 
@@ -75,7 +75,7 @@ fn pricing_catalog(config: &DynamicConfig) -> ProviderPricingCatalog {
 
 pub struct OpenAiResponsesProvider {
     id: ProviderId,
-    client: Client,
+    client: LazyClient,
     base_url: String,
     auth: ApiKeyAuth,
     responses: Responses,
@@ -90,7 +90,7 @@ impl OpenAiResponsesProvider {
         Ok(Self {
             responses: Responses::new(id.clone(), OpenAiResponsesFactory::TYPE_ID),
             id,
-            client: build_streaming_http_client()?,
+            client: LazyClient::new(build_streaming_http_client),
             base_url,
             auth: ApiKeyAuth::resolve(config, ApiKeyHeader::Bearer)?,
             cached_models: ModelMetadataCache::default(),
@@ -161,11 +161,12 @@ impl Provider for OpenAiResponsesProvider {
     }
 
     async fn fetch_model_list(&self) -> Result<serde_json::Value> {
+        let client = self.client.get().await?;
         let response = send_with_retry(
             "list models",
             &DEFAULT_HTTP_RETRY_POLICY,
             &ProviderRequestContext::default(),
-            || finite_request(self.auth.apply(self.client.get(self.endpoint("models")))).send(),
+            || finite_request(self.auth.apply(client.get(self.endpoint("models")))).send(),
         )
         .await?;
         let response = ensure_success_response(LABEL, "list models", response).await?;
@@ -239,6 +240,7 @@ impl ResponsesTransport for OpenAiResponsesProvider {
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response> {
+        let client = self.client.get().await?;
         let response = send_with_retry(
             "responses",
             &DEFAULT_HTTP_RETRY_POLICY,
@@ -246,7 +248,7 @@ impl ResponsesTransport for OpenAiResponsesProvider {
             || {
                 let mut builder = self
                     .auth
-                    .apply(self.client.post(self.endpoint("responses")))
+                    .apply(client.post(self.endpoint("responses")))
                     .header(ACCEPT, HeaderValue::from_static("text/event-stream"))
                     .json(body);
                 for (name, value) in headers {

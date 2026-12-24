@@ -24,8 +24,7 @@ impl ProviderSet for DefaultProviders {
                 OpenAiCodexAuthController::new_with_options(options)
             })
             .await
-            .wrap_err("OpenAI auth initialization task failed")?
-            .wrap_err("Failed to initialize OpenAI auth")?,
+            .wrap_err("OpenAI auth initialization task failed")?,
         );
         let mut registry = ProviderRegistry::default();
         registry

@@ -16,6 +16,7 @@ mod legacy_layout;
 mod message_references;
 mod messages;
 mod model_lists;
+mod outline;
 mod preferences;
 mod provider_types;
 mod queue;
@@ -35,6 +36,7 @@ pub use leases::{
 pub use legacy_layout::move_legacy_state;
 pub use messages::{ConversationSnapshot, LinkRequest, MessageStore, SqliteMessageStore};
 pub use model_lists::{ModelListVersion, SqliteModelListStore, StoredModelList};
+pub use outline::MessageOutline;
 pub use preferences::{WorkspacePreferences, WorkspacePreferencesStore};
 pub use queue::{QueuedEntry, QueuedMessage};
 pub use repository::Persistence;

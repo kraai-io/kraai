@@ -420,7 +420,6 @@ impl App {
                         }
                         self.state.chat.invalidate();
                         self.reconcile_optimistic_messages();
-                        self.clamp_chat_scroll();
                     }
                     self.flush_session_model_save(&session_id);
                 }

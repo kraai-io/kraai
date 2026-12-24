@@ -100,7 +100,6 @@ impl App {
         {
             message.content = ConversationItem::Assistant { items: Vec::new() };
             self.state.chat.invalidate();
-            self.clamp_chat_scroll();
         }
     }
 
@@ -123,7 +122,6 @@ impl App {
             std::cmp::Ordering::Greater => return false,
         }
         self.mark_streamed(message_id);
-        self.clamp_chat_scroll();
         true
     }
 
@@ -136,7 +134,6 @@ impl App {
         };
         text.push_str(delta);
         self.mark_streamed(message_id);
-        self.clamp_chat_scroll();
         true
     }
 
@@ -205,7 +202,6 @@ impl App {
         }
         self.state.chat.invalidate();
         self.reconcile_optimistic_messages();
-        self.clamp_chat_scroll();
     }
 
     pub(super) fn upsert_message(&mut self, message: kraai_types::Message) {
@@ -218,7 +214,6 @@ impl App {
         self.state.chat.history.extend(history);
         self.state.chat.invalidate();
         self.reconcile_optimistic_messages();
-        self.clamp_chat_scroll();
     }
 
     pub(super) fn remove_messages(&mut self, message_ids: &[MessageId]) {
@@ -226,6 +221,5 @@ impl App {
             self.state.chat.history.remove(id);
         }
         self.state.chat.invalidate();
-        self.clamp_chat_scroll();
     }
 }

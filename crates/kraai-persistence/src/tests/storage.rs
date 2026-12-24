@@ -1,3 +1,5 @@
+use sha2::{Digest, Sha256};
+
 use super::*;
 
 #[tokio::test]
@@ -655,4 +657,119 @@ async fn a_later_close_finishes_cleanup_that_a_cancelled_close_left() {
     assert!(!wal.exists());
     drop(persistence);
     directory.close().unwrap();
+}
+
+#[tokio::test]
+async fn clients_opening_a_new_or_old_database_together_all_succeed() {
+    for version in [None, Some(3), Some(6), Some(7)] {
+        for _ in 0..10 {
+            let directory = tempfile::tempdir().unwrap();
+            if let Some(version) = version {
+                let connection =
+                    rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+                connection
+                    .execute_batch(include_str!("../schema.sql"))
+                    .unwrap();
+                connection
+                    .pragma_update(None, "user_version", version)
+                    .unwrap();
+            }
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let clients: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let runtime = tokio::runtime::Builder::new_current_thread()
+                                .build()
+                                .unwrap();
+                            start.wait();
+                            runtime.block_on(open_persistence(directory.path()))
+                        })
+                    })
+                    .collect();
+                for client in clients {
+                    client.join().unwrap().unwrap();
+                }
+            });
+        }
+    }
+}
+
+#[tokio::test]
+async fn opening_a_current_database_writes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = open_persistence(directory.path())
+        .await
+        .unwrap()
+        .sessions()
+        .sqlite_database();
+    database.close().await.unwrap();
+    let path = directory.path().join("kraai.sqlite3");
+    let before = std::fs::read(&path).unwrap();
+    let mut connection = rusqlite::Connection::open(&path).unwrap();
+    let writing = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+
+    let opened = open_persistence(directory.path()).await.unwrap();
+
+    assert!(opened.sessions().list().await.unwrap().is_empty());
+    let wal = std::fs::metadata(directory.path().join("kraai.sqlite3-wal")).unwrap();
+    assert_eq!(wal.len(), 0);
+    writing.rollback().unwrap();
+    drop(connection);
+    opened.sessions().sqlite_database().close().await.unwrap();
+    assert!(std::fs::read(&path).unwrap() == before);
+}
+
+#[tokio::test]
+async fn a_read_only_database_is_reported_on_opening() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = open_persistence(directory.path())
+        .await
+        .unwrap()
+        .sessions()
+        .sqlite_database();
+    database.close().await.unwrap();
+    let path = directory.path().join("kraai.sqlite3");
+    let writable = std::fs::metadata(&path).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&path, read_only).unwrap();
+
+    let error = open_persistence(directory.path()).await.err().unwrap();
+
+    std::fs::set_permissions(&path, writable).unwrap();
+    assert!(format!("{error:#}").contains("is read-only"), "{error:#}");
+}
+
+#[test]
+fn a_schema_change_comes_with_a_new_version() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(include_str!("../schema.sql"))
+        .unwrap();
+    let schema: Vec<String> = connection
+        .prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let words: Vec<&str> = schema
+        .iter()
+        .flat_map(|sql| sql.split_whitespace())
+        .collect();
+    let hash = Sha256::digest(words.join(" "));
+    assert_eq!(
+        (
+            database::SCHEMA_VERSION,
+            crate::preferences::hex_bytes(&hash).as_str()
+        ),
+        (
+            8,
+            "eb5a324ef18e4aca6b08da45bcf7d98cf1cd70eb3b6269f0858d65f961a9c7c9"
+        ),
+        "A database at the current version never runs schema.sql again, so raise SCHEMA_VERSION"
+    );
 }

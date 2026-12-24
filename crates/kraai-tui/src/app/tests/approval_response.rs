@@ -1,6 +1,6 @@
 use super::{
-    RuntimeEvent, RuntimeEventBridgeMessage, RuntimeResponse, pending_script, session_snapshot_at,
-    test_harness,
+    RuntimeEvent, RuntimeEventBridgeMessage, RuntimeResponse, chat_rows, pending_script,
+    session_snapshot_at, show_numbered_chat, test_harness, top_row,
 };
 use crate::app::types::{ScriptApprovalAction, ScriptPhase};
 use color_eyre::eyre::Result;
@@ -304,15 +304,15 @@ fn foreign_approval_keeps_the_composer_available_and_recovers_rejected_input() {
     harness.app.handle_paste("ello".into());
     assert_eq!(harness.app.state.composer.text, "hello");
 
-    harness.app.state.chat.render_cache.borrow_mut().total_lines = 100;
-    harness.app.state.chat.viewport_height = 20;
+    show_numbered_chat(&mut harness, 100);
+    chat_rows(&harness, 20);
     harness.app.handle_mouse_event(MouseEvent {
         kind: MouseEventKind::ScrollUp,
         column: 0,
         row: 0,
         modifiers: KeyModifiers::NONE,
     });
-    assert_eq!(harness.app.state.chat.scroll, 77);
+    assert_eq!(top_row(&harness, 20), "row 77");
     assert_eq!(harness.app.state.turn.approval_scroll.get(), 0);
 
     let area = Rect::new(0, 0, 80, 24);

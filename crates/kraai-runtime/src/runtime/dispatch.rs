@@ -55,7 +55,7 @@ impl RuntimeCore {
         };
         let (messages, older_history) = self
             .agent_manager
-            .history_page(&from, limit.min(super::session::SNAPSHOT_HISTORY_LIMIT))
+            .history_page(&from, limit.min(kraai_agent::SNAPSHOT_HISTORY_LIMIT))
             .await?;
         Ok(crate::HistoryPage {
             messages: messages

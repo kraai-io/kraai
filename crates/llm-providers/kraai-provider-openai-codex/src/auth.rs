@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kraai_io::fs::DirectoryBootstrap;
-use kraai_io::http::build_finite_http_client;
+use kraai_io::http::{LazyClient, build_finite_http_client};
 use kraai_io::lock::FileLock;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -94,7 +94,7 @@ impl OpenAiCodexRequestAuth {
 }
 
 struct Inner {
-    client: Client,
+    client: LazyClient,
     auth_directory: Arc<DirectoryBootstrap>,
     state: Arc<Mutex<ControllerState>>,
     login_gate: Mutex<()>,
@@ -184,12 +184,11 @@ struct RefreshResponse {
 }
 
 impl OpenAiCodexAuthController {
-    pub fn new_with_options(options: OpenAiCodexAuthControllerOptions) -> io::Result<Self> {
+    pub fn new_with_options(options: OpenAiCodexAuthControllerOptions) -> Self {
         Self::with_config(options.into())
     }
 
-    fn with_config(config: AuthConfig) -> io::Result<Self> {
-        let client = build_finite_http_client().map_err(io::Error::other)?;
+    fn with_config(config: AuthConfig) -> Self {
         let (updates, _) = broadcast::channel(32);
         let (auth, error) = match load_auth_file(&config.auth_path) {
             Ok(Some(auth)) => (Some(auth), None),
@@ -197,9 +196,9 @@ impl OpenAiCodexAuthController {
             Err(error) => (None, Some(format!("Failed to load OpenAI auth: {error}"))),
         };
 
-        Ok(Self {
+        Self {
             inner: Arc::new(Inner {
-                client,
+                client: LazyClient::new(build_finite_http_client),
                 auth_directory: Arc::new(DirectoryBootstrap::new(
                     config.storage_root.clone(),
                     config
@@ -219,7 +218,11 @@ impl OpenAiCodexAuthController {
                 updates,
                 config,
             }),
-        })
+        }
+    }
+
+    async fn client(&self) -> io::Result<&Client> {
+        self.inner.client.get().await.map_err(io::Error::other)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ProviderAuthStatus> {
@@ -243,6 +246,7 @@ impl OpenAiCodexAuthController {
     }
 
     pub async fn start_browser_login(&self) -> io::Result<ProviderAuthStatus> {
+        let client = self.client().await?.clone();
         let _login_guard = self.inner.login_gate.lock().await;
         self.cancel_pending_task_locked().await;
 
@@ -263,7 +267,6 @@ impl OpenAiCodexAuthController {
             &state,
         );
 
-        let client = self.inner.client.clone();
         let config = self.inner.config.clone();
         self.install_login_task(
             ProviderLoginState::BrowserPending(PendingBrowserLogin { auth_url }),
@@ -278,14 +281,13 @@ impl OpenAiCodexAuthController {
     }
 
     pub async fn start_device_code_login(&self) -> io::Result<ProviderAuthStatus> {
+        let client = self.client().await?.clone();
         let _login_guard = self.inner.login_gate.lock().await;
         self.cancel_pending_task_locked().await;
 
-        let device_code =
-            login::request_device_code(&self.inner.client, &self.inner.config).await?;
+        let device_code = login::request_device_code(&client, &self.inner.config).await?;
         let verification_url = format!("{}/codex/device", self.inner.config.issuer);
 
-        let client = self.inner.client.clone();
         let config = self.inner.config.clone();
         let device_auth_id = device_code.device_auth_id.clone();
         let user_code = device_code.user_code.clone();
@@ -416,8 +418,8 @@ impl OpenAiCodexAuthController {
         file_lock: &Arc<FileLock>,
     ) -> io::Result<OpenAiCodexRequestAuth> {
         let refresh_response = self
-            .inner
-            .client
+            .client()
+            .await?
             .post(format!("{}/oauth/token", self.inner.config.issuer))
             .header("Content-Type", "application/json")
             .json(&RefreshRequest {

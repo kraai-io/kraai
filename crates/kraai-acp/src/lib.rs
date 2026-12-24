@@ -107,6 +107,7 @@ impl Server {
             .get_session_snapshot(id.clone())
             .await
             .map_err(error::runtime)?;
+        let messages = history::read(&self.runtime, &snapshot).await?;
         if !session.ready.load(Ordering::Acquire) {
             let saved = self
                 .runtime
@@ -129,7 +130,7 @@ impl Server {
                 .map_err(error::runtime)?;
             session.defer_mcp(None);
         }
-        let messages = history::replay(&self.runtime, &snapshot, connection).await?;
+        history::replay(&self.runtime, &request.session_id, &messages, connection).await?;
         let mut render = render::Renderer::new(id, connection.clone(), snapshot.event_sequence);
         for message in &messages {
             render.absorb(message);

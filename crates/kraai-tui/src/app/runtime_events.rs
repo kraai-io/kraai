@@ -295,7 +295,6 @@ impl App {
             }
             Event::HistoryUpdated { session_id } => {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
-                    self.clamp_chat_scroll();
                     self.request_sync_for_session(&session_id);
                 } else {
                     self.request(RuntimeRequest::GetSessionSnapshot {

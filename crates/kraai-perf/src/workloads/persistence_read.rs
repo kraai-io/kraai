@@ -1,6 +1,7 @@
 use std::hint::black_box;
 
 use color_eyre::eyre::{OptionExt, Result, ensure};
+use kraai_agent::SNAPSHOT_HISTORY_LIMIT;
 use kraai_persistence::{ConversationSnapshot, Persistence};
 use kraai_types::SessionId;
 
@@ -25,7 +26,7 @@ impl Benchmark for Case {
     const NAME: &str = "persistence-read";
     const OPERATIONS: u64 = READS as u64;
     const DESCRIPTION: &str =
-        "Read a stored conversation of 400 messages of 2 KiB 16 times from an open database";
+        "Read a stored conversation of 400 messages of 2 KiB as opening its chat does, 16 times";
     const FIXTURES: &[&[u8]] = &[history::SOURCE];
 
     async fn setup(context: &Context) -> Result<Self::Fixture> {
@@ -49,7 +50,7 @@ impl Benchmark for Case {
                 fixture
                     .persistence
                     .messages()
-                    .read_conversation(&fixture.session)
+                    .read_conversation(&fixture.session, SNAPSHOT_HISTORY_LIMIT)
                     .await?,
             );
         }
@@ -62,7 +63,8 @@ impl Benchmark for Case {
         snapshot: Self::Output,
     ) -> Result<()> {
         ensure!(
-            snapshot.history.len() == MESSAGES,
+            snapshot.history.len() == SNAPSHOT_HISTORY_LIMIT
+                && snapshot.older.len() == MESSAGES - SNAPSHOT_HISTORY_LIMIT,
             "The stored conversation lost messages"
         );
         ensure!(

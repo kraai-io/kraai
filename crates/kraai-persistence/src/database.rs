@@ -2,18 +2,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Context, Result, ensure, eyre};
 use kraai_types::SessionId;
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, TransactionBehavior, params, types::ValueRef,
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
+    params, types::ValueRef,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
 pub(crate) const SCHEMA_VERSION: i64 = 8;
 const READER_CONNECTIONS: usize = 4;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(crate) struct LeaseTokens(Mutex<BTreeMap<SessionId, i64>>);
@@ -79,12 +81,21 @@ impl Database {
             .parent()
             .ok_or_else(|| eyre!("Database has no parent"))?;
         kraai_io::fs::create_dir_all(parent)?;
-        let mut connection = Connection::open(&self.path)
-            .with_context(|| format!("Failed to open database {}", self.path.display()))?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
-        )?;
+        let mut connection = self.connect()?;
+        ensure!(
+            !connection.is_readonly("main")?,
+            "Database {} is read-only",
+            self.path.display()
+        );
+        enable_wal(&connection)?;
+        connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+        if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {
+            self.update_schema(&mut connection)?;
+        }
+        Ok(connection)
+    }
+
+    fn update_schema(&self, connection: &mut Connection) -> Result<()> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
         ensure!(
@@ -105,14 +116,22 @@ impl Database {
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
-        Ok(connection)
+        Ok(())
     }
 
     fn open_reader(&self) -> Result<Connection> {
+        let connection = self.connect()?;
+        connection.execute_batch("PRAGMA query_only = ON")?;
+        Ok(connection)
+    }
+
+    fn connect(&self) -> Result<Connection> {
         let connection = Connection::open(&self.path)
             .with_context(|| format!("Failed to open database {}", self.path.display()))?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.execute_batch("PRAGMA query_only = ON")?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        // Otherwise SQLite parses a cached statement again whenever a parameter that its query
+        // planner compared with a literal is bound.
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         Ok(connection)
     }
 
@@ -239,6 +258,23 @@ impl Database {
     }
 }
 
+/// SQLite ignores the busy timeout here when another client is creating the same database, because
+/// the switch turns a read lock into a write lock.
+fn enable_wal(connection: &Connection) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match connection.execute_batch("PRAGMA journal_mode = WAL") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && started.elapsed() < BUSY_TIMEOUT =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
 pub(crate) fn begin_write(connection: &mut Connection) -> Result<Transaction<'_>> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     ensure_schema_not_newer(&transaction)?;
@@ -268,11 +304,8 @@ pub(crate) fn assert_owner(
     session: &SessionId,
 ) -> Result<()> {
     let ownership: Option<(bool, i64)> = connection
-        .query_row(
-            "SELECT lease_active, lease_token FROM sessions WHERE id = ?1",
-            [session.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        .prepare_cached("SELECT lease_active, lease_token FROM sessions WHERE id = ?1")?
+        .query_row([session.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     if let Some((active, token)) = ownership {
         if let Some(expected) = leases.get(session) {
@@ -300,10 +333,9 @@ pub(crate) fn assert_owner(
 }
 
 pub(crate) fn bump_revision(connection: &Connection, session: &SessionId) -> Result<()> {
-    connection.execute(
-        "UPDATE sessions SET revision = revision + 1 WHERE id = ?1",
-        [session.as_str()],
-    )?;
+    connection
+        .prepare_cached("UPDATE sessions SET revision = revision + 1 WHERE id = ?1")?
+        .execute([session.as_str()])?;
     Ok(())
 }
 
@@ -336,11 +368,8 @@ pub(crate) fn record_session(
     id: &str,
 ) -> Result<Option<SessionId>> {
     connection
-        .query_row(
-            "SELECT session_id FROM records WHERE kind = ?1 AND id = ?2",
-            params![kind, id],
-            |row| row.get::<_, Option<String>>(0),
-        )
+        .prepare_cached("SELECT session_id FROM records WHERE kind = ?1 AND id = ?2")?
+        .query_row(params![kind, id], |row| row.get::<_, Option<String>>(0))
         .optional()?
         .flatten()
         .map(parse_session_id)
@@ -355,12 +384,13 @@ pub(crate) fn write_record(
     value: &impl Serialize,
 ) -> Result<()> {
     let json = serde_json::to_string(value)?;
-    connection.execute(
-        "INSERT INTO records(kind, id, session_id, data) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data,
-         session_id = COALESCE(records.session_id, excluded.session_id)",
-        params![kind, id, session.map(SessionId::as_str), json],
-    )?;
+    connection
+        .prepare_cached(
+            "INSERT INTO records(kind, id, session_id, data) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data,
+             session_id = COALESCE(records.session_id, excluded.session_id)",
+        )?
+        .execute(params![kind, id, session.map(SessionId::as_str), json])?;
     if let Some(session) = session {
         bump_revision(connection, session)?;
     }
@@ -372,7 +402,7 @@ pub(crate) fn list_records<T: DeserializeOwned>(
     kind: &str,
     session: Option<&SessionId>,
 ) -> Result<Vec<T>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT data FROM records WHERE kind = ?1 AND (?2 IS NULL OR session_id = ?2) ORDER BY id",
     )?;
     let rows = statement.query_map(params![kind, session.map(SessionId::as_str)], |row| {
