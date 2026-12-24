@@ -11,6 +11,8 @@ crate::benchmark::register_workloads!(
     #[cfg(unix)]
     tui_typing_code,
     #[cfg(unix)]
+    tui_typing_table,
+    #[cfg(unix)]
     tui_open_chat,
     #[cfg(unix)]
     tui_scroll_chat,
