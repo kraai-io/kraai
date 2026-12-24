@@ -94,14 +94,16 @@ async fn requests_go_to_the_responses_endpoint_with_a_raw_script_tool() {
             &id,
             ProviderRequest {
                 measured: None,
-                messages: vec![
+                messages: [
                     ConversationItem::System {
                         text: "Be brief.".into(),
                     },
                     ConversationItem::User {
                         content: "Count the files.".into(),
                     },
-                ],
+                ]
+                .map(kraai_provider_core::RequestItem::from)
+                .into(),
                 script_tool: Some(ScriptToolDefinition::nushell()),
                 options: Default::default(),
             },
@@ -214,9 +216,11 @@ async fn reasoning_requests_keep_the_model_default_reasoning_context() {
             &id,
             ProviderRequest {
                 measured: None,
-                messages: vec![ConversationItem::User {
+                messages: [ConversationItem::User {
                     content: "Hello".into(),
-                }],
+                }]
+                .map(kraai_provider_core::RequestItem::from)
+                .into(),
                 script_tool: None,
                 options,
             },

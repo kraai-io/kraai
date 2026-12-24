@@ -57,7 +57,7 @@ impl Provider for MockProvider {
         let last_content = request
             .messages
             .last()
-            .map(kraai_types::ConversationItem::display_text)
+            .map(|item| item.display_text())
             .unwrap_or_default();
         let response = format!("Streamed response to: {last_content}");
         let events = vec![Ok(ProviderStreamEvent::TextDelta {

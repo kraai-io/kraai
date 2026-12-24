@@ -1,5 +1,3 @@
-use kraai_types::ConversationItem;
-
 use crate::ProviderRequest;
 
 const COMPACTION_RESERVE_PERCENT: usize = 20;
@@ -20,7 +18,7 @@ impl ProviderRequest {
             .get(start..)
             .unwrap_or_default()
             .iter()
-            .map(ConversationItem::estimated_tokens)
+            .map(crate::RequestItem::estimated_tokens)
             .fold(measured, usize::saturating_add)
     }
 }

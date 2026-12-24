@@ -40,7 +40,7 @@ fn request(
     options: ModelOptionValues,
 ) -> ProviderRequest {
     ProviderRequest {
-        messages,
+        messages: messages.into_iter().map(Into::into).collect(),
         script_tool: tool.then(ScriptToolDefinition::nushell),
         options,
         measured: None,

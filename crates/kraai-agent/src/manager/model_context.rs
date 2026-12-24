@@ -2,10 +2,12 @@ use super::*;
 use crate::compaction::{Assembled, AssemblyBase, ContextCompaction, SavedContext, assemble};
 use crate::context_plan::{self, CompactionEstimate, Economics, Pressure, Rebuild};
 use crate::rereads::{self, drops::OpenText};
+use crate::turn_history::HistoryMessage;
 use kraai_persistence::{
-    CacheObservation, ContextRefresh, DroppedRead, ModelLayout, ModelLayouts, ReplyUsage,
-    RequestLayout,
+    CacheObservation, CompactionCheckpoint, ContextRefresh, DroppedRead, ModelLayout, ModelLayouts,
+    ReplyUsage, RequestLayout,
 };
+use kraai_provider_core::RequestItem;
 
 const REFRESH_ATTEMPTS: usize = 3;
 
@@ -22,11 +24,18 @@ pub(super) struct ModelTarget<'a> {
     pub(super) providers: &'a ProviderManager,
 }
 
+#[derive(Default)]
+pub(super) struct ModelHistory {
+    pub(super) messages: Vec<HistoryMessage>,
+    pub(super) after_checkpoint: usize,
+    pub(super) checkpoint: Option<CompactionCheckpoint>,
+}
+
 #[derive(Clone, Copy)]
 struct RefreshInput<'a> {
     session_id: &'a SessionId,
-    history: &'a Arc<[Message]>,
-    previous: Option<&'a kraai_persistence::CompactionCheckpoint>,
+    history: &'a Arc<[HistoryMessage]>,
+    previous: Option<&'a CompactionCheckpoint>,
     pinned_user: Option<&'a ConversationItem>,
     latest: &'a MessageId,
     prompt: &'a prompts::TurnSystemPrompt,
@@ -51,18 +60,45 @@ impl AgentManager {
 
     pub(super) async fn get_model_history(
         &self,
+        session_id: &SessionId,
         from: &MessageId,
         identity: (&ProviderId, &ModelId),
         provider_type: Option<&str>,
         latest_user_pending: bool,
-    ) -> AgentResult<Vec<Message>> {
-        let store = self.persistence.compactions().clone();
+    ) -> AgentResult<ModelHistory> {
+        let store = self.persistence.compactions();
+        let known = self.turn_history(session_id);
         let mut cursor = HistoryCursor::new(self.message_store.as_ref(), Some(from.clone()));
-        let mut history = Vec::new();
-        let mut covered = false;
+        let mut walked: Vec<HistoryMessage> = Vec::new();
+        let mut checkpoint = None;
+        let mut covered_user = None;
         let mut found_user = latest_user_pending;
-        'walk: while let Some(page) = cursor.next_page().await? {
-            let boundaries = if covered {
+        let mut passed_known = false;
+        while (checkpoint.is_none() || !found_user)
+            && let Some(next) = cursor.next_id()
+        {
+            if checkpoint.is_some()
+                && let Some(user) = known.latest_user_from(next)
+            {
+                covered_user = Some(user.clone());
+                break;
+            }
+            let page: Vec<HistoryMessage> =
+                if !passed_known && let Some(messages) = known.through(next) {
+                    passed_known = true;
+                    cursor.pass(messages.iter().rev().map(|message| &**message))?;
+                    messages.iter().rev().cloned().collect()
+                } else {
+                    let page = cursor.next_page().await?.unwrap_or_default();
+                    page.into_iter()
+                        .map(|message| {
+                            let same = (!passed_known).then(|| known.get(&message.id)).flatten();
+                            passed_known |= known.starts_at(&message.id);
+                            same.cloned().unwrap_or_else(|| message.into())
+                        })
+                        .collect()
+                };
+            let mut boundaries = if checkpoint.is_some() {
                 HashMap::new()
             } else {
                 store
@@ -75,52 +111,61 @@ impl AgentManager {
                     .await?
             };
             for message in page {
-                let user = matches!(message.content, ConversationItem::User { .. });
-                let boundary = boundaries.contains_key(&message.id);
-                if !covered || (!found_user && user) {
-                    history.push(message);
+                if checkpoint.is_none() {
+                    checkpoint = boundaries.remove(&message.id);
+                    found_user |= message.is_user();
+                    walked.push(message);
+                } else if message.is_user() {
+                    found_user = true;
+                    covered_user = Some(message);
                 }
-                found_user |= user;
-                covered |= boundary;
-                if covered && found_user {
-                    break 'walk;
+                if checkpoint.is_some() && found_user {
+                    break;
                 }
             }
         }
-        history.reverse();
-        Ok(history)
+        self.remember_turn_history(
+            session_id,
+            TurnHistory::new(from, &walked, covered_user.clone()),
+        );
+        let after_checkpoint = checkpoint
+            .as_ref()
+            .map_or(0, |_| 1 + usize::from(covered_user.is_some()));
+        walked.extend(covered_user);
+        walked.reverse();
+        Ok(ModelHistory {
+            messages: walked,
+            after_checkpoint,
+            checkpoint,
+        })
     }
 
     pub(super) async fn retained_history(
         &self,
+        session_id: &SessionId,
         from: &MessageId,
         identity: (&ProviderId, &ModelId),
-    ) -> AgentResult<Vec<Message>> {
-        let provider_type = self.provider_type(identity.0);
-        let history = self
-            .get_model_history(from, identity, provider_type, false)
-            .await?;
-        let checkpoints = self
-            .persistence
-            .compactions()
-            .compatible_checkpoints(
-                history.iter().map(|message| &message.id),
-                identity.0,
-                provider_type,
-                identity.1,
+    ) -> AgentResult<Vec<HistoryMessage>> {
+        let ModelHistory {
+            mut messages,
+            after_checkpoint,
+            ..
+        } = self
+            .get_model_history(
+                session_id,
+                from,
+                identity,
+                self.provider_type(identity.0),
+                false,
             )
             .await?;
-        let start = history
-            .iter()
-            .rposition(|message| checkpoints.contains_key(&message.id))
-            .map_or(0, |index| index + 1);
-        Ok(history.into_iter().skip(start).collect())
+        Ok(messages.split_off(after_checkpoint))
     }
 
     pub(super) async fn build_model_context(
         &self,
         session_id: &SessionId,
-        history: Vec<Message>,
+        history: ModelHistory,
         prompt: &prompts::TurnSystemPrompt,
         script_tool: Option<ScriptToolDefinition>,
         compaction_point: Option<usize>,
@@ -130,32 +175,17 @@ impl AgentManager {
             selection,
             providers,
         } = target;
-        let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
-        let provider_type = providers.provider_type(provider_id).ok();
-        let store = self.persistence.compactions().clone();
-        let mut checkpoints = store
-            .compatible_checkpoints(
-                history.iter().map(|message| &message.id),
-                provider_id,
-                provider_type,
-                model_id,
-            )
-            .await?;
-        let (start, previous) = history
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, message)| {
-                checkpoints
-                    .remove(&message.id)
-                    .map(|checkpoint| (index + 1, Some(checkpoint)))
-            })
-            .unwrap_or((0, None));
+        let provider_type = providers.provider_type(&selection.provider_id).ok();
+        let ModelHistory {
+            messages: history,
+            after_checkpoint: start,
+            checkpoint: previous,
+        } = history;
         let latest_user = history
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, message)| matches!(message.content, ConversationItem::User { .. }));
+            .find(|(_, message)| message.is_user());
         let pinned_user = latest_user
             .filter(|(index, _)| *index < start)
             .filter(|_| {
@@ -180,7 +210,7 @@ impl AgentManager {
             .last()
             .map(|message| message.id.clone())
             .ok_or_else(|| eyre!("Cannot prepare file context without a conversation message"))?;
-        let history: Arc<[Message]> = history.into_iter().skip(start).collect();
+        let history: Arc<[HistoryMessage]> = history.into_iter().skip(start).collect();
         let input = RefreshInput {
             session_id,
             history: &history,
@@ -275,7 +305,7 @@ impl AgentManager {
             .request
             .messages
             .iter()
-            .map(ConversationItem::estimated_tokens)
+            .map(RequestItem::estimated_tokens)
             .collect();
         let pressure = compaction_point.map(|compaction_point| Pressure {
             compaction_point,
@@ -405,9 +435,9 @@ impl AgentManager {
                 )
             })
         {
-            let item = ConversationItem::FileContext {
+            let item = RequestItem::from(ConversationItem::FileContext {
                 text: entry.text.clone(),
-            };
+            });
             items.push(context_plan::item_hash(&item));
             digests = context_plan::prefix_digests(&items);
             request.messages.push(item);
@@ -491,7 +521,7 @@ impl AgentManager {
     async fn cache_observation(
         &self,
         session_id: &SessionId,
-        history: &[Message],
+        history: &[HistoryMessage],
         submitted: Option<&RequestLayout>,
         selection: &kraai_types::ModelSelection,
     ) -> Option<CacheObservation> {
@@ -523,7 +553,7 @@ impl AgentManager {
 
 /// The usage reported for the last sent request, unless it was already recorded.
 fn unrecorded_reply(
-    history: &[Message],
+    history: &[HistoryMessage],
     submitted: Option<&RequestLayout>,
     selection: &kraai_types::ModelSelection,
 ) -> Option<ReplyUsage> {
@@ -588,8 +618,8 @@ struct Reported {
 impl Measurements {
     /// `candidate` is the request being built, with the prefix digests of its items.
     fn new(
-        history: &[Message],
-        previous: Option<&kraai_persistence::CompactionCheckpoint>,
+        history: &[HistoryMessage],
+        previous: Option<&CompactionCheckpoint>,
         selection: &kraai_types::ModelSelection,
         layouts: Option<&ModelLayouts>,
         (candidate, digests): (&crate::compaction::Assembled, &[u64]),
@@ -730,11 +760,14 @@ fn prefix_tokens(request: &ProviderRequest, items: usize) -> usize {
         .messages
         .iter()
         .take(items)
-        .map(ConversationItem::estimated_tokens)
+        .map(RequestItem::estimated_tokens)
         .fold(0, usize::saturating_add)
 }
 
-fn last_output_tokens(history: &[Message], selection: &kraai_types::ModelSelection) -> usize {
+fn last_output_tokens(
+    history: &[HistoryMessage],
+    selection: &kraai_types::ModelSelection,
+) -> usize {
     history
         .iter()
         .rev()
@@ -757,7 +790,7 @@ fn compaction_estimate(
     candidate: &crate::compaction::Assembled,
     tokens: &[usize],
     entries: &[kraai_persistence::ContextEntry],
-    previous: Option<&kraai_persistence::CompactionCheckpoint>,
+    previous: Option<&CompactionCheckpoint>,
     output_tokens: usize,
     tail_start: usize,
     native: bool,
@@ -780,7 +813,7 @@ fn compaction_estimate(
         .iter()
         .zip(tokens)
         .take(tail_item)
-        .filter(|(item, _)| matches!(item, ConversationItem::User { .. }))
+        .filter(|(item, _)| matches!(***item, ConversationItem::User { .. }))
         .map(|(_, tokens)| *tokens)
         .fold(0, usize::saturating_add)
         .min(user_budget);
@@ -810,7 +843,7 @@ fn compaction_estimate(
 /// The drop each history item would get, by request position, and the tokens each item would
 /// shed. Nothing before reasoning the provider may discard is dropped.
 fn drop_open_reads(
-    history: &[Message],
+    history: &[HistoryMessage],
     candidate: &Assembled,
     tokens: &[usize],
     opaque_reasoning: Option<usize>,
@@ -832,7 +865,8 @@ fn drop_open_reads(
         let Some(drop) = rereads::drops::drop_open_reads(&message.id, item, &open) else {
             continue;
         };
-        let after = rereads::drops::apply(item.clone(), &[&drop]).estimated_tokens();
+        let after =
+            rereads::drops::apply(ConversationItem::clone(item), &[&drop]).estimated_tokens();
         if let (Some(saved), Some(before)) = (savings.get_mut(position), tokens.get(position)) {
             *saved = before.saturating_sub(after);
         }

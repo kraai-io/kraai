@@ -69,9 +69,12 @@ async fn explicit_continuation_matches_message_submission_after_restoring_sessio
     let mut normal_history = normal.provider_request.messages;
     assert_eq!(
         normal_history.pop(),
-        Some(ConversationItem::User {
-            content: "next".into()
-        })
+        Some(
+            ConversationItem::User {
+                content: "next".into()
+            }
+            .into()
+        )
     );
     assert_eq!(continuation.provider_request.messages, normal_history);
     assert_eq!(

@@ -1,6 +1,6 @@
 use color_eyre::Result;
 use futures::stream::BoxStream;
-use kraai_types::{ConversationItem, ModelId, ProviderId};
+use kraai_types::{ModelId, ProviderId};
 use serde::{Deserialize, Serialize};
 
 use crate::config::ModelConfig;
@@ -72,7 +72,7 @@ pub trait Provider: Send + Sync {
 
 #[derive(Debug, Clone)]
 pub struct ProviderRequest {
-    pub messages: Vec<ConversationItem>,
+    pub messages: Vec<crate::RequestItem>,
     pub script_tool: Option<crate::ScriptToolDefinition>,
     pub options: kraai_types::ModelOptionValues,
     pub measured: Option<crate::MeasuredInput>,

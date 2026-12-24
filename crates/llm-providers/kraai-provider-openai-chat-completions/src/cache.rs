@@ -48,7 +48,7 @@ impl CacheHints {
     }
 }
 
-pub fn mark_breakpoints(messages: &mut [RequestMessage]) {
+pub fn mark_breakpoints(messages: &mut [RequestMessage<'_>]) {
     let system = messages
         .iter()
         .position(|message| matches!(message, RequestMessage::System { .. }))
@@ -68,7 +68,9 @@ pub fn mark_breakpoints(messages: &mut [RequestMessage]) {
     }
 }
 
-fn breakpoint_content(message: &mut RequestMessage) -> Option<&mut RequestContent> {
+fn breakpoint_content<'a, 'm>(
+    message: &'m mut RequestMessage<'a>,
+) -> Option<&'m mut RequestContent<'a>> {
     match message {
         RequestMessage::System { content }
         | RequestMessage::User { content }
@@ -77,7 +79,7 @@ fn breakpoint_content(message: &mut RequestMessage) -> Option<&mut RequestConten
     }
 }
 
-fn has_breakpoint_text(message: &RequestMessage) -> bool {
+fn has_breakpoint_text(message: &RequestMessage<'_>) -> bool {
     match message {
         RequestMessage::System { content }
         | RequestMessage::User { content }
@@ -89,11 +91,11 @@ fn has_breakpoint_text(message: &RequestMessage) -> bool {
     }
 }
 
-fn is_text(part: &RequestContentPart) -> bool {
+fn is_text(part: &RequestContentPart<'_>) -> bool {
     matches!(part, RequestContentPart::Text { text, .. } if !text.is_empty())
 }
 
-fn mark(content: &mut RequestContent) {
+fn mark(content: &mut RequestContent<'_>) {
     if let RequestContent::Text(text) = content {
         *content = RequestContent::Parts(vec![RequestContentPart::Text {
             text: std::mem::take(text),

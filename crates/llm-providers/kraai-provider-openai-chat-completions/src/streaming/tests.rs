@@ -475,39 +475,38 @@ async fn structured_reasoning_fragments_survive_tool_continuation() {
     };
     assert_eq!(payload, &json!({"reasoning_details":expected}));
     let provider_id = kraai_types::ProviderId::new("fixture");
-    let wire = crate::messages::normalize_chat_messages(
-        vec![
-            kraai_types::ConversationItem::Assistant {
-                items: vec![
-                    kraai_types::AssistantItem::Reasoning {
-                        provider_id: provider_id.clone(),
-                        provider_type: "openai-chat-completions".into(),
-                        payload: payload.clone(),
-                    },
-                    kraai_types::AssistantItem::ScriptCall(ScriptCall {
-                        call_id: ToolCallId::new("call-1"),
-                        name: "kraai_nushell".into(),
-                        input: "ls".into(),
-                        arguments_error: None,
-                        rewrite: None,
-                    }),
-                ],
-            },
-            kraai_types::ConversationItem::ScriptResult {
-                outcome: kraai_execution_types::ScriptExecutionOutcome {
-                    status: kraai_execution_types::ScriptExecutionStatus::Completed,
-                    exit_code: Some(0),
+    let history = [
+        kraai_types::ConversationItem::Assistant {
+            items: vec![
+                kraai_types::AssistantItem::Reasoning {
+                    provider_id: provider_id.clone(),
+                    provider_type: "openai-chat-completions".into(),
+                    payload: payload.clone(),
                 },
-                call_id: ToolCallId::new("call-1"),
-                output: "files".into(),
-                abridged: None,
+                kraai_types::AssistantItem::ScriptCall(ScriptCall {
+                    call_id: ToolCallId::new("call-1"),
+                    name: "kraai_nushell".into(),
+                    input: "ls".into(),
+                    arguments_error: None,
+                    rewrite: None,
+                }),
+            ],
+        },
+        kraai_types::ConversationItem::ScriptResult {
+            outcome: kraai_execution_types::ScriptExecutionOutcome {
+                status: kraai_execution_types::ScriptExecutionStatus::Completed,
+                exit_code: Some(0),
             },
-        ],
-        &kraai_provider_core::ResolvedImages::default(),
-        &provider_id,
-        "openai-chat-completions",
-    )
-    .unwrap();
+            call_id: ToolCallId::new("call-1"),
+            output: "files".into(),
+            abridged: None,
+        },
+    ];
+    let history: Vec<_> =
+        kraai_provider_core::prepare_history(&history, &provider_id, "openai-chat-completions")
+            .collect();
+    let images = kraai_provider_core::ResolvedImages::default();
+    let wire = crate::messages::normalize_chat_messages(&history, &images).unwrap();
     let wire = serde_json::to_value(wire).unwrap();
     assert_eq!(wire[0]["reasoning_details"], expected);
     assert_eq!(wire[0]["tool_calls"][0]["id"], "call-1");

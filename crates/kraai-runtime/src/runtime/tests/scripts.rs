@@ -692,7 +692,7 @@ async fn invalid_tool_call_fails_without_running_and_replays_raw_call() {
         })
         .expect("retry request is missing the invalid call");
     assert!(matches!(
-        retry.get(call + 1),
+        retry.get(call + 1).map(|item| &**item),
         Some(kraai_types::ConversationItem::ScriptResult { call_id, output, .. })
             if call_id.as_str() == "call-1" && output.display_text().contains(&diagnostic)
     ));

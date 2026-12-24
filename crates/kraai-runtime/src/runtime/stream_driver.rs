@@ -334,12 +334,12 @@ impl StreamReader {
                             let limit = model.and_then(|model| {
                                 model.output_limit(outgoing.request.input_tokens())
                             });
-                            outgoing
-                                .request
-                                .messages
-                                .push(ConversationItem::FileContext {
+                            outgoing.request.messages.push(
+                                ConversationItem::FileContext {
                                     text: output_limit_notice(limit),
-                                });
+                                }
+                                .into(),
+                            );
                             None
                         }
                         None if response.is_empty() => {
@@ -485,12 +485,12 @@ impl StreamReader {
             });
         }
         if *retries == 0 {
-            outgoing
-                .request
-                .messages
-                .push(ConversationItem::FileContext {
+            outgoing.request.messages.push(
+                ConversationItem::FileContext {
                     text: String::from(EMPTY_RESPONSE_NOTICE),
-                });
+                }
+                .into(),
+            );
         }
         *retries += 1;
         self.restart(
@@ -789,7 +789,7 @@ fn protocol_boundary(call: ScriptCall, mut rewrites: ScriptRewrites) -> Complete
 #[cfg(debug_assertions)]
 fn log_file_contexts(session_id: &SessionId, message_id: &MessageId, request: &ProviderRequest) {
     for (position, item) in request.messages.iter().enumerate() {
-        if let ConversationItem::FileContext { text } = item {
+        if let ConversationItem::FileContext { text } = &**item {
             tracing::info!(
                 session_id = %session_id,
                 request_id = %message_id,

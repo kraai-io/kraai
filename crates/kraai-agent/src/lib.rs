@@ -9,6 +9,7 @@ mod request_usage;
 mod rereads;
 pub use request_usage::{AuxiliaryRequestUsage, AuxiliaryUsageRecorder};
 mod skills;
+mod turn_history;
 
 pub use compaction::{CompactionOutcome, ContextCompaction, SavedContext};
 pub use skills::discover_skill_read_roots;

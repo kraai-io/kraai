@@ -173,6 +173,9 @@ impl SessionActor {
                     .await?;
                 let pending = PendingScriptApproval { request, additions };
                 let script = pending_script_info(&pending);
+                self.runtime
+                    .agent_manager
+                    .release_turn_history(&self.session_id);
                 self.state = TurnState::AwaitingApproval(Box::new(pending));
                 self.runtime.send_event(Event::ScriptApprovalRequested {
                     session_id: self.session_id.clone(),

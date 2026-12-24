@@ -21,6 +21,9 @@ fn fingerprint(item: &ResponsesRequestItem) -> Option<[u8; 32]> {
 
 impl RejectedReasoning {
     pub(crate) fn filter(&self, items: &mut Vec<ResponsesRequestItem>) {
+        if self.fingerprints.is_empty() {
+            return;
+        }
         items
             .retain(|item| fingerprint(item).is_none_or(|hash| !self.fingerprints.contains(&hash)));
     }

@@ -93,6 +93,24 @@ impl<'a> HistoryCursor<'a> {
         self
     }
 
+    pub fn next_id(&self) -> Option<&MessageId> {
+        self.next.as_ref()
+    }
+
+    pub fn pass<'m>(&mut self, messages: impl IntoIterator<Item = &'m Message>) -> Result<()> {
+        let mut last = None;
+        for message in messages {
+            if !self.visited.insert(message.id.clone()) {
+                return Err(history_cycle(&message.id));
+            }
+            last = Some(message);
+        }
+        if let Some(last) = last {
+            self.next.clone_from(&last.parent_id);
+        }
+        Ok(())
+    }
+
     pub async fn next_page(&mut self) -> Result<Option<Vec<Message>>> {
         let Some(mut cursor) = self.next.take() else {
             return Ok(None);

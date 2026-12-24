@@ -114,7 +114,7 @@ async fn failed_preparation_appends_no_history() {
         .messages
         .iter()
         .filter_map(|item| {
-            if let ConversationItem::User { content } = item {
+            if let ConversationItem::User { content } = &**item {
                 Some(content.as_text().unwrap_or(""))
             } else {
                 None

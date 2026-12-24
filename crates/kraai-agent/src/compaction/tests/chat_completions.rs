@@ -83,10 +83,12 @@ async fn chat_completions_compaction_replays_tools_and_resumes_with_native_calls
         byte_length: 3,
     };
     for message in &mut context.original.messages {
-        if let ConversationItem::ScriptResult { output, .. } = message {
+        let mut item = ConversationItem::clone(message);
+        if let ConversationItem::ScriptResult { output, .. } = &mut item {
             output.0.push(kraai_types::ContentPart::Image {
                 image: image.clone(),
             });
+            *message = item.into();
         }
     }
     context = context.with_image_resolver(Arc::new(TestImageResolver));
@@ -106,7 +108,7 @@ async fn chat_completions_compaction_replays_tools_and_resumes_with_native_calls
             .request
             .messages
             .iter()
-            .any(|message| matches!(message, ConversationItem::ScriptResult { .. }))
+            .any(|message| matches!(&**message, ConversationItem::ScriptResult { .. }))
     );
     let mut stream = providers
         .generate_reply_stream(

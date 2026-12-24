@@ -6,10 +6,13 @@ use kraai_persistence::{
     CompactionCheckpoint, ContextEntry, ContextStateStore, DroppedRead, RequestUsageStore,
     SqliteCompactionStore,
 };
-use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest};
+use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest, RequestItem};
 use kraai_types::{
-    ConversationItem, Message, MessageId, ModelId, ProviderId, RequestUsage, SessionId,
+    ContentPart, ConversationItem, MessageContent, MessageId, ModelId, ProviderId, RequestUsage,
+    SessionId,
 };
+
+use crate::turn_history::HistoryMessage;
 
 mod summary;
 #[cfg(test)]
@@ -27,7 +30,7 @@ pub struct ContextCompaction {
     pub(crate) dropped: Vec<DroppedRead>,
     /// The context generation `entries` were saved at.
     pub(crate) generation: u64,
-    pub(crate) history: Arc<[Message]>,
+    pub(crate) history: Arc<[HistoryMessage]>,
     pub(crate) message_indices: Vec<usize>,
     /// The provider-reported size of a request that ends with each history message, taken from
     /// the usage of the response that followed it.
@@ -85,15 +88,18 @@ pub(crate) struct AssemblyBase<'a> {
 pub(crate) fn assemble(
     base: &AssemblyBase<'_>,
     entries: &[ContextEntry],
-    history: &[Message],
+    history: &[HistoryMessage],
     dropped: &[DroppedRead],
 ) -> Assembled {
-    let mut messages = vec![ConversationItem::System {
-        text: base.prefix.to_string(),
-    }];
-    messages.extend(base.pinned_user.cloned());
+    let mut messages: Vec<RequestItem> = vec![
+        ConversationItem::System {
+            text: base.prefix.to_string(),
+        }
+        .into(),
+    ];
+    messages.extend(base.pinned_user.cloned().map(Into::into));
     if let Some(checkpoint) = base.previous {
-        messages.extend(checkpoint.replacement.clone());
+        messages.extend(checkpoint.replacement.iter().cloned().map(Into::into));
     }
     let leading = messages.len();
     let mut slots = vec![None; leading];
@@ -114,7 +120,7 @@ pub(crate) fn assemble(
                 .or_default()
                 .push((index, text)),
             None => {
-                messages.push(ConversationItem::FileContext { text });
+                messages.push(ConversationItem::FileContext { text }.into());
                 slots.push(Some(index));
             }
         }
@@ -124,16 +130,10 @@ pub(crate) fn assemble(
     let dropped = crate::rereads::drops::by_message(dropped);
     for message in history {
         indices.push(messages.len());
-        messages.push(crate::rereads::drops::apply(
-            crate::rereads::model_item(&message.content, &retained),
-            dropped
-                .get(&message.id)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        ));
+        messages.push(crate::rereads::request_item(message, &retained, &dropped));
         slots.push(None);
         for (index, text) in anchored.remove(&message.id).into_iter().flatten() {
-            messages.push(ConversationItem::FileContext { text });
+            messages.push(ConversationItem::FileContext { text }.into());
             slots.push(Some(index));
         }
     }
@@ -265,10 +265,7 @@ impl ContextCompaction {
                                 let items = *indices.get(end - start)?;
                                 let prefixes = estimates.get_or_insert_with(|| {
                                     crate::context_plan::token_prefixes(
-                                        source
-                                            .messages
-                                            .iter()
-                                            .map(ConversationItem::estimated_tokens),
+                                        source.messages.iter().map(RequestItem::estimated_tokens),
                                     )
                                 });
                                 prefixes.get(items).copied()
@@ -392,11 +389,14 @@ impl ContextCompaction {
     }
 }
 
-fn retained_users(messages: &[ConversationItem], token_budget: usize) -> Vec<ConversationItem> {
+fn retained_users(
+    messages: &[impl std::borrow::Borrow<ConversationItem>],
+    token_budget: usize,
+) -> Vec<ConversationItem> {
     let mut remaining = token_budget.saturating_mul(kraai_types::BYTES_PER_TOKEN);
     let mut retained = Vec::new();
     for item in messages.iter().rev() {
-        let ConversationItem::User { content } = item else {
+        let ConversationItem::User { content } = item.borrow() else {
             continue;
         };
         if remaining == 0 {
@@ -424,26 +424,55 @@ pub(crate) fn limit_request_images(request: &mut ProviderRequest) {
     let mut count = 0usize;
     let mut bytes = 0u64;
     for message in request.messages.iter_mut().rev() {
-        let content = match message {
-            ConversationItem::User { content } => content,
-            ConversationItem::ScriptResult { output, .. } => output,
-            ConversationItem::FileContext { .. }
-            | ConversationItem::Compaction { .. }
-            | ConversationItem::System { .. }
-            | ConversationItem::Assistant { .. } => continue,
+        let Some(content) = image_content(message) else {
+            continue;
         };
-        for part in content.0.iter_mut().rev() {
-            if let kraai_types::ContentPart::Image { image } = part {
+        let omitted: Vec<_> = content
+            .parts()
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(index, part)| {
+                let ContentPart::Image { image } = part else {
+                    return None;
+                };
                 if count < kraai_execution_types::image::MAX_REQUEST_IMAGES
                     && bytes.saturating_add(image.byte_length)
                         <= kraai_execution_types::image::MAX_REQUEST_IMAGE_BYTES
                 {
                     count += 1;
                     bytes += image.byte_length;
-                } else {
-                    *part = kraai_types::ContentPart::omitted_image(image);
+                    return None;
+                }
+                Some((index, ContentPart::omitted_image(image)))
+            })
+            .collect();
+        if omitted.is_empty() {
+            continue;
+        }
+        let mut item = ConversationItem::clone(message);
+        if let ConversationItem::User { content }
+        | ConversationItem::ScriptResult {
+            output: content, ..
+        } = &mut item
+        {
+            for (index, part) in omitted {
+                if let Some(shown) = content.0.get_mut(index) {
+                    *shown = part;
                 }
             }
         }
+        *message = item.into();
+    }
+}
+
+fn image_content(item: &ConversationItem) -> Option<&MessageContent> {
+    match item {
+        ConversationItem::User { content } => Some(content),
+        ConversationItem::ScriptResult { output, .. } => Some(output),
+        ConversationItem::FileContext { .. }
+        | ConversationItem::Compaction { .. }
+        | ConversationItem::System { .. }
+        | ConversationItem::Assistant { .. } => None,
     }
 }

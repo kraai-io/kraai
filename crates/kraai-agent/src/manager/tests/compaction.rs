@@ -33,7 +33,7 @@ fn checkpoint(
     }
 }
 
-async fn context(manager: &AgentManager, session: &SessionId) -> Vec<Message> {
+async fn context(manager: &AgentManager, session: &SessionId) -> model_context::ModelHistory {
     let tip = manager
         .get_tip(session)
         .await
@@ -41,6 +41,7 @@ async fn context(manager: &AgentManager, session: &SessionId) -> Vec<Message> {
         .expect("missing tip");
     manager
         .get_model_history(
+            session,
             &tip,
             (&ProviderId::new("mock"), &ModelId::new("mock-model")),
             Some("mock"),
@@ -136,7 +137,7 @@ async fn compaction_restart_selects_latest_ancestor_and_refreshes_system_context
         assert!(pending.is_none());
         assert_eq!(request.messages.len(), 3);
         assert_eq!(
-            request.messages.first(),
+            request.messages.first().map(|item| &**item),
             Some(&ConversationItem::System {
                 text: prefix.into()
             })
@@ -144,12 +145,12 @@ async fn compaction_restart_selects_latest_ancestor_and_refreshes_system_context
         let summary = request
             .messages
             .get(1)
-            .map(ConversationItem::display_text)
+            .map(|item| item.display_text())
             .expect("missing summary");
         assert!(summary.contains("selected summary"));
         assert!(!summary.contains("obsolete summary"));
         assert_eq!(
-            request.messages.get(2),
+            request.messages.get(2).map(|item| &**item),
             Some(&ConversationItem::User {
                 content: "latest request".into()
             })
@@ -277,18 +278,18 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
             request
                 .messages
                 .iter()
-                .filter(|item| matches!(item, ConversationItem::User { content: text } if text.display_text() == user))
+                .filter(|item| matches!(&***item, ConversationItem::User { content: text } if text.display_text() == user))
                 .count(),
             1
         );
         assert_eq!(
-            request.messages.get(1),
+            request.messages.get(1).map(|item| &**item),
             Some(&ConversationItem::User {
                 content: user.into()
             })
         );
         let summary = request.messages.get(2).expect("missing summary");
-        assert!(matches!(summary, ConversationItem::Assistant { .. }));
+        assert!(matches!(&**summary, ConversationItem::Assistant { .. }));
         assert!(summary.display_text().contains(if iteration == 0 {
             "first summary"
         } else {
@@ -667,7 +668,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
         let provider = ProviderId::new(provider);
         let model = ModelId::new(model);
         let history = manager
-            .get_model_history(&tip, (&provider, &model), Some("mock"), false)
+            .get_model_history(&session, &tip, (&provider, &model), Some("mock"), false)
             .await
             .unwrap();
         let request = manager
@@ -693,7 +694,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
             request
                 .messages
                 .iter()
-                .any(|item| matches!(item, ConversationItem::Compaction { .. })),
+                .any(|item| matches!(&**item, ConversationItem::Compaction { .. })),
             native
         );
         assert_eq!(
@@ -703,7 +704,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
                 .any(|item| item.display_text() == "original findings"),
             !native
         );
-        assert_eq!(request.messages.iter().filter(|item| matches!(item, ConversationItem::User { content } if content.as_text() == Some("original task"))).count(), 1);
+        assert_eq!(request.messages.iter().filter(|item| matches!(&***item, ConversationItem::User { content } if content.as_text() == Some("original task"))).count(), 1);
     }
     cleanup_dir(data_dir).await;
 }

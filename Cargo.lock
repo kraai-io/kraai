@@ -3515,6 +3515,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "bytes",
  "color-eyre",
  "directories",
  "futures",
@@ -3542,6 +3543,7 @@ name = "kraai-provider-openai-chat-completions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "color-eyre",
  "futures",
  "kraai-execution-types",
@@ -3561,6 +3563,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "bytes",
  "color-eyre",
  "futures",
  "kraai-io",
@@ -3587,6 +3590,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "bytes",
  "color-eyre",
  "futures",
  "kraai-execution-types",

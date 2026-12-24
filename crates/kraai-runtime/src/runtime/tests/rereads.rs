@@ -66,10 +66,10 @@ async fn finish_pending_script(
         .await;
 }
 
-fn script_results(items: &[ConversationItem]) -> Vec<String> {
+fn script_results(items: &[kraai_provider_core::RequestItem]) -> Vec<String> {
     items
         .iter()
-        .filter(|item| matches!(item, ConversationItem::ScriptResult { .. }))
+        .filter(|item| matches!(***item, ConversationItem::ScriptResult { .. }))
         .map(|item| item.display_text().into_owned())
         .collect()
 }

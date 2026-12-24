@@ -1,36 +1,37 @@
+use std::borrow::Cow;
+
 use color_eyre::Result;
 use kraai_provider_core::ResolvedImages;
 use kraai_types::{ContentPart, ConversationItem, MessageContent, ScriptCall};
+use serde::Deserialize;
 
 use crate::wire::{ImageUrl, RequestContent, RequestContentPart, RequestMessage};
 
-pub fn normalize_chat_messages(
-    messages: Vec<ConversationItem>,
-    images: &ResolvedImages,
-    provider_id: &kraai_types::ProviderId,
-    provider_type: &'static str,
-) -> Result<Vec<RequestMessage>> {
+pub fn normalize_chat_messages<'a>(
+    history: &'a [Cow<'_, ConversationItem>],
+    images: &'a ResolvedImages,
+) -> Result<Vec<RequestMessage<'a>>> {
     let mut normalized = Vec::new();
-    for message in kraai_provider_core::prepare_history(messages, provider_id, provider_type) {
-        match message {
+    for message in history {
+        match message.as_ref() {
             ConversationItem::Compaction { .. } => {}
             ConversationItem::System { text } => normalized.push(RequestMessage::System {
-                content: RequestContent::Text(text),
+                content: RequestContent::Text(text.into()),
             }),
             ConversationItem::FileContext { text } => normalized.push(RequestMessage::User {
-                content: RequestContent::Text(text),
+                content: RequestContent::Text(text.into()),
             }),
             ConversationItem::User { content } => normalized.push(RequestMessage::User {
                 content: content_parts(content, images)?,
             }),
             ConversationItem::Assistant { items } => {
-                let mut text = Vec::new();
+                let mut text: Vec<&str> = Vec::new();
                 let mut reasoning = crate::reasoning::Reasoning::default();
                 let mut tool_calls = Vec::new();
                 for item in items {
                     match item {
                         kraai_types::AssistantItem::Reasoning { payload, .. } => {
-                            reasoning.append(serde_json::from_value(payload)?)?;
+                            reasoning.append(Deserialize::deserialize(payload)?)?;
                         }
                         kraai_types::AssistantItem::Text { text: value, .. } => text.push(value),
                         kraai_types::AssistantItem::ScriptCall(ScriptCall {
@@ -46,14 +47,15 @@ pub fn normalize_chat_messages(
                                 arguments_error.is_some()
                                     && serde_json::from_str::<
                                         serde_json::Map<String, serde_json::Value>,
-                                    >(&input)
+                                    >(input)
                                     .is_ok();
                             let arguments = if replays_as_sent {
-                                input
+                                input.into()
                             } else {
                                 serde_json::to_string(&kraai_provider_core::ScriptArguments {
-                                    input,
+                                    input: input.clone(),
                                 })?
+                                .into()
                             };
                             tool_calls.push(crate::wire::FunctionCall {
                                 id: call_id,
@@ -66,7 +68,11 @@ pub fn normalize_chat_messages(
                 if !text.is_empty() || !tool_calls.is_empty() {
                     normalized.push(RequestMessage::Assistant {
                         reasoning,
-                        content: (!text.is_empty()).then(|| text.join("\n\n")),
+                        content: match text.as_slice() {
+                            [] => None,
+                            [text] => Some((*text).into()),
+                            texts => Some(texts.join("\n\n").into()),
+                        },
                         tool_calls,
                     });
                 }
@@ -76,7 +82,7 @@ pub fn normalize_chat_messages(
             } => {
                 normalized.push(RequestMessage::Tool {
                     tool_call_id: call_id,
-                    content: RequestContent::Text(output.display_text().into_owned()),
+                    content: RequestContent::Text(output.display_text()),
                 });
             }
         }
@@ -84,9 +90,12 @@ pub fn normalize_chat_messages(
     Ok(normalized)
 }
 
-fn content_parts(content: MessageContent, images: &ResolvedImages) -> Result<RequestContent> {
+fn content_parts<'a>(
+    content: &'a MessageContent,
+    images: &'a ResolvedImages,
+) -> Result<RequestContent<'a>> {
     if !content.has_images() {
-        return Ok(RequestContent::Text(content.display_text().into_owned()));
+        return Ok(RequestContent::Text(content.display_text()));
     }
     Ok(RequestContent::Parts(
         content
@@ -94,12 +103,12 @@ fn content_parts(content: MessageContent, images: &ResolvedImages) -> Result<Req
             .iter()
             .map(|part| match part {
                 ContentPart::Text { text } => Ok(RequestContentPart::Text {
-                    text: text.clone(),
+                    text: text.into(),
                     cache_control: None,
                 }),
                 ContentPart::Image { image } => Ok(RequestContentPart::ImageUrl {
                     image_url: ImageUrl {
-                        url: images.data_url(image)?.to_string(),
+                        url: images.data_url(image)?,
                     },
                 }),
             })

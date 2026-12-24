@@ -34,7 +34,9 @@ pub use pricing::{PriceQuote, Pricing, ProviderPricingCatalog, ProviderPricingPo
 mod provider;
 mod rate_limit;
 mod registry;
+mod request_body;
 mod request_context;
+mod request_item;
 mod sse;
 mod stream;
 
@@ -64,7 +66,9 @@ pub use model_options::{
 pub use provider::{Model, Provider, ProviderRequest};
 mod script_tool;
 pub use registry::{ProviderFactory, ProviderRegistry};
+pub use request_body::encode_request_body;
 pub use request_context::{ProviderRequestContext, ProviderRetryEvent, ProviderRetryObserver};
+pub use request_item::RequestItem;
 pub use script_tool::{ScriptArguments, ScriptToolDefinition, script_call};
 pub use sse::{MAX_SSE_EVENT_BYTES, SseEvent, stream_sse_data};
 pub use stream::{ProviderStreamEvent, StopReason, StreamStatus, adapt_provider_stream};

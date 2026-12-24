@@ -27,7 +27,7 @@ pub fn reasoning_is_opaque(payload: &serde_json::Value) -> bool {
 pub trait ResponsesTransport: Send + Sync {
     async fn post_responses(
         &self,
-        body: &serde_json::Value,
+        body: &bytes::Bytes,
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response>;
@@ -117,14 +117,15 @@ impl Responses {
         let max_output_tokens = (!compact)
             .then(|| model.output_limit(input_tokens))
             .flatten();
-        let mut request = ResponsesRequest {
+        let mut input = normalize_conversation(
+            &provider_request.messages,
+            &self.provider_id,
+            self.provider_type,
+            &images,
+        )?;
+        let request = ResponsesRequest {
             model: model.id.to_string(),
-            input: normalize_conversation(
-                provider_request.messages,
-                &self.provider_id,
-                self.provider_type,
-                &images,
-            )?,
+            input: Vec::new(),
             tools,
             tool_choice: Some(if has_tool { "auto" } else { "none" }),
             parallel_tool_calls: has_tool.then_some(false),
@@ -160,60 +161,47 @@ impl Responses {
         }
 
         if !has_reasoning {
-            request
-                .input
-                .retain(|item| !matches!(item, ResponsesRequestItem::Reasoning(_)));
+            input.retain(|item| !matches!(item, ResponsesRequestItem::Reasoning(_)));
         } else {
-            self.rejected_reasoning
-                .read()
-                .await
-                .filter(&mut request.input);
+            self.rejected_reasoning.read().await.filter(&mut input);
         }
         if compact {
-            request
-                .input
-                .push(ResponsesRequestItem::Compaction(serde_json::json!({
-                    "type": "compaction_trigger"
-                })));
+            input.push(ResponsesRequestItem::Compaction(serde_json::json!({
+                "type": "compaction_trigger"
+            })));
         }
-        set_input(&mut body, &request.input)?;
+        let body = body
+            .as_object()
+            .ok_or_else(|| eyre!("Responses request is not an object"))?;
+        let encode = |input: &Vec<ResponsesRequestItem>| {
+            kraai_provider_core::encode_request_body(body, "input", input)
+        };
         let response = transport
-            .post_responses(&body, &headers, request_context)
+            .post_responses(&encode(&input)?, &headers, request_context)
             .await;
         if let Some(error) = response
             .as_ref()
             .err()
             .and_then(|error| error.downcast_ref::<InvalidEncryptedContent>())
-            && request
-                .input
+            && input
                 .iter()
                 .any(|item| matches!(item, ResponsesRequestItem::Reasoning(_)))
         {
             self.rejected_reasoning
                 .write()
                 .await
-                .reject(&request.input, &error.0);
+                .reject(&input, &error.0);
             if compact {
                 return response;
             }
-            request
-                .input
-                .retain(|item| !matches!(item, ResponsesRequestItem::Reasoning(_)));
-            set_input(&mut body, &request.input)?;
+            input.retain(|item| !matches!(item, ResponsesRequestItem::Reasoning(_)));
             warn!("Provider rejected encrypted reasoning; retrying once without reasoning history");
             return transport
-                .post_responses(&body, &headers, request_context)
+                .post_responses(&encode(&input)?, &headers, request_context)
                 .await;
         }
         response
     }
-}
-
-fn set_input(body: &mut serde_json::Value, input: &[ResponsesRequestItem]) -> Result<()> {
-    *body
-        .get_mut("input")
-        .ok_or_else(|| eyre!("Responses request input is missing"))? = serde_json::to_value(input)?;
-    Ok(())
 }
 
 #[derive(Debug)]

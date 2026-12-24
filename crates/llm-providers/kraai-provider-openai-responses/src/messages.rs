@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use color_eyre::Result;
 use kraai_provider_core::ResolvedImages;
 use kraai_types::{
@@ -55,7 +57,7 @@ pub struct ResponsesCustomToolCallOutput {
 }
 
 pub fn normalize_conversation(
-    messages: Vec<ConversationItem>,
+    messages: &[impl Borrow<ConversationItem>],
     provider_id: &ProviderId,
     provider_type: &'static str,
     images: &ResolvedImages,
@@ -63,7 +65,7 @@ pub fn normalize_conversation(
     let mut input = Vec::new();
 
     for message in kraai_provider_core::prepare_history(messages, provider_id, provider_type) {
-        match message {
+        match message.into_owned() {
             ConversationItem::Compaction { payload, .. } => {
                 input.push(ResponsesRequestItem::Compaction(payload));
             }

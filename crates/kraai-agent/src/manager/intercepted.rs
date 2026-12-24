@@ -61,17 +61,13 @@ impl AgentManager {
         let (previous_state, profile) =
             self.with_runtime_state(session_id, &session.workspace_dir, |state| {
                 let previous_state = state.clone();
-                if state.active_turn_profile.is_none() {
+                if state.active_turn.is_none() {
                     state.promote_pending_workspace_dir();
-                    state.active_turn_profile = Some(selected_profile.clone());
                 }
+                let profile = state.active_turn_profile_or_start(selected_profile);
                 state.last_model = Some(selection.model_id);
                 state.last_provider = Some(selection.provider_id);
                 state.last_options = selection.options;
-                let profile = state
-                    .active_turn_profile
-                    .clone()
-                    .unwrap_or(selected_profile);
                 (previous_state, profile)
             });
 

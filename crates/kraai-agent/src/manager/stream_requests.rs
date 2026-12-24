@@ -1,4 +1,6 @@
 use super::*;
+use crate::turn_history::HistoryMessage;
+use model_context::ModelHistory;
 
 pub(super) struct TurnInput {
     pub(super) tip: Option<MessageId>,
@@ -59,14 +61,7 @@ impl AgentManager {
         let selected_profile = self.resolve_selected_profile(&session)?;
         let (profile, workspace_dir) =
             self.with_runtime_state(session_id, &session.workspace_dir, |state| {
-                let profile = match state.active_turn_profile.clone() {
-                    Some(profile) => profile,
-                    None => {
-                        let selected_profile = Arc::new(selected_profile);
-                        state.active_turn_profile = Some(selected_profile.clone());
-                        selected_profile
-                    }
-                };
+                let profile = state.active_turn_profile_or_start(Arc::new(selected_profile));
                 (profile, state.active_workspace_dir.clone())
             });
 
@@ -93,16 +88,19 @@ impl AgentManager {
             consumed_queue_through,
         };
         let mut parent_id = input.tip.clone();
-        let pending_users: Vec<_> = input
+        let pending_users: Vec<HistoryMessage> = input
             .users
             .iter()
-            .map(|message| Message {
-                parent_id: parent_id.replace(message.id.clone()),
-                id: message.id.clone(),
-                content: message.content.clone(),
-                status: message.status.clone(),
-                agent_profile_id: message.agent_profile_id.clone(),
-                generation: None,
+            .map(|message| {
+                Message {
+                    parent_id: parent_id.replace(message.id.clone()),
+                    id: message.id.clone(),
+                    content: message.content.clone(),
+                    status: message.status.clone(),
+                    agent_profile_id: message.agent_profile_id.clone(),
+                    generation: None,
+                }
+                .into()
             })
             .collect();
         if parent_id.is_none() {
@@ -117,9 +115,10 @@ impl AgentManager {
         self.persist_model_selection(session_id, &selection).await?;
         let providers = self.cloned_provider_manager();
         let provider_type = providers.provider_type(&provider_id).ok();
-        let mut context = match &input.tip {
+        let mut history = match &input.tip {
             Some(tip) => {
                 self.get_model_history(
+                    session_id,
                     tip,
                     (&provider_id, &model_id),
                     provider_type,
@@ -127,9 +126,9 @@ impl AgentManager {
                 )
                 .await?
             }
-            None => Vec::new(),
+            None => ModelHistory::default(),
         };
-        context.extend(pending_users);
+        history.messages.extend(pending_users);
         let provider = providers.get_provider(&provider_id).ok_or_else(|| {
             kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
         })?;
@@ -151,7 +150,7 @@ impl AgentManager {
         } = self
             .build_model_context(
                 session_id,
-                context,
+                history,
                 &system_prompt,
                 Some(ScriptToolDefinition::nushell()),
                 compaction_point,

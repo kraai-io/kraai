@@ -8,16 +8,22 @@ pub(crate) fn trim_tool_outputs(request: &mut ProviderRequest, context_window: O
     let mut bytes = request
         .messages
         .iter()
-        .map(visible_bytes)
+        .map(|item| visible_bytes(item))
         .fold(0usize, usize::saturating_add);
     for item in request.messages.iter_mut().rev() {
         if bytes.div_ceil(4) <= limit {
             break;
         }
-        if matches!(item, ConversationItem::System { .. }) {
+        if matches!(**item, ConversationItem::System { .. }) {
             continue;
         }
-        let ConversationItem::ScriptResult { output, .. } = item else {
+        let ConversationItem::ScriptResult {
+            call_id,
+            output,
+            outcome,
+            abridged,
+        } = &**item
+        else {
             break;
         };
         let mut truncated = MessageContent::from(TRUNCATED_OUTPUT);
@@ -27,7 +33,13 @@ pub(crate) fn trim_tool_outputs(request: &mut ProviderRequest, context_window: O
         bytes = bytes
             .saturating_sub(output.display_text().len())
             .saturating_add(truncated.display_text().len());
-        *output = truncated;
+        *item = ConversationItem::ScriptResult {
+            call_id: call_id.clone(),
+            output: truncated,
+            outcome: *outcome,
+            abridged: abridged.clone(),
+        }
+        .into();
     }
 }
 

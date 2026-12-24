@@ -1,5 +1,6 @@
 use super::*;
 use crate::rereads;
+use std::borrow::Cow;
 
 pub struct AbridgedStdout {
     pub stdout: String,
@@ -43,24 +44,21 @@ impl AgentManager {
         };
         let history = self
             .retained_history(
+                &record.session_id,
                 &record.source_message_id,
                 (&generation.provider_id, &generation.model_id),
             )
             .await?;
         let retained: HashSet<_> = history.iter().map(|message| &message.id).collect();
         let dropped = rereads::drops::by_message(&document.dropped);
-        let (ids, texts): (Vec<_>, Vec<_>) = history
+        let (ids, results): (Vec<_>, Vec<_>) = history
             .iter()
             .filter(|message| matches!(message.content, ConversationItem::ScriptResult { .. }))
             .map(|message| {
-                let item = rereads::drops::apply(
-                    rereads::model_item(&message.content, &retained),
-                    dropped
-                        .get(&message.id)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default(),
-                );
-                (message.id.clone(), visible_stdout(&item))
+                (
+                    message.id.clone(),
+                    rereads::request_item(message, &retained, &dropped),
+                )
             })
             .unzip();
         let is_open = |file: &rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
@@ -84,7 +82,8 @@ impl AgentManager {
             .iter()
             .any(|message| rereads::reminded(&message.content, &retained));
         let (abridged, files, stdout) = tokio::task::spawn_blocking(move || {
-            let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+            let texts: Vec<_> = results.iter().map(|item| visible_stdout(item)).collect();
+            let texts: Vec<_> = texts.iter().map(AsRef::as_ref).collect();
             (rereads::abridge(&stdout, &files, &texts), files, stdout)
         })
         .await?;
@@ -124,18 +123,23 @@ impl AgentManager {
     }
 }
 
-fn visible_stdout(item: &ConversationItem) -> String {
+fn visible_stdout(item: &ConversationItem) -> Cow<'_, str> {
     let ConversationItem::ScriptResult { output, .. } = item else {
-        return String::new();
+        return Cow::Borrowed("");
     };
-    let text = output.display_text();
-    kraai_script_protocol::parse_tool_call_result(&text)
+    match output.display_text() {
+        Cow::Borrowed(text) => Cow::Borrowed(stdout_section(text)),
+        Cow::Owned(text) => Cow::Owned(stdout_section(&text).to_owned()),
+    }
+}
+
+fn stdout_section(result: &str) -> &str {
+    kraai_script_protocol::parse_tool_call_result(result)
         .and_then(|parsed| {
             parsed
                 .sections
                 .into_iter()
                 .find(|section| section.name == "stdout")
         })
-        .map(|section| section.text.to_owned())
-        .unwrap_or_default()
+        .map_or("", |section| section.text)
 }

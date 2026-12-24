@@ -24,7 +24,7 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
     }];
     let input = serde_json::to_value(
         normalize_conversation(
-            history.clone(),
+            &history,
             &provider,
             "openai-responses",
             &ResolvedImages::default(),
@@ -38,7 +38,7 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
         Some(&json!("message"))
     );
     let other = normalize_conversation(
-        history.clone(),
+        &history,
         &ProviderId::new("other"),
         "openai-responses",
         &ResolvedImages::default(),
@@ -51,7 +51,7 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
 #[test]
 fn system_messages_become_developer_messages_in_place() {
     let normalized = normalize_conversation(
-        vec![
+        &[
             ConversationItem::System {
                 text: String::from(" first\n"),
             },
@@ -84,7 +84,7 @@ fn system_messages_become_developer_messages_in_place() {
 #[test]
 fn normalizes_typed_cross_provider_history() {
     let normalized = normalize_conversation(
-        vec![
+        &[
             ConversationItem::System {
                 text: " System\n".to_string(),
             },
@@ -210,7 +210,7 @@ async fn ordered_images_and_script_results_use_distinct_wire_messages() {
     let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
     let wire = serde_json::to_value(
         normalize_conversation(
-            messages,
+            &messages,
             &ProviderId::new("codex"),
             "openai-responses",
             &images,

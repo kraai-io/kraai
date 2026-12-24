@@ -3,14 +3,35 @@ use super::*;
 impl AgentManager {
     pub fn clear_active_turn(&self, session_id: &SessionId) {
         if let Some(state) = lock(&self.session_states).get_mut(session_id) {
-            state.active_turn_profile = None;
+            state.active_turn = None;
+        }
+    }
+
+    pub fn release_turn_history(&self, session_id: &SessionId) {
+        self.remember_turn_history(session_id, TurnHistory::default());
+    }
+
+    pub(super) fn turn_history(&self, session_id: &SessionId) -> Arc<TurnHistory> {
+        lock(&self.session_states)
+            .get(session_id)
+            .and_then(|state| state.active_turn.as_ref())
+            .map(|turn| turn.history.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn remember_turn_history(&self, session_id: &SessionId, history: TurnHistory) {
+        if let Some(turn) = lock(&self.session_states)
+            .get_mut(session_id)
+            .and_then(|state| state.active_turn.as_mut())
+        {
+            turn.history = Arc::new(history);
         }
     }
 
     pub fn is_turn_active(&self, session_id: &SessionId) -> bool {
         lock(&self.session_states)
             .get(session_id)
-            .is_some_and(|state| state.active_turn_profile.is_some())
+            .is_some_and(|state| state.active_turn.is_some())
     }
 
     pub async fn streaming_session_ids(&self) -> HashSet<SessionId> {
@@ -182,7 +203,7 @@ impl AgentManager {
             state.last_model = Some(generation.model_id);
             state.last_provider = Some(generation.provider_id);
             state.last_options = generation.options;
-            state.active_turn_profile = Some(Arc::new(profile));
+            state.active_turn = Some(ActiveTurn::new(Arc::new(profile)));
         });
         Ok(())
     }
@@ -482,7 +503,7 @@ impl AgentManager {
         let state = states
             .entry(session_id.clone())
             .or_insert_with(|| SessionRuntimeState::new(workspace_dir.to_path_buf()));
-        if state.active_turn_profile.is_none() {
+        if state.active_turn.is_none() {
             state.active_workspace_dir = workspace_dir.to_path_buf();
             if state
                 .pending_workspace_dir
@@ -536,12 +557,12 @@ impl AgentManager {
                 "Session runtime state is unavailable: {session_id}"
             ))
         })?;
-        let profile = state.active_turn_profile.as_ref().ok_or_else(|| {
+        let turn = state.active_turn.as_ref().ok_or_else(|| {
             AgentError::conflict(format!("Session has no active turn: {session_id}"))
         })?;
         let mut context = ScriptTurnContext {
             workspace_dir: state.active_workspace_dir.clone(),
-            profile: profile.snapshot(),
+            profile: turn.profile.snapshot(),
         };
         drop(states);
         context.profile.commands = self.available_commands(session_id, &context.profile.commands);
