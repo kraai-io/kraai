@@ -126,7 +126,7 @@ impl Provider for TestSummarizer {
         _request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let is_summary = request.messages.iter().any(|message| {
-            matches!(message, ConversationItem::User { content } if content.display_text().contains("Summarize this conversation"))
+            matches!(&**message, ConversationItem::User { content } if content.display_text().contains("Summarize this conversation"))
         });
         if is_summary {
             assert!(request.script_tool.is_some());

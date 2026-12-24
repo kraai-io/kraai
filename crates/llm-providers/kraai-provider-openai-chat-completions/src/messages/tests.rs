@@ -5,6 +5,18 @@ use kraai_types::{AssistantItem, AssistantPhase, ToolCallId};
 use serde_json::json;
 use std::sync::Arc;
 
+fn wire(
+    messages: &[ConversationItem],
+    images: &ResolvedImages,
+    provider_id: &str,
+) -> serde_json::Value {
+    let provider_id = kraai_types::ProviderId::new(provider_id);
+    let history: Vec<_> =
+        kraai_provider_core::prepare_history(messages, &provider_id, "openai-chat-completions")
+            .collect();
+    serde_json::to_value(normalize_chat_messages(&history, images).unwrap()).unwrap()
+}
+
 #[test]
 fn reasoning_is_replayed_only_to_its_provider() {
     for source in ["fixture", "other"] {
@@ -24,16 +36,7 @@ fn reasoning_is_replayed_only_to_its_provider() {
                 }),
             ],
         }];
-        let messages = serde_json::to_value(
-            normalize_chat_messages(
-                messages,
-                &ResolvedImages::default(),
-                &kraai_types::ProviderId::new("fixture"),
-                "openai-chat-completions",
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let messages = wire(&messages, &ResolvedImages::default(), "fixture");
         let message = messages.get(0).expect("missing assistant");
         assert_eq!(
             message.get("reasoning_content"),
@@ -54,8 +57,8 @@ fn reasoning_is_replayed_only_to_its_provider() {
 
 #[test]
 fn file_snapshots_preserve_position_between_history_and_system_suffix() {
-    let messages = normalize_chat_messages(
-        vec![
+    let messages = wire(
+        &[
             ConversationItem::System {
                 text: "Static".into(),
             },
@@ -70,12 +73,10 @@ fn file_snapshots_preserve_position_between_history_and_system_suffix() {
             },
         ],
         &ResolvedImages::default(),
-        &kraai_types::ProviderId::new("fixture"),
-        "openai-chat-completions",
-    )
-    .unwrap();
+        "fixture",
+    );
     assert_eq!(
-        serde_json::to_value(messages).unwrap(),
+        messages,
         serde_json::json!([
             {"role":"system", "content":"Static"},
             {"role":"user", "content":"Task"},
@@ -87,8 +88,8 @@ fn file_snapshots_preserve_position_between_history_and_system_suffix() {
 
 #[test]
 fn native_history_preserves_tool_identity_and_script() {
-    let normalized = normalize_chat_messages(
-        vec![ConversationItem::Assistant {
+    let normalized = wire(
+        &[ConversationItem::Assistant {
             items: vec![
                 AssistantItem::Text {
                     phase: AssistantPhase::Commentary,
@@ -104,13 +105,11 @@ fn native_history_preserves_tool_identity_and_script() {
             ],
         }],
         &ResolvedImages::default(),
-        &kraai_types::ProviderId::new("fixture"),
-        "openai-chat-completions",
-    )
-    .unwrap();
+        "fixture",
+    );
 
     assert_eq!(
-        serde_json::to_value(normalized).unwrap(),
+        normalized,
         serde_json::json!([
             {"role":"assistant", "content":"I will inspect it.", "tool_calls":[{
                 "id":"call-1", "type":"function", "function":{
@@ -123,8 +122,8 @@ fn native_history_preserves_tool_identity_and_script() {
 
 #[test]
 fn invalid_call_replays_exactly_as_the_model_sent_it() {
-    let normalized = normalize_chat_messages(
-        vec![ConversationItem::Assistant {
+    let normalized = wire(
+        &[ConversationItem::Assistant {
             items: vec![AssistantItem::ScriptCall(ScriptCall {
                 call_id: ToolCallId::new("call-1"),
                 name: "bash".to_string(),
@@ -134,12 +133,10 @@ fn invalid_call_replays_exactly_as_the_model_sent_it() {
             })],
         }],
         &ResolvedImages::default(),
-        &kraai_types::ProviderId::new("fixture"),
-        "openai-chat-completions",
-    )
-    .unwrap();
+        "fixture",
+    );
     assert_eq!(
-        serde_json::to_value(normalized).unwrap(),
+        normalized,
         serde_json::json!([
             {"role":"assistant", "content":null, "tool_calls":[{
                 "id":"call-1", "type":"function", "function":{
@@ -153,8 +150,8 @@ fn invalid_call_replays_exactly_as_the_model_sent_it() {
 #[test]
 fn cut_off_call_replays_as_a_json_object() {
     let sent = r#"{"input":"cat src/ledger.rs\nfn ma"#;
-    let normalized = normalize_chat_messages(
-        vec![ConversationItem::Assistant {
+    let normalized = wire(
+        &[ConversationItem::Assistant {
             items: vec![AssistantItem::ScriptCall(ScriptCall {
                 call_id: ToolCallId::new("call-1"),
                 name: "kraai_nushell".to_string(),
@@ -164,12 +161,10 @@ fn cut_off_call_replays_as_a_json_object() {
             })],
         }],
         &ResolvedImages::default(),
-        &kraai_types::ProviderId::new("fixture"),
-        "openai-chat-completions",
-    )
-    .unwrap();
+        "fixture",
+    );
     assert_eq!(
-        serde_json::to_value(normalized).unwrap(),
+        normalized,
         serde_json::json!([
             {"role":"assistant", "content":null, "tool_calls":[{
                 "id":"call-1", "type":"function", "function":{
@@ -224,16 +219,7 @@ async fn preserves_user_and_script_image_order() {
     ];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
     let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
-    let wire = serde_json::to_value(
-        normalize_chat_messages(
-            messages,
-            &images,
-            &kraai_types::ProviderId::new("fixture"),
-            "openai-chat-completions",
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let wire = wire(&messages, &images, "fixture");
     let expected = json!({ "role": "user", "content": [
         { "type": "text", "text": "before" },
         { "type": "image_url", "image_url": { "url": "data:image/png;base64,AQ==" } },

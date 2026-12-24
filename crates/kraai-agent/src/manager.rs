@@ -25,6 +25,7 @@ use ulid::Ulid;
 
 use crate::error::{AgentError, AgentResult};
 use crate::profiles::{AgentProfile, ResolvedProfiles, resolve_profiles};
+use crate::turn_history::TurnHistory;
 
 mod ancestry;
 mod history_changes;
@@ -115,13 +116,28 @@ pub struct SessionContextUsage {
 }
 
 #[derive(Clone)]
+struct ActiveTurn {
+    profile: Arc<AgentProfile>,
+    history: Arc<TurnHistory>,
+}
+
+impl ActiveTurn {
+    fn new(profile: Arc<AgentProfile>) -> Self {
+        Self {
+            profile,
+            history: Arc::default(),
+        }
+    }
+}
+
+#[derive(Clone)]
 struct SessionRuntimeState {
     active_workspace_dir: PathBuf,
     pending_workspace_dir: Option<PathBuf>,
     last_model: Option<ModelId>,
     last_provider: Option<ProviderId>,
     last_options: ModelOptionValues,
-    active_turn_profile: Option<Arc<AgentProfile>>,
+    active_turn: Option<ActiveTurn>,
     reported_discovery_warnings: Vec<String>,
 }
 
@@ -133,9 +149,16 @@ impl SessionRuntimeState {
             last_model: None,
             last_provider: None,
             last_options: ModelOptionValues::new(),
-            active_turn_profile: None,
+            active_turn: None,
             reported_discovery_warnings: Vec::new(),
         }
+    }
+
+    fn active_turn_profile_or_start(&mut self, selected: Arc<AgentProfile>) -> Arc<AgentProfile> {
+        self.active_turn
+            .get_or_insert_with(|| ActiveTurn::new(selected))
+            .profile
+            .clone()
     }
 
     fn take_unreported_discovery_warnings(&mut self, warnings: Vec<String>) -> Vec<String> {

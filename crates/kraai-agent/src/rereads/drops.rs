@@ -65,6 +65,9 @@ pub(crate) fn drop_open_reads(
     let terminated = stdout.ends_with('\n');
     let mut dropped: Vec<DroppedLines> = Vec::new();
     for (file, index) in open {
+        if !index.may_abridge(&output) {
+            continue;
+        }
         for run in index.runs(&output) {
             let overlaps = dropped.iter().any(|other| {
                 other.start < run.output + run.len && run.output < other.start + other.len

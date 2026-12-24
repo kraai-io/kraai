@@ -75,7 +75,7 @@ impl Provider for IgnoresCompaction {
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         self.calls.lock().unwrap().generate += 1;
         ensure!(
-            matches!(request.messages.last(), Some(ConversationItem::User { content }) if content.display_text().starts_with("Summarize this conversation")),
+            matches!(request.messages.last().map(|item| &**item), Some(ConversationItem::User { content }) if content.display_text().starts_with("Summarize this conversation")),
             "Fallback summarization must send the summary prompt"
         );
         Ok(reply("The user wants the filesystem preserved."))
@@ -109,7 +109,7 @@ async fn unsupported_native_compaction_falls_back_to_summarizing_once_per_model(
             );
             let outcome = context.run(&providers, &provider, &model).await.unwrap();
             assert!(outcome.request.messages.iter().any(|item| matches!(
-                item,
+                &**item,
                 ConversationItem::Assistant { items } if items.iter().any(|item| matches!(
                     item,
                     AssistantItem::Text { text, .. } if text.ends_with("The user wants the filesystem preserved.")

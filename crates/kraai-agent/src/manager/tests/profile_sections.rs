@@ -67,7 +67,7 @@ fn contexts(request: &ProviderRequest) -> Vec<&str> {
     request
         .messages
         .iter()
-        .filter_map(|item| match item {
+        .filter_map(|item| match &**item {
             ConversationItem::FileContext { text } => Some(text.as_str()),
             ConversationItem::User { .. }
             | ConversationItem::Assistant { .. }
@@ -79,7 +79,7 @@ fn contexts(request: &ProviderRequest) -> Vec<&str> {
 }
 
 fn prefix(request: &ProviderRequest) -> &str {
-    match request.messages.first() {
+    match request.messages.first().map(|item| &**item) {
         Some(ConversationItem::System { text }) => text,
         _ => panic!("request should start with the system prompt"),
     }

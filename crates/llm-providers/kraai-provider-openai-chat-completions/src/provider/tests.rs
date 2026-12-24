@@ -173,9 +173,11 @@ async fn generate_reply_stream_forwards_retry_observer_to_http_retry_layer() {
             ProviderRequest {
                 measured: None,
                 options: Default::default(),
-                messages: vec![kraai_types::ConversationItem::User {
+                messages: [kraai_types::ConversationItem::User {
                     content: String::from("hello").into(),
-                }],
+                }]
+                .map(kraai_provider_core::RequestItem::from)
+                .into(),
                 script_tool: None,
             },
             &ProviderRequestContext::with_retry_observer(collector.clone()),
@@ -232,9 +234,11 @@ async fn successful_http_status_does_not_hide_a_streamed_provider_failure() {
             ProviderRequest {
                 measured: None,
                 options: Default::default(),
-                messages: vec![kraai_types::ConversationItem::User {
+                messages: [kraai_types::ConversationItem::User {
                     content: String::from("hello").into(),
-                }],
+                }]
+                .map(kraai_provider_core::RequestItem::from)
+                .into(),
                 script_tool: None,
             },
             &ProviderRequestContext::default(),
@@ -715,14 +719,16 @@ async fn cache_hint_request_body(enabled: bool) -> serde_json::Value {
             ProviderRequest {
                 measured: None,
                 options: Default::default(),
-                messages: vec![
+                messages: [
                     kraai_types::ConversationItem::System {
                         text: "instructions".into(),
                     },
                     kraai_types::ConversationItem::User {
                         content: String::from("hello").into(),
                     },
-                ],
+                ]
+                .map(kraai_provider_core::RequestItem::from)
+                .into(),
                 script_tool: None,
             },
             &ProviderRequestContext::with_prompt_cache_key("session".into()),

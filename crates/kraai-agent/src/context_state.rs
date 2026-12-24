@@ -112,7 +112,7 @@ pub(crate) fn update_entries(
     previous: Vec<ContextEntry>,
     files: Vec<FileRead>,
     instructions: Vec<InstructionSection>,
-    history: &[kraai_types::Message],
+    history: &[crate::turn_history::HistoryMessage],
     compacted: bool,
     sequence: u64,
     workspace: &Path,

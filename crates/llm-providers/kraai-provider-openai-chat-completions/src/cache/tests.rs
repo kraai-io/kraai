@@ -1,12 +1,13 @@
 use super::*;
 use serde_json::json;
 
-fn text(text: &str) -> RequestContent {
+fn text(text: &str) -> RequestContent<'_> {
     RequestContent::Text(text.into())
 }
 
 #[test]
 fn marks_the_system_prompt_and_the_two_latest_messages_with_text() {
+    let calls = ["call", "empty"].map(kraai_types::ToolCallId::new);
     let mut messages = vec![
         RequestMessage::System {
             content: text("system"),
@@ -23,11 +24,11 @@ fn marks_the_system_prompt_and_the_two_latest_messages_with_text() {
             tool_calls: Vec::new(),
         },
         RequestMessage::Tool {
-            tool_call_id: kraai_types::ToolCallId::new("call"),
+            tool_call_id: &calls[0],
             content: text("result"),
         },
         RequestMessage::Tool {
-            tool_call_id: kraai_types::ToolCallId::new("empty"),
+            tool_call_id: &calls[1],
             content: text(""),
         },
     ];
@@ -52,7 +53,7 @@ fn marks_the_last_text_part_of_multipart_content() {
             },
             RequestContentPart::ImageUrl {
                 image_url: crate::wire::ImageUrl {
-                    url: "data:image/png;base64,AA==".into(),
+                    url: "data:image/png;base64,AA==",
                 },
             },
         ]),

@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use color_eyre::eyre::{Result, eyre};
 use kraai_provider_core::{ResolvedImages, ScriptArguments};
 use kraai_types::{AssistantItem, ContentPart, ConversationItem, MessageContent, ProviderId};
@@ -29,7 +31,7 @@ impl Role {
 }
 
 pub(crate) fn normalize_conversation(
-    items: Vec<ConversationItem>,
+    items: &[impl Borrow<ConversationItem>],
     provider_id: &ProviderId,
     images: &ResolvedImages,
 ) -> Result<Conversation> {
@@ -42,6 +44,7 @@ pub(crate) fn normalize_conversation(
         provider_id,
         <crate::AnthropicFactory as kraai_provider_core::ProviderFactory>::TYPE_ID,
     ) {
+        let item = item.into_owned();
         if leading && let ConversationItem::System { text } = &item {
             conversation.system.push(text_block(text));
             continue;

@@ -39,7 +39,7 @@ fn notices(harness: &RuntimeTestHarness) -> Vec<usize> {
                 .messages
                 .iter()
                 .filter(|item| {
-                    matches!(item, ConversationItem::FileContext { text } if text.contains("previous response was empty"))
+                    matches!(&***item, ConversationItem::FileContext { text } if text.contains("previous response was empty"))
                 })
                 .count()
         })

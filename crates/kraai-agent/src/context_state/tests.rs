@@ -48,7 +48,10 @@ fn numbered_contents_can_be_used_for_exact_edits_without_losing_line_endings() {
     }
 }
 
-fn message(id: &str, content: kraai_types::ConversationItem) -> kraai_types::Message {
+fn message(
+    id: &str,
+    content: kraai_types::ConversationItem,
+) -> crate::turn_history::HistoryMessage {
     kraai_types::Message {
         id: MessageId::new(id),
         parent_id: None,
@@ -57,6 +60,7 @@ fn message(id: &str, content: kraai_types::ConversationItem) -> kraai_types::Mes
         agent_profile_id: None,
         generation: None,
     }
+    .into()
 }
 
 fn section(key: &'static str, text: &str) -> InstructionSection {
@@ -67,7 +71,7 @@ fn section(key: &'static str, text: &str) -> InstructionSection {
     }
 }
 
-fn user(id: &str) -> kraai_types::Message {
+fn user(id: &str) -> crate::turn_history::HistoryMessage {
     message(
         id,
         kraai_types::ConversationItem::User {
@@ -76,7 +80,7 @@ fn user(id: &str) -> kraai_types::Message {
     )
 }
 
-fn reply(id: &str) -> kraai_types::Message {
+fn reply(id: &str) -> crate::turn_history::HistoryMessage {
     message(
         id,
         kraai_types::ConversationItem::Assistant { items: Vec::new() },
@@ -135,7 +139,7 @@ fn update(
     previous: Vec<ContextEntry>,
     files: Vec<FileRead>,
     instructions: Vec<InstructionSection>,
-    history: &[kraai_types::Message],
+    history: &[crate::turn_history::HistoryMessage],
     compacted: bool,
 ) -> EntryUpdate {
     update_entries(

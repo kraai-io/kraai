@@ -39,25 +39,23 @@ fn provider_switch_discards_only_foreign_opaque_items() {
         output: "files".into(),
         abridged: None,
     };
-    let prepared = prepare_history(
-        [
-            compaction(&other, "responses", "other provider"),
-            compaction(&own, "chat", "own id, other type"),
-            compaction(&own, "responses", "own"),
-            ConversationItem::Assistant {
-                items: vec![
-                    reasoning(&other, "responses", "other provider"),
-                    reasoning(&own, "chat", "own id, other type"),
-                    reasoning(&own, "responses", "own"),
-                    call.clone(),
-                ],
-            },
-            result.clone(),
-        ],
-        &own,
-        "responses",
-    )
-    .collect::<Vec<_>>();
+    let history = [
+        compaction(&other, "responses", "other provider"),
+        compaction(&own, "chat", "own id, other type"),
+        compaction(&own, "responses", "own"),
+        ConversationItem::Assistant {
+            items: vec![
+                reasoning(&other, "responses", "other provider"),
+                reasoning(&own, "chat", "own id, other type"),
+                reasoning(&own, "responses", "own"),
+                call.clone(),
+            ],
+        },
+        result.clone(),
+    ];
+    let prepared = prepare_history(&history, &own, "responses")
+        .map(Cow::into_owned)
+        .collect::<Vec<_>>();
     assert_eq!(
         prepared,
         vec![

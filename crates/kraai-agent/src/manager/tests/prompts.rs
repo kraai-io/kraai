@@ -81,7 +81,7 @@ fn request_prefix(request: &PendingStreamRequest) -> &str {
         .messages
         .first()
         .and_then(|message| {
-            if let ConversationItem::System { text } = message {
+            if let ConversationItem::System { text } = &**message {
                 Some(text.as_str())
             } else {
                 None
@@ -104,7 +104,7 @@ fn request_file_context(request: &PendingStreamRequest) -> String {
         .messages
         .iter()
         .filter_map(|item| {
-            if let ConversationItem::FileContext { text } = item {
+            if let ConversationItem::FileContext { text } = &**item {
                 Some(text.as_str())
             } else {
                 None
@@ -377,7 +377,11 @@ async fn prepare_start_stream_omits_agents_md_when_workspace_file_is_missing() {
     let system_prompt = request_prefix(&request);
     assert!(!system_prompt.contains("Workspace Instructions"));
     assert!(!request_file_context(&request).contains(AGENTS_MD_FILE_NAME));
-    let Some(ConversationItem::System { text: prefix }) = request.provider_request.messages.first()
+    let Some(ConversationItem::System { text: prefix }) = request
+        .provider_request
+        .messages
+        .first()
+        .map(|item| &**item)
     else {
         panic!("missing static prefix");
     };
@@ -389,6 +393,7 @@ async fn prepare_start_stream_omits_agents_md_when_workspace_file_is_missing() {
             .messages
             .iter()
             .skip(1)
+            .map(|item| &**item)
             .find(|item| !matches!(item, ConversationItem::FileContext { .. })),
         Some(ConversationItem::User { .. })
     ));
@@ -743,7 +748,7 @@ async fn prepare_continuation_injects_open_file() {
     manager.with_runtime_state(&session_id, &session.workspace_dir, |state| {
         state.last_model = Some(ModelId::new("mock-model"));
         state.last_provider = Some(ProviderId::new("mock"));
-        state.active_turn_profile = Some(Arc::new(profile));
+        state.active_turn = Some(ActiveTurn::new(Arc::new(profile)));
     });
 
     let request = manager
@@ -755,7 +760,7 @@ async fn prepare_continuation_injects_open_file() {
     let system_prompt = request_file_context(&request);
     assert!(system_prompt.contains("1|current"));
     assert!(matches!(
-        request.provider_request.messages.first(),
+        request.provider_request.messages.first().map(|item| &**item),
         Some(ConversationItem::System { text })
             if text.contains("# Script Execution") && !text.contains("1|current")
     ));

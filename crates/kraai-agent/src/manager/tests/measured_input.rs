@@ -38,7 +38,7 @@ fn shown(request: &ProviderRequest, text: &str) -> usize {
         .messages
         .iter()
         .find(|item| item.display_text().contains(text))
-        .map(ConversationItem::estimated_tokens)
+        .map(kraai_provider_core::RequestItem::estimated_tokens)
         .unwrap_or_else(|| panic!("{text} is not in the request"))
 }
 
@@ -102,7 +102,7 @@ async fn cleanup_before_the_measured_reply_corrects_the_reported_size(relocated:
         .request
         .messages
         .iter()
-        .position(|item| matches!(item, ConversationItem::Assistant { .. }))
+        .position(|item| matches!(&**item, ConversationItem::Assistant { .. }))
         .unwrap();
     if relocated {
         assert!(
@@ -124,7 +124,7 @@ async fn cleanup_before_the_measured_reply_corrects_the_reported_size(relocated:
         .messages
         .iter()
         .skip(reply_item + 1)
-        .map(ConversationItem::estimated_tokens)
+        .map(kraai_provider_core::RequestItem::estimated_tokens)
         .sum();
     let corrected = REPORTED - removed - moved + after_reply;
     assert_eq!(cleaned.request.input_tokens(), corrected);

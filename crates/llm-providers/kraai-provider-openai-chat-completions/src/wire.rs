@@ -1,9 +1,11 @@
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
 pub struct ChatCompletionRequest {
     pub model: String,
-    pub messages: Vec<RequestMessage>,
+    pub messages: Vec<RequestMessage<'static>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<FunctionTool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -27,23 +29,23 @@ pub struct ChatCompletionStreamOptions {
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "role", rename_all = "lowercase")]
-pub enum RequestMessage {
+pub enum RequestMessage<'a> {
     System {
-        content: RequestContent,
+        content: RequestContent<'a>,
     },
     User {
-        content: RequestContent,
+        content: RequestContent<'a>,
     },
     Assistant {
         #[serde(flatten)]
         reasoning: crate::reasoning::Reasoning,
-        content: Option<String>,
+        content: Option<Cow<'a, str>>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        tool_calls: Vec<FunctionCall>,
+        tool_calls: Vec<FunctionCall<'a>>,
     },
     Tool {
-        tool_call_id: kraai_types::ToolCallId,
-        content: RequestContent,
+        tool_call_id: &'a kraai_types::ToolCallId,
+        content: RequestContent<'a>,
     },
 }
 
@@ -75,36 +77,36 @@ impl From<kraai_provider_core::ScriptToolDefinition> for FunctionTool {
 }
 
 #[derive(Debug, Serialize)]
-pub struct FunctionCall {
-    pub id: kraai_types::ToolCallId,
+pub struct FunctionCall<'a> {
+    pub id: &'a kraai_types::ToolCallId,
     #[serde(rename = "type")]
     pub kind: &'static str,
-    pub function: FunctionArguments,
+    pub function: FunctionArguments<'a>,
 }
 
 #[derive(Debug, Serialize)]
-pub struct FunctionArguments {
-    pub name: String,
-    pub arguments: String,
+pub struct FunctionArguments<'a> {
+    pub name: &'a str,
+    pub arguments: Cow<'a, str>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-pub enum RequestContent {
-    Text(String),
-    Parts(Vec<RequestContentPart>),
+pub enum RequestContent<'a> {
+    Text(Cow<'a, str>),
+    Parts(Vec<RequestContentPart<'a>>),
 }
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RequestContentPart {
+pub enum RequestContentPart<'a> {
     Text {
-        text: String,
+        text: Cow<'a, str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
     },
     ImageUrl {
-        image_url: ImageUrl,
+        image_url: ImageUrl<'a>,
     },
 }
 
@@ -119,8 +121,8 @@ impl CacheControl {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ImageUrl {
-    pub url: String,
+pub struct ImageUrl<'a> {
+    pub url: &'a str,
 }
 
 #[derive(Debug, Deserialize)]

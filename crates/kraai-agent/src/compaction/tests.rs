@@ -87,7 +87,7 @@ impl Summarizer {
             .messages
             .iter()
             .map(|item| {
-                if let ConversationItem::ScriptResult { output, .. } = item {
+                if let ConversationItem::ScriptResult { output, .. } = &**item {
                     output.display_text().len()
                 } else {
                     0
@@ -269,11 +269,11 @@ fn data_dir() -> std::path::PathBuf {
 
 fn prepare(
     root: &std::path::Path,
-    history: Vec<Message>,
+    history: Vec<HistoryMessage>,
     tail_start: usize,
     measured_through: Vec<Option<usize>>,
 ) -> Prepared {
-    let history: Arc<[Message]> = history.into();
+    let history: Arc<[HistoryMessage]> = history.into();
     let tool = kraai_provider_core::ScriptToolDefinition::nushell();
     let assembled = assemble(
         &base("instructions", None, Some(&tool)),
@@ -304,7 +304,7 @@ fn prepare(
     }
 }
 
-fn user(text: &str) -> Message {
+fn user(text: &str) -> HistoryMessage {
     message(
         "user",
         ConversationItem::User {
@@ -313,7 +313,7 @@ fn user(text: &str) -> Message {
     )
 }
 
-fn call(id: &str) -> Message {
+fn call(id: &str) -> HistoryMessage {
     message(
         id,
         ConversationItem::Assistant {
@@ -335,7 +335,7 @@ fn call(id: &str) -> Message {
     )
 }
 
-fn result(id: &str, call: &str, output: &str) -> Message {
+fn result(id: &str, call: &str, output: &str) -> HistoryMessage {
     message(
         id,
         ConversationItem::ScriptResult {
@@ -350,8 +350,8 @@ fn result(id: &str, call: &str, output: &str) -> Message {
     )
 }
 
-fn message(id: &str, content: ConversationItem) -> Message {
-    Message {
+fn message(id: &str, content: ConversationItem) -> HistoryMessage {
+    kraai_types::Message {
         id: MessageId::new(id),
         parent_id: None,
         content,
@@ -359,6 +359,7 @@ fn message(id: &str, content: ConversationItem) -> Message {
         agent_profile_id: None,
         generation: None,
     }
+    .into()
 }
 
 #[tokio::test]
@@ -420,16 +421,21 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
         &[],
     )
     .request;
-    assert!(replay.messages.get(1..3) == Some(saved.replacement.as_slice()));
     assert!(
-        matches!(outcome.request.messages.last(), Some(ConversationItem::FileContext { text }) if text == "open files")
+        replay
+            .messages
+            .get(1..3)
+            .is_some_and(|items| items == saved.replacement)
+    );
+    assert!(
+        matches!(outcome.request.messages.last().map(|item| &**item), Some(ConversationItem::FileContext { text }) if text == "open files")
     );
     assert!(
         outcome
             .request
             .messages
             .iter()
-            .filter(|item| matches!(item, ConversationItem::FileContext { .. }))
+            .filter(|item| matches!(&***item, ConversationItem::FileContext { .. }))
             .count()
             == 1
     );
@@ -467,7 +473,7 @@ async fn fallback_uses_one_conversation_request_and_accepts_large_summary() {
         assert!(sent.messages.len() == expected.len() + 1);
         assert!(sent.script_tool == context.original.script_tool);
         assert!(
-            matches!(sent.messages.last(), Some(ConversationItem::User { content: text }) if text.display_text().contains("Summarize this conversation"))
+            matches!(sent.messages.last().map(|item| &**item), Some(ConversationItem::User { content: text }) if text.display_text().contains("Summarize this conversation"))
         );
         drop(requests);
     }
@@ -483,7 +489,7 @@ async fn fallback_uses_one_conversation_request_and_accepts_large_summary() {
             .request
             .messages
             .iter()
-            .any(|item| matches!(item, ConversationItem::ScriptResult { .. }))
+            .any(|item| matches!(&**item, ConversationItem::ScriptResult { .. }))
     );
     tokio::fs::remove_dir_all(root).await.unwrap();
 }
@@ -581,7 +587,7 @@ fn text(request: &ProviderRequest) -> String {
     request
         .messages
         .iter()
-        .map(ConversationItem::display_text)
+        .map(|item| item.display_text())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -625,6 +631,7 @@ async fn compaction_keeps_the_last_response_and_its_results_after_the_summary() 
         .chain([ConversationItem::FileContext {
             text: "open files".into(),
         }])
+        .map(kraai_provider_core::RequestItem::from)
         .collect();
     assert!(outcome.request.messages.ends_with(&tail));
     assert!(text(&outcome.request).contains("continue investigation"));
@@ -1046,8 +1053,11 @@ fn image_request_budget_keeps_recent_images_and_reopenable_references() {
         measured: None,
         options: Default::default(),
         messages: (0..40)
-            .map(|index| ConversationItem::User {
-                content: kraai_types::MessageContent(vec![image(index)]),
+            .map(|index| {
+                ConversationItem::User {
+                    content: kraai_types::MessageContent(vec![image(index)]),
+                }
+                .into()
             })
             .collect(),
         script_tool: None,
@@ -1057,7 +1067,7 @@ fn image_request_budget_keeps_recent_images_and_reopenable_references() {
         .messages
         .iter()
         .filter_map(|message| {
-            if let ConversationItem::User { content } = message {
+            if let ConversationItem::User { content } = &**message {
                 Some(content.images().count())
             } else {
                 None
@@ -1071,7 +1081,7 @@ fn image_request_budget_keeps_recent_images_and_reopenable_references() {
             .contains("kraai-view-image --attachment")
     }));
     assert!(
-        matches!(request.messages.last(), Some(ConversationItem::User { content }) if content.has_images())
+        matches!(request.messages.last().map(|item| &**item), Some(ConversationItem::User { content }) if content.has_images())
     );
 }
 
@@ -1155,7 +1165,7 @@ async fn compaction_reads_images_but_retains_only_reopenable_references() {
                 },
             ]),
         };
-        context.original.messages.insert(1, user.clone());
+        context.original.messages.insert(1, user.clone().into());
         let outcome = context
             .with_image_resolver(Arc::new(TestImageResolver))
             .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
@@ -1166,7 +1176,7 @@ async fn compaction_reads_images_but_retains_only_reopenable_references() {
             assert!(
                 requests
                     .first()
-                    .is_some_and(|request| request.messages.contains(&user))
+                    .is_some_and(|request| request.messages.iter().any(|item| **item == user))
             );
         }
         let saved = SqliteCompactionStore::new(&root)
@@ -1174,7 +1184,13 @@ async fn compaction_reads_images_but_retains_only_reopenable_references() {
             .await
             .unwrap()
             .expect("missing checkpoint");
-        for messages in [&outcome.request.messages, &saved.replacement] {
+        let sent: Vec<_> = outcome
+            .request
+            .messages
+            .iter()
+            .map(|item| ConversationItem::clone(item))
+            .collect();
+        for messages in [&sent, &saved.replacement] {
             assert!(messages.iter().all(|message| !matches!(message, ConversationItem::User { content } if content.has_images())));
             assert!(
                 messages
@@ -1195,7 +1211,7 @@ fn file_contexts(request: &ProviderRequest) -> Vec<&str> {
     request
         .messages
         .iter()
-        .filter_map(|item| match item {
+        .filter_map(|item| match &**item {
             ConversationItem::FileContext { text } => Some(text.as_str()),
             ConversationItem::User { .. }
             | ConversationItem::Assistant { .. }

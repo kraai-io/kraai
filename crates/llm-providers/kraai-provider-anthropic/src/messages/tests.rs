@@ -34,7 +34,7 @@ fn result(id: &str, output: &str) -> ConversationItem {
 }
 
 fn normalize(items: Vec<ConversationItem>) -> Conversation {
-    normalize_conversation(items, &provider(), &ResolvedImages::default()).unwrap()
+    normalize_conversation(&items, &provider(), &ResolvedImages::default()).unwrap()
 }
 
 #[test]
@@ -195,7 +195,7 @@ async fn images_become_base64_blocks() {
     }];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Pixels));
     let images = ResolvedImages::resolve(&items, &context).await.unwrap();
-    let conversation = normalize_conversation(items, &provider(), &images).unwrap();
+    let conversation = normalize_conversation(&items, &provider(), &images).unwrap();
     assert_eq!(
         conversation.messages,
         vec![json!({"role":"user","content":[

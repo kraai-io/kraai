@@ -2,8 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use kraai_persistence::OpenedFile;
+use kraai_persistence::{DroppedRead, OpenedFile};
+use kraai_provider_core::RequestItem;
 use kraai_types::{ContentPart, ConversationItem, MessageId, OpenFileScope};
+
+use crate::turn_history::HistoryMessage;
 
 pub(crate) mod drops;
 
@@ -118,7 +121,8 @@ pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, file)| {
-            FileIndex::new(&file.text)
+            let index = FileIndex::new(&file.text);
+            index
                 .runs(&output)
                 .iter()
                 .any(|run| large_enough(&output, terminated, run.output, run.len))
@@ -143,6 +147,12 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
         if reads.is_empty() {
             continue;
         }
+        runs.extend(reads.iter().map(|read| (read.output, read.len, file_index)));
+        // Runs too short to abridge still decide where longer ones start, so either all count or
+        // none.
+        if !earlier.iter().any(|text| index.may_abridge(text)) {
+            continue;
+        }
         let covers: Vec<_> = earlier
             .iter()
             .enumerate()
@@ -154,7 +164,6 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
                 })
             })
             .collect();
-        runs.extend(reads.iter().map(|read| (read.output, read.len, file_index)));
         for read in reads {
             for (start, end, result) in covered_segments(read, &covers) {
                 let elision = Elision {
@@ -205,10 +214,26 @@ pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Opt
     })
 }
 
-pub(crate) fn model_item(
+pub(crate) fn request_item(
+    message: &HistoryMessage,
+    retained: &HashSet<&MessageId>,
+    dropped: &HashMap<&MessageId, Vec<&DroppedRead>>,
+) -> RequestItem {
+    let drops = dropped
+        .get(&message.id)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    match abridged_item(&message.content, retained) {
+        Some(item) => drops::apply(item, drops).into(),
+        None if drops.is_empty() => message.item().clone(),
+        None => drops::apply(message.content.clone(), drops).into(),
+    }
+}
+
+fn abridged_item(
     item: &ConversationItem,
     retained: &HashSet<&MessageId>,
-) -> ConversationItem {
+) -> Option<ConversationItem> {
     if let ConversationItem::ScriptResult {
         call_id,
         output,
@@ -225,14 +250,14 @@ pub(crate) fn model_item(
         {
             text.clone_from(&abridged.text);
         }
-        return ConversationItem::ScriptResult {
+        return Some(ConversationItem::ScriptResult {
             call_id: call_id.clone(),
             output,
             outcome: *outcome,
             abridged: None,
-        };
+        });
     }
-    item.clone()
+    None
 }
 
 pub(crate) fn reminded(item: &ConversationItem, retained: &HashSet<&MessageId>) -> bool {
@@ -394,68 +419,113 @@ struct Run {
 }
 
 pub(crate) struct FileIndex<'a> {
-    lines: Vec<&'a str>,
-    positions: HashMap<&'a str, Vec<usize>>,
+    ids: HashMap<&'a str, usize>,
+    lines: Vec<usize>,
+    anchors: Vec<Vec<usize>>,
+}
+
+struct OutputLine {
+    id: Option<usize>,
+    numbered: Option<(usize, Option<usize>)>,
+}
+
+impl OutputLine {
+    fn occurs(&self) -> bool {
+        self.id.is_some() || matches!(self.numbered, Some((_, Some(_))))
+    }
+
+    fn matches(&self, id: usize, at: usize) -> bool {
+        self.id == Some(id) || self.numbered == Some((at + 1, Some(id)))
+    }
 }
 
 impl<'a> FileIndex<'a> {
     fn new(text: &'a str) -> Self {
-        let lines: Vec<_> = lines(text).into_iter().map(trim_cr).collect();
-        let mut positions: HashMap<_, Vec<_>> = HashMap::new();
-        for (index, line) in lines.iter().enumerate() {
-            positions.entry(*line).or_default().push(index);
-        }
-        Self { lines, positions }
-    }
-
-    fn matches(&self, output: &str, at: usize) -> bool {
-        let Some(expected) = self.lines.get(at) else {
-            return false;
-        };
-        let output = trim_cr(output);
-        output == *expected
-            || numbered(output).is_some_and(|(number, text)| number == at + 1 && text == *expected)
-    }
-
-    fn extend(&self, output: &[&str], start: usize, file: usize) -> usize {
-        output
-            .get(start..)
-            .unwrap_or_default()
-            .iter()
+        let mut ids = HashMap::new();
+        let mut anchors: Vec<Vec<usize>> = Vec::new();
+        let lines = lines(text)
+            .into_iter()
             .enumerate()
-            .take_while(|(offset, line)| self.matches(line, file + offset))
-            .count()
+            .map(|(index, line)| {
+                let id = *ids.entry(trim_cr(line)).or_insert(anchors.len());
+                match anchors.get_mut(id) {
+                    Some(anchors) if anchors.len() < MAX_ANCHORS => anchors.push(index),
+                    Some(_) => {}
+                    None => anchors.push(vec![index]),
+                }
+                id
+            })
+            .collect();
+        Self {
+            ids,
+            lines,
+            anchors,
+        }
+    }
+
+    fn output_line(&self, line: &str) -> OutputLine {
+        let line = trim_cr(line);
+        OutputLine {
+            id: self.ids.get(line).copied(),
+            numbered: numbered(line).map(|(number, text)| (number, self.ids.get(text).copied())),
+        }
+    }
+
+    fn may_abridge(&self, output: &[&str]) -> bool {
+        let mut start = 0;
+        while let Some(lines) = output.get(start..start + MIN_ABRIDGED_LINES) {
+            let missing = lines
+                .iter()
+                .rposition(|line| !self.output_line(line).occurs());
+            match missing {
+                Some(missing) => start += missing + 1,
+                None => return true,
+            }
+        }
+        false
+    }
+
+    fn matching_lines(&self, output: &[OutputLine], file: usize) -> usize {
+        let mut matching = 0;
+        for (line, id) in output
+            .iter()
+            .zip(self.lines.get(file..).unwrap_or_default())
+        {
+            if !line.matches(*id, file + matching) {
+                break;
+            }
+            matching += 1;
+        }
+        matching
     }
 
     fn runs(&self, output: &[&str]) -> Vec<Run> {
+        let output: Vec<_> = output.iter().map(|line| self.output_line(line)).collect();
         let mut runs = Vec::new();
         let mut start = 0;
-        while let Some(line) = output.get(start) {
-            let line = trim_cr(line);
-            let anchors = numbered(line)
-                .and_then(|(number, _)| number.checked_sub(1))
-                .into_iter()
-                .chain(
-                    self.positions
-                        .get(line)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .take(MAX_ANCHORS),
-                );
-            let best = anchors
-                .map(|file| (file, self.extend(output, start, file)))
-                .filter(|(_, len)| *len > 0)
-                .max_by_key(|(_, len)| *len);
-            if let Some((file, len)) = best {
-                runs.push(Run {
-                    output: start,
-                    file,
-                    len,
-                });
-                start += len;
-            } else {
-                start += 1;
+        while let Some(rest) = output.get(start..)
+            && let Some(line) = rest.first()
+        {
+            let numbered = line.numbered.and_then(|(number, _)| number.checked_sub(1));
+            let equal = line.id.and_then(|id| self.anchors.get(id));
+            let mut best = Run {
+                output: start,
+                file: 0,
+                len: 0,
+            };
+            for file in numbered
+                .iter()
+                .chain(equal.map(Vec::as_slice).unwrap_or_default())
+            {
+                let len = self.matching_lines(rest, *file);
+                if len >= best.len {
+                    best.file = *file;
+                    best.len = len;
+                }
+            }
+            start += best.len.max(1);
+            if best.len > 0 {
+                runs.push(best);
             }
         }
         runs

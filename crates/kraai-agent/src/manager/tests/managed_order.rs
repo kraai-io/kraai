@@ -240,7 +240,7 @@ async fn compaction_keeps_unseen_close_notices_and_drops_withdrawals_of_what_it_
         .unwrap();
     assert_eq!(file_contexts(&outcome.request), [notice]);
     assert!(matches!(
-        outcome.request.messages.last(),
+        outcome.request.messages.last().map(|item| &**item),
         Some(ConversationItem::FileContext { text }) if text == notice
     ));
     manager

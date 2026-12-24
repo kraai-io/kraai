@@ -1,6 +1,6 @@
 use kraai_persistence::RequestLayout;
-use kraai_provider_core::ProviderRequest;
-use kraai_types::{ConversationItem, MessageId};
+use kraai_provider_core::{ProviderRequest, RequestItem};
+use kraai_types::MessageId;
 
 /// FNV-1a, so hashes stored by one build still match those of the next.
 struct Fnv(u64);
@@ -49,10 +49,12 @@ pub(crate) fn request_hashes(request: &ProviderRequest) -> Vec<u64> {
     hashes
 }
 
-pub(crate) fn item_hash(item: &ConversationItem) -> u64 {
-    let mut hash = Fnv::new();
-    let serialized = hash.value(item);
-    unmatched_unless(serialized, hash.0)
+pub(crate) fn item_hash(item: &RequestItem) -> u64 {
+    item.hash_once(|item| {
+        let mut hash = Fnv::new();
+        let serialized = hash.value(item);
+        unmatched_unless(serialized, hash.0)
+    })
 }
 
 fn unmatched_unless(serialized: bool, hash: u64) -> u64 {
@@ -98,7 +100,7 @@ pub(crate) fn request_layout(
         estimated_tokens: request
             .messages
             .iter()
-            .map(ConversationItem::estimated_tokens)
+            .map(RequestItem::estimated_tokens)
             .fold(0, usize::saturating_add),
         observed: false,
     }

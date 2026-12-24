@@ -140,7 +140,7 @@ async fn tool_free_summaries_stream_text_and_usage_through_authenticated_request
                 ProviderRequest {
                     measured: None,
                     options: reasoning("low"),
-                    messages: vec![
+                    messages: [
                         ConversationItem::System {
                             text: "Summarize the conversation. Do not execute tools.".into(),
                         },
@@ -149,7 +149,9 @@ async fn tool_free_summaries_stream_text_and_usage_through_authenticated_request
                                 "Previous summary:\n\nAdditional conversation data:\nRouting fixed."
                                     .into(),
                         },
-                    ],
+                    ]
+                    .map(kraai_provider_core::RequestItem::from)
+                    .into(),
                     script_tool: None,
                 },
                 &context,
@@ -348,7 +350,7 @@ async fn rejected_reasoning_retries_once_without_losing_visible_history() {
             measured: None,
             options: reasoning("low"),
             script_tool: None,
-            messages: vec![
+            messages: [
                 ConversationItem::Assistant {
                     items: vec![
                         kraai_types::AssistantItem::Reasoning {
@@ -365,7 +367,7 @@ async fn rejected_reasoning_retries_once_without_losing_visible_history() {
                 ConversationItem::User {
                     content: "Continue".into(),
                 },
-            ],
+            ].map(kraai_provider_core::RequestItem::from).into(),
         };
         let response = provider
             .generate_reply_stream(
@@ -380,13 +382,15 @@ async fn rejected_reasoning_retries_once_without_losing_visible_history() {
             if model == "non-reasoning" {
                 next.options.clear();
                 for message in &mut next.messages {
-                    if let ConversationItem::Assistant { items } = message {
+                    let mut item = ConversationItem::clone(message);
+                    if let ConversationItem::Assistant { items } = &mut item {
                         for item in items {
                             if let kraai_types::AssistantItem::Reasoning { payload, .. } = item {
                                 *payload = json!({"type":"reasoning","id":"rs-new","encrypted_content":"fresh","summary":[]});
                             }
                         }
                     }
+                    *message = item.into();
                 }
             }
             let _stream = provider
@@ -453,7 +457,7 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
         json!({"type":"reasoning","id":"rs-1","encrypted_content":"prior-reasoning","summary":[]});
     let request = ProviderRequest {
         measured: None,
-        messages: vec![
+        messages: [
             ConversationItem::System {
                 text: "system instructions".into(),
             },
@@ -467,7 +471,9 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
                     payload: reasoning_payload.clone(),
                 }],
             },
-        ],
+        ]
+        .map(kraai_provider_core::RequestItem::from)
+        .into(),
         script_tool: Some(ScriptToolDefinition {
             name: "kraai_nushell".into(),
             description: "Run script".into(),
@@ -493,11 +499,14 @@ async fn native_compaction_sends_trigger_and_replays_encrypted_checkpoint() {
     );
     let mut replay = request;
     replay.messages.pop();
-    replay.messages.push(ConversationItem::Compaction {
-        provider_id: provider.id.clone(),
-        provider_type: "openai-codex".into(),
-        payload: payload.clone(),
-    });
+    replay.messages.push(
+        ConversationItem::Compaction {
+            provider_id: provider.id.clone(),
+            provider_type: "openai-codex".into(),
+            payload: payload.clone(),
+        }
+        .into(),
+    );
     provider
         .generate_reply_stream(
             &ModelId::new("astra"),
@@ -575,13 +584,13 @@ async fn native_compaction_records_rejected_reasoning_without_retrying_the_faile
     provider.refresh_model_list().await.unwrap();
     let request = ProviderRequest {
         measured: None,
-        messages: vec![ConversationItem::Assistant {
+        messages: [ConversationItem::Assistant {
             items: vec![kraai_types::AssistantItem::Reasoning {
                 provider_id: provider.id.clone(),
                 provider_type: "openai-codex".into(),
                 payload: json!({"type":"reasoning","id":"rs-1","encrypted_content":"opaque","summary":[]}),
             }],
-        }],
+        }].map(kraai_provider_core::RequestItem::from).into(),
         script_tool: None,
         options: reasoning("low"),
     };
@@ -691,9 +700,11 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
                 &model_id,
                 ProviderRequest {
                     measured: None,
-                    messages: vec![ConversationItem::User {
+                    messages: [ConversationItem::User {
                         content: "Hello".into(),
-                    }],
+                    }]
+                    .map(kraai_provider_core::RequestItem::from)
+                    .into(),
                     script_tool: None,
                     options,
                 },

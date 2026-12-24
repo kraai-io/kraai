@@ -45,7 +45,7 @@ fn reply(text: &str) -> String {
 
 fn request(messages: Vec<ConversationItem>) -> ProviderRequest {
     ProviderRequest {
-        messages,
+        messages: messages.into_iter().map(Into::into).collect(),
         script_tool: Some(ScriptToolDefinition::nushell()),
         options: Default::default(),
         measured: None,

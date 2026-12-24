@@ -67,7 +67,7 @@ pub(super) async fn build_with(
     let provider = ProviderId::new("mock");
     let model = ModelId::new(build.model);
     let history = manager
-        .get_model_history(&tip, (&provider, &model), Some("mock"), false)
+        .get_model_history(session, &tip, (&provider, &model), Some("mock"), false)
         .await
         .unwrap();
     manager
@@ -141,7 +141,7 @@ pub(super) fn file_contexts(request: &ProviderRequest) -> Vec<String> {
     request
         .messages
         .iter()
-        .filter_map(|item| match item {
+        .filter_map(|item| match &**item {
             ConversationItem::FileContext { text } => Some(text.clone()),
             ConversationItem::User { .. }
             | ConversationItem::Assistant { .. }
@@ -275,7 +275,7 @@ async fn a_real_prefix_change_rebuilds_without_outdated_snapshots_or_notices() {
     assert_eq!(contexts.len(), 1);
     assert!(contexts[0].contains("1|a v3") && !contexts[0].contains(FILE_REPLACED));
     assert!(matches!(
-        rebuilt.messages.last(),
+        rebuilt.messages.last().map(|item| &**item),
         Some(ConversationItem::FileContext { .. })
     ));
     let stored: String = rusqlite::Connection::open(root.join("kraai.sqlite3"))
@@ -718,7 +718,7 @@ async fn rebuilt_files_go_to_the_end_with_the_least_likely_to_change_first() {
     assert_eq!(contexts.len(), 2);
     assert!(contexts[0].contains("1|stable") && contexts[1].contains("1|busy v3"));
     assert!(matches!(
-        rebuilt.messages.last(),
+        rebuilt.messages.last().map(|item| &**item),
         Some(ConversationItem::FileContext { .. })
     ));
     cleanup_dir(root).await;

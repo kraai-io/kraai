@@ -18,7 +18,7 @@ fn notice(request: &ProviderRequest) -> String {
         .messages
         .iter()
         .take(last)
-        .map(ConversationItem::estimated_tokens)
+        .map(kraai_provider_core::RequestItem::estimated_tokens)
         .sum();
     format!(
         "Context: {used} tokens used, {} left before earlier messages are summarized.",

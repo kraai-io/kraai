@@ -55,7 +55,7 @@ pub(crate) async fn prepare(
     let images =
         ResolvedImages::for_model(&request.messages, &model.id, model.supports_images, context)
             .await?;
-    let conversation = normalize_conversation(request.messages, provider_id, &images)?;
+    let conversation = normalize_conversation(&request.messages, provider_id, &images)?;
     let tool_name = request.script_tool.as_ref().map(|tool| tool.name.clone());
     let (tool, choice) = match request.script_tool {
         Some(tool) => (

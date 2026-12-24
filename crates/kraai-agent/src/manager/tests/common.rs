@@ -144,7 +144,7 @@ pub(super) async fn record_sent(
 /// `reply` in `request`.
 pub(super) fn answered(request: &ProviderRequest, reply: &str) -> Option<u64> {
     let item = request.messages.iter().position(|item| {
-        matches!(item, ConversationItem::Assistant { .. }) && item.display_text() == reply
+        matches!(&**item, ConversationItem::Assistant { .. }) && item.display_text() == reply
     })?;
     crate::context_plan::prefix_digests(&crate::context_plan::request_hashes(request))
         .get(item)

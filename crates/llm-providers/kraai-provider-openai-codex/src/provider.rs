@@ -276,7 +276,7 @@ impl Provider for OpenAiCodexProvider {
 impl ResponsesTransport for OpenAiCodexProvider {
     async fn post_responses(
         &self,
-        body: &serde_json::Value,
+        body: &bytes::Bytes,
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response> {
@@ -284,7 +284,8 @@ impl ResponsesTransport for OpenAiCodexProvider {
             let mut builder = self
                 .authenticated_post(client, &self.endpoint("codex/responses"), auth)
                 .header(ACCEPT, responses_accept_header())
-                .json(body);
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone());
             for (name, value) in headers {
                 builder = builder.header(name, value);
             }

@@ -1,4 +1,5 @@
 use super::*;
+use kraai_types::ConversationItem;
 
 fn model(max_context: Option<usize>, max_output: Option<usize>) -> crate::Model {
     crate::Model {
@@ -19,7 +20,7 @@ fn user(text: &str) -> ConversationItem {
 
 fn request(messages: Vec<ConversationItem>, measured: Option<MeasuredInput>) -> ProviderRequest {
     ProviderRequest {
-        messages,
+        messages: messages.into_iter().map(Into::into).collect(),
         script_tool: None,
         options: Default::default(),
         measured,

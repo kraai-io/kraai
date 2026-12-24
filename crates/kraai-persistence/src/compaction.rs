@@ -3,7 +3,7 @@ use crate::message_references::{delete_message_record, write_message_record};
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_types::{AssistantItem, ConversationItem, MessageId, ModelId, ProviderId, TokenUsage};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,19 +105,30 @@ impl SqliteCompactionStore {
         provider_type: Option<&str>,
         model_id: &ModelId,
     ) -> Result<HashMap<MessageId, CompactionCheckpoint>> {
-        let boundaries = serde_json::to_string(&boundaries.into_iter().collect::<Vec<_>>())?;
+        let boundaries: HashSet<_> = boundaries.into_iter().map(MessageId::as_str).collect();
+        let (Some(first), Some(last)) = (boundaries.iter().min(), boundaries.iter().max()) else {
+            return Ok(HashMap::new());
+        };
+        let saved: Vec<_> = self
+            .saved_between(first, last)
+            .await?
+            .into_iter()
+            .filter(|boundary| boundaries.contains(boundary.as_str()))
+            .collect();
+        if saved.is_empty() {
+            return Ok(HashMap::new());
+        }
         let (provider_id, model_id) = (provider_id.clone(), model_id.clone());
         let provider_type = provider_type.map(str::to_owned);
         self.database
             .read(move |connection, _| {
-                let mut statement = connection.prepare_cached(
-                    "SELECT data FROM records WHERE kind = 'compaction'
-                     AND id IN (SELECT value FROM json_each(?1))",
-                )?;
-                let rows = statement.query_map([boundaries], |row| row.get::<_, String>(0))?;
                 let mut checkpoints = HashMap::new();
-                for row in rows {
-                    let checkpoint: CompactionCheckpoint = serde_json::from_str(&row?)?;
+                for boundary in saved {
+                    let Some(checkpoint) =
+                        read_record::<CompactionCheckpoint>(connection, "compaction", &boundary)?
+                    else {
+                        continue;
+                    };
                     checkpoint.validate()?;
                     if checkpoint.compatible_with(&provider_id, provider_type.as_deref(), &model_id)
                     {
@@ -128,6 +139,21 @@ impl SqliteCompactionStore {
             })
             .await
     }
+
+    /// Message ids sort by time, so the range holds few checkpoints of other sessions.
+    async fn saved_between(&self, first: &str, last: &str) -> Result<Vec<String>> {
+        let range = [first.to_owned(), last.to_owned()];
+        self.database
+            .read(move |connection, _| {
+                let mut statement = connection.prepare_cached(
+                    "SELECT id FROM records WHERE kind = 'compaction' AND id BETWEEN ?1 AND ?2",
+                )?;
+                let ids = statement.query_map(range, |row| row.get(0))?;
+                Ok(ids.collect::<rusqlite::Result<_>>()?)
+            })
+            .await
+    }
+
     pub async fn save(&self, checkpoint: &CompactionCheckpoint) -> Result<()> {
         checkpoint.validate()?;
         let checkpoint = checkpoint.clone();

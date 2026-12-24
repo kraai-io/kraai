@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -13,9 +14,11 @@ pub trait ImageResolver: Send + Sync {
     async fn resolve(&self, image: &ImageAttachment) -> Result<Vec<u8>>;
 }
 
-fn attachments(messages: &[ConversationItem]) -> impl Iterator<Item = &ImageAttachment> {
+fn attachments(
+    messages: &[impl Borrow<ConversationItem>],
+) -> impl Iterator<Item = &ImageAttachment> {
     messages.iter().flat_map(|message| {
-        let parts = match message {
+        let parts = match message.borrow() {
             ConversationItem::User { content } => content.parts(),
             ConversationItem::ScriptResult { output, .. } => output.parts(),
             ConversationItem::FileContext { .. }
@@ -31,7 +34,7 @@ fn attachments(messages: &[ConversationItem]) -> impl Iterator<Item = &ImageAtta
 }
 
 pub fn validate_image_support(
-    messages: &[ConversationItem],
+    messages: &[impl Borrow<ConversationItem>],
     model: &ModelId,
     supports_images: bool,
 ) -> Result<()> {
@@ -66,7 +69,7 @@ pub struct ResolvedImages(BTreeMap<String, (ImageAttachment, String)>);
 
 impl ResolvedImages {
     pub async fn for_model(
-        messages: &[ConversationItem],
+        messages: &[impl Borrow<ConversationItem> + Sync],
         model: &ModelId,
         supports_images: bool,
         context: &ProviderRequestContext,
@@ -76,7 +79,7 @@ impl ResolvedImages {
     }
 
     pub async fn resolve(
-        messages: &[ConversationItem],
+        messages: &[impl Borrow<ConversationItem> + Sync],
         context: &ProviderRequestContext,
     ) -> Result<Self> {
         let mut images = Self::default();

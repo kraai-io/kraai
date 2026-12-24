@@ -30,9 +30,12 @@ impl ContextCompaction {
         // Matching the pending request lets the provider reuse its prompt cache.
         let mut request = original.clone();
         if !native {
-            request.messages.push(ConversationItem::User {
-                content: SUMMARY_PROMPT.into(),
-            });
+            request.messages.push(
+                ConversationItem::User {
+                    content: SUMMARY_PROMPT.into(),
+                }
+                .into(),
+            );
         }
         let mut retries = 0;
         loop {

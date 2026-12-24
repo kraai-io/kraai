@@ -193,6 +193,20 @@ fn script_result(abridged: Option<AbridgedOutput>) -> ConversationItem {
     }
 }
 
+fn shown(item: &ConversationItem, retained: &HashSet<&MessageId>) -> String {
+    let message = HistoryMessage::from(kraai_types::Message {
+        id: MessageId::new("result"),
+        parent_id: None,
+        content: item.clone(),
+        status: kraai_types::MessageStatus::Complete,
+        agent_profile_id: None,
+        generation: None,
+    });
+    request_item(&message, retained, &HashMap::new())
+        .display_text()
+        .into_owned()
+}
+
 #[test]
 fn model_sees_the_abridged_text_only_while_its_references_are_in_context() {
     let earlier = MessageId::new(ulid::Ulid::generate());
@@ -201,14 +215,10 @@ fn model_sees_the_abridged_text_only_while_its_references_are_in_context() {
         references: vec![earlier.clone()],
         reminder: false,
     }));
-    let text =
-        |retained: &HashSet<&MessageId>| model_item(&item, retained).display_text().into_owned();
+    let text = |retained: &HashSet<&MessageId>| shown(&item, retained);
     assert_eq!(text(&HashSet::from([&earlier])), "short");
     assert_eq!(text(&HashSet::new()), "full");
-    assert_eq!(
-        model_item(&script_result(None), &HashSet::new()).display_text(),
-        "full"
-    );
+    assert_eq!(shown(&script_result(None), &HashSet::new()), "full");
 }
 
 #[test]
@@ -322,4 +332,85 @@ fn a_match_dropped_for_overlap_still_keeps_other_files_out_of_the_reminder() {
     ];
     let abridged = abridge(&b, &files, &[&b]).unwrap();
     assert!(abridged.files.is_empty());
+}
+
+fn compared_runs(file: &str, output: &[&str]) -> Vec<(usize, usize, usize)> {
+    let file: Vec<_> = lines(file).into_iter().map(trim_cr).collect();
+    let matches = |line: &str, at: usize| {
+        let line = trim_cr(line);
+        file.get(at).is_some_and(|expected| {
+            line == *expected
+                || numbered(line)
+                    .is_some_and(|(number, text)| number == at + 1 && text == *expected)
+        })
+    };
+    let mut runs = Vec::new();
+    let mut start = 0;
+    while let Some(line) = output.get(start) {
+        let line = trim_cr(line);
+        let numbered = numbered(line).and_then(|(number, _)| number.checked_sub(1));
+        let equal = (0..file.len()).filter(|at| file[*at] == line);
+        let best = numbered
+            .into_iter()
+            .chain(equal.take(MAX_ANCHORS))
+            .map(|at| {
+                let len = output[start..]
+                    .iter()
+                    .enumerate()
+                    .take_while(|(offset, line)| matches(line, at + offset))
+                    .count();
+                (at, len)
+            })
+            .filter(|(_, len)| *len > 0)
+            .max_by_key(|(_, len)| *len);
+        if let Some((at, len)) = best {
+            runs.push((start, at, len));
+            start += len;
+        } else {
+            start += 1;
+        }
+    }
+    runs
+}
+
+#[test]
+fn the_index_finds_the_same_runs_as_comparing_lines() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        usize::try_from(seed % u64::try_from(limit).unwrap()).unwrap()
+    };
+    let texts = ["", "}", "    a", "b", "3:b", "  2|}", "c\r"];
+    for _ in 0..2_000 {
+        let file: Vec<_> = (0..below(80)).map(|_| texts[below(texts.len())]).collect();
+        let mut output: Vec<String> = Vec::new();
+        while output.len() < 40 {
+            let at = below(file.len() + 1);
+            for (index, line) in file.iter().enumerate().skip(at).take(below(8)) {
+                output.push(match below(6) {
+                    0 => texts[below(texts.len())].to_owned(),
+                    1 => format!("{}:{line}", index + 1),
+                    2 => format!("  {}\t{line}", index + below(3)),
+                    3 => format!("{line}\r"),
+                    _ => (*line).to_owned(),
+                });
+            }
+            output.push(texts[below(texts.len())].to_owned());
+        }
+        let file = file.join("\n");
+        let output: Vec<_> = output.iter().map(String::as_str).collect();
+        let index = FileIndex::new(&file);
+        let runs: Vec<_> = index
+            .runs(&output)
+            .iter()
+            .map(|run| (run.output, run.file, run.len))
+            .collect();
+        assert_eq!(runs, compared_runs(&file, &output), "{file:?} {output:?}");
+        assert!(
+            index.may_abridge(&output) || runs.iter().all(|(_, _, len)| *len < MIN_ABRIDGED_LINES),
+            "{file:?} {output:?}"
+        );
+    }
 }

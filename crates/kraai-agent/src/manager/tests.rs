@@ -19,6 +19,7 @@ mod sessions;
 mod snapshot;
 mod snapshot_publication;
 mod streaming;
+mod turn_history;
 mod undone_withdrawals;
 
 mod usage;

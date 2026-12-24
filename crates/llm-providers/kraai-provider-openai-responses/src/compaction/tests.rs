@@ -19,7 +19,7 @@ fn trims_new_tool_output_without_removing_call_or_encrypted_history() {
     };
     let mut request = ProviderRequest {
         measured: None,
-        messages: vec![
+        messages: [
             encrypted.clone(),
             call.clone(),
             ConversationItem::ScriptResult {
@@ -34,15 +34,20 @@ fn trims_new_tool_output_without_removing_call_or_encrypted_history() {
             ConversationItem::System {
                 text: "open file".into(),
             },
-        ],
+        ]
+        .map(kraai_provider_core::RequestItem::from)
+        .into(),
         script_tool: None,
         options: Default::default(),
     };
     trim_tool_outputs(&mut request, Some(1000));
-    assert_eq!(request.messages.first(), Some(&encrypted));
-    assert_eq!(request.messages.get(1), Some(&call));
+    assert_eq!(
+        request.messages.first().map(|item| &**item),
+        Some(&encrypted)
+    );
+    assert_eq!(request.messages.get(1).map(|item| &**item), Some(&call));
     assert!(
-        matches!(request.messages.get(2), Some(ConversationItem::ScriptResult { call_id, output, .. }) if call_id.as_str() == "call" && output.as_text() == Some(TRUNCATED_OUTPUT))
+        matches!(request.messages.get(2).map(|item| &**item), Some(ConversationItem::ScriptResult { call_id, output, .. }) if call_id.as_str() == "call" && output.as_text() == Some(TRUNCATED_OUTPUT))
     );
 }
 #[test]
@@ -66,7 +71,7 @@ fn truncated_images_remain_reopenable_without_resolving_the_blobs() {
     );
     let mut request = ProviderRequest {
         measured: None,
-        messages: vec![ConversationItem::ScriptResult {
+        messages: [ConversationItem::ScriptResult {
             outcome: kraai_execution_types::ScriptExecutionOutcome {
                 status: kraai_execution_types::ScriptExecutionStatus::Completed,
                 exit_code: Some(0),
@@ -74,12 +79,16 @@ fn truncated_images_remain_reopenable_without_resolving_the_blobs() {
             call_id: ToolCallId::new("call"),
             output,
             abridged: None,
-        }],
+        }]
+        .map(kraai_provider_core::RequestItem::from)
+        .into(),
         script_tool: None,
         options: Default::default(),
     };
     trim_tool_outputs(&mut request, Some(1000));
-    let Some(ConversationItem::ScriptResult { output, .. }) = request.messages.first() else {
+    let Some(ConversationItem::ScriptResult { output, .. }) =
+        request.messages.first().map(|item| &**item)
+    else {
         unreachable!("expected script result");
     };
     assert!(!output.has_images());

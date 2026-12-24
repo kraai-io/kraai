@@ -502,8 +502,11 @@ fn request(items: &[&str], tool: bool) -> ProviderRequest {
     ProviderRequest {
         messages: items
             .iter()
-            .map(|text| ConversationItem::FileContext {
-                text: (*text).into(),
+            .map(|text| {
+                ConversationItem::FileContext {
+                    text: (*text).into(),
+                }
+                .into()
             })
             .collect(),
         script_tool: tool.then(kraai_provider_core::ScriptToolDefinition::nushell),

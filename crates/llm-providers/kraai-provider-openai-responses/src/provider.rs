@@ -236,7 +236,7 @@ impl Provider for OpenAiResponsesProvider {
 impl ResponsesTransport for OpenAiResponsesProvider {
     async fn post_responses(
         &self,
-        body: &serde_json::Value,
+        body: &bytes::Bytes,
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response> {
@@ -250,7 +250,8 @@ impl ResponsesTransport for OpenAiResponsesProvider {
                     .auth
                     .apply(client.post(self.endpoint("responses")))
                     .header(ACCEPT, HeaderValue::from_static("text/event-stream"))
-                    .json(body);
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body.clone());
                 for (name, value) in headers {
                     builder = builder.header(name, value);
                 }

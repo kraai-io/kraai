@@ -9,9 +9,7 @@ use futures::stream::{self, BoxStream};
 use kraai_agent::AgentManager;
 use kraai_persistence::SqliteMessageStore;
 use kraai_provider_core::{ModelConfig, ProviderManager, ProviderRequest};
-use kraai_types::{
-    AssistantPhase, ConversationItem, ModelId, ProviderId, ScriptCall, SessionId, TokenUsage,
-};
+use kraai_types::{AssistantPhase, ModelId, ProviderId, ScriptCall, SessionId, TokenUsage};
 use tokio::sync::{broadcast, mpsc};
 
 use super::super::core::{RuntimeConfig, RuntimeCore};
@@ -835,6 +833,6 @@ pub(super) fn describes(
             == request
                 .messages
                 .iter()
-                .map(ConversationItem::estimated_tokens)
+                .map(kraai_provider_core::RequestItem::estimated_tokens)
                 .sum::<usize>()
 }

@@ -9,7 +9,7 @@ use kraai_provider_core::{
     DynamicValue, Model, ModelConfig, ModelListing, ModelMetadataCache, ModelResolver,
     OpenAiModelEntry, OpenAiModelList, Provider, ProviderFactory, ProviderPricingPolicy,
     ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ResolvedImages,
-    ScriptToolDefinition, send_with_retry, stream_sse_data,
+    ScriptToolDefinition, encode_request_body, prepare_history, send_with_retry, stream_sse_data,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::Response;
@@ -32,6 +32,12 @@ pub struct ChatCompletionsProvider<P> {
     model_catalog: Option<std::sync::Arc<kraai_provider_core::ModelCatalog>>,
     catalog_provider: Option<String>,
     _profile: PhantomData<P>,
+}
+
+struct PreparedRequest {
+    body: bytes::Bytes,
+    headers: BTreeMap<String, String>,
+    tool_name: Option<String>,
 }
 
 impl<P> ChatCompletionsProvider<P>
@@ -59,7 +65,7 @@ where
     async fn send_chat_completion_request(
         &self,
         operation: &'static str,
-        request: &serde_json::Value,
+        body: &bytes::Bytes,
         headers: &BTreeMap<String, String>,
         request_context: &ProviderRequestContext,
     ) -> Result<Response> {
@@ -72,20 +78,98 @@ where
                 let mut builder = self
                     .auth
                     .apply(client.post(self.build_endpoint("chat/completions")))
-                    .json(request);
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body.clone());
                 for (name, value) in headers {
                     builder = builder.header(name, value);
                 }
-                if request.get("stream").and_then(serde_json::Value::as_bool) == Some(true) {
-                    builder.send()
-                } else {
-                    finite_request(builder).send()
-                }
+                builder.send()
             },
         )
         .await?;
 
         ensure_success_response(operation, response).await
+    }
+
+    async fn prepare_request(
+        &self,
+        model_id: &ModelId,
+        provider_request: ProviderRequest,
+        request_context: &ProviderRequestContext,
+    ) -> Result<PreparedRequest> {
+        let model = self.get_model(model_id).await;
+        let definitions = model
+            .as_ref()
+            .map(|model| model.options.as_slice())
+            .unwrap_or_default();
+        kraai_types::validate_model_options(definitions, &provider_request.options)
+            .map_err(|errors| eyre!("Invalid model options: {errors:?}"))?;
+        kraai_provider_core::validate_model_option_effects(definitions, &provider_request.options)?;
+        let input_tokens = provider_request.input_tokens();
+        let options = provider_request.options;
+        let supports_images = self
+            .model_configs
+            .get(model_id)
+            .and_then(|metadata| metadata.supports_images)
+            .unwrap_or(model.as_ref().is_some_and(|model| model.supports_images));
+        let images = ResolvedImages::for_model(
+            &provider_request.messages,
+            model_id,
+            supports_images,
+            request_context,
+        )
+        .await?;
+        let tool_name = provider_request
+            .script_tool
+            .as_ref()
+            .map(|tool| tool.name.clone());
+        let max_completion_tokens = model
+            .as_ref()
+            .and_then(|model| model.output_limit(input_tokens));
+        let history: Vec<_> =
+            prepare_history(&provider_request.messages, &self.id, P::TYPE_ID).collect();
+        let mut messages = normalize_chat_messages(&history, &images)?;
+        if self.cache_hints.breakpoints {
+            mark_breakpoints(&mut messages);
+        }
+        let has_tool_history = messages.iter().any(|message| match message {
+            RequestMessage::Assistant { tool_calls, .. } => !tool_calls.is_empty(),
+            RequestMessage::Tool { .. } => true,
+            RequestMessage::System { .. } | RequestMessage::User { .. } => false,
+        });
+        let tools = provider_request
+            .script_tool
+            .or_else(|| has_tool_history.then(ScriptToolDefinition::nushell))
+            .map(|tool| vec![tool.into()]);
+        let request = ChatCompletionRequest {
+            tool_choice: tools
+                .as_ref()
+                .map(|_| if tool_name.is_some() { "auto" } else { "none" }),
+            tools,
+            max_completion_tokens,
+            parallel_tool_calls: tool_name.as_ref().map(|_| false),
+            model: model_id.to_string(),
+            messages: Vec::new(),
+            stream: true,
+            stream_options: Some(ChatCompletionStreamOptions {
+                include_usage: true,
+            }),
+            prompt_cache_key: request_context
+                .prompt_cache_key()
+                .filter(|_| self.cache_hints.prompt_cache_key)
+                .map(ToString::to_string),
+        };
+
+        let mut body = serde_json::to_value(request)?;
+        let headers = kraai_provider_core::apply_model_options(definitions, &options, &mut body)?;
+        let body = body
+            .as_object()
+            .ok_or_else(|| eyre!("Chat completions request is not an object"))?;
+        Ok(PreparedRequest {
+            body: encode_request_body(body, "messages", &messages)?,
+            headers,
+            tool_name,
+        })
     }
 
     fn options_protocol(&self) -> kraai_provider_core::ModelOptionsProtocol {
@@ -182,70 +266,13 @@ where
         provider_request: ProviderRequest,
         request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
-        let model = self.get_model(model_id).await;
-        let definitions = model
-            .as_ref()
-            .map(|model| model.options.as_slice())
-            .unwrap_or_default();
-        kraai_types::validate_model_options(definitions, &provider_request.options)
-            .map_err(|errors| eyre!("Invalid model options: {errors:?}"))?;
-        kraai_provider_core::validate_model_option_effects(definitions, &provider_request.options)?;
-        let input_tokens = provider_request.input_tokens();
-        let options = provider_request.options;
-        let supports_images = self
-            .model_configs
-            .get(model_id)
-            .and_then(|metadata| metadata.supports_images)
-            .unwrap_or(model.as_ref().is_some_and(|model| model.supports_images));
-        let images = ResolvedImages::for_model(
-            &provider_request.messages,
-            model_id,
-            supports_images,
-            request_context,
-        )
-        .await?;
-        let tool_name = provider_request
-            .script_tool
-            .as_ref()
-            .map(|tool| tool.name.clone());
-        let max_completion_tokens = model
-            .as_ref()
-            .and_then(|model| model.output_limit(input_tokens));
-        let mut messages =
-            normalize_chat_messages(provider_request.messages, &images, &self.id, P::TYPE_ID)?;
-        if self.cache_hints.breakpoints {
-            mark_breakpoints(&mut messages);
-        }
-        let has_tool_history = messages.iter().any(|message| match message {
-            RequestMessage::Assistant { tool_calls, .. } => !tool_calls.is_empty(),
-            RequestMessage::Tool { .. } => true,
-            RequestMessage::System { .. } | RequestMessage::User { .. } => false,
-        });
-        let tools = provider_request
-            .script_tool
-            .or_else(|| has_tool_history.then(ScriptToolDefinition::nushell))
-            .map(|tool| vec![tool.into()]);
-        let request = ChatCompletionRequest {
-            tool_choice: tools
-                .as_ref()
-                .map(|_| if tool_name.is_some() { "auto" } else { "none" }),
-            tools,
-            max_completion_tokens,
-            parallel_tool_calls: tool_name.as_ref().map(|_| false),
-            model: model_id.to_string(),
-            messages,
-            stream: true,
-            stream_options: Some(ChatCompletionStreamOptions {
-                include_usage: true,
-            }),
-            prompt_cache_key: request_context
-                .prompt_cache_key()
-                .filter(|_| self.cache_hints.prompt_cache_key)
-                .map(ToString::to_string),
-        };
-
-        let mut body = serde_json::to_value(request)?;
-        let headers = kraai_provider_core::apply_model_options(definitions, &options, &mut body)?;
+        let PreparedRequest {
+            body,
+            headers,
+            tool_name,
+        } = self
+            .prepare_request(model_id, provider_request, request_context)
+            .await?;
         let response = self
             .send_chat_completion_request(
                 "chat completions stream",
@@ -254,7 +281,6 @@ where
                 request_context,
             )
             .await?;
-
         Ok(adapt_chat_completion_stream(
             stream_sse_data(response),
             tool_name,

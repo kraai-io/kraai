@@ -67,7 +67,12 @@ async fn encrypted_reasoning_survives_persistence_and_next_request() {
         )
         .await
         .unwrap();
-    assert!(next.provider_request.messages.contains(&stored.content));
+    assert!(
+        next.provider_request
+            .messages
+            .iter()
+            .any(|item| **item == stored.content)
+    );
     manager
         .abort_streaming_message(&next.message_id)
         .await
@@ -250,7 +255,7 @@ async fn intercepted_messages_are_rolled_back_when_stream_is_active() {
         .messages
         .iter()
         .filter_map(|item| {
-            if let ConversationItem::User { content } = item {
+            if let ConversationItem::User { content } = &**item {
                 Some(content.as_text().unwrap_or(""))
             } else {
                 None
@@ -416,7 +421,7 @@ async fn intercepted_messages_are_batched_before_one_generation() {
         .messages
         .iter()
         .filter_map(|item| {
-            if let ConversationItem::User { content } = item {
+            if let ConversationItem::User { content } = &**item {
                 Some(content.as_text().unwrap_or(""))
             } else {
                 None
@@ -428,13 +433,14 @@ async fn intercepted_messages_are_batched_before_one_generation() {
         .provider_request
         .messages
         .iter()
-        .position(|item| matches!(item, ConversationItem::User { content: text } if text.display_text() == "queued one"))
+        .position(|item| matches!(&**item, ConversationItem::User { content: text } if text.display_text() == "queued one"))
         .expect("first queued message");
     assert!(matches!(
         intercepted
             .provider_request
             .messages
-            .get(queued_one_index.saturating_sub(1)),
+            .get(queued_one_index.saturating_sub(1))
+            .map(|item| &**item),
         Some(ConversationItem::ScriptResult { output, .. }) if output.display_text() == "42"
     ));
 
@@ -490,7 +496,7 @@ async fn cancelled_output_remains_semantic_when_the_next_turn_switches_provider(
     assert_eq!(second.provider_id, ProviderId::new("mock-alternate"));
     assert!(second.provider_request.messages.iter().any(|item| {
         matches!(
-            item,
+            &**item,
             ConversationItem::Assistant { items }
                 if items == &vec![AssistantItem::Text {
                     phase: AssistantPhase::Commentary,

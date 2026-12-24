@@ -165,12 +165,12 @@ async fn cancelling_while_a_call_drains_keeps_the_text_and_drops_the_unrun_call(
         .expect("provider request after cancellation");
     harness.shutdown().await;
     assert!(!request.messages.iter().any(|item| {
-        matches!(item, kraai_types::ConversationItem::Assistant { items }
+        matches!(&**item, kraai_types::ConversationItem::Assistant { items }
             if items.iter().any(|item| matches!(item, kraai_types::AssistantItem::ScriptCall(_))))
-            || matches!(item, kraai_types::ConversationItem::ScriptResult { .. })
+            || matches!(&**item, kraai_types::ConversationItem::ScriptResult { .. })
     }));
     assert!(request.messages.iter().any(|item| {
-        matches!(item, kraai_types::ConversationItem::Assistant { items }
+        matches!(&**item, kraai_types::ConversationItem::Assistant { items }
             if items.iter().any(|item| matches!(item, kraai_types::AssistantItem::Text { phase, text }
                 if *phase == kraai_types::AssistantPhase::Commentary && text == "I am partway through.")))
     }));
