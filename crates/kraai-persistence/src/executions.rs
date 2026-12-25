@@ -197,6 +197,15 @@ impl SqliteScriptExecutionStore {
     }
 }
 
+pub(crate) fn list_unsettled(
+    connection: &Connection,
+    session: &SessionId,
+) -> Result<Vec<ScriptExecutionRecord>> {
+    let mut statement = connection.prepare_cached(UNSETTLED_FOR_SESSION)?;
+    let rows = statement.query_map([session.as_str()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
 fn coalesce_output(
     chunks: Vec<(ScriptOutputStream, Vec<u8>)>,
 ) -> Vec<(ScriptOutputStream, Vec<u8>)> {
@@ -288,12 +297,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
     ) -> Result<Vec<ScriptExecutionRecord>> {
         let session = session_id.clone();
         self.database
-            .read(move |connection, _| {
-                let mut statement = connection.prepare_cached(UNSETTLED_FOR_SESSION)?;
-                let rows =
-                    statement.query_map([session.as_str()], |row| row.get::<_, String>(0))?;
-                rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
-            })
+            .read(move |connection, _| list_unsettled(connection, &session))
             .await
     }
     async fn list_all(&self) -> Result<Vec<ScriptExecutionRecord>> {

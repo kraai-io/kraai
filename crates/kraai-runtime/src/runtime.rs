@@ -8,6 +8,7 @@ mod merged_calls;
 mod model_catalog;
 mod model_lists;
 mod nushell_host;
+mod observed_sessions;
 mod request_usage;
 mod script_environment;
 mod script_execution;

@@ -393,6 +393,14 @@ impl RuntimeHandle {
         .await
     }
 
+    pub async fn close_session(&self, session_id: SessionId) -> RuntimeResult<()> {
+        self.request(|response| Command::CloseSession {
+            session_id,
+            response,
+        })
+        .await
+    }
+
     pub async fn list_sessions(&self) -> RuntimeResult<Vec<Session>> {
         self.request(|response| Command::ListSessions { response })
             .await

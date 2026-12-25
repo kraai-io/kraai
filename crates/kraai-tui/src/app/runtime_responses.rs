@@ -451,6 +451,12 @@ impl App {
                 result,
             } => {
                 if self.state.sessions.pending_load_id != Some(load_id) {
+                    if matches!(result, Ok(true))
+                        && self.state.sessions.pending_load_id.is_none()
+                        && self.state.current_session_id.as_ref() != Some(&session_id)
+                    {
+                        self.request(RuntimeRequest::CloseSession { session_id });
+                    }
                     return;
                 }
                 self.state.sessions.pending_load_id = None;
@@ -463,6 +469,11 @@ impl App {
                     Err(err) => {
                         self.set_error(format!("Failed to load session: {err}"));
                     }
+                }
+            }
+            RuntimeResponse::CloseSession(result) => {
+                if let Err(err) = result {
+                    self.set_error(format!("Failed to leave the session: {err}"));
                 }
             }
             RuntimeResponse::Sessions(Ok(sessions)) => {

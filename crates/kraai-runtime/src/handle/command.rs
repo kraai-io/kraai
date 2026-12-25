@@ -90,6 +90,10 @@ pub(crate) enum Command {
         session_id: SessionId,
         response: oneshot::Sender<RuntimeResult<bool>>,
     },
+    CloseSession {
+        session_id: SessionId,
+        response: oneshot::Sender<RuntimeResult<()>>,
+    },
     ListSessions {
         response: oneshot::Sender<RuntimeResult<Vec<Session>>>,
     },

@@ -494,6 +494,12 @@ async fn heartbeat_renews_during_approval_and_running_scripts_without_the_manage
                 .mark_running(&ScriptExecutionId::new(&pending.execution_id))
                 .await
                 .unwrap();
+            let snapshot = observer
+                .handle
+                .get_session_snapshot(session.clone())
+                .await
+                .unwrap();
+            assert_eq!(snapshot.activity, SessionActivity::ExecutingScript);
         }
         let before = owner
             .runtime
@@ -646,10 +652,37 @@ async fn loading_a_session_keeps_watching_sessions_that_have_subscribers() {
             .unwrap()
     );
     assert!(observer.handle.load_session(latest.clone()).await.unwrap());
-    let watched = observer.runtime.observed_sessions.lock().await.clone();
-    assert!(watched.contains_key(&followed));
-    assert!(!watched.contains_key(&unfollowed));
-    assert!(watched.contains_key(&latest));
+    assert!(
+        !observer
+            .handle
+            .load_session(kraai_types::SessionId::new("missing"))
+            .await
+            .unwrap()
+    );
+    let watched: std::collections::BTreeSet<_> = observer
+        .runtime
+        .observed_sessions
+        .watched()
+        .into_iter()
+        .map(|(session, _)| session)
+        .collect();
+    assert_eq!(watched, [followed.clone(), latest].into());
+    observer
+        .handle
+        .get_session_snapshot(unfollowed.clone())
+        .await
+        .unwrap();
+    assert!(
+        observer
+            .runtime
+            .observed_sessions
+            .watched()
+            .iter()
+            .any(|(session, observed)| {
+                *session == unfollowed
+                    && observed.interest != crate::runtime::observed_sessions::Interest::Open
+            })
+    );
 
     owner
         .handle

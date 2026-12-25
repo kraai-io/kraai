@@ -183,6 +183,7 @@ impl RuntimeCore {
             | Command::ReadImage { .. }
             | Command::LoadConfig
             | Command::LoadSession { .. }
+            | Command::CloseSession { .. }
             | Command::ListSessions { .. }
             | Command::ListUserInputHistory { .. }
             | Command::GetWorkspaceState { .. }
@@ -351,13 +352,34 @@ impl RuntimeCore {
                 session_id,
                 response,
             } => {
-                if let Some(observation) = self.session_store.observe(&session_id).await? {
-                    let mut watched = self.observed_sessions.lock().await;
-                    watched.retain(|session, _| self.event_tx.has_session_subscribers(session));
-                    watched.insert(session_id.clone(), observation);
-                }
+                let observation = self.session_store.observe(&session_id).await?;
                 let loaded = self.agent_manager.prepare_session(&session_id).await;
+                if matches!(loaded, Ok(true))
+                    && let Some(observation) = observation
+                {
+                    self.observed_sessions
+                        .open(session_id, observation, |session| {
+                            self.event_tx.has_session_subscribers(session)
+                        });
+                }
                 respond(response, loaded);
+            }
+            Command::CloseSession {
+                session_id,
+                response,
+            } => {
+                let closed = self
+                    .session_store
+                    .observe(&session_id)
+                    .await
+                    .map(|observation| {
+                        if !self.event_tx.has_session_subscribers(&session_id)
+                            && let Some(observation) = observation
+                        {
+                            self.observed_sessions.close(session_id, observation);
+                        }
+                    });
+                respond(response, closed);
             }
             Command::ListSessions { response } => {
                 let result = async {

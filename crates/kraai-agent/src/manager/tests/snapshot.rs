@@ -312,17 +312,25 @@ async fn a_long_session_reports_usage_from_messages_its_snapshot_leaves_out() {
         }
         ids.push(id);
     }
-    let snapshot = manager
-        .capture_session_snapshot(&session)
-        .await
-        .unwrap()
-        .load()
-        .await
-        .unwrap();
-    let (older, latest) = ids.split_at(4);
-    assert!(snapshot.history.keys().eq(latest));
-    assert!(snapshot.requests.keys().eq(&older[..3]));
-    assert_eq!(snapshot.context_usage.unwrap().usage.total_tokens, 2);
-    assert!(!snapshot.stored_streaming);
+    for _ in 0..3 {
+        let snapshot = manager
+            .capture_session_snapshot(&session)
+            .await
+            .unwrap()
+            .load()
+            .await
+            .unwrap();
+        let (older, latest) = ids.split_at(ids.len() - SNAPSHOT_HISTORY_LIMIT);
+        assert!(snapshot.history.keys().eq(latest));
+        assert!(snapshot.requests.keys().eq(&older[..3]));
+        assert_eq!(snapshot.context_usage.unwrap().usage.total_tokens, 2);
+        assert!(!snapshot.stored_streaming);
+        ids.push(
+            manager
+                .add_message(&session, ChatRole::User, "more".into(), None)
+                .await
+                .unwrap(),
+        );
+    }
     cleanup_dir(data_dir).await;
 }

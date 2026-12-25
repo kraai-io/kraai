@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::HistoryChain;
 use crate::{NewMessage, Persistence, SessionStore, StreamDelta};
 use kraai_types::{
     AssistantItem, AssistantPhase, ModelId, ProviderId, ScriptCall, StreamId, TokenUsage,
@@ -117,10 +118,10 @@ async fn stored(directory: &std::path::Path) -> (Persistence, Vec<Message>) {
 }
 
 #[tokio::test]
-async fn a_limited_conversation_outlines_the_older_messages() {
+async fn outlines_match_the_messages_they_stand_for() {
     let directory = tempfile::tempdir().unwrap();
-    let (persistence, history) = stored(directory.path()).await;
-    let session = kraai_types::SessionId::new("session");
+    let (_persistence, history) = stored(directory.path()).await;
+    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
     assert!(
         history[0]
             .generation
@@ -128,19 +129,16 @@ async fn a_limited_conversation_outlines_the_older_messages() {
             .is_some_and(|generation| generation.usage.is_some())
     );
     for limit in 0..=history.len() + 1 {
-        let snapshot = persistence
-            .messages()
-            .read_conversation(&session, limit)
-            .await
-            .unwrap()
-            .unwrap();
+        let mut chain = HistoryChain::new(&connection, Some(history[0].id.clone()));
+        let messages = chain.messages(limit).unwrap();
+        let outlines = chain.outlines_before(None).unwrap();
         let (latest, older) = history.split_at(limit.min(history.len()));
-        assert_eq!(snapshot.history.len(), latest.len());
-        for message in latest {
-            assert_eq!(snapshot.history[&message.id].content, message.content);
+        assert_eq!(messages.len(), latest.len());
+        for (read, message) in messages.iter().zip(latest) {
+            assert_eq!(read.content, message.content);
         }
-        assert_eq!(snapshot.older.len(), older.len());
-        for (outline, message) in snapshot.older.iter().zip(older) {
+        assert_eq!(outlines.len(), older.len());
+        for (outline, message) in outlines.iter().zip(older) {
             assert_eq!(outline.id, message.id);
             assert_eq!(outline.parent_id, message.parent_id);
             assert_eq!(outline.role(), message.role());
@@ -177,13 +175,15 @@ async fn broken_history_beyond_the_limit_is_reported() {
         }
         .unwrap();
         let messages = persistence.messages();
-        let checked = messages.check_history(&history[0].id).await.unwrap_err();
-        assert!(checked.to_string().contains(expected), "{checked}");
-        let read = messages
-            .read_conversation(&kraai_types::SessionId::new("session"), 2)
-            .await
-            .err()
-            .unwrap();
+        let session = kraai_types::SessionId::new("session");
+        for limit in [2, history.len()] {
+            let checked = messages
+                .check_history(&session, &history[0].id, limit)
+                .await
+                .unwrap_err();
+            assert!(checked.to_string().contains(expected), "{checked}");
+        }
+        let read = messages.read_conversation(&session, 2).await.err().unwrap();
         assert!(read.to_string().contains(expected), "{read}");
     }
 

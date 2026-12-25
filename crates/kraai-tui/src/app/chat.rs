@@ -378,6 +378,9 @@ impl App {
         self.clear_message_draft();
         self.state.sessions.pending_submit = None;
         self.state.sessions.pending_load_id = None;
+        if let Some(session_id) = self.state.current_session_id.clone() {
+            self.request(RuntimeRequest::CloseSession { session_id });
+        }
         self.reset_chat_session(None);
         self.request(RuntimeRequest::GetAgentProfileCatalog);
     }

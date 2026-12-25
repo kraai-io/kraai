@@ -80,9 +80,16 @@ async fn read() -> Result<()> {
     .await?;
 
     let snapshot = last.ok_or_eyre("The stored conversation disappeared")?;
+    let tip = snapshot
+        .session
+        .tip_id
+        .ok_or_eyre("The stored conversation is empty")?;
+    let stored = persistence
+        .messages()
+        .read_history(&tip, usize::MAX)
+        .await?;
     ensure!(
-        snapshot.history.len() == SNAPSHOT_HISTORY_LIMIT
-            && snapshot.older.len() == STORED - SNAPSHOT_HISTORY_LIMIT,
+        snapshot.history.len() == SNAPSHOT_HISTORY_LIMIT && stored.len() == STORED,
         "The stored conversation lost messages"
     );
     ensure!(

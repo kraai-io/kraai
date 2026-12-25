@@ -273,16 +273,13 @@ impl SqliteSessionStore {
                     if leases.get(&session) == Some(token) {
                         continue;
                     }
-                    let awaiting_approval = crate::database::list_records::<
-                        crate::ScriptExecutionRecord,
-                    >(
-                        connection, "execution", Some(&session)
-                    )?
-                    .iter()
-                    .any(|record| {
-                        record.phase
-                            == kraai_execution_types::ScriptExecutionPhase::AwaitingApproval
-                    });
+                    let awaiting_approval =
+                        crate::executions::list_unsettled(connection, &session)?
+                            .iter()
+                            .any(|record| {
+                                record.phase
+                                    == kraai_execution_types::ScriptExecutionPhase::AwaitingApproval
+                            });
                     let streaming = match tip {
                         Some(tip) => crate::stream_deltas::read_message(connection, &tip)?
                             .is_some_and(|message| {

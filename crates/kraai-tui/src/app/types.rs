@@ -172,6 +172,9 @@ pub(super) enum RuntimeRequest {
         load_id: u64,
         session_id: SessionId,
     },
+    CloseSession {
+        session_id: SessionId,
+    },
     ListSessions,
     ListUserInputHistory {
         limit: usize,
@@ -250,6 +253,7 @@ pub(super) enum RuntimeResponse {
         session_id: SessionId,
         result: RuntimeResult<bool>,
     },
+    CloseSession(RuntimeResult<()>),
     Sessions(RuntimeResult<Vec<Session>>),
     UserInputHistory(RuntimeResult<Vec<String>>),
     DeleteSession {

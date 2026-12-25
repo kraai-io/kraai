@@ -22,6 +22,7 @@ mod provider_types;
 mod queue;
 mod repository;
 mod sessions;
+mod settled_history;
 mod stream_deltas;
 mod turns;
 mod usage;

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,8 +22,7 @@ pub(crate) struct RuntimeCore {
     pub(crate) command_tx: mpsc::Sender<Command>,
     pub(crate) sessions: Arc<super::session::SessionActors>,
     pub(crate) agent_manager: Arc<AgentManager>,
-    pub(crate) observed_sessions:
-        Arc<Mutex<HashMap<SessionId, kraai_persistence::SessionObservation>>>,
+    pub(crate) observed_sessions: Arc<super::observed_sessions::ObservedSessions>,
     pub(crate) session_store: Arc<kraai_persistence::SqliteSessionStore>,
     pub(crate) image_store: Arc<kraai_persistence::FileImageStore>,
     pub(crate) execution_store: Arc<dyn ScriptExecutionStore>,
