@@ -51,6 +51,7 @@ kraai-providers.workspace = true
 kraai-test-support = { workspace = true }
 kraai-workspace-fs.workspace = true
 rusqlite.workspace = true
+tempfile = { workspace = true }
 ulid.workspace = true
 
 [lints]

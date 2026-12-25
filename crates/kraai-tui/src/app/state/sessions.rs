@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use kraai_runtime::Session;
 use kraai_types::{MessageContent, SessionId};
@@ -16,4 +16,5 @@ pub(in crate::app) struct Sessions {
     pub(in crate::app) next_creation_id: u64,
     pub(in crate::app) next_load_id: u64,
     pub(in crate::app) pending_load: Option<(u64, SessionId)>,
+    pub(in crate::app) deleting: HashSet<SessionId>,
 }

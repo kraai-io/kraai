@@ -81,9 +81,7 @@ impl App {
         match (key.code, session) {
             (KeyCode::Enter, Some(session_id)) => self.load_session(session_id),
             (KeyCode::Enter, None) if rows > 0 => self.start_new_chat(),
-            (KeyCode::Delete, Some(session_id)) if armed => {
-                self.request(RuntimeRequest::DeleteSession { session_id });
-            }
+            (KeyCode::Delete, Some(session_id)) if armed => self.delete_session(session_id),
             (KeyCode::Delete, Some(_)) => self.state.sheet.armed = true,
             _ => {}
         }
