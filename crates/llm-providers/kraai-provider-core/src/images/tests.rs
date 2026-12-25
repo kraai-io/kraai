@@ -106,3 +106,69 @@ fn unsupported_models_reject_images_but_accept_text() {
         .is_ok()
     );
 }
+
+#[derive(Default)]
+struct Overlapping {
+    active: AtomicUsize,
+    most: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ImageResolver for Overlapping {
+    async fn resolve(&self, image: &ImageAttachment) -> Result<Vec<u8>> {
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(active, Ordering::SeqCst);
+        let index = u8::from_str_radix(&image.id[62..], 16)?;
+        for _ in index..32 {
+            tokio::task::yield_now().await;
+        }
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        ensure!(image.width == 1, "image {index} failed");
+        Ok(vec![index; image.byte_length as usize])
+    }
+}
+
+fn numbered(count: u8) -> Vec<ImageAttachment> {
+    (0..count)
+        .map(|index| ImageAttachment {
+            id: format!("{index:064x}"),
+            byte_length: u64::from(index) + 1,
+            ..image()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn overlapping_reads_are_bounded_and_keep_each_image_with_its_bytes() {
+    let resolver = Arc::new(Overlapping::default());
+    let context = ProviderRequestContext::default().with_image_resolver(resolver.clone());
+    let images = numbered(32);
+    let mut reversed = images.clone();
+    reversed.reverse();
+    let resolved = ResolvedImages::resolve(&[message(reversed)], &context)
+        .await
+        .unwrap();
+    for (index, image) in images.iter().enumerate() {
+        let expected = STANDARD.encode(vec![index as u8; index + 1]);
+        assert_eq!(
+            resolved.data_url(image).unwrap(),
+            format!("data:image/png;base64,{expected}")
+        );
+    }
+    assert_eq!(resolver.most.load(Ordering::SeqCst), CONCURRENT_IMAGE_READS);
+}
+
+#[tokio::test]
+async fn overlapping_failures_report_the_first_image() {
+    let context =
+        ProviderRequestContext::default().with_image_resolver(Arc::new(Overlapping::default()));
+    let mut images = numbered(8);
+    for index in [1, 2, 7] {
+        images[index].width = 2;
+    }
+    let error = ResolvedImages::resolve(&[message(images)], &context)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "image 1 failed");
+}

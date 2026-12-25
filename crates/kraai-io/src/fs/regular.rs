@@ -59,18 +59,6 @@ pub fn open_regular_file(path: &Path, symlinks: FinalSymlinkPolicy) -> io::Resul
     Ok(file)
 }
 
-#[cfg(feature = "async")]
-pub async fn open_regular_file_async(
-    path: &Path,
-    symlinks: FinalSymlinkPolicy,
-) -> io::Result<tokio::fs::File> {
-    let path = path.to_path_buf();
-    let file = tokio::task::spawn_blocking(move || open_regular_file(&path, symlinks))
-        .await
-        .map_err(io::Error::other)??;
-    Ok(tokio::fs::File::from_std(file))
-}
-
 pub fn read_regular_text_file(path: &Path) -> io::Result<String> {
     let mut file = open_regular_file(path, FinalSymlinkPolicy::Follow)?;
     let mut contents = String::new();

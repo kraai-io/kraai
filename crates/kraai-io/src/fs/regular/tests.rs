@@ -78,26 +78,3 @@ fn final_symlink_policy_preserves_parent_symlinks() {
         .is_err()
     );
 }
-
-#[cfg(all(feature = "async", unix))]
-#[tokio::test]
-async fn asynchronous_regular_opens_reject_fifos_and_final_symlinks() {
-    use std::os::unix::fs::symlink;
-
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("file");
-    nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
-    assert!(
-        open_regular_file_async(&path, FinalSymlinkPolicy::Reject)
-            .await
-            .is_err()
-    );
-    fs::remove_file(&path).unwrap();
-    fs::write(root.path().join("real"), b"inside").unwrap();
-    symlink("real", &path).unwrap();
-    assert!(
-        open_regular_file_async(&path, FinalSymlinkPolicy::Reject)
-            .await
-            .is_err()
-    );
-}
