@@ -73,13 +73,33 @@ fn composer_scroll_keeps_cursor_and_tail_visible() {
     let [chat, _, composer] = crate::app::ui::chat_layout(&state, area);
     assert!(chat.height >= 14);
     assert!(screen(&state, 40, 24).contains("line-049"));
-    let cursor = crate::components::TextInput::new(&state.composer.text, state.composer.cursor)
-        .get_cursor_position(composer);
+    let cursor = state.composer.input().get_cursor_position(composer);
     assert!(composer.contains(cursor.into()));
     for height in 1..6 {
         for width in 1..6 {
             let _ = screen(&state, width, height);
         }
+    }
+}
+
+#[test]
+fn left_right_and_backspace_step_over_whole_characters() {
+    let input = "a你e\u{301}\t👩‍💻\nb";
+    let mut boundaries: Vec<_> = input.char_indices().map(|(index, _)| index).collect();
+    boundaries.push(input.len());
+    let mut harness = test_harness();
+    harness.app.set_input_text(input.to_owned());
+    for expected in boundaries.iter().rev().skip(1).chain([&0]) {
+        harness.app.move_input_cursor_left();
+        assert_eq!(harness.app.state.composer.cursor, *expected);
+    }
+    for expected in boundaries.iter().skip(1).chain([&input.len()]) {
+        harness.app.move_input_cursor_right();
+        assert_eq!(harness.app.state.composer.cursor, *expected);
+    }
+    for expected in boundaries.iter().rev().skip(1).chain([&0]) {
+        harness.app.backspace_input_char();
+        assert_eq!(harness.app.state.composer.text, input[..*expected]);
     }
 }
 
@@ -107,7 +127,11 @@ fn clearing_multiline_input_restores_three_row_background() {
             assert_eq!(input.height, 3);
             assert_eq!(input.bottom(), height);
             assert_eq!(
-                crate::components::TextInput::new(&harness.app.state.composer.text, 0)
+                harness
+                    .app
+                    .state
+                    .composer
+                    .input()
                     .get_cursor_position(input),
                 (1, height - 2)
             );

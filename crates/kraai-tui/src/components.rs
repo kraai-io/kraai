@@ -11,5 +11,5 @@ pub(crate) use chat_history::{
 pub(crate) use terminal_text::display_width;
 pub(crate) use terminal_text::fitting_prefix;
 pub(crate) use terminal_text::normalize_terminal_text;
-pub(crate) use terminal_text::normalized_byte_len;
-pub use text_input::TextInput;
+use terminal_text::normalized_byte_len;
+pub(crate) use text_input::{TextInput, WrappedLines};

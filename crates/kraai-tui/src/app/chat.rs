@@ -3,7 +3,6 @@ use super::types::{OptimisticMessage, RuntimeRequest, ScriptApprovalAction, Scri
 use super::ui::copy_via_osc52;
 use super::{App, INPUT_HISTORY_LIMIT, RuntimeRequestDelivery};
 use super::{draft_images, feedback, types};
-use crate::components::TextInput;
 use color_eyre::eyre::Result;
 use kraai_types::{ChatRole, MessageContent, SessionId};
 use std::collections::HashMap;
@@ -96,11 +95,7 @@ impl App {
             .state
             .composer
             .text
-            .char_indices()
-            .take_while(|(idx, _)| *idx < cursor)
-            .last()
-            .map(|(idx, _)| idx)
-            .unwrap_or(0);
+            .floor_char_boundary(cursor.saturating_sub(1));
         self.replace_input_range(prev..cursor, "");
     }
 
@@ -114,11 +109,7 @@ impl App {
             .state
             .composer
             .text
-            .char_indices()
-            .take_while(|(idx, _)| *idx < cursor)
-            .last()
-            .map(|(idx, _)| idx)
-            .unwrap_or(0);
+            .floor_char_boundary(cursor.saturating_sub(1));
         self.state.composer.cursor = self.state.composer.images.snap(prev, false);
     }
 
@@ -145,14 +136,7 @@ impl App {
             return;
         }
 
-        let next = self
-            .state
-            .composer
-            .text
-            .char_indices()
-            .map(|(idx, _)| idx)
-            .find(|idx| *idx > cursor)
-            .unwrap_or(self.state.composer.text.len());
+        let next = self.state.composer.text.ceil_char_boundary(cursor + 1);
         self.state.composer.cursor = self.state.composer.images.snap(next, true);
     }
 
@@ -162,13 +146,9 @@ impl App {
     }
 
     pub(super) fn handle_input_up(&mut self) {
-        let nav = TextInput::cursor_navigation(
-            &self.state.composer.text,
-            self.state.composer.cursor,
-            self.state.composer.width,
-        );
-        if nav.can_move_up {
-            self.state.composer.cursor = self.state.composer.images.snap(nav.cursor_above, false);
+        let composer = &self.state.composer;
+        if let Some(cursor) = composer.input().cursor_above(composer.width) {
+            self.state.composer.cursor = composer.images.snap(cursor, false);
             return;
         }
 
@@ -178,13 +158,9 @@ impl App {
     }
 
     pub(super) fn handle_input_down(&mut self) {
-        let nav = TextInput::cursor_navigation(
-            &self.state.composer.text,
-            self.state.composer.cursor,
-            self.state.composer.width,
-        );
-        if nav.can_move_down {
-            self.state.composer.cursor = self.state.composer.images.snap(nav.cursor_below, true);
+        let composer = &self.state.composer;
+        if let Some(cursor) = composer.input().cursor_below(composer.width) {
+            self.state.composer.cursor = composer.images.snap(cursor, true);
             return;
         }
 
