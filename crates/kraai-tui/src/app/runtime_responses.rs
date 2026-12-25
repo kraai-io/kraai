@@ -519,6 +519,7 @@ impl App {
                 session_id,
                 result: Ok(()),
             } => {
+                self.state.sessions.deleting.remove(&session_id);
                 self.state.sessions.list.retain(|s| s.id != session_id);
                 self.state
                     .sessions
@@ -530,8 +531,10 @@ impl App {
                 }
             }
             RuntimeResponse::DeleteSession {
-                result: Err(err), ..
+                session_id,
+                result: Err(err),
             } => {
+                self.state.sessions.deleting.remove(&session_id);
                 self.set_error(format!("Failed deleting session: {err}"));
             }
             RuntimeResponse::ApproveScript {

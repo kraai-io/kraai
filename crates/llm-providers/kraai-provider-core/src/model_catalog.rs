@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 use tokio::sync::{Mutex, MutexGuard, watch};
 
+mod compression;
 mod cost;
 mod resolution;
 mod source;
@@ -181,6 +182,7 @@ impl ModelCatalog {
         let response = client
             .get(&self.source)
             .header(reqwest::header::USER_AGENT, "kraai/0.1")
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip")
             .send()
             .await?
             .error_for_status()?;
@@ -192,6 +194,8 @@ impl ModelCatalog {
                 }
                 kraai_io::http::BodyReadError::Transport(error) => error.into(),
             })?;
+        let bytes =
+            tokio::task::spawn_blocking(move || compression::decode(bytes, MAX_BYTES)).await??;
         self.install(bytes, crate::pricing::now()).await
     }
 

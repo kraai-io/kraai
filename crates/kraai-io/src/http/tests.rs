@@ -30,6 +30,28 @@ async fn response(wire: &'static [u8]) -> Response {
 }
 
 #[tokio::test]
+async fn shared_clients_never_ask_for_a_compressed_response() {
+    for client in [
+        build_streaming_http_client(),
+        build_finite_http_client(),
+        client_builder(HttpTimeouts::default(), reqwest::redirect::Policy::none()).build(),
+    ] {
+        let (url, server) = http::scripted(http::PATH, vec![("200 OK", String::new())])
+            .await
+            .unwrap();
+        client.unwrap().get(url).send().await.unwrap();
+        let requests = server.await.unwrap().unwrap();
+        assert!(
+            !requests
+                .concat()
+                .to_ascii_lowercase()
+                .contains("accept-encoding"),
+            "{requests:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn bounded_body_rejects_advertised_and_chunked_overflow() {
     for wire in [
         &b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"[..],

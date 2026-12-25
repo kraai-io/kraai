@@ -361,7 +361,32 @@ impl App {
         self.request(RuntimeRequest::GetAgentProfileCatalog);
     }
 
+    pub(super) fn delete_session(&mut self, session_id: SessionId) {
+        if self.state.sessions.deleting.contains(&session_id) {
+            return;
+        }
+        let delivery = self.request(RuntimeRequest::DeleteSession {
+            session_id: session_id.clone(),
+        });
+        if delivery == RuntimeRequestDelivery::Disconnected {
+            return;
+        }
+        let abandoned_load = self
+            .state
+            .sessions
+            .pending_load
+            .take_if(|(_, pending)| *pending == session_id);
+        self.state.sessions.deleting.insert(session_id);
+        if abandoned_load.is_some() {
+            self.reopen_current_session();
+        }
+    }
+
     pub(super) fn load_session(&mut self, session_id: SessionId) {
+        if self.state.sessions.deleting.contains(&session_id) {
+            self.set_error(String::from("This session is being deleted"));
+            return;
+        }
         if let Some(load_id) = self.request_load(session_id.clone()) {
             self.state.sessions.pending_load = Some((load_id, session_id));
         }

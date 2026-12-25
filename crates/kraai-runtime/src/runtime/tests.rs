@@ -10,6 +10,7 @@ mod continuation;
 mod deletion;
 mod denial;
 mod empty_response;
+mod first_launch;
 mod harness;
 mod host_failure;
 mod queue;

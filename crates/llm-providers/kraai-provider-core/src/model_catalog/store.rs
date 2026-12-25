@@ -89,7 +89,7 @@ fn write_file(
 ) -> color_eyre::Result<(Connection, Meta)> {
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(WRITE_TIMEOUT)?;
-    connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL")?;
+    connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA journal_mode = WAL")?;
     let (meta, rebuilt) = replace(&mut connection, bytes, fetched_at)?;
     if rebuilt {
         let legacy = path.with_file_name("models.json");
