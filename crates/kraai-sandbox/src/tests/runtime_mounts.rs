@@ -1,5 +1,6 @@
 use kraai_execution_types::SandboxCapability;
 use kraai_test_support::HANG_TIMEOUT;
+use kraai_test_support::executable::write_executable;
 use tokio_util::sync::CancellationToken;
 
 use super::{capabilities, find_bwrap, shell_plan, temp_dir};
@@ -7,21 +8,17 @@ use crate::{SandboxError, Termination, run};
 
 #[tokio::test]
 async fn executable_in_aliased_workspace_runs_without_host_read() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = crate::temp_dir::PrivateTempDir::create(None).expect("create fixture");
     let workspace = fixture.path().join("workspace");
     let alias = fixture.path().join("alias");
     std::fs::create_dir(&workspace).expect("create workspace");
     std::os::unix::fs::symlink(&workspace, &alias).expect("link workspace");
     let tool = workspace.join("tool");
-    std::fs::write(
+    write_executable(
         &tool,
         "#!/bin/sh\nprintf allowed > ordinary\nprintf success\n",
     )
     .expect("write executable");
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700))
-        .expect("make executable");
     let mut plan = shell_plan(
         &alias,
         "",
@@ -55,17 +52,13 @@ async fn executable_in_aliased_workspace_runs_without_host_read() {
 
 #[tokio::test]
 async fn external_symlink_executable_runs_at_its_declared_runtime_root() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = crate::temp_dir::PrivateTempDir::create(None).expect("create fixture");
     let workspace = fixture.path().join("workspace");
     let external = fixture.path().join("external");
     std::fs::create_dir(&workspace).expect("create workspace");
     std::fs::create_dir(&external).expect("create external directory");
     let target = external.join("tool");
-    std::fs::write(&target, "#!/bin/sh\nprintf success\n").expect("write executable");
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700))
-        .expect("make executable");
+    write_executable(&target, "#!/bin/sh\nprintf success\n").expect("write executable");
     let executable = fixture.path().join("tool-alias");
     std::os::unix::fs::symlink(&target, &executable).expect("link executable");
     let mut plan = shell_plan(
