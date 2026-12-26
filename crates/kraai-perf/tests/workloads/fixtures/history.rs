@@ -11,7 +11,8 @@ use kraai_types::{
 
 use super::runtime;
 
-pub(crate) const TITLE: &str = "Performance history";
+/// A single character, because the TUI may draw only the changed part of a longer title.
+pub(crate) const TITLE: char = '★';
 
 pub(crate) fn database(directory: &Path) -> PathBuf {
     kraai_perf::storage(directory).join("data")

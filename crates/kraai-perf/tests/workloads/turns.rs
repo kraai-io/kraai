@@ -120,11 +120,12 @@ async fn long_session_scripts() -> Result<()> {
         "The turn took {} requests",
         prompts.len()
     );
-    let last = prompts.last().map(String::as_str).unwrap_or_default();
-    ensure!(
-        conversation::is_whole_in(last)?,
-        "The last request did not carry the whole history"
-    );
+    for prompt in &prompts {
+        ensure!(
+            conversation::is_whole_in(prompt)?,
+            "A request did not carry the whole history"
+        );
+    }
     runtime::shutdown(handle).await
 }
 

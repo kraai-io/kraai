@@ -98,7 +98,7 @@ fn list_chats(directory: &Path) -> Result<Terminal> {
     let mut terminal = Terminal::spawn(directory, None)?;
     terminal.wait_until_open()?;
     terminal.press("/sessions\r")?;
-    terminal.wait_for(history::TITLE)?;
+    terminal.wait_for(history::TITLE.encode_utf8(&mut [0; 4]))?;
     Ok(terminal)
 }
 
