@@ -56,8 +56,9 @@ impl AppState {
                 &prefix,
                 self.sheet.query.as_str(),
                 self.sheet.query.cursor(),
+                &self.composer.wrapped,
             ),
-            None => TextInput::new(&self.composer.text, self.composer.cursor),
+            None => self.composer.input(),
         }
     }
 }

@@ -32,7 +32,6 @@ pub(super) fn bottom_panel_height(state: &AppState, area: Rect) -> u16 {
         state
             .composer_input()
             .get_height(area.width)
-            .min(10)
             .min((area.height / 3).max(3))
             .min(available)
     }

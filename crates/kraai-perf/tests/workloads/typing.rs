@@ -7,6 +7,8 @@ use crate::fixtures::{self, runtime, text};
 
 const KEYS: usize = 64;
 const REPLY_BYTES: usize = 64 * 1024;
+const DRAFT_BYTES: usize = 100 * 1024;
+const DRAFT_LINE: &str = "The parser reads the input and keeps the offset of every token in it.\n";
 const SHOWN: char = '◆';
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -22,6 +24,29 @@ async fn during_code_reply() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn during_table_reply() -> Result<()> {
     type_during(table(REPLY_BYTES), table_word).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn after_long_draft() -> Result<()> {
+    let directory = fixtures::directory()?;
+    let directory = directory.path();
+    let server = ModelServer::start(Vec::new()).await?;
+    runtime::prepare(directory, &server.url)?;
+    let mut terminal = Terminal::spawn(directory, None)?;
+    terminal.wait_until_open()?;
+    terminal.type_and_wait('é')?;
+    let draft = DRAFT_LINE.repeat(DRAFT_BYTES.div_ceil(DRAFT_LINE.len()));
+    terminal.press(&format!("\x1b[200~{draft}{SHOWN}\x1b[201~"))?;
+    terminal.wait_for(&SHOWN.to_string())?;
+
+    section(|| {
+        for key in (FIRST_KEY..).take(KEYS) {
+            terminal.type_and_wait(key)?;
+        }
+        eyre::Ok(())
+    })?;
+
+    terminal.terminate()
 }
 
 async fn type_during(mut text: String, next_word: fn(usize) -> String) -> Result<()> {
