@@ -3460,6 +3460,7 @@ dependencies = [
  "kraai-test-support",
  "kraai-tui",
  "kraai-types",
+ "png",
  "rustix 1.1.6",
  "serde",
  "serde_json",
