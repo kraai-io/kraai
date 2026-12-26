@@ -229,3 +229,165 @@ async fn deleted_original_lease_cannot_mutate_retained_history() {
         .unwrap();
     stale_owner.messages().save(&root).await.unwrap();
 }
+
+async fn append_chain(persistence: &Persistence, id: &str, count: usize) -> Vec<MessageId> {
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let appended = persistence
+            .conversations()
+            .append_message(request(id, "text"))
+            .await
+            .unwrap();
+        ids.push(appended.message.id);
+    }
+    ids
+}
+
+async fn move_tip(persistence: &Persistence, id: &str, tip: Option<&MessageId>) {
+    let mut moved = persistence
+        .sessions()
+        .get(&SessionId::new(id))
+        .await
+        .unwrap()
+        .unwrap();
+    moved.tip_id = tip.cloned();
+    persistence.sessions().save(&moved).await.unwrap();
+}
+
+#[tokio::test]
+async fn deleting_a_chain_keeps_what_another_session_reaches() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    persistence.sessions().save(&session("chat")).await.unwrap();
+    let chain = append_chain(&persistence, "chat", 6).await;
+    let mut fork = session("fork");
+    fork.tip_id = Some(chain[3].clone());
+    persistence.sessions().save(&fork).await.unwrap();
+    let continued = append_chain(&persistence, "fork", 1).await;
+    move_tip(&persistence, "chat", Some(&chain[0])).await;
+
+    let newest_first: Vec<_> = chain[1..].iter().rev().cloned().collect();
+    persistence
+        .sessions()
+        .delete_unreferenced_messages(&newest_first)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        persistence.messages().list_ids().await.unwrap(),
+        chain[..4].iter().chain(&continued).cloned().collect()
+    );
+}
+
+#[tokio::test]
+async fn deleting_messages_keeps_only_those_of_a_session_another_client_owns() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open_persistence(directory.path()).await.unwrap();
+    for id in ["owned", "free"] {
+        owner.sessions().save(&session(id)).await.unwrap();
+    }
+    let owned = append_chain(&owner, "owned", 1).await;
+    let free = append_chain(&owner, "free", 2).await;
+    move_tip(&owner, "owned", None).await;
+    move_tip(&owner, "free", None).await;
+    owner
+        .sessions()
+        .claim_turn(&SessionId::new("owned"))
+        .await
+        .unwrap();
+
+    let observer = open_persistence(directory.path()).await.unwrap();
+    observer
+        .sessions()
+        .delete_unreferenced_messages(&[free[1].clone(), owned[0].clone(), free[0].clone()])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        observer.messages().list_ids().await.unwrap(),
+        owned.into_iter().collect()
+    );
+}
+
+#[tokio::test]
+async fn a_failed_deletion_deletes_none_of_the_messages() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    persistence.sessions().save(&session("chat")).await.unwrap();
+    let chain = append_chain(&persistence, "chat", 3).await;
+    move_tip(&persistence, "chat", None).await;
+    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    connection
+        .execute_batch(&format!(
+            "CREATE TRIGGER fail BEFORE DELETE ON records WHEN OLD.id = '{}'
+             BEGIN SELECT RAISE(FAIL, 'injected failure'); END;",
+            chain[0]
+        ))
+        .unwrap();
+
+    let newest_first: Vec<_> = chain.iter().rev().cloned().collect();
+    assert!(
+        persistence
+            .sessions()
+            .delete_unreferenced_messages(&newest_first)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        persistence.messages().list_ids().await.unwrap(),
+        chain.into_iter().collect()
+    );
+}
+
+#[tokio::test]
+async fn an_upgraded_database_keeps_the_history_behind_an_unreadable_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = open_persistence(directory.path()).await.unwrap();
+    for id in ["damaged", "chat"] {
+        persistence.sessions().save(&session(id)).await.unwrap();
+    }
+    let damaged = append_chain(&persistence, "damaged", 3).await;
+    let chat = append_chain(&persistence, "chat", 1).await;
+    move_tip(&persistence, "chat", None).await;
+    persistence
+        .sessions()
+        .sqlite_database()
+        .close()
+        .await
+        .unwrap();
+    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE records SET data = '{' WHERE id = ?1",
+            [damaged[1].as_str()],
+        )
+        .unwrap();
+    connection
+        .execute_batch("DROP INDEX records_unreadable_messages; PRAGMA user_version = 8;")
+        .unwrap();
+    drop(connection);
+
+    let upgraded = open_persistence(directory.path()).await.unwrap();
+    for id in [&damaged[0], &chat[0]] {
+        upgraded
+            .sessions()
+            .delete_unreferenced_messages(std::slice::from_ref(id))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        upgraded.messages().list_ids().await.unwrap(),
+        damaged.iter().chain(&chat).cloned().collect()
+    );
+
+    move_tip(&upgraded, "damaged", None).await;
+    upgraded
+        .sessions()
+        .delete_unreferenced_messages(&chat)
+        .await
+        .unwrap();
+    assert_eq!(
+        upgraded.messages().list_ids().await.unwrap(),
+        damaged.into_iter().collect()
+    );
+}

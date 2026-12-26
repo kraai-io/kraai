@@ -5,32 +5,59 @@ use color_eyre::eyre::{Result, ensure};
 use kraai_types::SessionId;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-fn message_sessions(
-    connection: &Connection,
-    id: &str,
-    associated_session: Option<&SessionId>,
-) -> Result<Vec<SessionId>> {
+fn referencing_sessions(connection: &Connection, id: &str) -> Result<BTreeSet<SessionId>> {
     let mut statement = connection.prepare_cached(
         "WITH RECURSIVE descendants(id) AS (
                 SELECT ?1
                 UNION SELECT records.id FROM descendants CROSS JOIN records
                     WHERE records.kind = 'message' AND json_valid(records.data)
                     AND json_extract(records.data, '$.parent_id') = +descendants.id
-            ) SELECT id FROM sessions WHERE tip_id IN (SELECT id FROM descendants)
-            UNION SELECT id FROM sessions WHERE id = ?2
-            UNION SELECT sessions.id FROM sessions JOIN records ON sessions.id = records.session_id
-                WHERE records.kind = 'message' AND records.id = ?1
-            ORDER BY 1",
+            ) SELECT id FROM sessions WHERE tip_id IN (SELECT id FROM descendants)",
     )?;
     statement
-        .query_map(
-            params![id, associated_session.map(SessionId::as_str)],
-            |row| row.get::<_, String>(0),
-        )?
+        .query_map([id], |row| row.get::<_, String>(0))?
         .map(|session| parse_session_id(session?))
         .collect()
+}
+
+fn message_sessions(
+    connection: &Connection,
+    id: &str,
+    associated_session: Option<&SessionId>,
+) -> Result<BTreeSet<SessionId>> {
+    let mut sessions = referencing_sessions(connection, id)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM sessions WHERE id = ?2
+            OR id = (SELECT session_id FROM records WHERE kind = 'message' AND id = ?1)",
+    )?;
+    let associated = statement.query_map(
+        params![id, associated_session.map(SessionId::as_str)],
+        |row| row.get::<_, String>(0),
+    )?;
+    for session in associated {
+        sessions.insert(parse_session_id(session?)?);
+    }
+    Ok(sessions)
+}
+
+pub(crate) fn message_referenced(connection: &Connection, id: &str) -> Result<bool> {
+    if !referencing_sessions(connection, id)?.is_empty() {
+        return Ok(true);
+    }
+    // An unreadable message hides its parent, which may be this one.
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM records INDEXED BY records_unreadable_messages
+            WHERE kind = 'message' AND NOT json_valid(data)",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if !referencing_sessions(connection, &row.get::<_, String>(0)?)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn assert_message_owners(
@@ -38,7 +65,7 @@ pub(crate) fn assert_message_owners(
     leases: &LeaseTokens,
     id: &str,
     associated_session: Option<&SessionId>,
-) -> Result<Vec<SessionId>> {
+) -> Result<BTreeSet<SessionId>> {
     let mut cursor = id.to_string();
     let mut associated_session = associated_session;
     let mut visited = HashSet::new();
@@ -125,3 +152,6 @@ pub(crate) fn delete_message_record(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
