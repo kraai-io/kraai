@@ -19,6 +19,7 @@ rustix = { workspace = true, features = ["process"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 baseline-perf = { workspace = true }
+flate2 = { workspace = true }
 kraai-agent = { workspace = true }
 kraai-execution-types.workspace = true
 kraai-persistence = { workspace = true }

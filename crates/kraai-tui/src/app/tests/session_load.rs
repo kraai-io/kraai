@@ -279,3 +279,39 @@ fn only_the_latest_load_can_change_navigation_when_request_ids_wrap() {
     assert_eq!(harness.app.state.current_session_id, Some(current_session));
     assert!(harness.app.state.sessions.pending_load.is_none());
 }
+
+#[test]
+fn a_session_opens_only_once_its_deletion_has_failed() {
+    let mut harness = test_harness();
+    let (_, session_id) = begin_load(&mut harness);
+    harness.app.state.sessions.pending_load = None;
+    harness.app.state.mode = UiMode::Sessions;
+    for code in [KeyCode::Delete, KeyCode::Delete, KeyCode::Enter] {
+        harness
+            .app
+            .handle_key_event(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::DeleteSession { session_id: deleted }] if *deleted == session_id
+    ));
+    assert!(harness.app.state.sessions.pending_load.is_none());
+    assert_eq!(
+        harness.app.state.errors.last.as_deref(),
+        Some("This session is being deleted")
+    );
+
+    harness
+        .app
+        .handle_runtime_response(RuntimeResponse::DeleteSession {
+            session_id: session_id.clone(),
+            result: Err(kraai_runtime::RuntimeError::unavailable("delete failed")),
+        });
+    harness
+        .app
+        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::LoadSession { session_id: loaded, .. }] if *loaded == session_id
+    ));
+}

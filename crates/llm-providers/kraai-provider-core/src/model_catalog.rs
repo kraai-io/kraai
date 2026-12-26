@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 use tokio::sync::{Mutex, MutexGuard, watch};
 
+mod compression;
 mod cost;
 mod resolution;
 mod source;
@@ -12,6 +13,7 @@ pub use cost::CatalogCost;
 pub(crate) use cost::parse_rates;
 use resolution::Entry;
 
+const SOURCE: &str = "https://models.dev/api.json";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_AGE: u64 = 24 * 60 * 60;
 
@@ -40,6 +42,7 @@ struct State {
 
 pub struct ModelCatalog {
     path: Option<PathBuf>,
+    source: String,
     state: Mutex<State>,
     initialized: tokio::sync::OnceCell<()>,
     revision: watch::Sender<u64>,
@@ -59,8 +62,13 @@ pub struct ModelCatalogView<'a> {
 
 impl ModelCatalog {
     pub(crate) fn new(path: Option<PathBuf>) -> Self {
+        Self::with_source(path, SOURCE.to_owned())
+    }
+
+    pub fn with_source(path: Option<PathBuf>, source: String) -> Self {
         Self {
             path,
+            source,
             state: Mutex::default(),
             initialized: tokio::sync::OnceCell::default(),
             revision: watch::channel(0).0,
@@ -172,8 +180,9 @@ impl ModelCatalog {
     async fn fetch(&self) -> color_eyre::Result<()> {
         let client = kraai_io::http::build_finite_http_client()?;
         let response = client
-            .get("https://models.dev/api.json")
+            .get(&self.source)
             .header(reqwest::header::USER_AGENT, "kraai/0.1")
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip")
             .send()
             .await?
             .error_for_status()?;
@@ -185,6 +194,8 @@ impl ModelCatalog {
                 }
                 kraai_io::http::BodyReadError::Transport(error) => error.into(),
             })?;
+        let bytes =
+            tokio::task::spawn_blocking(move || compression::decode(bytes, MAX_BYTES)).await??;
         self.install(bytes, crate::pricing::now()).await
     }
 

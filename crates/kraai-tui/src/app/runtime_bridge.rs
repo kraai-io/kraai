@@ -1,7 +1,7 @@
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use kraai_runtime::{CreateSessionRequest, RuntimeError, RuntimeEvent, RuntimeHandle};
 use kraai_types::SessionId;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::broadcast;
 
@@ -131,7 +131,7 @@ pub(super) fn spawn_runtime_bridge(
         queries: spawn_lane(runtime.clone(), res_tx.clone(), Arc::clone(&model_save_ids)),
         model_lists: spawn_lane(runtime.clone(), res_tx.clone(), Arc::clone(&model_save_ids)),
         cancels: spawn_lane(runtime.clone(), res_tx.clone(), Arc::clone(&model_save_ids)),
-        commands: spawn_lane(runtime, res_tx, model_save_ids),
+        commands: spawn_command_lane(runtime, res_tx, model_save_ids),
     };
     std::thread::spawn(move || route_requests(req_rx, &lanes, |id| clipboard.submit(id)));
     (runtime_tx, runtime_rx)
@@ -159,6 +159,63 @@ fn spawn_lane(
         }
     });
     lane
+}
+
+fn spawn_command_lane(
+    runtime: RuntimeHandle,
+    responses: Sender<RuntimeResponse>,
+    model_save_ids: ModelSaveIds,
+) -> Sender<RuntimeRequest> {
+    let (lane, requests) = unbounded();
+    std::thread::spawn(move || {
+        let mut bridge = RequestBridge::new(runtime.clone(), Arc::clone(&model_save_ids));
+        let queues = SessionQueues::default();
+        while let Ok(request) = requests.recv() {
+            let Some(session_id) = ordered_session(&request).cloned() else {
+                let _ = responses.send(bridge.dispatch(request));
+                continue;
+            };
+            if let Some(queue) = lock(&queues).get_mut(&session_id) {
+                queue.push_back(request);
+                continue;
+            }
+            lock(&queues).insert(session_id.clone(), VecDeque::from([request]));
+            let mut bridge = RequestBridge::new(runtime.clone(), Arc::clone(&model_save_ids));
+            let queues = Arc::clone(&queues);
+            let responses = responses.clone();
+            std::thread::spawn(move || {
+                while let Some(request) = next_request(&queues, &session_id) {
+                    let _ = responses.send(bridge.dispatch(request));
+                }
+            });
+        }
+    });
+    lane
+}
+
+type SessionQueues = Arc<Mutex<HashMap<SessionId, VecDeque<RuntimeRequest>>>>;
+
+fn next_request(queues: &SessionQueues, session_id: &SessionId) -> Option<RuntimeRequest> {
+    let mut queues = lock(queues);
+    let request = queues.get_mut(session_id)?.pop_front();
+    if request.is_none() {
+        queues.remove(session_id);
+    }
+    request
+}
+
+fn ordered_session(request: &RuntimeRequest) -> Option<&SessionId> {
+    let (RuntimeRequest::SetSessionProfile { session_id, .. }
+    | RuntimeRequest::SetSessionModel { session_id, .. }
+    | RuntimeRequest::SendMessage { session_id, .. }
+    | RuntimeRequest::UndoLastUserMessage { session_id }
+    | RuntimeRequest::DeleteSession { session_id }
+    | RuntimeRequest::ApproveScript { session_id, .. }
+    | RuntimeRequest::DenyScript { session_id, .. }) = request
+    else {
+        return None;
+    };
+    Some(session_id)
 }
 
 pub(super) fn route_requests(
@@ -472,8 +529,9 @@ impl RequestBridge {
     }
 }
 
-fn lock(ids: &Mutex<HashMap<SessionId, u64>>) -> MutexGuard<'_, HashMap<SessionId, u64>> {
-    ids.lock()
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
