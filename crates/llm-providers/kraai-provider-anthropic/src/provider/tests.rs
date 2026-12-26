@@ -159,6 +159,7 @@ async fn models_are_listed_across_pages_and_messages_use_anthropic_headers() {
         assert!(headers.contains(&format!("anthropic-version: {API_VERSION}\r\n")));
         assert!(headers.contains("anthropic-workspace-id: wrkspc_test\r\n"));
         assert!(!headers.contains("authorization:"));
+        assert!(!headers.contains("accept-encoding:"));
     }
     assert_eq!(body(messages)["max_tokens"], json!(64_000));
 }

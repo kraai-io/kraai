@@ -382,3 +382,96 @@ fn turn_controls_and_model_fetches_do_not_queue_behind_refreshes() {
         ]
     ));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waiting_for_the_model_catalog_does_not_hold_up_other_sessions() {
+    let timeout = kraai_test_support::HANG_TIMEOUT;
+    let mut listener = kraai_test_support::http::Listener::bind(kraai_test_support::http::PATH)
+        .await
+        .unwrap();
+    let source = listener.url().unwrap();
+    let silent = tokio::spawn(async move {
+        let held = listener.accept().await;
+        std::future::pending::<()>().await;
+        drop(held);
+    });
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("providers.toml");
+    std::fs::write(
+        &config,
+        "[[provider]]\nid = \"provider\"\ntype = \"openai-chat-completions\"\nbase_url = \"http://127.0.0.1:1/v1\"\napi_key = \"test\"\n\n[[model]]\nid = \"model\"\nprovider_id = \"provider\"\n",
+    )
+    .unwrap();
+    let runtime = kraai_runtime::RuntimeBuilder::new(kraai_providers::DefaultProviders)
+        .storage_root(root.path().to_path_buf())
+        .provider_config_path(config)
+        .model_catalog(Arc::new(kraai_runtime::ModelCatalog::with_source(
+            None, source,
+        )))
+        .build();
+    runtime.wait_for_startup().await.unwrap();
+    let waiting = runtime.create_session().await.unwrap();
+    let other = runtime.create_session().await.unwrap();
+    let (requests, responses) = spawn_runtime_bridge(runtime.clone());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let send = |session_id: &SessionId, cancel: &tokio_util::sync::CancellationToken| {
+        RuntimeRequest::SendMessage {
+            session_id: session_id.clone(),
+            message: "hello".into(),
+            model_id: String::from("model"),
+            provider_id: String::from("provider"),
+            options: Default::default(),
+            cancel: cancel.clone(),
+        }
+    };
+    for request in [
+        send(&waiting, &cancel),
+        RuntimeRequest::UndoLastUserMessage {
+            session_id: waiting.clone(),
+        },
+        RuntimeRequest::LoadSession {
+            load_id: 7,
+            session_id: other.clone(),
+        },
+    ] {
+        assert!(requests.send(request).is_ok());
+    }
+    let response = responses.recv_timeout(timeout).unwrap();
+    assert!(matches!(
+        response,
+        RuntimeResponse::LoadSession { load_id: 7, session_id, result: Ok(true) } if session_id == other
+    ));
+    let load_waiting = RuntimeRequest::LoadSession {
+        load_id: 8,
+        session_id: waiting.clone(),
+    };
+    assert!(requests.send(load_waiting).is_ok());
+    assert!(matches!(
+        responses.recv_timeout(timeout).unwrap(),
+        RuntimeResponse::LoadSession { load_id: 8, session_id, result: Ok(true) } if session_id == waiting
+    ));
+    let other_cancel = tokio_util::sync::CancellationToken::new();
+    assert!(requests.send(send(&other, &other_cancel)).is_ok());
+    other_cancel.cancel();
+    let response = responses.recv_timeout(timeout).unwrap();
+    assert!(matches!(
+        response,
+        RuntimeResponse::SendMessage { session_id, result: Err(_) } if session_id == other
+    ));
+
+    cancel.cancel();
+    assert!(matches!(
+        responses.recv_timeout(timeout).unwrap(),
+        RuntimeResponse::SendMessage { session_id, result: Err(_) } if session_id == waiting
+    ));
+    assert!(matches!(
+        responses.recv_timeout(timeout).unwrap(),
+        RuntimeResponse::UndoLastUserMessage { session_id, .. } if session_id == waiting
+    ));
+    silent.abort();
+    drop(requests);
+    kraai_test_support::hang_guard(runtime.shutdown())
+        .await
+        .unwrap()
+        .unwrap();
+}

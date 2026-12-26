@@ -279,3 +279,81 @@ fn only_the_latest_load_can_change_navigation_when_request_ids_wrap() {
     assert_eq!(harness.app.state.current_session_id, Some(current_session));
     assert!(harness.app.state.sessions.pending_load.is_none());
 }
+
+fn press(harness: &mut TestHarness, codes: &[KeyCode]) {
+    for code in codes {
+        harness
+            .app
+            .handle_key_event(KeyEvent::new(*code, KeyModifiers::NONE));
+    }
+}
+
+#[test]
+fn a_session_opens_only_once_its_deletion_has_failed() {
+    let mut harness = test_harness();
+    harness.app.state.sessions.list = vec![session_snapshot(None).session];
+    let session_id = session_snapshot(None).session.id;
+    harness.app.state.mode = UiMode::Sessions;
+    harness.app.state.sheet.index = 1;
+    press(
+        &mut harness,
+        &[
+            KeyCode::Delete,
+            KeyCode::Delete,
+            KeyCode::Delete,
+            KeyCode::Delete,
+            KeyCode::Enter,
+        ],
+    );
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::DeleteSession { session_id: deleted }] if *deleted == session_id
+    ));
+    assert!(harness.app.state.sessions.pending_load.is_none());
+    assert_eq!(
+        harness.app.state.errors.last.as_deref(),
+        Some("This session is being deleted")
+    );
+
+    harness
+        .app
+        .handle_runtime_response(RuntimeResponse::DeleteSession {
+            session_id: session_id.clone(),
+            result: Err(kraai_runtime::RuntimeError::unavailable("delete failed")),
+        });
+    press(&mut harness, &[KeyCode::Enter]);
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::LoadSession { session_id: loaded, .. }] if *loaded == session_id
+    ));
+}
+
+#[test]
+fn deleting_a_session_that_is_still_opening_keeps_the_current_one() {
+    let mut harness = test_harness();
+    let current = kraai_types::SessionId::new("current");
+    harness.app.state.current_session_id = Some(current.clone());
+    let (load_id, session_id) = begin_load(&mut harness);
+    press(&mut harness, &[KeyCode::Delete, KeyCode::Delete]);
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [
+            RuntimeRequest::DeleteSession { session_id: deleted },
+            RuntimeRequest::LoadSession { session_id: opened, .. },
+        ] if *deleted == session_id && *opened == current
+    ));
+    for response in [
+        RuntimeResponse::LoadSession {
+            load_id,
+            session_id: session_id.clone(),
+            result: Ok(true),
+        },
+        RuntimeResponse::DeleteSession {
+            session_id,
+            result: Ok(()),
+        },
+    ] {
+        harness.app.handle_runtime_response(response);
+        assert_eq!(harness.app.state.current_session_id, Some(current.clone()));
+    }
+}

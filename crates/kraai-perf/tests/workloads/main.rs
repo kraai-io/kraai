@@ -2,6 +2,7 @@
 #![cfg(test)]
 #![cfg(unix)]
 
+mod catalog;
 mod chat;
 mod fixtures;
 mod images;

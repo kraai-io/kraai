@@ -3450,6 +3450,7 @@ version = "0.1.0"
 dependencies = [
  "baseline-perf",
  "color-eyre",
+ "flate2",
  "kraai-agent",
  "kraai-execution-types",
  "kraai-nushell-runtime",
@@ -3520,6 +3521,7 @@ dependencies = [
  "bytes",
  "color-eyre",
  "directories",
+ "flate2",
  "futures",
  "http",
  "httpdate",
@@ -3648,6 +3650,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "toml",

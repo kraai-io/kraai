@@ -51,6 +51,7 @@ async fn endpoint(
     {
         assert!(headers.get("authorization").is_none());
     }
+    assert!(headers.get("accept-encoding").is_none());
     let method = request["method"].as_str().unwrap_or_default();
     let id = &request["id"];
     let result = match method {
