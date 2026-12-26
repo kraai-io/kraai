@@ -651,6 +651,67 @@ async fn undo_last_user_message_rewinds_tip_and_returns_message_content() {
 }
 
 #[tokio::test]
+async fn undo_deletes_a_long_turn_and_nothing_before_it() {
+    let (manager, data_dir) = test_manager().await;
+    let session_id = manager.create_session().await.unwrap();
+    let mut ids = Vec::new();
+    for (role, count) in [
+        (ChatRole::User, 1),
+        (ChatRole::Assistant, 5),
+        (ChatRole::User, 1),
+        (ChatRole::Assistant, 20),
+    ] {
+        for _ in 0..count {
+            let text = format!("{role:?} {}", ids.len());
+            ids.push(
+                manager
+                    .add_message(&session_id, role.clone(), text.into(), None)
+                    .await
+                    .unwrap(),
+            );
+        }
+    }
+    let kept = &ids[..6];
+
+    assert_eq!(
+        manager.undo_last_user_message(&session_id).await.unwrap(),
+        Some("User 6".into())
+    );
+
+    assert_eq!(
+        manager.get_tip(&session_id).await.unwrap().as_ref(),
+        kept.last()
+    );
+    assert_eq!(
+        manager.message_store.list_ids().await.unwrap(),
+        kept.iter().cloned().collect()
+    );
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn undo_without_a_user_message_changes_nothing() {
+    let (manager, data_dir) = test_manager().await;
+    let session_id = manager.create_session().await.unwrap();
+    for _ in 0..3 {
+        manager
+            .add_message(&session_id, ChatRole::Assistant, "text".into(), None)
+            .await
+            .unwrap();
+    }
+    let tip = manager.get_tip(&session_id).await.unwrap();
+
+    assert_eq!(
+        manager.undo_last_user_message(&session_id).await.unwrap(),
+        None
+    );
+
+    assert_eq!(manager.get_tip(&session_id).await.unwrap(), tip);
+    assert_eq!(manager.message_store.list_ids().await.unwrap().len(), 3);
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
 async fn start_stream_failure_rolls_tip_back_to_last_durable_message() {
     let (manager, data_dir) = test_manager().await;
 

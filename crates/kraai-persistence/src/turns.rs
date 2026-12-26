@@ -147,8 +147,9 @@ impl ConversationStore {
             }
         };
         if !linked {
-            for message in &messages {
-                self.delete_unreferenced_message(&message.id).await;
+            let ids: Vec<_> = messages.iter().map(|message| message.id.clone()).collect();
+            if let Err(error) = self.session_store.delete_unreferenced_messages(&ids).await {
+                tracing::error!("Failed to delete unreferenced appended messages: {error}");
             }
             return Err(eyre!(
                 "Session {session_id} changed while appending {} message(s)",
@@ -347,7 +348,7 @@ impl ConversationStore {
         // orphan for later GC, not make callers believe the rollback itself failed.
         if let Err(error) = self
             .session_store
-            .delete_message_if_unreferenced(message_id, self.message_store.clone())
+            .delete_unreferenced_messages(std::slice::from_ref(message_id))
             .await
         {
             tracing::error!(
@@ -355,18 +356,6 @@ impl ConversationStore {
             );
         }
         Ok(())
-    }
-
-    async fn delete_unreferenced_message(&self, message_id: &MessageId) {
-        if let Err(delete_error) = self
-            .session_store
-            .delete_message_if_unreferenced(message_id, self.message_store.clone())
-            .await
-        {
-            tracing::error!(
-                "Failed to delete unreferenced appended message {message_id}: {delete_error}"
-            );
-        }
     }
 }
 

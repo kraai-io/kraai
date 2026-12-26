@@ -496,59 +496,55 @@ impl AgentManager {
 
         let mut session = self.require_session(session_id).await?;
         let expected_tip = session.tip_id.clone();
-        let Some(mut cursor) = expected_tip.clone() else {
-            return Ok(None);
+        let in_flight = self.capture_in_flight_messages(None).await;
+        let mut history = HistoryCursor::new(self.message_store.as_ref(), expected_tip.clone())
+            .with_overlay(&in_flight);
+        let mut removed = Vec::new();
+        let undone = 'history: loop {
+            let Some(page) = history.next_page().await? else {
+                return Ok(None);
+            };
+            for message in page {
+                removed.push(message.id.clone());
+                if message.role() == ChatRole::User {
+                    break 'history message;
+                }
+            }
         };
 
-        let history = self.get_chat_history(session_id).await?;
-        let mut removed = Vec::new();
-        while let Some(message) = history.get(&cursor) {
-            removed.push(cursor.clone());
-            if message.role() == ChatRole::User {
-                session.tip_id = message.parent_id.clone();
-                if !self
-                    .session_store
-                    .save_if_tip_matches(&session, expected_tip.as_ref())
-                    .await?
-                {
-                    return Err(AgentError::conflict(
-                        "Session changed while undoing a message",
-                    ));
-                }
-                self.history_removed(session_id, removed.clone());
-                if let Err(error) = self
-                    .context_state_store
-                    .revert_messages(session_id, &removed)
-                    .await
-                {
-                    tracing::warn!(%session_id, %error, "Failed to drop file context from undone messages");
-                }
-                for id in removed {
-                    if let Err(error) = self
-                        .session_store
-                        .delete_message_if_unreferenced(&id, self.message_store.clone())
-                        .await
-                    {
-                        tracing::warn!(%session_id, message_id = %id, %error, "Failed to clean up an undone message");
-                    }
-                }
-                return Ok(match &message.content {
-                    ConversationItem::User { content } => Some(content.clone()),
-                    ConversationItem::FileContext { .. }
-                    | ConversationItem::Compaction { .. }
-                    | ConversationItem::System { .. }
-                    | ConversationItem::Assistant { .. }
-                    | ConversationItem::ScriptResult { .. } => None,
-                });
-            }
-
-            let Some(parent_id) = message.parent_id.clone() else {
-                break;
-            };
-            cursor = parent_id;
+        session.tip_id = undone.parent_id;
+        if !self
+            .session_store
+            .save_if_tip_matches(&session, expected_tip.as_ref())
+            .await?
+        {
+            return Err(AgentError::conflict(
+                "Session changed while undoing a message",
+            ));
         }
-
-        Ok(None)
+        self.history_removed(session_id, removed.clone());
+        if let Err(error) = self
+            .context_state_store
+            .revert_messages(session_id, &removed)
+            .await
+        {
+            tracing::warn!(%session_id, %error, "Failed to drop file context from undone messages");
+        }
+        if let Err(error) = self
+            .session_store
+            .delete_unreferenced_messages(&removed)
+            .await
+        {
+            tracing::warn!(%session_id, %error, "Failed to clean up undone messages");
+        }
+        Ok(match undone.content {
+            ConversationItem::User { content } => Some(content),
+            ConversationItem::FileContext { .. }
+            | ConversationItem::Compaction { .. }
+            | ConversationItem::System { .. }
+            | ConversationItem::Assistant { .. }
+            | ConversationItem::ScriptResult { .. } => None,
+        })
     }
 }
 

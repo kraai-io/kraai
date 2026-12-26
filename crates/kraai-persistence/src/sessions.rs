@@ -1,6 +1,7 @@
 use crate::MessageStore;
 use crate::database::{Database, LeaseTokens, assert_owner};
 use crate::keyed_locks::KeyedLocks;
+use crate::message_references::message_referenced;
 use color_eyre::eyre::{Result, ensure};
 use kraai_types::{Message, MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -59,11 +60,7 @@ pub trait SessionStore: Send + Sync {
 
     async fn lock_message_mutation(&self, id: &MessageId) -> OwnedMutexGuard<()>;
 
-    async fn delete_message_if_unreferenced(
-        &self,
-        id: &MessageId,
-        message_store: Arc<dyn MessageStore>,
-    ) -> Result<()>;
+    async fn delete_unreferenced_messages(&self, ids: &[MessageId]) -> Result<()>;
 
     async fn delete(&self, id: &SessionId) -> Result<()>;
 }
@@ -201,19 +198,7 @@ pub(crate) fn save_session(connection: &Connection, session: &SessionMeta) -> Re
     Ok(())
 }
 
-pub(crate) fn message_referenced(connection: &Connection, id: &str) -> Result<bool> {
-    Ok(connection.query_row("WITH RECURSIVE history(id) AS (
-        SELECT tip_id FROM sessions WHERE tip_id IS NOT NULL
-        UNION SELECT json_extract(records.data, '$.parent_id') FROM records JOIN history ON records.id = history.id
-        WHERE records.kind = 'message' AND json_extract(records.data, '$.parent_id') IS NOT NULL
-    ) SELECT EXISTS(SELECT 1 FROM history WHERE id = ?1)", [id], |row| row.get(0))?)
-}
-
-pub(crate) fn delete_unreferenced(
-    connection: &Connection,
-    leases: &LeaseTokens,
-    id: &str,
-) -> Result<()> {
+fn delete_unreferenced(connection: &Connection, leases: &LeaseTokens, id: &str) -> Result<()> {
     if message_referenced(connection, id)? {
         return Ok(());
     }
@@ -321,14 +306,20 @@ impl SessionStore for SqliteSessionStore {
         self.message_mutations.lock(id).await
     }
 
-    async fn delete_message_if_unreferenced(
-        &self,
-        id: &MessageId,
-        _message_store: Arc<dyn MessageStore>,
-    ) -> Result<()> {
-        let id = id.to_string();
+    async fn delete_unreferenced_messages(&self, ids: &[MessageId]) -> Result<()> {
+        let ids = ids.to_vec();
         self.database
-            .transaction(move |transaction, leases| delete_unreferenced(transaction, leases, &id))
+            .transaction(move |transaction, leases| {
+                for id in ids {
+                    match delete_unreferenced(transaction, leases, id.as_str()) {
+                        Err(error) if error.is::<kraai_execution_types::DomainError>() => {
+                            tracing::warn!(message_id = %id, %error, "Kept an unreferenced message");
+                        }
+                        result => result?,
+                    }
+                }
+                Ok(())
+            })
             .await
     }
 }

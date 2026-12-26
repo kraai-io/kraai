@@ -13,7 +13,7 @@ use rusqlite::{
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
-pub(crate) const SCHEMA_VERSION: i64 = 8;
+pub(crate) const SCHEMA_VERSION: i64 = 9;
 const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
     WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
@@ -101,7 +101,7 @@ impl Database {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
         ensure!(
-            matches!(version, 0 | 3 | 4 | 5 | 6 | 7 | SCHEMA_VERSION),
+            matches!(version, 0 | 3..=SCHEMA_VERSION),
             "Database {} has schema version {version}, but this build needs version \
              {SCHEMA_VERSION}. Delete the database to recreate it",
             self.path.display()
