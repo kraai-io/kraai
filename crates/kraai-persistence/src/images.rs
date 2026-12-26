@@ -1,13 +1,13 @@
 use std::fmt::Write;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{Context, Result, bail, ensure, eyre};
 use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
 use kraai_execution_types::image::{ImageAttachment, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
-use kraai_io::fs::{FinalSymlinkPolicy, open_regular_file_async};
-use kraai_io::read::{ReadLimitError, read_bounded_async};
+use kraai_io::fs::{FinalSymlinkPolicy, open_regular_file};
 use sha2::{Digest, Sha256};
+use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 
 static IMAGE_DECODERS: Semaphore = Semaphore::const_new(2);
@@ -52,41 +52,39 @@ impl FileImageStore {
     pub async fn read(&self, attachment: &ImageAttachment) -> Result<Vec<u8>> {
         attachment.validate().map_err(|error| eyre!(error))?;
         let path = self.directory.join(&attachment.id);
-        let file = open_regular_file_async(&path, FinalSymlinkPolicy::Reject)
+        let attachment = attachment.clone();
+        tokio::task::spawn_blocking(move || read_verified(&path, &attachment))
             .await
-            .with_context(|| format!("Failed to read image {}", attachment.id))?;
-        let metadata = file.metadata().await?;
-        ensure!(
-            metadata.len() == attachment.byte_length,
-            "Stored image length does not match attachment"
-        );
-        let bytes = read_bounded_async(file, MAX_IMAGE_BYTES as u64)
-            .await
-            .map_err(|error| match error {
-                ReadLimitError::Io(error) => color_eyre::Report::from(error),
-                ReadLimitError::Exceeded { .. } => eyre!("Image exceeds {MAX_IMAGE_BYTES} bytes"),
-            })?;
-        let expected = attachment.clone();
-        let permit = IMAGE_DECODERS.acquire().await?;
-        let bytes = tokio::task::spawn_blocking(move || {
-            ensure!(
-                inspect(&bytes)? == expected,
-                "Stored image does not match attachment"
-            );
-            drop(permit);
-            Ok::<_, color_eyre::Report>(bytes)
-        })
-        .await
-        .context("Stored image validation task failed")??;
-        Ok(bytes)
+            .context("Stored image validation task failed")?
     }
 }
 
-fn inspect(bytes: &[u8]) -> Result<ImageAttachment> {
+fn read_verified(path: &Path, attachment: &ImageAttachment) -> Result<Vec<u8>> {
+    let file = open_regular_file(path, FinalSymlinkPolicy::Reject)
+        .with_context(|| format!("Failed to read image {}", attachment.id))?;
     ensure!(
-        bytes.len() <= MAX_IMAGE_BYTES,
-        "Image exceeds {MAX_IMAGE_BYTES} bytes"
+        file.metadata()?.len() == attachment.byte_length,
+        "Stored image length does not match attachment"
     );
+    let mut bytes = Vec::with_capacity(usize::try_from(attachment.byte_length)?);
+    file.take(attachment.byte_length + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == attachment.byte_length && digest(&bytes)? == attachment.id,
+        "Stored image does not match attachment"
+    );
+    let _permit = Handle::current().block_on(IMAGE_DECODERS.acquire())?;
+    let (mime_type, decoder) = open_decoder(&bytes)?;
+    ensure!(
+        mime_type == attachment.mime_type
+            && decoder.dimensions() == (attachment.width, attachment.height),
+        "Stored image does not match attachment"
+    );
+    drop(decoder);
+    Ok(bytes)
+}
+
+fn open_decoder(bytes: &[u8]) -> Result<(&'static str, impl ImageDecoder + '_)> {
     let format = image::guess_format(bytes).context("Invalid image")?;
     #[expect(
         clippy::wildcard_enum_match_arm,
@@ -104,6 +102,23 @@ fn inspect(bytes: &[u8]) -> Result<ImageAttachment> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
     let decoder = reader.into_decoder().context("Invalid image header")?;
+    Ok((mime_type, decoder))
+}
+
+fn digest(bytes: &[u8]) -> Result<String> {
+    let mut id = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(id, "{byte:02x}")?;
+    }
+    Ok(id)
+}
+
+fn inspect(bytes: &[u8]) -> Result<ImageAttachment> {
+    ensure!(
+        bytes.len() <= MAX_IMAGE_BYTES,
+        "Image exceeds {MAX_IMAGE_BYTES} bytes"
+    );
+    let (mime_type, decoder) = open_decoder(bytes)?;
     let (width, height) = decoder.dimensions();
     ensure!(
         width > 0 && height > 0 && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS,
@@ -118,12 +133,8 @@ fn inspect(bytes: &[u8]) -> Result<ImageAttachment> {
     decoder
         .read_image(&mut decoded)
         .context("Invalid image data")?;
-    let mut id = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        write!(id, "{byte:02x}")?;
-    }
     Ok(ImageAttachment {
-        id,
+        id: digest(bytes)?,
         mime_type: mime_type.to_string(),
         width,
         height,

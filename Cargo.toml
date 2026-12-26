@@ -126,6 +126,7 @@ kraai-tui = { path = "crates/kraai-tui" }
 kraai-types = { path = "crates/kraai-types" }
 kraai-web = { path = "crates/kraai-web" }
 kraai-workspace-fs = { path = "crates/kraai-workspace-fs" }
+png = "0.18.1"
 rmcp = { version = "3.5.0", default-features = false, features = [
   "auth",
   "client",

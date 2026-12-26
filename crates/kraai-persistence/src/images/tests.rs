@@ -106,3 +106,86 @@ async fn rejects_fifo_and_symlink_blobs_without_blocking() {
     std::os::unix::fs::symlink(source, path).unwrap();
     assert!(store.read(&attachment).await.is_err());
 }
+
+#[tokio::test]
+async fn rejects_every_changed_byte_and_wrong_length() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = FileImageStore::new(directory.path());
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        let bytes = fixture(format);
+        let attachment = store.import(bytes.clone()).await.unwrap();
+        let path = store.directory.join(&attachment.id);
+        for index in 0..bytes.len() {
+            let mut changed = bytes.clone();
+            changed[index] ^= 1;
+            std::fs::write(&path, changed).unwrap();
+            assert!(store.read(&attachment).await.is_err(), "byte {index}");
+        }
+        for changed in [
+            &bytes[..bytes.len() - 1],
+            &[],
+            &[bytes.as_slice(), &[0]].concat(),
+        ] {
+            std::fs::write(&path, changed).unwrap();
+            assert!(store.read(&attachment).await.is_err());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(store.read(&attachment).await.unwrap() == bytes);
+    }
+}
+
+#[tokio::test]
+async fn rejects_metadata_that_disagrees_with_intact_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = FileImageStore::new(directory.path());
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        let attachment = store.import(fixture(format)).await.unwrap();
+        let other = if format == ImageFormat::Png {
+            "image/jpeg"
+        } else {
+            "image/png"
+        };
+        for changed in [
+            ImageAttachment {
+                width: attachment.width + 1,
+                ..attachment.clone()
+            },
+            ImageAttachment {
+                height: attachment.height + 1,
+                ..attachment.clone()
+            },
+            ImageAttachment {
+                width: attachment.height,
+                height: attachment.width,
+                ..attachment.clone()
+            },
+            ImageAttachment {
+                mime_type: other.into(),
+                ..attachment.clone()
+            },
+            ImageAttachment {
+                byte_length: attachment.byte_length + 1,
+                ..attachment.clone()
+            },
+        ] {
+            assert!(store.read(&changed).await.is_err(), "{changed:?}");
+        }
+        assert!(store.read(&attachment).await.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn rejects_intact_files_that_import_would_not_accept() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = FileImageStore::new(directory.path());
+    let template = store.import(fixture(ImageFormat::Png)).await.unwrap();
+    for bytes in [b"not an image".as_slice(), b"GIF89a\x02\0\x03\0\0\0\0;"] {
+        let attachment = ImageAttachment {
+            id: digest(bytes).unwrap(),
+            byte_length: bytes.len() as u64,
+            ..template.clone()
+        };
+        std::fs::write(store.directory.join(&attachment.id), bytes).unwrap();
+        assert!(store.read(&attachment).await.is_err());
+    }
+}

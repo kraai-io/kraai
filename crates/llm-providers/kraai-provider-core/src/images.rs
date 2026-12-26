@@ -3,11 +3,14 @@ use std::collections::BTreeMap;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use color_eyre::eyre::{Result, ensure, eyre};
+use futures::{StreamExt, TryStreamExt, stream};
 use kraai_execution_types::ImageAttachment;
 use kraai_execution_types::image::{MAX_REQUEST_IMAGE_BYTES, MAX_REQUEST_IMAGES};
 use kraai_types::{ContentPart, ConversationItem, ModelId};
 
 use crate::ProviderRequestContext;
+
+const CONCURRENT_IMAGE_READS: usize = 4;
 
 #[async_trait::async_trait]
 pub trait ImageResolver: Send + Sync {
@@ -64,6 +67,17 @@ pub(crate) fn script_result_images(
     Some(output)
 }
 
+fn encode(image: &ImageAttachment, bytes: Vec<u8>) -> Result<String> {
+    ensure!(
+        bytes.len() as u64 == image.byte_length,
+        "Image attachment size does not match metadata"
+    );
+    let mut url = format!("data:{};base64,", image.mime_type);
+    url.reserve_exact(bytes.len().div_ceil(3) * 4);
+    STANDARD.encode_string(bytes, &mut url);
+    Ok(url)
+}
+
 #[derive(Default)]
 pub struct ResolvedImages(BTreeMap<String, (ImageAttachment, String)>);
 
@@ -82,7 +96,7 @@ impl ResolvedImages {
         messages: &[impl Borrow<ConversationItem> + Sync],
         context: &ProviderRequestContext,
     ) -> Result<Self> {
-        let mut images = Self::default();
+        let mut images = BTreeMap::<String, ImageAttachment>::new();
         let mut total = 0u64;
         for (index, image) in attachments(messages).enumerate() {
             image.validate().map_err(|error| eyre!(error))?;
@@ -97,7 +111,7 @@ impl ResolvedImages {
                 total <= MAX_REQUEST_IMAGE_BYTES,
                 "Images exceed the 32 MiB request limit"
             );
-            if let Some((existing, _)) = images.0.get(&image.id) {
+            if let Some(existing) = images.get(&image.id) {
                 ensure!(
                     existing == image,
                     "Conflicting metadata for image attachment {}",
@@ -105,22 +119,23 @@ impl ResolvedImages {
                 );
                 continue;
             }
-            images
-                .0
-                .insert(image.id.clone(), (image.clone(), String::new()));
+            images.insert(image.id.clone(), image.clone());
         }
-        for (image, url) in images.0.values_mut() {
-            let resolver = context
-                .image_resolver()
-                .ok_or_else(|| eyre!("Image attachments require an image resolver"))?;
-            let bytes = resolver.resolve(image).await?;
-            ensure!(
-                bytes.len() as u64 == image.byte_length,
-                "Image attachment size does not match metadata"
-            );
-            *url = format!("data:{};base64,{}", image.mime_type, STANDARD.encode(bytes));
+        if images.is_empty() {
+            return Ok(Self::default());
         }
-        Ok(images)
+        let resolver = context
+            .image_resolver()
+            .ok_or_else(|| eyre!("Image attachments require an image resolver"))?;
+        stream::iter(images)
+            .map(|(id, image)| async move {
+                let url = encode(&image, resolver.resolve(&image).await?)?;
+                Ok((id, (image, url)))
+            })
+            .buffered(CONCURRENT_IMAGE_READS)
+            .try_collect()
+            .await
+            .map(Self)
     }
 
     pub fn data_url(&self, image: &ImageAttachment) -> Result<&str> {

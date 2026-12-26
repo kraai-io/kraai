@@ -4,6 +4,7 @@
 
 mod chat;
 mod fixtures;
+mod images;
 mod nushell;
 mod persistence;
 mod startup;
