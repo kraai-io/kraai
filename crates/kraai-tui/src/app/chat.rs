@@ -377,7 +377,7 @@ impl App {
     pub(super) fn start_new_chat(&mut self) {
         self.clear_message_draft();
         self.state.sessions.pending_submit = None;
-        self.state.sessions.pending_load_id = None;
+        self.state.sessions.pending_load = None;
         if let Some(session_id) = self.state.current_session_id.clone() {
             self.request(RuntimeRequest::CloseSession { session_id });
         }
@@ -390,10 +390,10 @@ impl App {
         self.state.sessions.next_load_id = load_id.wrapping_add(1);
         if self.request(RuntimeRequest::LoadSession {
             load_id,
-            session_id,
+            session_id: session_id.clone(),
         }) == RuntimeRequestDelivery::Delivered
         {
-            self.state.sessions.pending_load_id = Some(load_id);
+            self.state.sessions.pending_load = Some((load_id, session_id));
         }
     }
 
@@ -518,7 +518,7 @@ impl App {
         for (session_id, messages) in messages {
             self.recover_session_messages(session_id, messages);
         }
-        self.state.sessions.pending_load_id = None;
+        self.state.sessions.pending_load = None;
         self.state.chat.optimistic_messages.clear();
         self.state.turn.pending_script = None;
         self.state.turn.is_streaming = false;

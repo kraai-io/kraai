@@ -44,13 +44,17 @@ impl ObservedSessions {
     }
 
     pub(crate) fn close(&self, session: SessionId, observation: SessionObservation) {
-        self.lock().insert(
-            session,
-            Some(Observed {
-                interest: Interest::Listed(None),
-                observation,
-            }),
-        );
+        let listed = Observed {
+            interest: Interest::Listed(None),
+            observation,
+        };
+        self.lock()
+            .entry(session)
+            .and_modify(|observed| match observed {
+                Some(observed) => observed.interest = Interest::Listed(None),
+                None => *observed = Some(listed.clone()),
+            })
+            .or_insert_with(|| Some(listed.clone()));
     }
 
     pub(crate) fn snapshot(&self, session: &SessionId, observation: SessionObservation) {
@@ -98,3 +102,6 @@ impl ObservedSessions {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+#[cfg(test)]
+mod tests;

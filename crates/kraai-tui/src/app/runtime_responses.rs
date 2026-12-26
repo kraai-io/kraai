@@ -450,16 +450,17 @@ impl App {
                 session_id,
                 result,
             } => {
-                if self.state.sessions.pending_load_id != Some(load_id) {
+                let pending = self.state.sessions.pending_load.as_ref();
+                if pending.is_none_or(|(pending_id, _)| *pending_id != load_id) {
                     if matches!(result, Ok(true))
-                        && self.state.sessions.pending_load_id.is_none()
+                        && pending.is_none_or(|(_, pending)| *pending != session_id)
                         && self.state.current_session_id.as_ref() != Some(&session_id)
                     {
                         self.request(RuntimeRequest::CloseSession { session_id });
                     }
                     return;
                 }
-                self.state.sessions.pending_load_id = None;
+                self.state.sessions.pending_load = None;
                 match result {
                     Ok(true) => {
                         self.reset_chat_session(Some(session_id));

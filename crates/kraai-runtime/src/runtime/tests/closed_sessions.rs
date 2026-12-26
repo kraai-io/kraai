@@ -155,9 +155,45 @@ async fn a_closed_session_reports_only_changes_of_its_activity() {
     drop(reply);
     wait_until_listed(&left, &session, |listed| !listed.is_running).await;
     assert!(updates(&left, &session) - left_before <= 2);
-    assert!(updates(&stayed, &session) - stayed_before >= 6);
+    stayed
+        .events
+        .wait_for("an update for every change", |_| {
+            updates(&stayed, &session) >= stayed_before + 6
+        })
+        .await;
     left.shutdown().await;
     stayed.shutdown().await;
+    owner.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_closed_session_reports_activity_that_comes_without_a_new_revision() {
+    let (owner, session, reply) = owner().await;
+    let observer = observer(&owner, &session).await;
+    start_turn(&owner, &session).await;
+    stream(&owner, &[&observer], &session, &reply, "0").await;
+    observer
+        .handle
+        .close_session(session.clone())
+        .await
+        .unwrap();
+    let before = updates(&observer, &session);
+    let connection = rusqlite::Connection::open(owner.data_dir.join("kraai.sqlite3")).unwrap();
+    connection
+        .busy_timeout(kraai_test_support::HANG_TIMEOUT)
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE sessions SET turn_timer = COALESCE(turn_timer, 'null') || ' ' WHERE id = ?1",
+            [session.as_str()],
+        )
+        .unwrap();
+    observer
+        .events
+        .wait_for("the activity", |_| updates(&observer, &session) > before)
+        .await;
+    drop(reply);
+    observer.shutdown().await;
     owner.shutdown().await;
 }
 

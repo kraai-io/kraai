@@ -110,6 +110,35 @@ fn starting_a_new_chat_closes_the_open_one() {
 }
 
 #[test]
+fn a_load_that_a_failed_one_replaced_is_closed() {
+    for failure in [
+        Ok(false),
+        Err(kraai_runtime::RuntimeError::unavailable("load failed")),
+    ] {
+        let mut harness = test_harness();
+        let (load_id, session_id) = begin_load(&mut harness);
+        let latest = kraai_types::SessionId::new("latest");
+        harness.app.load_session(latest.clone());
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::LoadSession {
+                load_id,
+                session_id: session_id.clone(),
+                result: Ok(true),
+            });
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::LoadSession {
+                load_id: load_id + 1,
+                session_id: latest,
+                result: failure,
+            });
+        assert!(harness.app.state.errors.last.is_some());
+        assert_eq!(closed_sessions(&harness), [session_id]);
+    }
+}
+
+#[test]
 fn current_load_success_still_opens_and_synchronizes_the_session() {
     let mut harness = test_harness();
     let (load_id, session_id) = begin_load(&mut harness);
@@ -151,7 +180,7 @@ fn current_load_failure_keeps_existing_error_messages() {
             });
         assert!(harness.app.state.current_session_id.is_none());
         assert_eq!(harness.app.state.errors.last.as_deref(), error);
-        assert!(harness.app.state.sessions.pending_load_id.is_none());
+        assert!(harness.app.state.sessions.pending_load.is_none());
     }
 }
 
@@ -178,7 +207,10 @@ fn only_the_latest_load_can_change_navigation_when_request_ids_wrap() {
         assert!(harness.app.state.current_session_id.is_none());
         assert!(harness.app.state.errors.last.is_none());
         assert_eq!(harness.app.state.mode, UiMode::Sessions);
-        assert_eq!(harness.app.state.sessions.pending_load_id, Some(current_id));
+        assert_eq!(
+            harness.app.state.sessions.pending_load,
+            Some((current_id, current_session.clone()))
+        );
         assert!(closed_sessions(&harness).is_empty());
     }
     harness
@@ -189,5 +221,5 @@ fn only_the_latest_load_can_change_navigation_when_request_ids_wrap() {
             result: Ok(true),
         });
     assert_eq!(harness.app.state.current_session_id, Some(current_session));
-    assert!(harness.app.state.sessions.pending_load_id.is_none());
+    assert!(harness.app.state.sessions.pending_load.is_none());
 }

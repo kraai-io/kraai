@@ -181,8 +181,8 @@ impl RuntimeCore {
                     let interest = match observed.interest {
                         Interest::Open => Interest::Open,
                         Interest::Listed(_) => {
-                            match runtime.session_store.foreign_session_activity().await {
-                                Ok(activity) => Interest::Listed(activity.get(&session).copied()),
+                            match runtime.session_store.foreign_activity_of(&session).await {
+                                Ok(activity) => Interest::Listed(activity),
                                 Err(error) => {
                                     runtime.send_session_error(&session, error);
                                     continue;
@@ -190,8 +190,9 @@ impl RuntimeCore {
                             }
                         }
                     };
+                    let interest_changed = interest != observed.interest;
                     let shown_change = interest == Interest::Open
-                        || interest != observed.interest
+                        || interest_changed
                         || observation.lease_active != previous.lease_active;
                     runtime.observed_sessions.update(
                         &session,
@@ -217,6 +218,7 @@ impl RuntimeCore {
                             }
                             if observation.revision != previous.revision
                                 || observation.lease_active != previous.lease_active
+                                || interest_changed
                             {
                                 runtime.send_event(Event::HistoryUpdated {
                                     session_id: session,

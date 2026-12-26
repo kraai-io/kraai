@@ -45,7 +45,7 @@ impl SettledHistories {
         mut chain: HistoryChain<'_>,
     ) -> Result<(Vec<MessageOutline>, BTreeMap<MessageId, RequestUsage>)> {
         let newest = chain.next_id().cloned();
-        let settled = self.lock().get(session).cloned();
+        let settled = self.current(connection, session)?;
         let through = settled.as_ref().map(|settled| &settled.through);
         let mut older = chain.outlines_before(through)?;
         let settled = settled.filter(|_| chain.next_id().is_some());
@@ -54,7 +54,6 @@ impl SettledHistories {
         let mut last_usage = None;
         if let Some(settled) = &settled
             && let Some(row) = &settled.last_usage
-            && row.is_current(connection)?
         {
             requests.clone_from(&settled.requests);
             for id in &settled.unsettled {
@@ -113,6 +112,23 @@ impl SettledHistories {
             );
         }
         Ok((older, requests))
+    }
+
+    /// Another reader may have seen newer usage than `connection` does, and left out the messages
+    /// it belongs to.
+    fn current(
+        &self,
+        connection: &Connection,
+        session: &SessionId,
+    ) -> Result<Option<Arc<SettledHistory>>> {
+        let settled = self.lock().get(session).cloned();
+        if let Some(settled) = &settled
+            && let Some(row) = &settled.last_usage
+            && !row.is_current(connection)?
+        {
+            return Ok(None);
+        }
+        Ok(settled)
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<SettledHistory>>> {

@@ -383,6 +383,45 @@ async fn renumbered_usage_records_are_read_again() {
     chats.check().await;
 }
 
+#[tokio::test]
+async fn a_reader_behind_another_keeps_the_messages_it_has_no_usage_for() {
+    let chats = Chats::new().await;
+    let session = SessionId::new("chat");
+    let messages = chats
+        .append(
+            "chat",
+            &[
+                Kind::Recorded,
+                Kind::WithoutUsage,
+                Kind::User,
+                Kind::User,
+                Kind::User,
+            ],
+        )
+        .await;
+    let open = || rusqlite::Connection::open(chats.directory.path().join("kraai.sqlite3")).unwrap();
+    let histories = super::SettledHistories::default();
+    let read = |connection: &rusqlite::Connection| {
+        let tip = messages.last().map(|message| message.id.clone());
+        let mut chain = crate::history::HistoryChain::new(connection, tip);
+        chain.skip(LIMIT).unwrap();
+        let (older, requests) = histories.read(connection, &session, chain).unwrap();
+        let older: Vec<_> = older.into_iter().map(|message| message.id).collect();
+        (older, requests.into_keys().collect::<Vec<_>>())
+    };
+    let mut behind = open();
+    let behind = behind.transaction().unwrap();
+    behind
+        .query_row("SELECT count(*) FROM records", [], |_| Ok(()))
+        .unwrap();
+    chats.record(&session, &messages[1].id).await;
+    let (first, second) = (messages[0].id.clone(), messages[1].id.clone());
+    let (older, requests) = read(&open());
+    assert_eq!(older, std::slice::from_ref(&first));
+    assert_eq!(requests.len(), 2);
+    assert_eq!(read(&behind), (vec![second, first.clone()], vec![first]));
+}
+
 #[test]
 fn later_usage_is_found_without_reading_the_earlier_records() {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
