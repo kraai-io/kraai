@@ -14,6 +14,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
 pub(crate) const SCHEMA_VERSION: i64 = 8;
+const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
+    WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -402,11 +404,24 @@ pub(crate) fn list_records<T: DeserializeOwned>(
     kind: &str,
     session: Option<&SessionId>,
 ) -> Result<Vec<T>> {
-    let mut statement = connection.prepare_cached(
-        "SELECT data FROM records WHERE kind = ?1 AND (?2 IS NULL OR session_id = ?2) ORDER BY id",
-    )?;
-    let rows = statement.query_map(params![kind, session.map(SessionId::as_str)], |row| {
-        row.get::<_, String>(0)
-    })?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    let mut statement;
+    let mut rows = match session {
+        Some(session) => {
+            statement = connection.prepare_cached(RECORDS_OF_SESSION)?;
+            statement.query([kind, session.as_str()])?
+        }
+        None => {
+            statement = connection
+                .prepare_cached("SELECT data FROM records WHERE kind = ?1 ORDER BY id")?;
+            statement.query([kind])?
+        }
+    };
+    let mut records = Vec::new();
+    while let Some(row) = rows.next()? {
+        records.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+    }
+    Ok(records)
 }
+
+#[cfg(test)]
+mod tests;

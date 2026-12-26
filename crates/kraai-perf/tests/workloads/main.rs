@@ -7,6 +7,7 @@ mod fixtures;
 mod images;
 mod nushell;
 mod persistence;
+mod refresh;
 mod startup;
 mod turns;
 mod typing;
