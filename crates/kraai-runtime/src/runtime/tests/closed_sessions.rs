@@ -96,19 +96,6 @@ async fn catch_up(owner: &RuntimeTestHarness, observer: &RuntimeTestHarness, ses
     .unwrap();
 }
 
-fn write(owner: &RuntimeTestHarness, session: &SessionId, change: &str) {
-    let connection = rusqlite::Connection::open(owner.data_dir.join("kraai.sqlite3")).unwrap();
-    connection
-        .busy_timeout(kraai_test_support::HANG_TIMEOUT)
-        .unwrap();
-    connection
-        .execute(
-            &format!("UPDATE sessions SET {change} WHERE id = ?1"),
-            [session.as_str()],
-        )
-        .unwrap();
-}
-
 fn updates(observer: &RuntimeTestHarness, session: &SessionId) -> usize {
     observer
         .events
@@ -185,9 +172,8 @@ async fn a_closed_session_reports_activity_that_comes_without_a_new_revision() {
     let observer = observer(&owner, &session).await;
     start_turn(&owner, &session).await;
     stream(&owner, &[&observer], &session, &reply, "0").await;
-    let last = crate::TurnTimer::default();
-    let stored = serde_json::to_string(&last).unwrap();
-    write(&owner, &session, &format!("turn_timer = '{stored}'"));
+    owner.runtime.event_tx.finish_turn(&session);
+    let last = owner.runtime.event_tx.turn_snapshot(&session).timer;
     observer
         .events
         .wait_for("the last change of the open session", |events| {
@@ -202,7 +188,7 @@ async fn a_closed_session_reports_activity_that_comes_without_a_new_revision() {
         .await
         .unwrap();
     let before = updates(&observer, &session);
-    write(&owner, &session, "turn_timer = turn_timer || ' '");
+    owner.runtime.event_tx.resume_timer(&session);
     observer
         .events
         .wait_for("the activity", |_| updates(&observer, &session) > before)
@@ -312,7 +298,16 @@ async fn a_closed_session_is_listed_as_stopped_when_its_owner_dies() {
         .unwrap();
     start_turn(&owner, &session).await;
     wait_until_listed(&observer, &session, |listed| listed.is_running).await;
-    write(&owner, &session, "lease_expires_at = 0");
+    let connection = rusqlite::Connection::open(owner.data_dir.join("kraai.sqlite3")).unwrap();
+    connection
+        .busy_timeout(kraai_test_support::HANG_TIMEOUT)
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE sessions SET lease_expires_at = 0 WHERE id = ?1",
+            [session.as_str()],
+        )
+        .unwrap();
     wait_until_listed(&observer, &session, |listed| !listed.is_running).await;
     drop(reply);
     observer.shutdown().await;
