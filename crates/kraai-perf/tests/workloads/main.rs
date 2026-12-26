@@ -6,6 +6,7 @@ mod chat;
 mod fixtures;
 mod nushell;
 mod persistence;
+mod refresh;
 mod startup;
 mod turns;
 mod typing;
