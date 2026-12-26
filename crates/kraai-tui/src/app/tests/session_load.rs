@@ -139,6 +139,62 @@ fn a_load_that_a_failed_one_replaced_is_closed() {
 }
 
 #[test]
+fn the_current_session_is_opened_again_when_the_latest_load_fails() {
+    for failure in [
+        Ok(false),
+        Err(kraai_runtime::RuntimeError::unavailable("load failed")),
+    ] {
+        let mut harness = test_harness();
+        let current = kraai_types::SessionId::new("current");
+        harness.app.state.current_session_id = Some(current.clone());
+        harness.app.set_input_text(String::from("draft"));
+        let (load_id, session_id) = begin_load(&mut harness);
+        let latest = kraai_types::SessionId::new("latest");
+        harness.app.load_session(latest.clone());
+        for (load_id, session_id, result) in [
+            (load_id, session_id, Ok(true)),
+            (load_id + 1, latest, failure),
+        ] {
+            harness
+                .app
+                .handle_runtime_response(RuntimeResponse::LoadSession {
+                    load_id,
+                    session_id,
+                    result,
+                });
+        }
+        let reopened = harness.drain_requests().into_iter().find_map(|request| {
+            if let RuntimeRequest::LoadSession {
+                load_id: reopened,
+                session_id,
+            } = request
+                && session_id == current
+            {
+                Some(reopened)
+            } else {
+                None
+            }
+        });
+        let error = harness.app.state.errors.last.clone();
+        assert!(error.is_some());
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::LoadSession {
+                load_id: reopened.expect("the current session must be opened again"),
+                session_id: current.clone(),
+                result: Ok(true),
+            });
+        assert!(matches!(
+            harness.drain_requests().as_slice(),
+            [RuntimeRequest::GetSessionSnapshot { session_id }] if session_id == &current
+        ));
+        assert_eq!(harness.app.state.current_session_id, Some(current));
+        assert_eq!(harness.app.state.composer.text, "draft");
+        assert_eq!(harness.app.state.errors.last, error);
+    }
+}
+
+#[test]
 fn current_load_success_still_opens_and_synchronizes_the_session() {
     let mut harness = test_harness();
     let (load_id, session_id) = begin_load(&mut harness);

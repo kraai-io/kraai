@@ -452,10 +452,12 @@ impl App {
             } => {
                 let pending = self.state.sessions.pending_load.as_ref();
                 if pending.is_none_or(|(pending_id, _)| *pending_id != load_id) {
-                    if matches!(result, Ok(true))
-                        && pending.is_none_or(|(_, pending)| *pending != session_id)
-                        && self.state.current_session_id.as_ref() != Some(&session_id)
-                    {
+                    if !matches!(result, Ok(true)) {
+                        return;
+                    }
+                    if self.state.current_session_id.as_ref() == Some(&session_id) {
+                        self.request_sync_for_session(&session_id);
+                    } else if pending.is_none_or(|(_, pending)| *pending != session_id) {
                         self.request(RuntimeRequest::CloseSession { session_id });
                     }
                     return;
@@ -466,9 +468,13 @@ impl App {
                         self.reset_chat_session(Some(session_id));
                         self.request_sync();
                     }
-                    Ok(false) => self.set_error(String::from("Session not found")),
+                    Ok(false) => {
+                        self.set_error(String::from("Session not found"));
+                        self.reopen_current_session();
+                    }
                     Err(err) => {
                         self.set_error(format!("Failed to load session: {err}"));
+                        self.reopen_current_session();
                     }
                 }
             }
