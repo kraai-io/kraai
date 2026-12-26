@@ -51,9 +51,7 @@ impl SessionActor {
         if let Some(observation) = &observation {
             self.runtime
                 .observed_sessions
-                .lock()
-                .await
-                .insert(self.session_id.clone(), observation.clone());
+                .snapshot(&self.session_id, observation.clone());
         }
         let owns_turn = store.owns_turn(&self.session_id).await?;
         let foreign_owner = observation
@@ -135,7 +133,9 @@ async fn finish_snapshot(
         usage: usage.usage,
     });
     let foreign_records = if foreign_owner {
-        execution_store.list_for_session(session_id).await?
+        execution_store
+            .list_unsettled_for_session(session_id)
+            .await?
     } else {
         Vec::new()
     };

@@ -1,19 +1,23 @@
 use crate::SessionMeta;
-use crate::database::{Database, assert_owner, list_records, record_session};
+use crate::database::{Database, assert_owner, record_session};
 use crate::history::HistoryChain;
 use crate::message_references::{
     assert_message_owners, delete_message_record, write_message_record,
 };
 use crate::outline::MessageOutline;
+use crate::settled_history::SettledHistories;
 use crate::stream_deltas::read_message;
 use color_eyre::eyre::{Result, ensure};
 use kraai_types::{Message, MessageId, SessionId};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+
 pub struct ConversationSnapshot {
     pub session: SessionMeta,
     pub history: BTreeMap<MessageId, Message>,
-    /// The messages before `history`, latest first.
+    /// Of the messages before `history`, latest first: the latest one that reports usage, those
+    /// whose generation has no entry in `requests`, and those still streaming.
     pub older: Vec<MessageOutline>,
     pub requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
 }
@@ -28,7 +32,13 @@ pub trait MessageStore: Send + Sync {
         Ok(None)
     }
 
-    async fn check_history(&self, from: &MessageId) -> Result<()> {
+    /// Fails when the history is broken. `limit` is the one that `read_conversation` will use.
+    async fn check_history(
+        &self,
+        _session_id: &SessionId,
+        from: &MessageId,
+        _limit: usize,
+    ) -> Result<()> {
         self.read_history(from, usize::MAX).await.map(drop)
     }
 
@@ -84,6 +94,7 @@ pub trait MessageStore: Send + Sync {
 
 pub struct SqliteMessageStore {
     pub(crate) database: Database,
+    settled: Arc<SettledHistories>,
 }
 
 impl SqliteMessageStore {
@@ -91,19 +102,31 @@ impl SqliteMessageStore {
         Self::with_database(Database::new(data_dir))
     }
     pub fn with_database(database: Database) -> Self {
-        Self { database }
+        Self {
+            database,
+            settled: Arc::default(),
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl MessageStore for SqliteMessageStore {
-    async fn check_history(&self, from: &MessageId) -> Result<()> {
-        let from = from.clone();
+    async fn check_history(
+        &self,
+        session_id: &SessionId,
+        from: &MessageId,
+        limit: usize,
+    ) -> Result<()> {
+        let (session_id, from) = (session_id.clone(), from.clone());
+        let settled = self.settled.clone();
         self.database
             .read(move |connection, _| {
-                HistoryChain::new(connection, Some(from))
-                    .outlines()
-                    .map(drop)
+                let mut chain = HistoryChain::new(connection, Some(from));
+                chain.skip(limit)?;
+                if chain.next_id().is_some() {
+                    settled.read(connection, &session_id, chain)?;
+                }
+                Ok(())
             })
             .await
     }
@@ -114,6 +137,7 @@ impl MessageStore for SqliteMessageStore {
         limit: usize,
     ) -> Result<Option<ConversationSnapshot>> {
         let session_id = session_id.clone();
+        let settled = self.settled.clone();
         self.database
             .read(move |connection, _| {
                 let Some(session) = crate::sessions::read_session(connection, &session_id)? else {
@@ -121,15 +145,7 @@ impl MessageStore for SqliteMessageStore {
                 };
                 let mut chain = HistoryChain::new(connection, session.tip_id.clone());
                 let history = crate::history_by_id(chain.messages(limit)?);
-                let older = chain.outlines()?;
-                let requests = list_records::<kraai_types::RequestUsage>(
-                    connection,
-                    "usage",
-                    Some(&session_id),
-                )?
-                .into_iter()
-                .map(|request| (request.message_id.clone(), request))
-                .collect();
+                let (older, requests) = settled.read(connection, &session_id, chain)?;
                 Ok(Some(ConversationSnapshot {
                     session,
                     history,

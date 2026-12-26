@@ -1,4 +1,5 @@
 use super::core::RuntimeCore;
+use super::observed_sessions::{Interest, Observed};
 use crate::{Event, RuntimeEvent};
 use kraai_persistence::LEASE_RENEWAL_INTERVAL;
 use kraai_types::SessionId;
@@ -138,20 +139,15 @@ impl RuntimeCore {
                 for (session, error) in runtime.agent_manager.publish_streaming_snapshots().await {
                     runtime.send_session_report_error(&session, error);
                 }
-                let watched: Vec<_> = runtime
-                    .observed_sessions
-                    .lock()
-                    .await
-                    .iter()
-                    .map(|(session, observation)| (session.clone(), observation.clone()))
-                    .collect();
+                let watched = runtime.observed_sessions.watched();
                 expired_leases
                     .retain(|session| watched.iter().any(|(watched, _)| watched == session));
-                for (session, previous) in watched {
+                for (session, observed) in watched {
+                    let previous = observed.observation;
                     let observation = match runtime.session_store.observe(&session).await {
                         Ok(Some(observation)) => observation,
                         Ok(None) => {
-                            runtime.observed_sessions.lock().await.remove(&session);
+                            runtime.observed_sessions.remove(&session);
                             runtime.send_event(Event::HistoryUpdated {
                                 session_id: session,
                             });
@@ -182,11 +178,33 @@ impl RuntimeCore {
                     {
                         continue;
                     }
-                    runtime
-                        .observed_sessions
-                        .lock()
-                        .await
-                        .insert(session.clone(), observation.clone());
+                    let interest = match observed.interest {
+                        Interest::Open => Interest::Open,
+                        Interest::Listed(_) => {
+                            match runtime.session_store.foreign_activity_of(&session).await {
+                                Ok(activity) => Interest::Listed(activity),
+                                Err(error) => {
+                                    runtime.send_session_error(&session, error);
+                                    continue;
+                                }
+                            }
+                        }
+                    };
+                    let interest_changed = interest != observed.interest;
+                    let shown_change = interest == Interest::Open
+                        || interest_changed
+                        || observation.lease_active != previous.lease_active;
+                    runtime.observed_sessions.update(
+                        &session,
+                        &observed.interest,
+                        Observed {
+                            interest,
+                            observation: observation.clone(),
+                        },
+                    );
+                    if !shown_change {
+                        continue;
+                    }
                     match runtime.session_store.owns_turn(&session).await {
                         Ok(false) => {
                             if (observation.turn_timer != previous.turn_timer
@@ -200,6 +218,7 @@ impl RuntimeCore {
                             }
                             if observation.revision != previous.revision
                                 || observation.lease_active != previous.lease_active
+                                || interest_changed
                             {
                                 runtime.send_event(Event::HistoryUpdated {
                                     session_id: session,

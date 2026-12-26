@@ -450,19 +450,37 @@ impl App {
                 session_id,
                 result,
             } => {
-                if self.state.sessions.pending_load_id != Some(load_id) {
+                let pending = self.state.sessions.pending_load.as_ref();
+                if pending.is_none_or(|(pending_id, _)| *pending_id != load_id) {
+                    if !matches!(result, Ok(true)) {
+                        return;
+                    }
+                    if self.state.current_session_id.as_ref() == Some(&session_id) {
+                        self.request_sync_for_session(&session_id);
+                    } else if pending.is_none_or(|(_, pending)| *pending != session_id) {
+                        self.request(RuntimeRequest::CloseSession { session_id });
+                    }
                     return;
                 }
-                self.state.sessions.pending_load_id = None;
+                self.state.sessions.pending_load = None;
                 match result {
                     Ok(true) => {
                         self.reset_chat_session(Some(session_id));
                         self.request_sync();
                     }
-                    Ok(false) => self.set_error(String::from("Session not found")),
+                    Ok(false) => {
+                        self.set_error(String::from("Session not found"));
+                        self.reopen_current_session();
+                    }
                     Err(err) => {
                         self.set_error(format!("Failed to load session: {err}"));
+                        self.reopen_current_session();
                     }
+                }
+            }
+            RuntimeResponse::CloseSession(result) => {
+                if let Err(err) = result {
+                    self.set_error(format!("Failed to leave the session: {err}"));
                 }
             }
             RuntimeResponse::Sessions(Ok(sessions)) => {

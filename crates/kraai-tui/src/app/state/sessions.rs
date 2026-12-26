@@ -15,5 +15,5 @@ pub(in crate::app) struct Sessions {
     pub(in crate::app) pending_submit: Option<PendingSubmit>,
     pub(in crate::app) next_creation_id: u64,
     pub(in crate::app) next_load_id: u64,
-    pub(in crate::app) pending_load_id: Option<u64>,
+    pub(in crate::app) pending_load: Option<(u64, SessionId)>,
 }

@@ -257,7 +257,9 @@ impl AgentManager {
         session: &SessionMeta,
     ) -> AgentResult<()> {
         if let Some(tip) = &session.tip_id {
-            self.message_store.check_history(tip).await?;
+            self.message_store
+                .check_history(&session.id, tip, super::SNAPSHOT_HISTORY_LIMIT)
+                .await?;
         }
         Ok(())
     }

@@ -41,9 +41,30 @@ impl<'a> HistoryChain<'a> {
         Ok(messages)
     }
 
-    pub(crate) fn outlines(&mut self) -> Result<Vec<MessageOutline>> {
+    pub(crate) fn next_id(&self) -> Option<&MessageId> {
+        self.next.as_ref()
+    }
+
+    pub(crate) fn skip(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            if self
+                .advance(read_outline, |outline| &outline.parent_id)?
+                .is_none()
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn outlines_before(
+        &mut self,
+        end: Option<&MessageId>,
+    ) -> Result<Vec<MessageOutline>> {
         let mut outlines = Vec::new();
-        while let Some(outline) = self.advance(read_outline, |outline| &outline.parent_id)? {
+        while (end.is_none() || self.next_id() != end)
+            && let Some(outline) = self.advance(read_outline, |outline| &outline.parent_id)?
+        {
             outlines.push(outline);
         }
         Ok(outlines)

@@ -248,7 +248,53 @@ pub struct ForeignSessionActivity {
     pub streaming: bool,
 }
 
+fn read_activity(
+    connection: &Connection,
+    session: &SessionId,
+    tip: Option<&str>,
+) -> Result<ForeignSessionActivity> {
+    let awaiting_approval = crate::executions::list_unsettled(connection, session)?
+        .iter()
+        .any(|record| {
+            record.phase == kraai_execution_types::ScriptExecutionPhase::AwaitingApproval
+        });
+    let streaming = match tip {
+        Some(tip) => crate::stream_deltas::read_message(connection, tip)?.is_some_and(|message| {
+            matches!(message.status, kraai_types::MessageStatus::Streaming { .. })
+        }),
+        None => false,
+    };
+    Ok(ForeignSessionActivity {
+        awaiting_approval,
+        streaming,
+    })
+}
+
 impl SqliteSessionStore {
+    pub async fn foreign_activity_of(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<ForeignSessionActivity>> {
+        let session = session.clone();
+        self.database
+            .read(move |connection, leases| {
+                let running: Option<(i64, Option<String>)> = connection
+                    .prepare_cached(
+                        "SELECT lease_token, tip_id FROM sessions
+                         WHERE id = ?1 AND lease_active = 1 AND lease_expires_at >= ?2",
+                    )?
+                    .query_row(params![session.as_str(), now_nanos()?], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })
+                    .optional()?;
+                running
+                    .filter(|(token, _)| leases.get(&session) != Some(*token))
+                    .map(|(_, tip)| read_activity(connection, &session, tip.as_deref()))
+                    .transpose()
+            })
+            .await
+    }
+
     pub async fn foreign_session_activity(
         &self,
     ) -> Result<std::collections::HashMap<SessionId, ForeignSessionActivity>> {
@@ -273,33 +319,8 @@ impl SqliteSessionStore {
                     if leases.get(&session) == Some(token) {
                         continue;
                     }
-                    let awaiting_approval = crate::database::list_records::<
-                        crate::ScriptExecutionRecord,
-                    >(
-                        connection, "execution", Some(&session)
-                    )?
-                    .iter()
-                    .any(|record| {
-                        record.phase
-                            == kraai_execution_types::ScriptExecutionPhase::AwaitingApproval
-                    });
-                    let streaming = match tip {
-                        Some(tip) => crate::stream_deltas::read_message(connection, &tip)?
-                            .is_some_and(|message| {
-                                matches!(
-                                    message.status,
-                                    kraai_types::MessageStatus::Streaming { .. }
-                                )
-                            }),
-                        None => false,
-                    };
-                    activity.insert(
-                        session,
-                        ForeignSessionActivity {
-                            awaiting_approval,
-                            streaming,
-                        },
-                    );
+                    let running = read_activity(connection, &session, tip.as_deref())?;
+                    activity.insert(session, running);
                 }
                 Ok(activity)
             })

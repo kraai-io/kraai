@@ -353,21 +353,34 @@ impl App {
     pub(super) fn start_new_chat(&mut self) {
         self.clear_message_draft();
         self.state.sessions.pending_submit = None;
-        self.state.sessions.pending_load_id = None;
+        self.state.sessions.pending_load = None;
+        if let Some(session_id) = self.state.current_session_id.clone() {
+            self.request(RuntimeRequest::CloseSession { session_id });
+        }
         self.reset_chat_session(None);
         self.request(RuntimeRequest::GetAgentProfileCatalog);
     }
 
     pub(super) fn load_session(&mut self, session_id: SessionId) {
+        if let Some(load_id) = self.request_load(session_id.clone()) {
+            self.state.sessions.pending_load = Some((load_id, session_id));
+        }
+    }
+
+    pub(super) fn reopen_current_session(&mut self) {
+        if let Some(session_id) = self.state.current_session_id.clone() {
+            self.request_load(session_id);
+        }
+    }
+
+    fn request_load(&mut self, session_id: SessionId) -> Option<u64> {
         let load_id = self.state.sessions.next_load_id;
         self.state.sessions.next_load_id = load_id.wrapping_add(1);
-        if self.request(RuntimeRequest::LoadSession {
+        let delivery = self.request(RuntimeRequest::LoadSession {
             load_id,
             session_id,
-        }) == RuntimeRequestDelivery::Delivered
-        {
-            self.state.sessions.pending_load_id = Some(load_id);
-        }
+        });
+        (delivery == RuntimeRequestDelivery::Delivered).then_some(load_id)
     }
 
     pub(super) fn dispatch_send_message(
@@ -491,7 +504,7 @@ impl App {
         for (session_id, messages) in messages {
             self.recover_session_messages(session_id, messages);
         }
-        self.state.sessions.pending_load_id = None;
+        self.state.sessions.pending_load = None;
         self.state.chat.optimistic_messages.clear();
         self.state.turn.pending_script = None;
         self.state.turn.is_streaming = false;

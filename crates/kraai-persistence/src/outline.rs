@@ -36,6 +36,15 @@ enum ContentKind {
 }
 
 impl MessageOutline {
+    pub fn reports_usage(&self) -> bool {
+        self.role() == ChatRole::Assistant
+            && !matches!(self.status, MessageStatus::Streaming { .. })
+            && self
+                .generation
+                .as_ref()
+                .is_some_and(|generation| generation.usage.is_some())
+    }
+
     pub fn role(&self) -> ChatRole {
         match self.content.kind {
             ContentKind::System => ChatRole::System,

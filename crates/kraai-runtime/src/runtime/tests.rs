@@ -3,6 +3,7 @@ mod basic;
 mod cancellation;
 mod catalog_wait;
 mod client_sync;
+mod closed_sessions;
 mod compaction;
 mod concurrency;
 mod continuation;

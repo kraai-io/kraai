@@ -199,6 +199,7 @@ pub(super) fn route_requests(
             | RuntimeRequest::SaveSettings { .. }
             | RuntimeRequest::UndoLastUserMessage { .. }
             | RuntimeRequest::LoadSession { .. }
+            | RuntimeRequest::CloseSession { .. }
             | RuntimeRequest::DeleteSession { .. }
             | RuntimeRequest::ApproveScript { .. }
             | RuntimeRequest::DenyScript { .. } => &lanes.commands,
@@ -420,6 +421,10 @@ impl RequestBridge {
                     session_id,
                     result,
                 }
+            }
+            RuntimeRequest::CloseSession { session_id } => {
+                let result = self.execute(|runtime| runtime.close_session(session_id));
+                RuntimeResponse::CloseSession(result)
             }
             RuntimeRequest::ListSessions => {
                 let result = self.execute(|runtime| runtime.list_sessions());

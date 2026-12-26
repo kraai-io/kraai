@@ -54,8 +54,8 @@ fn new_chat_ignores_late_load_success_and_failure() {
             response_tx
                 .send(RuntimeResponse::LoadSession {
                     load_id,
-                    session_id,
-                    result
+                    session_id: session_id.clone(),
+                    result: result.clone(),
                 })
                 .is_ok()
         );
@@ -66,6 +66,131 @@ fn new_chat_ignores_late_load_success_and_failure() {
         assert_eq!(harness.app.state.mode, UiMode::Chat);
         assert_eq!(harness.app.state.composer.text, "new conversation draft");
         assert!(harness.app.state.errors.last.is_none());
+        assert_eq!(
+            closed_sessions(&harness),
+            if matches!(result, Ok(true)) {
+                vec![session_id]
+            } else {
+                Vec::new()
+            }
+        );
+    }
+}
+
+fn closed_sessions(harness: &TestHarness) -> Vec<kraai_types::SessionId> {
+    harness
+        .drain_requests()
+        .into_iter()
+        .filter_map(|request| {
+            if let RuntimeRequest::CloseSession { session_id } = request {
+                Some(session_id)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn starting_a_new_chat_closes_the_open_one() {
+    let mut harness = test_harness();
+    let (load_id, session_id) = begin_load(&mut harness);
+    harness
+        .app
+        .handle_runtime_response(RuntimeResponse::LoadSession {
+            load_id,
+            session_id: session_id.clone(),
+            result: Ok(true),
+        });
+    assert!(closed_sessions(&harness).is_empty());
+    harness.app.start_new_chat();
+    assert_eq!(closed_sessions(&harness), [session_id]);
+    harness.app.start_new_chat();
+    assert!(closed_sessions(&harness).is_empty());
+}
+
+#[test]
+fn a_load_that_a_failed_one_replaced_is_closed() {
+    for failure in [
+        Ok(false),
+        Err(kraai_runtime::RuntimeError::unavailable("load failed")),
+    ] {
+        let mut harness = test_harness();
+        let (load_id, session_id) = begin_load(&mut harness);
+        let latest = kraai_types::SessionId::new("latest");
+        harness.app.load_session(latest.clone());
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::LoadSession {
+                load_id,
+                session_id: session_id.clone(),
+                result: Ok(true),
+            });
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::LoadSession {
+                load_id: load_id + 1,
+                session_id: latest,
+                result: failure,
+            });
+        assert!(harness.app.state.errors.last.is_some());
+        assert_eq!(closed_sessions(&harness), [session_id]);
+    }
+}
+
+#[test]
+fn the_current_session_is_opened_again_when_the_latest_load_fails() {
+    for failure in [
+        Ok(false),
+        Err(kraai_runtime::RuntimeError::unavailable("load failed")),
+    ] {
+        let mut harness = test_harness();
+        let current = kraai_types::SessionId::new("current");
+        harness.app.state.current_session_id = Some(current.clone());
+        harness.app.set_input_text(String::from("draft"));
+        let (load_id, session_id) = begin_load(&mut harness);
+        let latest = kraai_types::SessionId::new("latest");
+        harness.app.load_session(latest.clone());
+        for (load_id, session_id, result) in [
+            (load_id, session_id, Ok(true)),
+            (load_id + 1, latest, failure),
+        ] {
+            harness
+                .app
+                .handle_runtime_response(RuntimeResponse::LoadSession {
+                    load_id,
+                    session_id,
+                    result,
+                });
+        }
+        let reopened = harness.drain_requests().into_iter().find_map(|request| {
+            if let RuntimeRequest::LoadSession {
+                load_id: reopened,
+                session_id,
+            } = request
+                && session_id == current
+            {
+                Some(reopened)
+            } else {
+                None
+            }
+        });
+        let error = harness.app.state.errors.last.clone();
+        assert!(error.is_some());
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::LoadSession {
+                load_id: reopened.expect("the current session must be opened again"),
+                session_id: current.clone(),
+                result: Ok(true),
+            });
+        assert!(matches!(
+            harness.drain_requests().as_slice(),
+            [RuntimeRequest::GetSessionSnapshot { session_id }] if session_id == &current
+        ));
+        assert_eq!(harness.app.state.current_session_id, Some(current));
+        assert_eq!(harness.app.state.composer.text, "draft");
+        assert_eq!(harness.app.state.errors.last, error);
     }
 }
 
@@ -111,7 +236,7 @@ fn current_load_failure_keeps_existing_error_messages() {
             });
         assert!(harness.app.state.current_session_id.is_none());
         assert_eq!(harness.app.state.errors.last.as_deref(), error);
-        assert!(harness.app.state.sessions.pending_load_id.is_none());
+        assert!(harness.app.state.sessions.pending_load.is_none());
     }
 }
 
@@ -138,7 +263,11 @@ fn only_the_latest_load_can_change_navigation_when_request_ids_wrap() {
         assert!(harness.app.state.current_session_id.is_none());
         assert!(harness.app.state.errors.last.is_none());
         assert_eq!(harness.app.state.mode, UiMode::Sessions);
-        assert_eq!(harness.app.state.sessions.pending_load_id, Some(current_id));
+        assert_eq!(
+            harness.app.state.sessions.pending_load,
+            Some((current_id, current_session.clone()))
+        );
+        assert!(closed_sessions(&harness).is_empty());
     }
     harness
         .app
@@ -148,5 +277,5 @@ fn only_the_latest_load_can_change_navigation_when_request_ids_wrap() {
             result: Ok(true),
         });
     assert_eq!(harness.app.state.current_session_id, Some(current_session));
-    assert!(harness.app.state.sessions.pending_load_id.is_none());
+    assert!(harness.app.state.sessions.pending_load.is_none());
 }
