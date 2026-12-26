@@ -23,16 +23,12 @@ build:
 build-acp:
     cargo build --locked -p kraai-acp --bin kraai-acp
 
-build-perf:
-    cargo build --locked --release -p kraai-perf
-
 [positional-arguments]
 perf *args:
-    cargo run --locked --release -p kraai-perf -- "$@"
+    nix run .#perf -- "$@"
 
-[positional-arguments]
-profile *args:
-    cargo run --locked --profile profiling -p kraai-perf -- profile "$@"
+profile test:
+    cargo flamegraph --profile profiling -p kraai-perf --test workloads --cmd "record --call-graph dwarf,16384 --user-callchains -o target/perf.data" --output target/flamegraph.svg -- --exact {{ test }}
 
 [positional-arguments]
 run *args: build

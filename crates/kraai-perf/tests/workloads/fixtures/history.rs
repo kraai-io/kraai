@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::Result;
 use kraai_persistence::{
@@ -11,16 +11,19 @@ use kraai_types::{
 
 use super::runtime;
 
-pub(crate) const SOURCE: &[u8] = include_bytes!("history.rs");
+/// A single character, because the TUI may draw only the changed part of a longer title.
+pub(crate) const TITLE: char = '★';
 
-pub(crate) const TITLE: &str = "Performance history";
+pub(crate) fn database(directory: &Path) -> PathBuf {
+    kraai_perf::storage(directory).join("data")
+}
 
 pub(crate) async fn store(
     directory: &Path,
     contents: Vec<ConversationItem>,
     generation: Option<&MessageGeneration>,
 ) -> Result<SessionId> {
-    let persistence = Persistence::open(&runtime::storage(directory).join("data")).await?;
+    let persistence = Persistence::open(&database(directory)).await?;
     let session = create_session(&persistence, &runtime::workspace(directory)).await?;
     let messages = contents
         .into_iter()
@@ -56,7 +59,7 @@ pub(crate) async fn create_session(
             created_at: 1,
             updated_at: 1,
             title: Some(TITLE.into()),
-            selected_profile_id: Some(runtime::PROFILE.into()),
+            selected_profile_id: Some(kraai_perf::PROFILE.into()),
             selected_model: None,
         })
         .await?;

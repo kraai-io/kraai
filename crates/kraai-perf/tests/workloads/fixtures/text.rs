@@ -1,4 +1,3 @@
-pub(crate) const SOURCE: &[u8] = include_bytes!("text.rs");
 pub(crate) const WORD: &str = "word";
 
 pub(crate) fn markdown(bytes: usize) -> String {

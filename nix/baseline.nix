@@ -31,7 +31,10 @@
           "Unlicense"
           "Zlib"
         ];
-        sources.allow-git = ["https://github.com/Aleph-Alpha/ts-rs"];
+        sources.allow-git = [
+          "https://github.com/Aleph-Alpha/ts-rs"
+          "https://github.com/ominit/baseline"
+        ];
       };
     };
   };
@@ -70,6 +73,7 @@
         };
         kraai-perf = {
           inputs = [pkgs.bubblewrap];
+          perf = true;
           vm = true;
         };
         kraai-sandbox = {

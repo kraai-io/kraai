@@ -433,6 +433,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "baseline-perf"
+version = "0.1.0"
+source = "git+https://github.com/ominit/baseline#deea73c42fa3e1c0f19dea843a074306615a5b52"
+
+[[package]]
 name = "better_default"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3443,7 +3448,7 @@ dependencies = [
 name = "kraai-perf"
 version = "0.1.0"
 dependencies = [
- "clap",
+ "baseline-perf",
  "color-eyre",
  "kraai-agent",
  "kraai-execution-types",
@@ -3455,16 +3460,12 @@ dependencies = [
  "kraai-test-support",
  "kraai-tui",
  "kraai-types",
- "nix 0.32.0",
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "sha2 0.11.3",
- "signal-hook 0.4.6",
  "tempfile",
  "tokio",
  "tokio-util",
- "toml",
 ]
 
 [[package]]
