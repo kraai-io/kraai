@@ -275,18 +275,11 @@ async fn bwrap_probe_times_out_instead_of_hanging() {
     let workspace = temp_dir("probe-timeout");
     std::fs::create_dir_all(&workspace).expect("create fake bwrap dir");
     let fake_bwrap = workspace.join("bwrap");
-    // A child writes it because a process forked by another test would inherit our writable
-    // handle, and running the file would then fail with ETXTBSY.
-    let written = std::process::Command::new("sh")
-        .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
-        .arg(&fake_bwrap)
-        .arg(format!(
-            "#!/bin/sh\nexec sleep {}\n",
-            (HANG_TIMEOUT * 2).as_secs()
-        ))
-        .status()
-        .expect("write fake bwrap");
-    assert!(written.success());
+    kraai_test_support::executable::write_executable(
+        &fake_bwrap,
+        &format!("#!/bin/sh\nexec sleep {}\n", (HANG_TIMEOUT * 2).as_secs()),
+    )
+    .expect("write fake bwrap");
 
     let result = run_bwrap_sandbox_probe(&fake_bwrap, false, Duration::from_millis(10)).await;
     let message = result.expect_err("probe outlived its timeout");

@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+#[cfg(unix)]
+pub mod executable;
 pub mod http;
 
 pub const HANG_TIMEOUT: Duration = Duration::from_secs(120);

@@ -1,4 +1,4 @@
-use std::os::unix::fs::PermissionsExt;
+use kraai_test_support::executable::write_executable;
 
 use super::*;
 
@@ -49,26 +49,24 @@ fn fetches_outside_task_with_isolated_cache_and_reuses_completed_bundle() {
         .expect("test requires sh");
     let sentinel_marker = root.join("credential-provider-ran");
     let sentinel = workspace.join("credential-provider-sentinel");
-    fs::write(
+    write_executable(
         &sentinel,
-        format!(
+        &format!(
             "#!{}\nset -eu\nprintf ran > {}\n",
             shell.display(),
             sentinel_marker.display()
         ),
     )
     .unwrap();
-    fs::set_permissions(&sentinel, fs::Permissions::from_mode(0o755)).unwrap();
     let cargo = root.join("fake-cargo");
-    fs::write(
+    write_executable(
         &cargo,
-        format!(
+        &format!(
             "#!{}\nset -eu\ntest \"$1\" = fetch\ntest \"$2\" = --locked\nprintf '%s' \"$PWD\" > \"$CARGO_HOME/fetch-cwd\"\nif [ -f .cargo/config.toml ]; then {} ; fi\nmkdir -p \"$CARGO_HOME/registry/index\" \"$CARGO_HOME/registry/cache\" \"$CARGO_HOME/git/db\"\nprintf fetched > \"$CARGO_HOME/fetched\"\n",
             shell.display(),
             sentinel.display()
         ),
     ).unwrap();
-    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
     let mkdir = std::env::var_os("PATH")
         .and_then(|path| {
             std::env::split_paths(&path)
