@@ -140,15 +140,15 @@ the new attempts. A new harness binary starts a new folder.
 
 ### Performance
 
-`kraai-perf` times fixed offline workloads, such as startup, streaming a reply,
-and running a Nushell script, without calling a model. It reports wall time,
-CPU time, and peak memory, so you can compare a change against a saved
-baseline.
+The tests in `kraai-perf` run fixed offline workloads, such as startup,
+streaming a reply, and running a Nushell script, without calling a model.
+`just perf` builds them for another revision and for your working copy, and
+compares wall time, CPU time, instructions, and peak memory.
 
 ```sh
-just perf run --output before.json
-just perf compare before.json after.json
-just profile cpu --workload streaming-response    # flame graph
+just perf --against main
+just perf --against main chat::                # only tests with this in their name
+just profile turns::streamed_reply             # target/flamegraph.svg
 ```
 
 ---

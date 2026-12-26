@@ -74,10 +74,6 @@
       member = "kraai-headless";
       binary = "kraai-headless";
     };
-    kraai-perf = frontendPackage {
-      member = "kraai-perf";
-      binary = "kraai-perf";
-    };
 
     kraai-eval = wrapReleaseBinary {
       member = "kraai-eval";
@@ -116,7 +112,7 @@
     };
   in {
     packages = {
-      inherit kraai kraai-acp kraai-headless kraai-perf kraai-eval;
+      inherit kraai kraai-acp kraai-headless kraai-eval;
       default = kraai;
     };
 

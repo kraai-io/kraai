@@ -12,7 +12,6 @@ use serde_json::{Map, Value, json};
 
 use super::{history, model, text};
 
-pub(crate) const SOURCE: &[u8] = include_bytes!("conversation.rs");
 pub(crate) const EXCHANGES: usize = 100;
 /// Every reply holds an unbroken run of these that is wider than the terminal, so the longest run
 /// drawn shows the width the reply was laid out for.

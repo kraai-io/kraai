@@ -1,0 +1,39 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use color_eyre::eyre::Result;
+use kraai_runtime::{ModelCatalog, RuntimeBuilder};
+
+pub const PROFILE: &str = "coding";
+pub const TERMINAL_COMMAND: &str = "terminal";
+
+pub async fn runtime(directory: &Path) -> Result<RuntimeBuilder> {
+    let catalog = ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec()).await?;
+    Ok(RuntimeBuilder::new(kraai_providers::DefaultProviders)
+        .model_catalog(Arc::new(catalog))
+        .storage_root(storage(directory))
+        .provider_config_path(provider_config(directory))
+        .mcp_config_path(directory.join("mcp.toml"))
+        .script_runtime_roots(script_runtime_roots()))
+}
+
+pub fn script_runtime_roots() -> Vec<PathBuf> {
+    let nix_store = PathBuf::from("/nix/store");
+    nix_store
+        .is_dir()
+        .then_some(nix_store)
+        .into_iter()
+        .collect()
+}
+
+pub fn home(directory: &Path) -> PathBuf {
+    directory.join("home")
+}
+
+pub fn storage(directory: &Path) -> PathBuf {
+    home(directory).join(".kraai")
+}
+
+pub fn provider_config(directory: &Path) -> PathBuf {
+    directory.join("providers.toml")
+}

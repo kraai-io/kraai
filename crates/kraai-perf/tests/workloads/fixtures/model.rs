@@ -11,7 +11,6 @@ use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinSet;
 use tokio_util::task::AbortOnDropHandle;
 
-pub(crate) const SOURCE: &[u8] = include_bytes!("model.rs");
 pub(crate) const PROVIDER: &str = "performance-offline";
 pub(crate) const MODEL: &str = "performance-fixture";
 pub(crate) const DELTA_BYTES: usize = 128;

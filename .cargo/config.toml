@@ -12,6 +12,9 @@ rustflags = ["-Zunstable-options", "--jobs-frontend=8"]
 [profile.release]
 rustflags = ["-Zlocation-detail=none"]
 
+[profile.profiling.package.kraai-perf]
+rustflags = ["-Clink-arg=-Wl,--no-rosegment"]
+
 [registry]
 global-min-publish-age = "7 days"
 

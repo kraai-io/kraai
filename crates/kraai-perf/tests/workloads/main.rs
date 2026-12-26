@@ -1,0 +1,11 @@
+// Clippy only applies its allow-*-in-tests settings to helpers under a `cfg(test)` ancestor.
+#![cfg(test)]
+#![cfg(unix)]
+
+mod chat;
+mod fixtures;
+mod nushell;
+mod persistence;
+mod startup;
+mod turns;
+mod typing;
