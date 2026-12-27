@@ -350,7 +350,7 @@ macro_rules! declare_kraai_command {
                 &self,
                 engine_state: &nu_protocol::engine::EngineState,
                 stack: &mut nu_protocol::engine::Stack,
-                call: &nu_protocol::engine::Call<'_>,
+                call: &nu_protocol::engine::Call,
                 input: nu_protocol::PipelineData,
             ) -> Result<nu_protocol::PipelineData, nu_protocol::ShellError> {
                 let $context = &self.context;

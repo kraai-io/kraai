@@ -9,12 +9,6 @@
       enable = true;
       dynamicDerivations.enable = true;
       deny.settings = {
-        advisories.ignore = [
-          {
-            id = "RUSTSEC-2026-0628";
-            reason = "calamine via nu-command 0.117, which pins ^0.38; nushell main has 0.39 (nushell/nushell#19723), remove on nushell 0.118";
-          }
-        ];
         licenses.allow = [
           "Apache-2.0"
           "BSD-2-Clause"
@@ -45,14 +39,6 @@
     ...
   }: {
     baseline.rust = {
-      # Its macro emits items in HashMap order, so every build of a parser crate gets a
-      # different crate hash and cached dependents stop linking against a rebuilt copy.
-      crates.pest_consume_macros.patch = ''
-        substituteInPlace src/make_parser.rs --replace-fail \
-          'use std::collections::HashMap;' \
-          'use std::collections::BTreeMap as HashMap;'
-      '';
-
       tests = {
         kraai-eval = {
           fuzz = false;

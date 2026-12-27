@@ -1,18 +1,28 @@
-use rmcp::model::{CancelledNotificationParam, RequestId};
+use rmcp::model::{CancelledNotificationParam, RequestId, ServerResult};
+use rmcp::service::{RequestHandle, ServiceError};
 use rmcp::{Peer, RoleClient};
 
-pub(crate) struct CancelOnDrop {
+pub(crate) async fn respond(
+    handle: RequestHandle<RoleClient>,
+) -> Result<ServerResult, ServiceError> {
+    let mut cancellation = CancelOnDrop::new(handle.peer.clone(), handle.id.clone());
+    let response = handle.await_response().await;
+    cancellation.disarm();
+    response
+}
+
+struct CancelOnDrop {
     request: Option<(Peer<RoleClient>, RequestId)>,
 }
 
 impl CancelOnDrop {
-    pub(crate) fn new(peer: Peer<RoleClient>, id: RequestId) -> Self {
+    fn new(peer: Peer<RoleClient>, id: RequestId) -> Self {
         Self {
             request: Some((peer, id)),
         }
     }
 
-    pub(crate) fn disarm(&mut self) {
+    fn disarm(&mut self) {
         self.request = None;
     }
 }

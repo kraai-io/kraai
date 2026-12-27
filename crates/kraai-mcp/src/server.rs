@@ -18,9 +18,10 @@ use tokio::sync::Mutex;
 
 use crate::config::{ServerConfig, TransportConfig};
 
+mod connection;
 mod http;
 
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+use connection::Connection;
 
 pub(crate) struct Server {
     pub(crate) config: ServerConfig,
@@ -32,7 +33,7 @@ pub(crate) struct Server {
 
 #[derive(Default)]
 struct State {
-    connection: Option<RunningService<RoleClient, Handler>>,
+    connection: Option<Box<dyn Connection>>,
     tools: Vec<Tool>,
     expires: Option<Instant>,
     catalog_generation: u64,
@@ -116,7 +117,7 @@ impl Server {
         match result {
             Ok(connection) => {
                 let peer = connection.peer().clone();
-                state.connection = Some(connection);
+                state.connection = Some(Box::new(connection));
                 state.failure = None;
                 state.catalog_failure = None;
                 drop(state);
@@ -222,6 +223,7 @@ impl Server {
             list_tools(&peer),
         )
         .await;
+        drop(peer);
         match result {
             Ok(Ok((tools, ttl))) => {
                 state.tools = tools.clone();
@@ -252,23 +254,20 @@ impl Server {
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        let peer = self.peer().await?;
         let request = ClientRequest::CallToolRequest(CallToolRequest::new(
             CallToolRequestParams::new(tool).with_arguments(arguments),
         ));
-        let handle = peer
-            .send_request_with_option(
-                request,
-                PeerRequestOptions::with_timeout(Duration::from_secs(
-                    self.config.call_timeout_secs,
-                )),
-            )
-            .await
-            .map_err(|error| format!("MCP call could not be sent: {error}"))?;
-        let mut cancellation = crate::cancellation::CancelOnDrop::new(peer, handle.id.clone());
-        let response = handle.await_response().await;
-        cancellation.disarm();
-        let response = response.map_err(|error| {
+        let options =
+            PeerRequestOptions::with_timeout(Duration::from_secs(self.config.call_timeout_secs));
+        let response = crate::cancellation::respond(
+            self.peer()
+                .await?
+                .send_request_with_option(request, options)
+                .await
+                .map_err(|error| format!("MCP call could not be sent: {error}"))?,
+        )
+        .await
+        .map_err(|error| {
             format!(
                 "MCP call failed: {error}. The operation may have completed; it was not retried."
             )
@@ -291,17 +290,17 @@ impl Server {
             auth.shutdown().await;
         }
         if let Some(mut connection) = self.disconnect().await {
-            let _ = connection.close_with_timeout(SHUTDOWN_TIMEOUT).await;
+            connection.close().await;
         }
     }
 
     pub(crate) async fn invalidate(&self) {
         if let Some(connection) = self.disconnect().await {
-            connection.cancellation_token().cancel();
+            connection.cancel();
         }
     }
 
-    async fn disconnect(&self) -> Option<RunningService<RoleClient, Handler>> {
+    async fn disconnect(&self) -> Option<Box<dyn Connection>> {
         let mut state = self.state.lock().await;
         let connection = state.connection.take();
         *state = State::default();

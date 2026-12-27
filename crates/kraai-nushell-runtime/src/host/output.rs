@@ -46,7 +46,7 @@ impl Command for ModelPrint {
         &self,
         engine: &EngineState,
         stack: &mut Stack,
-        call: &Call<'_>,
+        call: &Call,
         mut input: PipelineData,
     ) -> Result<PipelineData, ShellError> {
         if call.has_flag(engine, stack, "raw")? {
