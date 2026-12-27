@@ -180,7 +180,7 @@ impl Command for Emit {
         &self,
         engine: &EngineState,
         stack: &mut Stack,
-        _call: &Call<'_>,
+        _call: &Call,
         input: PipelineData,
     ) -> Result<PipelineData, ShellError> {
         super::output::emit(&self.sink, engine, stack, input).map_err(|error| *error)?;

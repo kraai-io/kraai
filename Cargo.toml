@@ -167,14 +167,14 @@ libc = "0.2.186"
 miette = "7.6.0"
 nix = { version = "0.32.0", features = ["process", "resource", "signal"] }
 notify = "9.0.1"
-nu-cli = "=0.117.0"
-nu-cmd-lang = "=0.117.0"
-nu-command = "=0.117.0"
+nu-cli = "=0.118.0"
+nu-cmd-lang = "=0.118.0"
+nu-command = "=0.118.0"
 nu-config = "=0.118.0"
-nu-engine = "=0.117.0"
+nu-engine = "=0.118.0"
 nu-experimental = "=0.118.0"
-nu-parser = "=0.117.0"
-nu-protocol = "=0.117.0"
+nu-parser = "=0.118.0"
+nu-protocol = "=0.118.0"
 object = { version = "0.41.0", default-features = false, features = [
   "elf",
   "read_core",
@@ -196,14 +196,14 @@ ratatui = { version = "0.30.2", features = [
 regex = "1.13.0"
 reqwest = { features = ["json", "stream"], version = "0.13.4" }
 rmp-serde = "1.3.1"
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustix = { version = "1.1.4", features = ["fs", "net", "pipe"] }
 serde = { features = ["derive"], version = "1.0.228" }
 serde_json = "1.0.157"
 serde_yaml_ng = "0.10.0"
 sha2 = "0.11.0"
 signal-hook = "0.4.4"
-sse-stream = "0.3.0"
+sse-stream = "0.2.6"
 terminal_size = "0.4.4"
 thiserror = "2.0.18"
 tokio = { features = ["full"], version = "1.52.3" }

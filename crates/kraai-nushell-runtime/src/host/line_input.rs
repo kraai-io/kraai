@@ -112,7 +112,7 @@ impl Command for LineInput {
         &self,
         engine: &EngineState,
         stack: &mut Stack,
-        call: &Call<'_>,
+        call: &Call,
         input: PipelineData,
     ) -> Result<PipelineData, ShellError> {
         let input = match input {
