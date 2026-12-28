@@ -13,7 +13,6 @@ const END: &str = "\x1b[F";
 const PAGE_UP: &str = "\x1b[5~";
 
 const PAGES: usize = 64;
-const EXCHANGES_PASSED: usize = 12;
 const STEPS: u16 = 16;
 const GUTTER: u16 = 3;
 
@@ -36,22 +35,34 @@ async fn scroll() -> Result<()> {
     open_listed(&mut terminal)?;
     load_older(&mut terminal)?;
 
-    let start = terminal.waited();
+    let mut pages = Vec::with_capacity(PAGES);
     section(|| {
         for key in (FIRST_KEY..).take(PAGES) {
+            let start = terminal.waited();
             terminal.press_and_type(PAGE_UP, key)?;
+            pages.push(start..terminal.waited());
         }
         eyre::Ok(())
     })?;
 
-    let drawn = String::from_utf8_lossy(terminal.drawn_since(start));
-    let passed = (0..conversation::EXCHANGES)
-        .filter(|exchange| drawn.contains(conversation::mark(*exchange)))
-        .count();
-    ensure!(
-        passed >= EXCHANGES_PASSED,
-        "Scrolling drew only {passed} exchanges"
-    );
+    let mut oldest = conversation::EXCHANGES - 1;
+    for batch in pages.chunks(16) {
+        let start = batch.first().unwrap().start;
+        let end = batch.last().unwrap().end;
+        let drawn = String::from_utf8_lossy(&terminal.drawn_since(start)[..end - start]);
+        let previous = oldest;
+        let mut passed = 0;
+        for exchange in (0..previous).rev() {
+            if drawn.contains(conversation::mark(exchange)) {
+                oldest = exchange;
+                passed += 1;
+            }
+        }
+        ensure!(
+            passed >= 3,
+            "Scrolling past exchange {previous} drew only {passed} older exchanges"
+        );
+    }
     terminal.terminate()
 }
 

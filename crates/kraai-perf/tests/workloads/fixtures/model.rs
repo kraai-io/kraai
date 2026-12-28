@@ -1,13 +1,12 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::Duration;
 
 use color_eyre::eyre::Result;
 use kraai_test_support::http::{Listener, PATH, read_request};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -15,21 +14,28 @@ pub(crate) const PROVIDER: &str = "performance-offline";
 pub(crate) const MODEL: &str = "performance-fixture";
 pub(crate) const DELTA_BYTES: usize = 128;
 
-const WORD_INTERVAL: Duration = Duration::from_millis(1);
+pub(crate) struct Delta(String);
+
+impl Delta {
+    pub(crate) fn new(text: &str) -> Self {
+        let mut event = String::new();
+        push_text(&mut event, text);
+        Self(event)
+    }
+}
 
 pub(crate) enum Reply {
     Text(String),
     Script(String),
     Unfinished {
         text: String,
-        next_word: fn(usize) -> String,
+        deltas: mpsc::Receiver<Delta>,
     },
 }
 
 pub(crate) struct ModelServer {
     pub url: String,
     prompts: Arc<Mutex<Vec<String>>>,
-    resume: Arc<Notify>,
     _task: AbortOnDropHandle<()>,
 }
 
@@ -41,23 +47,15 @@ impl ModelServer {
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let received = prompts.clone();
-        let resume = Arc::new(Notify::new());
-        let resumed = resume.clone();
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
-                connections.spawn(serve(
-                    stream,
-                    replies.clone(),
-                    received.clone(),
-                    resumed.clone(),
-                ));
+                connections.spawn(serve(stream, replies.clone(), received.clone()));
             }
         });
         Ok(Self {
             url,
             prompts,
-            resume,
             _task: AbortOnDropHandle::new(task),
         })
     }
@@ -65,20 +63,16 @@ impl ModelServer {
     pub(crate) async fn prompts(&self) -> Vec<String> {
         self.prompts.lock().await.clone()
     }
-
-    pub(crate) fn resume(&self) {
-        self.resume.notify_one();
-    }
 }
 
 struct Rendered {
     events: String,
-    next_word: Option<fn(usize) -> String>,
+    deltas: Option<mpsc::Receiver<Delta>>,
 }
 
 impl Rendered {
     fn new(reply: Reply) -> Self {
-        let mut next_word = None;
+        let mut deltas = None;
         let mut events = headers("200 OK", "text/event-stream");
         match reply {
             Reply::Text(text) => {
@@ -99,15 +93,12 @@ impl Rendered {
                 );
                 push_end(&mut events, "tool_calls");
             }
-            Reply::Unfinished {
-                text,
-                next_word: words,
-            } => {
+            Reply::Unfinished { text, deltas: rest } => {
                 push_text(&mut events, &text);
-                next_word = Some(words);
+                deltas = Some(rest);
             }
         }
-        Self { events, next_word }
+        Self { events, deltas }
     }
 }
 
@@ -115,7 +106,6 @@ async fn serve(
     mut stream: TcpStream,
     replies: Arc<Mutex<VecDeque<Rendered>>>,
     prompts: Arc<Mutex<Vec<String>>>,
-    resume: Arc<Notify>,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
     if request.starts_with("GET ") {
@@ -127,19 +117,16 @@ async fn serve(
     }
     prompts.lock().await.push(request);
     let reply = replies.lock().await.pop_front();
-    let Some(Rendered { events, next_word }) = reply else {
+    let Some(Rendered { events, deltas }) = reply else {
         stream
             .write_all(headers("400 Bad Request", "text/plain").as_bytes())
             .await?;
         return Ok(stream.shutdown().await?);
     };
     stream.write_all(events.as_bytes()).await?;
-    if let Some(next_word) = next_word {
-        resume.notified().await;
-        for index in 0.. {
-            tokio::time::sleep(WORD_INTERVAL).await;
-            let mut event = String::new();
-            push_text(&mut event, &next_word(index));
+    if let Some(mut deltas) = deltas {
+        stream.set_nodelay(true)?;
+        while let Some(Delta(event)) = deltas.recv().await {
             stream.write_all(event.as_bytes()).await?;
         }
     }

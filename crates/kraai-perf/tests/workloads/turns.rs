@@ -58,6 +58,12 @@ async fn long_session() -> Result<()> {
         snapshot.older_history.is_some(),
         "The session did not keep its long history"
     );
+    let prompts = server.prompts().await;
+    let expected = (0..STORED).map(|index| history::content(index, STORED_BYTES));
+    ensure!(
+        prompts.len() == 1 && conversation::contains_messages(&prompts[0], expected)?,
+        "The model did not receive the stored conversation"
+    );
     let messages = runtime::latest_messages(&handle, &session).await?;
     ensure!(
         messages

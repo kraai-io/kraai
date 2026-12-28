@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use color_eyre::eyre::{Result, eyre};
-use kraai_runtime::{RuntimeBuilder, RuntimeStartupState};
+use color_eyre::eyre::Result;
+use kraai_runtime::RuntimeBuilder;
 
 #[derive(Parser)]
 #[command(version = kraai_runtime::VERSION)]
@@ -30,10 +30,6 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    tokio::runtime::Runtime::new()?.block_on(run(cli))
-}
-
-async fn run(cli: Cli) -> Result<()> {
     let mut builder = RuntimeBuilder::new(kraai_providers::DefaultProviders)
         .use_current_executable_as_nushell_host();
     if let Some(path) = cli.provider_config {
@@ -42,19 +38,11 @@ async fn run(cli: Cli) -> Result<()> {
     if let Some(path) = cli.storage_root {
         builder = builder.storage_root(path);
     }
-    let runtime = builder.build_on(&tokio::runtime::Handle::current());
-    let result = async {
-        if let RuntimeStartupState::Failed(error) = runtime.wait_for_startup().await? {
-            return Err(eyre!(error));
-        }
-        let options = kraai_acp::Options { provider: cli.provider, model: cli.model, profile: cli.agent_profile, options: cli.options };
-        tokio::select! {
-            result = kraai_acp::serve(runtime.clone(), options, kraai_acp::Stdio::new()) => result.map_err(|error| eyre!(error)),
-            result = tokio::signal::ctrl_c() => result.map_err(Into::into),
-        }
-    }.await;
-    let shutdown = runtime.shutdown().await;
-    result?;
-    shutdown?;
-    Ok(())
+    let options = kraai_acp::Options {
+        provider: cli.provider,
+        model: cli.model,
+        profile: cli.agent_profile,
+        options: cli.options,
+    };
+    kraai_acp::run_stdio(builder, options)
 }

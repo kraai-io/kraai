@@ -8,6 +8,7 @@ version.workspace = true
 
 [dependencies]
 color-eyre = { workspace = true }
+kraai-acp.workspace = true
 kraai-nushell-runtime = { workspace = true }
 kraai-providers = { workspace = true }
 kraai-runtime = { workspace = true }
@@ -20,6 +21,7 @@ rustix = { workspace = true, features = ["process"] }
 [target.'cfg(unix)'.dev-dependencies]
 baseline-perf = { workspace = true }
 flate2 = { workspace = true }
+futures.workspace = true
 kraai-agent = { workspace = true }
 kraai-execution-types.workspace = true
 kraai-persistence = { workspace = true }

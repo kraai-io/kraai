@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use color_eyre::eyre::{Result, bail, ensure, eyre};
+use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_runtime::{CreateSessionRequest, Event, RuntimeHandle, RuntimeStartupState};
+use kraai_test_support::hang_guard;
 use kraai_types::{Message, MessageId, SessionId};
-use tokio::sync::broadcast::error::RecvError;
 
 use super::model;
 
@@ -56,6 +56,10 @@ pub(crate) async fn create_session(handle: &RuntimeHandle, directory: &Path) -> 
 }
 
 pub(crate) async fn run_turn(handle: &RuntimeHandle, session: &SessionId) -> Result<()> {
+    hang_guard(complete_turn(handle, session)).await?
+}
+
+async fn complete_turn(handle: &RuntimeHandle, session: &SessionId) -> Result<()> {
     let mut events = handle.subscribe_session(session);
     handle
         .send_message(
@@ -67,11 +71,7 @@ pub(crate) async fn run_turn(handle: &RuntimeHandle, session: &SessionId) -> Res
         )
         .await?;
     loop {
-        let event = match events.recv().await {
-            Ok(event) => event.event,
-            Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => bail!("Runtime event stream closed during the turn"),
-        };
+        let event = events.recv().await?.event;
         if matches!(event, Event::TurnCompleted { .. }) {
             return Ok(());
         }

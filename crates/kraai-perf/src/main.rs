@@ -8,7 +8,22 @@ fn main() -> Result<()> {
         std::process::exit(exit_code);
     }
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().as_deref() != Some(kraai_perf::TERMINAL_COMMAND.as_ref()) {
+    let command = arguments.next();
+    if command.as_deref() == Some(kraai_perf::ACP_COMMAND.as_ref()) {
+        let directory = arguments.next().ok_or_eyre("Missing directory")?;
+        let options = kraai_acp::Options {
+            provider: arguments.next().and_then(|value| value.into_string().ok()),
+            model: arguments.next().and_then(|value| value.into_string().ok()),
+            profile: Some(kraai_perf::PROFILE.into()),
+            options: Vec::new(),
+        };
+        let builder = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(kraai_perf::runtime(Path::new(&directory)))?;
+        return kraai_acp::run_stdio(builder, options);
+    }
+    if command.as_deref() != Some(kraai_perf::TERMINAL_COMMAND.as_ref()) {
         std::process::exit(kraai_nushell_runtime::run_host_process());
     }
     color_eyre::install()?;

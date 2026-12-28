@@ -154,6 +154,33 @@ impl Server {
     }
 }
 
+pub fn run_stdio(
+    builder: kraai_runtime::RuntimeBuilder,
+    options: Options,
+) -> color_eyre::Result<()> {
+    tokio::runtime::Runtime::new()?.block_on(run(builder, options))
+}
+
+async fn run(builder: kraai_runtime::RuntimeBuilder, options: Options) -> color_eyre::Result<()> {
+    use color_eyre::eyre::eyre;
+    use kraai_runtime::RuntimeStartupState;
+
+    let runtime = builder.build_on(&tokio::runtime::Handle::current());
+    let result = async {
+        if let RuntimeStartupState::Failed(error) = runtime.wait_for_startup().await? {
+            return Err(eyre!(error));
+        }
+        tokio::select! {
+            result = serve(runtime.clone(), options, Stdio::new()) => result.map_err(|error| eyre!(error)),
+            result = tokio::signal::ctrl_c() => result.map_err(Into::into),
+        }
+    }.await;
+    let shutdown = runtime.shutdown().await;
+    result?;
+    shutdown?;
+    Ok(())
+}
+
 pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -> Result<()> {
     let server = Arc::new(Server {
         budget: transport.budget.clone(),
