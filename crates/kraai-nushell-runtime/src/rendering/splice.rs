@@ -10,6 +10,7 @@ use super::full_output::{FullOutput, Limits};
 use super::marker::Scan;
 use super::rows::{Rows, spool_path, spool_prefix};
 use super::{Marker, OutputFrame, segments, toon};
+use crate::LiveOutput;
 use crate::sandbox_hints::HintScan;
 
 const FRAME_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
@@ -18,6 +19,7 @@ pub(crate) struct RenderTargets {
     pub(crate) files: OutputFiles,
     pub(crate) limits: Limits,
     pub(crate) events: Option<UnboundedSender<OutputEvent>>,
+    pub(crate) live_output: Option<LiveOutput>,
     pub(crate) hints: Option<HintScan>,
 }
 
@@ -38,6 +40,7 @@ pub(crate) async fn render(
         files: targets.files,
         limits: targets.limits,
         events: targets.events,
+        live_output: targets.live_output,
         hints: targets.hints,
     };
     loop {
@@ -114,6 +117,7 @@ struct Splice {
     files: OutputFiles,
     limits: Limits,
     events: Option<UnboundedSender<OutputEvent>>,
+    live_output: Option<LiveOutput>,
     hints: Option<HintScan>,
 }
 
@@ -153,8 +157,7 @@ impl Splice {
         while let Some(rest) = pending.get(position..).filter(|rest| !rest.is_empty()) {
             match self.marker.scan(rest) {
                 Scan::Text(length) => {
-                    let text = rest.get(..length).unwrap_or(rest).to_vec();
-                    self.emit(stream, &text).await;
+                    self.emit(stream, rest.get(..length).unwrap_or(rest)).await;
                     position += length;
                 }
                 Scan::Marker { length, id } => {
@@ -210,6 +213,11 @@ impl Splice {
         channel.full_output.push(bytes).await;
         let emitted = channel.capture.push(bytes).to_vec();
         self.send(stream, emitted);
+        if !bytes.is_empty()
+            && let Some(live_output) = &self.live_output
+        {
+            live_output(stream, bytes);
+        }
     }
 
     fn send(&self, stream: OutputStream, bytes: Vec<u8>) {

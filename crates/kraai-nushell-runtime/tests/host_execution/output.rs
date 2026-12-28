@@ -322,6 +322,55 @@ print "started"
 }
 
 #[tokio::test]
+async fn live_output_passes_the_capture_limit_before_cancellation() {
+    let workspace = TestWorkspace::new();
+    let limit = kraai_script_protocol::CHANNEL_DISPLAY_LIMIT;
+    let size = limit * 2;
+    let source = format!(
+        r#"print ("x" | fill -c x -w {size})
+print {{progress: 42}}
+sleep 1hr"#
+    );
+    let expected = format!("{}\nprogress: 42\n", "x".repeat(size));
+    let mut execution = plan(source, &workspace);
+    let path = execution.output_files.stdout.clone();
+    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    execution.output_events = Some(sender);
+    let (sent, mut live) = tokio::sync::watch::channel(0_usize);
+    execution.live_output = Some(Box::new(move |stream, bytes| {
+        if stream == kraai_sandbox::OutputStream::Stdout {
+            sent.send_modify(|count| *count += bytes.len());
+        }
+    }));
+    let cancellation = CancellationToken::new();
+    let run = tokio::spawn(execute(execution, cancellation.clone()));
+    drop(
+        hang_guard(live.wait_for(|count| *count >= expected.len()))
+            .await
+            .expect("progress before cancellation")
+            .expect("live output closed early"),
+    );
+
+    let mut captured = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        captured.extend(event.bytes);
+    }
+    assert_eq!(captured, vec![b'x'; limit / 2]);
+    cancellation.cancel();
+    let result = hang_guard(run).await.unwrap().unwrap().unwrap();
+    assert_eq!(result.output.termination, Termination::Cancelled);
+    while let Some(event) = events.recv().await {
+        captured.extend(event.bytes);
+    }
+    assert_eq!(captured, result.output.stdout);
+    assert!(captured.len() <= limit + 200);
+    assert!(captured.ends_with(b"\nprogress: 42\n"));
+    assert_eq!(*live.borrow(), expected.len());
+    assert_eq!(result.output_bytes.stdout, expected.len() as u64);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
+}
+
+#[tokio::test]
 async fn markers_do_not_count_toward_the_capture_limit() {
     let expected: String = (1..=3000).map(|n| format!("{n}\n")).collect();
     assert_script("1..3000 | each {|n| print $n }; null", &expected).await;

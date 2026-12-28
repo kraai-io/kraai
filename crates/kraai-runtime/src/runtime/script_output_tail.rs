@@ -22,51 +22,74 @@ struct OpenLine {
 }
 
 impl OpenLine {
-    fn push(&mut self, byte: u8) {
-        if std::mem::take(&mut self.carriage_return) {
-            self.bytes.clear();
-            self.cut = false;
-        }
-        if self.bytes.len() < LINE_BYTES {
-            self.bytes.push(byte);
-        } else {
-            self.cut = true;
-        }
+    fn clear(&mut self) {
+        self.bytes.clear();
+        self.cut = false;
+        self.carriage_return = false;
     }
 
-    fn text(&self) -> String {
-        let text = String::from_utf8_lossy(&self.bytes);
+    fn push(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if self.carriage_return {
+            self.clear();
+        }
+        let room = LINE_BYTES - self.bytes.len();
+        self.bytes
+            .extend_from_slice(bytes.get(..room).unwrap_or(bytes));
+        self.cut |= bytes.len() > room;
+    }
+
+    fn trim<'a>(&self, text: &'a str) -> &'a str {
         let text = if self.cut {
             text.trim_end_matches('\u{FFFD}')
         } else {
-            &text
+            text
         };
-        text.trim_end().to_owned()
+        text.trim_end()
     }
 
-    fn take(&mut self) -> String {
-        let text = self.text();
-        *self = Self::default();
-        text
+    fn text(&self) -> String {
+        let end = kraai_sandbox::complete_utf8_prefix(&self.bytes);
+        let bytes = self.bytes.get(..end).unwrap_or_default();
+        self.trim(&String::from_utf8_lossy(bytes)).to_owned()
+    }
+
+    fn finish(&mut self, stream: ScriptOutputStream, lines: &mut VecDeque<ScriptOutputLine>) {
+        let decoded = String::from_utf8_lossy(&self.bytes);
+        let trimmed = self.trim(&decoded);
+        if !trimmed.is_empty() {
+            let mut text = if lines.len() == LINES {
+                lines.pop_front().map(|line| line.text).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            text.clear();
+            text.push_str(trimmed);
+            lines.push_back(ScriptOutputLine { stream, text });
+        }
+        self.clear();
     }
 }
 
 impl OutputTail {
     pub(crate) fn push(&mut self, stream: ScriptOutputStream, bytes: &[u8]) {
-        for &byte in bytes {
-            let open = self.open(stream);
-            match byte {
-                b'\n' => {
-                    let text = open.take();
-                    if !text.is_empty() {
-                        if self.lines.len() == LINES {
-                            self.lines.pop_front();
-                        }
-                        self.lines.push_back(ScriptOutputLine { stream, text });
-                    }
+        let open = match stream {
+            ScriptOutputStream::Stdout => &mut self.stdout,
+            ScriptOutputStream::Stderr => &mut self.stderr,
+        };
+        for chunk in bytes.split_inclusive(|byte| matches!(byte, b'\r' | b'\n')) {
+            match chunk.split_last() {
+                Some((b'\n', text)) => {
+                    open.push(text);
+                    open.finish(stream, &mut self.lines);
                 }
-                b'\r' => open.carriage_return = true,
-                byte => open.push(byte),
+                Some((b'\r', text)) => {
+                    open.push(text);
+                    open.carriage_return = true;
+                }
+                _ => open.push(chunk),
             }
         }
     }
@@ -85,13 +108,6 @@ impl OutputTail {
         let excess = lines.len().saturating_sub(LINES);
         lines.drain(..excess);
         lines
-    }
-
-    fn open(&mut self, stream: ScriptOutputStream) -> &mut OpenLine {
-        match stream {
-            ScriptOutputStream::Stdout => &mut self.stdout,
-            ScriptOutputStream::Stderr => &mut self.stderr,
-        }
     }
 }
 

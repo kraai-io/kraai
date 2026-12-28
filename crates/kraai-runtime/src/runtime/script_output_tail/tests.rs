@@ -82,6 +82,7 @@ fn a_character_split_across_chunks_is_joined() {
     let mut tail = OutputTail::default();
     let (head, rest) = "héllo\n".as_bytes().split_at(2);
     tail.push(Stdout, head);
+    assert_eq!(texts(&tail), [(Stdout, String::from("h"))]);
     tail.push(Stdout, rest);
     assert_eq!(texts(&tail), [(Stdout, String::from("héllo"))]);
 }

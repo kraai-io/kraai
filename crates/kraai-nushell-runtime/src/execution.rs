@@ -8,7 +8,7 @@ use std::time::Duration;
 use kraai_execution_types::{
     NushellStartup, OutputByteCounts, SandboxCapabilities, SandboxHint, ScriptExecutionId,
 };
-use kraai_sandbox::{ExecutionOutput, LaunchPlan, OutputEvent, PrivateTempConfig};
+use kraai_sandbox::{ExecutionOutput, LaunchPlan, OutputEvent, OutputStream, PrivateTempConfig};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
@@ -26,6 +26,8 @@ const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 const RAW_OUTPUT_EVENTS: usize = 64;
 const OUTPUT_FRAMES: usize = 16;
 
+pub type LiveOutput = Box<dyn Fn(OutputStream, &[u8]) + Send + Sync>;
+
 pub struct ScriptExecutionPlan {
     pub execution_id: ScriptExecutionId,
     pub host_executable: PathBuf,
@@ -42,6 +44,7 @@ pub struct ScriptExecutionPlan {
     pub active_commands: Vec<String>,
     pub nushell_startup: NushellStartup,
     pub output_events: Option<UnboundedSender<OutputEvent>>,
+    pub live_output: Option<LiveOutput>,
     pub output_files: OutputFiles,
     pub private_temp: PrivateTempConfig,
     pub web_search: Arc<dyn kraai_web::WebSearch>,
@@ -76,6 +79,7 @@ impl ScriptExecutionPlan {
             active_commands: Vec::new(),
             nushell_startup: NushellStartup::Clean,
             output_events: None,
+            live_output: None,
             output_files,
             private_temp: PrivateTempConfig::default(),
             web_search: Arc::new(kraai_web::ExaSearch::default()),
@@ -173,6 +177,7 @@ pub async fn execute(
             files: plan.output_files,
             limits: Limits::default(),
             events: plan.output_events,
+            live_output: plan.live_output,
             hints: hints.map(HintScan::new),
         },
     )));
