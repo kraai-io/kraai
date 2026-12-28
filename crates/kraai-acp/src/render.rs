@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use agent_client_protocol::{Result, v1::schema as acp};
 use kraai_runtime::{Event, RuntimeEvent, RuntimeHandle, SessionSnapshot};
@@ -7,11 +7,44 @@ use kraai_types::{AssistantItem, ConversationItem, Message, MessageId, MessageSt
 use crate::content;
 use crate::transport::Connection;
 
+const DISCARDED: &str = "The partial response was discarded";
+
+#[derive(Default)]
+struct Streamed {
+    message_id: String,
+    texts: BTreeMap<usize, String>,
+}
+
+impl Streamed {
+    fn text(&self, message_id: &str, index: usize) -> &str {
+        if self.message_id != message_id {
+            return "";
+        }
+        self.texts.get(&index).map_or("", String::as_str)
+    }
+
+    fn continues_in(&self, message_id: &str, items: &[AssistantItem]) -> bool {
+        if self.message_id != message_id {
+            return true;
+        }
+        let Some((last, tail)) = self.texts.last_key_value() else {
+            return true;
+        };
+        let text = |index: usize| match items.get(index) {
+            Some(AssistantItem::Text { text, .. }) => Some(text.as_str()),
+            Some(AssistantItem::ScriptCall(_) | AssistantItem::Reasoning { .. }) | None => None,
+        };
+        text(*last).is_some_and(|text| text.starts_with(tail.as_str()))
+            && (0..*last).all(|index| text(index) == self.texts.get(&index).map(String::as_str))
+    }
+}
+
 pub(crate) struct Renderer {
     pub(crate) id: acp::SessionId,
     pub(crate) session_id: kraai_types::SessionId,
     pub(crate) connection: Connection,
-    sent: HashMap<(String, usize), usize>,
+    streamed: Streamed,
+    rendered: HashSet<String>,
     shown: HashSet<String>,
     announced: HashSet<String>,
     open: HashSet<String>,
@@ -30,7 +63,8 @@ impl Renderer {
             id: acp::SessionId::new(session_id.to_string()),
             session_id,
             connection,
-            sent: HashMap::new(),
+            streamed: Streamed::default(),
+            rendered: HashSet::new(),
             shown: HashSet::new(),
             announced: HashSet::new(),
             open: HashSet::new(),
@@ -46,12 +80,15 @@ impl Renderer {
 
     pub(crate) fn absorb(&mut self, message: &Message) {
         let id = message.id.to_string();
+        let streaming = matches!(message.status, MessageStatus::Streaming { .. });
         match &message.content {
             ConversationItem::Assistant { items } => {
                 for (index, item) in items.iter().enumerate() {
                     match item {
                         AssistantItem::Text { text, .. } => {
-                            self.sent.insert((id.clone(), index), text.len());
+                            if streaming {
+                                self.record(&id, index, text);
+                            }
                             if !text.is_empty() {
                                 self.shown.insert(id.clone());
                             }
@@ -80,7 +117,37 @@ impl Renderer {
     fn settle(&mut self, message: &Message) {
         if !matches!(message.status, MessageStatus::Streaming { .. }) {
             self.settled.insert(message.id.clone());
+            self.rendered.remove(message.id.as_str());
+            if self.streamed.message_id == message.id.as_str() {
+                self.streamed = Streamed::default();
+            }
         }
+    }
+
+    fn record(&mut self, message_id: &str, index: usize, text: &str) {
+        if self.streamed.message_id != message_id {
+            let previous = std::mem::replace(
+                &mut self.streamed,
+                Streamed {
+                    message_id: message_id.to_string(),
+                    texts: BTreeMap::new(),
+                },
+            );
+            if !previous.texts.is_empty() {
+                self.rendered.insert(previous.message_id);
+            }
+        }
+        self.streamed.texts.entry(index).or_default().push_str(text);
+    }
+
+    fn restart(&mut self, message_id: &str, reason: &str) -> Result<()> {
+        if self.streamed.message_id == message_id {
+            self.streamed.texts.clear();
+        }
+        if self.shown.remove(message_id) {
+            self.notice(format!("{reason}; retrying the response."))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn skip_user(&mut self, message: &Message) {
@@ -119,12 +186,10 @@ impl Renderer {
     }
 
     fn item_text(&mut self, message_id: &str, index: usize, text: &str) -> Result<()> {
-        let sent = self
-            .sent
-            .entry((message_id.to_string(), index))
-            .or_insert(0);
-        let paragraph = *sent == 0 && !text.is_empty() && self.shown.contains(message_id);
-        *sent += text.len();
+        let paragraph = self.streamed.text(message_id, index).is_empty()
+            && !text.is_empty()
+            && self.shown.contains(message_id);
+        self.record(message_id, index, text);
         if !text.is_empty() {
             self.shown.insert(message_id.to_string());
         }
@@ -221,12 +286,7 @@ impl Renderer {
             }
             Event::StreamRestarted {
                 message_id, reason, ..
-            } => {
-                self.sent.retain(|(id, _), _| id != &message_id);
-                if self.shown.remove(&message_id) {
-                    self.notice(format!("{reason}; retrying the response."))?;
-                }
-            }
+            } => self.restart(&message_id, &reason)?,
             Event::ContextStateChanged { notifications, .. } => {
                 for notification in notifications {
                     self.notice(notification)?;
@@ -322,12 +382,16 @@ impl Renderer {
             let id = message.id.to_string();
             match &message.content {
                 ConversationItem::Assistant { items } => {
+                    if !self.streamed.continues_in(&id, items) {
+                        self.restart(&id, DISCARDED)?;
+                    }
+                    let rendered = self.rendered.contains(&id);
                     for (index, item) in items.iter().enumerate() {
                         match item {
+                            AssistantItem::Text { .. } if rendered => {}
                             AssistantItem::Text { text, .. } => {
-                                let sent =
-                                    self.sent.get(&(id.clone(), index)).copied().unwrap_or(0);
-                                let missing = text.get(sent..).unwrap_or_default();
+                                let sent = self.streamed.text(&id, index);
+                                let missing = text.strip_prefix(sent).unwrap_or(text);
                                 self.item_text(&id, index, missing)?;
                             }
                             AssistantItem::ScriptCall(ScriptCall { call_id, input, .. }) => {
