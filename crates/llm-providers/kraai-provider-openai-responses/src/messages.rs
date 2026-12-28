@@ -1,71 +1,69 @@
-use std::borrow::Borrow;
+use std::borrow::Cow;
 
 use color_eyre::Result;
 use kraai_provider_core::ResolvedImages;
 use kraai_types::{
-    AssistantItem, AssistantPhase, ConversationItem, ProviderId, ScriptCall, ToolCallId,
+    AssistantItem, AssistantPhase, ContentPart, ConversationItem, MessageContent, ScriptCall,
+    ToolCallId,
 };
-use kraai_types::{ContentPart, MessageContent};
 use serde::Serialize;
 
 #[derive(Serialize)]
 #[serde(untagged)]
-pub enum ResponsesRequestItem {
-    Reasoning(serde_json::Value),
-    Compaction(serde_json::Value),
-    Message(ResponsesRequestMessage),
-    CustomToolCall(ResponsesCustomToolCall),
-    CustomToolCallOutput(ResponsesCustomToolCallOutput),
+pub enum ResponsesRequestItem<'a> {
+    Reasoning(&'a serde_json::Value),
+    Compaction(&'a serde_json::Value),
+    Message(ResponsesRequestMessage<'a>),
+    CustomToolCall(ResponsesCustomToolCall<'a>),
+    CustomToolCallOutput(ResponsesCustomToolCallOutput<'a>),
 }
 
 #[derive(Serialize)]
-pub struct ResponsesRequestMessage {
+pub struct ResponsesRequestMessage<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     role: &'static str,
-    content: Vec<MessageContentItem>,
+    content: Vec<MessageContentItem<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     phase: Option<&'static str>,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "type")]
-enum MessageContentItem {
+enum MessageContentItem<'a> {
     #[serde(rename = "input_text")]
-    InputText { text: String },
+    InputText { text: &'a str },
     #[serde(rename = "output_text")]
-    OutputText { text: String },
+    OutputText { text: &'a str },
     #[serde(rename = "input_image")]
-    Image { image_url: String },
+    Image { image_url: &'a str },
 }
 
 #[derive(Serialize)]
-pub struct ResponsesCustomToolCall {
+pub struct ResponsesCustomToolCall<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
-    call_id: ToolCallId,
-    name: String,
-    input: String,
+    call_id: &'a ToolCallId,
+    name: &'a str,
+    input: &'a str,
 }
 
 #[derive(Serialize)]
-pub struct ResponsesCustomToolCallOutput {
+pub struct ResponsesCustomToolCallOutput<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
-    call_id: ToolCallId,
-    output: String,
+    call_id: &'a ToolCallId,
+    output: Cow<'a, str>,
 }
 
-pub fn normalize_conversation(
-    messages: &[impl Borrow<ConversationItem>],
-    provider_id: &ProviderId,
-    provider_type: &'static str,
-    images: &ResolvedImages,
-) -> Result<Vec<ResponsesRequestItem>> {
+pub fn normalize_conversation<'a>(
+    history: &'a [Cow<'_, ConversationItem>],
+    images: &'a ResolvedImages,
+) -> Result<Vec<ResponsesRequestItem<'a>>> {
     let mut input = Vec::new();
 
-    for message in kraai_provider_core::prepare_history(messages, provider_id, provider_type) {
-        match message.into_owned() {
+    for message in history {
+        match message.as_ref() {
             ConversationItem::Compaction { payload, .. } => {
                 input.push(ResponsesRequestItem::Compaction(payload));
             }
@@ -101,7 +99,7 @@ pub fn normalize_conversation(
                                 "assistant",
                                 "output_text",
                                 text,
-                                Some(phase_to_wire(phase)),
+                                Some(phase_to_wire(*phase)),
                             )));
                         }
                         AssistantItem::ScriptCall(ScriptCall {
@@ -127,7 +125,7 @@ pub fn normalize_conversation(
                     ResponsesCustomToolCallOutput {
                         kind: "custom_tool_call_output",
                         call_id,
-                        output: output.display_text().into_owned(),
+                        output: output.display_text(),
                     },
                 ));
             }
@@ -137,12 +135,12 @@ pub fn normalize_conversation(
     Ok(input)
 }
 
-fn text_message(
+fn text_message<'a>(
     role: &'static str,
     content_kind: &'static str,
-    text: String,
+    text: &'a str,
     phase: Option<&'static str>,
-) -> ResponsesRequestMessage {
+) -> ResponsesRequestMessage<'a> {
     ResponsesRequestMessage {
         kind: "message",
         role,
@@ -155,17 +153,17 @@ fn text_message(
     }
 }
 
-fn content_message(
-    content: MessageContent,
-    images: &ResolvedImages,
-) -> Result<ResponsesRequestMessage> {
+fn content_message<'a>(
+    content: &'a MessageContent,
+    images: &'a ResolvedImages,
+) -> Result<ResponsesRequestMessage<'a>> {
     let parts = content
         .parts()
         .iter()
         .map(|part| match part {
-            ContentPart::Text { text } => Ok(MessageContentItem::InputText { text: text.clone() }),
+            ContentPart::Text { text } => Ok(MessageContentItem::InputText { text }),
             ContentPart::Image { image } => Ok(MessageContentItem::Image {
-                image_url: images.data_url(image)?.to_string(),
+                image_url: images.data_url(image)?,
             }),
         })
         .collect::<Result<Vec<_>>>()?;

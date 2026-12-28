@@ -13,7 +13,7 @@ fn script_tool() -> ResponsesCustomTool {
 fn responses_request_registers_exactly_one_raw_custom_tool() {
     let request = ResponsesRequest {
         model: "gpt-5.6-sol".to_string(),
-        input: Vec::<ResponsesRequestItem>::new(),
+        input: Vec::new(),
         tools: vec![script_tool()],
         tool_choice: Some("auto"),
         parallel_tool_calls: Some(false),

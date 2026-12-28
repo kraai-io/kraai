@@ -71,13 +71,14 @@ pub(crate) async fn prepare(
     let mut body = json!({
         "model": model.id,
         "max_tokens": max_tokens,
-        "messages": conversation.messages,
+        "messages": null,
         "stream": true,
         "cache_control": {"type": "ephemeral"},
     });
     let object = body
         .as_object_mut()
         .ok_or_else(|| eyre!("Anthropic request is not an object"))?;
+    object.insert("messages".into(), Value::Array(conversation.messages));
     if !conversation.system.is_empty() {
         object.insert("system".into(), Value::Array(conversation.system));
     }
@@ -174,12 +175,28 @@ impl Digest {
 
 /// Every thinking block in the request, with its message and content index.
 fn thinking_blocks(body: &Value) -> Vec<(usize, usize, BoundThinking)> {
+    let Some(messages) = body.get("messages").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let Some(last) = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, message)| {
+            let content = message.get("content")?.as_array()?;
+            let position = content
+                .iter()
+                .rposition(|block| thinking_signature(block).is_some())?;
+            Some((index, position))
+        })
+    else {
+        return Vec::new();
+    };
     let mut digest = Digest(DefaultHasher::new());
     digest.add(body.get("system"));
     digest.add(body.get("tools"));
     let mut blocks = Vec::new();
-    let messages = body.get("messages").and_then(Value::as_array);
-    for (index, message) in messages.into_iter().flatten().enumerate() {
+    for (index, message) in messages.iter().enumerate() {
         let role = message.get("role");
         let Some(content) = message.get("content").and_then(Value::as_array) else {
             digest.add(role);
@@ -200,6 +217,9 @@ fn thinking_blocks(body: &Value) -> Vec<(usize, usize, BoundThinking)> {
                     digest.add(role);
                     digest.add(Some(block));
                 }
+            }
+            if (index, position) == last {
+                return blocks;
             }
         }
     }

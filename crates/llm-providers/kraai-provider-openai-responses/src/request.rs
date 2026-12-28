@@ -4,7 +4,7 @@ use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
     Model, ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ResolvedImages,
-    stream_sse_data,
+    prepare_history, stream_sse_data,
 };
 use kraai_types::ProviderId;
 use reqwest::{Response, StatusCode};
@@ -117,12 +117,13 @@ impl Responses {
         let max_output_tokens = (!compact)
             .then(|| model.output_limit(input_tokens))
             .flatten();
-        let mut input = normalize_conversation(
+        let history: Vec<_> = prepare_history(
             &provider_request.messages,
             &self.provider_id,
             self.provider_type,
-            &images,
-        )?;
+        )
+        .collect();
+        let mut input = normalize_conversation(&history, &images)?;
         let request = ResponsesRequest {
             model: model.id.to_string(),
             input: Vec::new(),
@@ -165,15 +166,14 @@ impl Responses {
         } else {
             self.rejected_reasoning.read().await.filter(&mut input);
         }
-        if compact {
-            input.push(ResponsesRequestItem::Compaction(serde_json::json!({
-                "type": "compaction_trigger"
-            })));
+        let trigger = compact.then(|| serde_json::json!({"type": "compaction_trigger"}));
+        if let Some(trigger) = &trigger {
+            input.push(ResponsesRequestItem::Compaction(trigger));
         }
         let body = body
             .as_object()
             .ok_or_else(|| eyre!("Responses request is not an object"))?;
-        let encode = |input: &Vec<ResponsesRequestItem>| {
+        let encode = |input: &Vec<ResponsesRequestItem<'_>>| {
             kraai_provider_core::encode_request_body(body, "input", input)
         };
         let response = transport
