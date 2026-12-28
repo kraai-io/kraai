@@ -228,3 +228,33 @@ fn a_name_after_wide_whitespace_is_read_without_panicking() {
         Some(SandboxHint::ProtectedEntry)
     );
 }
+
+#[test]
+fn recent_names_keep_their_case_and_expire_after_two_lines() {
+    for (gap, expected) in [
+        ("ok\n", Some(SandboxHint::ProtectedEntry)),
+        ("ok\nok\n", None),
+    ] {
+        let stderr = format!("first\nsecond\nAGENTS.md\r\n{gap}PeRmIsSiOn DeNiEd\n");
+        assert_eq!(hint(context(), &output(1, &stderr)), expected);
+    }
+}
+
+#[test]
+fn ascii_lines_reuse_buffers_after_unicode_output() {
+    let mut scan = HintScan::new(context());
+    scan.push(OutputStream::Stderr, "İΣ\n".as_bytes());
+    assert_eq!(scan.lowercase, "i\u{307}ς");
+
+    let line = "A".repeat(1024);
+    scan.push(OutputStream::Stderr, format!("{line}\n{line}\n").as_bytes());
+    scan.push(OutputStream::Stderr, b"ok\nDONE\n");
+    assert_eq!(scan.lowercase, "done");
+    assert!(scan.lowercase.capacity() >= line.len());
+    assert!(
+        scan.stderr
+            .recent
+            .iter()
+            .all(|s| s.capacity() >= line.len())
+    );
+}

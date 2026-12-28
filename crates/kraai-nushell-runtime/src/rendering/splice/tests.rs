@@ -168,3 +168,43 @@ async fn long_lists_are_saved_whole_and_leave_no_spool_behind() {
         .collect();
     assert_eq!(left, ["run.stdout"]);
 }
+
+#[tokio::test]
+async fn a_spilled_list_without_its_marker_is_removed_when_output_closes() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = Marker::random();
+    let (frames_tx, frames) = tokio::sync::mpsc::channel(3);
+    let (raw_tx, raw) = tokio::sync::mpsc::channel(1);
+    let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let mut targets = targets(directory.path());
+    let spool = super::spool_path(&targets.files.stdout, 7);
+    targets.events = Some(events_tx);
+    let task = tokio::spawn(render(marker.clone(), frames, raw, targets));
+    for frame in [
+        OutputFrame::Items {
+            list: 7,
+            values: vec![OutputValue::Text(
+                "x".repeat(super::CHANNEL_DISPLAY_LIMIT + 1),
+            )],
+        },
+        OutputFrame::ListEnd { id: 1, list: 7 },
+        OutputFrame::Value {
+            id: 2,
+            value: OutputValue::Int(42),
+        },
+    ] {
+        frames_tx.send(frame).await.unwrap();
+    }
+    drop(frames_tx);
+    raw_tx
+        .send(event(OutputStream::Stdout, &marker.encode(2)))
+        .await
+        .unwrap();
+    assert_eq!(events.recv().await.unwrap().bytes, b"42");
+    assert!(spool.exists());
+    drop(raw_tx);
+
+    let rendered = task.await.unwrap();
+    assert_eq!(rendered.stdout, b"42");
+    assert!(!spool.exists());
+}

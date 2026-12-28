@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -35,6 +34,7 @@ pub(crate) struct HintScan {
     context: HintContext,
     stdout: Lines,
     stderr: Lines,
+    lowercase: String,
     names_protected_entry: bool,
     #[cfg(unix)]
     socket_candidates: Vec<PathBuf>,
@@ -45,7 +45,7 @@ pub(crate) struct HintScan {
 #[derive(Default)]
 struct Lines {
     partial: Vec<u8>,
-    recent: VecDeque<String>,
+    recent: [String; NEARBY_LINES],
     after_denial: usize,
 }
 
@@ -55,6 +55,7 @@ impl HintScan {
             context,
             stdout: Lines::default(),
             stderr: Lines::default(),
+            lowercase: String::new(),
             names_protected_entry: false,
             #[cfg(unix)]
             socket_candidates: Vec::new(),
@@ -79,10 +80,7 @@ impl HintScan {
         partial.extend_from_slice(tail);
         if partial.len() > MAX_LINE_BYTES {
             self.line(stream, &partial);
-            let carry = partial.split_off(partial.len() - LINE_CARRY_BYTES);
-            partial.clear();
-            partial.extend_from_slice(LINE_CUT.as_bytes());
-            partial.extend_from_slice(&carry);
+            partial.splice(..partial.len() - LINE_CARRY_BYTES, LINE_CUT.bytes());
         }
         self.lines(stream).partial = partial;
     }
@@ -122,7 +120,13 @@ impl HintScan {
     fn line(&mut self, stream: OutputStream, line: &[u8]) {
         let text = String::from_utf8_lossy(line);
         let text = text.strip_suffix('\r').unwrap_or(&text);
-        let lower = text.to_lowercase();
+        if text.is_ascii() {
+            text.clone_into(&mut self.lowercase);
+            self.lowercase.make_ascii_lowercase();
+        } else {
+            self.lowercase = text.to_lowercase();
+        }
+        let lower = &self.lowercase;
         if !self.names_protected_entry {
             let context = &self.context;
             let lines = match stream {
@@ -143,10 +147,8 @@ impl HintScan {
             }
             self.names_protected_entry =
                 names || (near_denial && context.names_protected_entry(text));
-            lines.recent.push_back(text.to_owned());
-            if lines.recent.len() > NEARBY_LINES {
-                lines.recent.pop_front();
-            }
+            lines.recent.rotate_right(1);
+            text.clone_into(&mut lines.recent[0]);
         }
         #[cfg(unix)]
         {

@@ -3608,6 +3608,7 @@ dependencies = [
 name = "kraai-sandbox"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "kraai-execution-types",
  "kraai-io",
  "kraai-test-support",

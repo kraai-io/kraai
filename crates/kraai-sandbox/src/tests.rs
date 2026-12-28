@@ -124,6 +124,32 @@ async fn no_sandbox_captures_output_and_clears_unspecified_environment() {
 }
 
 #[tokio::test]
+async fn denial_text_only_marks_failed_sandboxed_commands() {
+    let workspace = temp_dir("denial");
+    std::fs::create_dir_all(&workspace).unwrap();
+    for (capability, code, denied) in [
+        (SandboxCapability::NoSandbox, 1, false),
+        (SandboxCapability::HostRead, 0, false),
+        (SandboxCapability::HostRead, 1, true),
+    ] {
+        let plan = shell_plan(
+            &workspace,
+            format!("printf 'Operation not permitted' >&2; exit {code}"),
+            capabilities([capability]),
+            HANG_TIMEOUT,
+        );
+        let output = match run(plan, CancellationToken::new()).await {
+            Err(SandboxError::SandboxUnavailable(_)) => break,
+            result => result.unwrap(),
+        };
+        assert_eq!(output.termination, Termination::Exited { code: Some(code) });
+        assert_eq!(output.stderr, b"Operation not permitted");
+        assert_eq!(output.sandbox_denied, denied);
+    }
+    let _ = std::fs::remove_dir_all(workspace);
+}
+
+#[tokio::test]
 async fn live_output_events_carry_every_byte_past_the_capture_limit() {
     let workspace = temp_dir("events");
     std::fs::create_dir_all(&workspace).expect("create workspace");
