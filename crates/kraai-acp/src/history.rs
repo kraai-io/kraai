@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use agent_client_protocol::{Result, v1::schema as acp};
 use kraai_runtime::{RuntimeHandle, SessionSnapshot};
-use kraai_types::{AssistantItem, ConversationItem, ScriptCall};
+use kraai_types::{AssistantItem, ConversationItem, Message, MessageId, ScriptCall};
 
 use crate::{content, error};
 
@@ -10,28 +10,27 @@ const HISTORY_PAGE: usize = 200;
 
 pub(crate) async fn read(
     runtime: &RuntimeHandle,
-    snapshot: &SessionSnapshot,
-) -> Result<Vec<kraai_types::Message>> {
-    let mut tip = snapshot
-        .session
-        .tip_id
-        .as_ref()
-        .map(|id| kraai_types::MessageId::new(id.clone()));
-    let mut history = snapshot.history.clone();
-    let mut older = snapshot.older_history.clone();
-    while let Some(from) = older {
-        let page = runtime
-            .get_history_page(snapshot.session.id.clone(), Some(from), HISTORY_PAGE)
-            .await
-            .map_err(error::runtime)?;
-        history.extend(page.messages);
-        older = page.older_history;
-    }
+    snapshot: &mut SessionSnapshot,
+    settled: &HashSet<MessageId>,
+) -> Result<Vec<Message>> {
+    let mut tip = snapshot.session.tip_id.clone().map(MessageId::new);
+    let mut history = std::mem::take(&mut snapshot.history);
+    let mut older = snapshot.older_history.take();
     let mut seen = HashSet::new();
     let mut messages = Vec::new();
-    while let Some(id) = tip {
+    while let Some(id) = tip
+        && !settled.contains(&id)
+    {
         if !seen.insert(id.clone()) {
             return Err(error::internal("Conversation history contains a cycle"));
+        }
+        if older.as_ref() == Some(&id) {
+            let page = runtime
+                .get_history_page(snapshot.session.id.clone(), older, HISTORY_PAGE)
+                .await
+                .map_err(error::runtime)?;
+            history = page.messages;
+            older = page.older_history;
         }
         let message = history
             .remove(&id)
@@ -45,24 +44,22 @@ pub(crate) async fn read(
 
 pub(crate) async fn replay(
     runtime: &RuntimeHandle,
-    session_id: &acp::SessionId,
-    messages: &[kraai_types::Message],
-    connection: &crate::transport::Connection,
+    messages: Vec<Message>,
+    render: &mut crate::render::Renderer,
 ) -> Result<()> {
     for message in messages {
-        for update in updates(runtime, message).await? {
-            connection
-                .send_notification_wait(acp::SessionNotification::new(session_id.clone(), update))
+        for update in updates(runtime, &message).await? {
+            render
+                .connection
+                .send_notification_wait(acp::SessionNotification::new(render.id.clone(), update))
                 .await?;
         }
+        render.absorb(&message);
     }
     Ok(())
 }
 
-async fn updates(
-    runtime: &RuntimeHandle,
-    message: &kraai_types::Message,
-) -> Result<Vec<acp::SessionUpdate>> {
+async fn updates(runtime: &RuntimeHandle, message: &Message) -> Result<Vec<acp::SessionUpdate>> {
     let chunk = |block| {
         acp::ContentChunk::new(block).message_id(acp::MessageId::new(message.id.to_string()))
     };
@@ -87,10 +84,7 @@ async fn updates(
     })
 }
 
-fn assistant_updates(
-    id: &kraai_types::MessageId,
-    items: &[AssistantItem],
-) -> Vec<acp::SessionUpdate> {
+fn assistant_updates(id: &MessageId, items: &[AssistantItem]) -> Vec<acp::SessionUpdate> {
     let mut has_prior_item = false;
     items
         .iter()

@@ -647,3 +647,37 @@ async fn lag_resyncs_missed_output_once_without_ending_the_turn() {
     assert_eq!(fixture.updates("user_message_chunk", "other"), 1);
     fixture.runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn resync_reads_past_the_snapshot_without_echoing_our_prompt() {
+    let fixture = Fixture::new(vec![Reply::Text("first reply"), Reply::Text("last reply")]).await;
+    for prompt in ["other prompt", "own prompt"] {
+        fixture.send(&fixture.runtime, prompt).await;
+        fixture.idle(&fixture.runtime).await;
+    }
+    let mut snapshot = fixture
+        .runtime
+        .get_session_snapshot(fixture.id.clone())
+        .await
+        .unwrap();
+    let stream = snapshot.session.tip_id.clone().unwrap();
+    let tip = kraai_types::MessageId::new(&stream);
+    snapshot.older_history = snapshot.history.get(&tip).unwrap().parent_id.clone();
+    snapshot.history.retain(|id, _| id == &tip);
+
+    let mut render = Renderer::new(fixture.id.clone(), fixture.connection(), 0);
+    render
+        .sync(&fixture.runtime, &mut snapshot, Some(&stream))
+        .await
+        .unwrap();
+    fixture
+        .until_update("agent_message_chunk", "last reply")
+        .await;
+    let messages = fixture.messages();
+    let chunks = messages
+        .iter()
+        .filter_map(|message| message.pointer("/params/update/content/text")?.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(chunks, ["other prompt", "first reply", "last reply"]);
+    fixture.runtime.shutdown().await.unwrap();
+}

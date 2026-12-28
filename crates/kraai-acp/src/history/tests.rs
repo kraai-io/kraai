@@ -1,5 +1,5 @@
 use super::*;
-use kraai_types::{AssistantPhase, MessageId, ProviderId};
+use kraai_types::{AssistantPhase, ProviderId};
 
 #[tokio::test]
 async fn live_and_replayed_results_use_durable_outcomes() {

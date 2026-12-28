@@ -306,20 +306,19 @@ impl Renderer {
     pub(crate) async fn sync(
         &mut self,
         runtime: &RuntimeHandle,
-        snapshot: &SessionSnapshot,
-        own_user: Option<&MessageId>,
+        snapshot: &mut SessionSnapshot,
+        own_stream: Option<&str>,
     ) -> Result<()> {
+        let messages = crate::history::read(runtime, snapshot, &self.settled).await?;
         self.covered = self.covered.max(snapshot.event_sequence);
-        let mut messages = Vec::new();
-        let mut cursor = snapshot.session.tip_id.clone().map(MessageId::new);
-        while let Some(id) = cursor
-            && !self.settled.contains(&id)
-            && let Some(message) = snapshot.history.get(&id)
-        {
-            messages.push(message);
-            cursor = message.parent_id.clone();
-        }
-        for message in messages.into_iter().rev() {
+        let own_user = own_stream.and_then(|stream| {
+            let mut earlier = messages.iter().rev();
+            earlier.find(|message| message.id.as_str() == stream)?;
+            earlier
+                .find(|message| matches!(message.content, ConversationItem::User { .. }))
+                .map(|message| &message.id)
+        });
+        for message in &messages {
             let id = message.id.to_string();
             match &message.content {
                 ConversationItem::Assistant { items } => {
