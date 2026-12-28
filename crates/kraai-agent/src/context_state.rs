@@ -25,9 +25,22 @@ pub(crate) struct InstructionSection {
 pub(crate) struct FileRead {
     opened: OpenedFile,
     shown: String,
-    result: Result<String, String>,
+    result: Result<FileText, String>,
     digest: Option<String>,
-    contents: Option<String>,
+}
+
+enum FileText {
+    Contents(String),
+    Rendered(String),
+}
+
+impl FileText {
+    fn matches(&self, path: &str, previous: &str) -> bool {
+        match self {
+            Self::Contents(contents) => matches_snapshot(previous, path, contents),
+            Self::Rendered(text) => text == previous,
+        }
+    }
 }
 
 pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<FileRead> {
@@ -36,70 +49,29 @@ pub(crate) fn read_open_files(opened: Vec<OpenedFile>, workspace: &Path) -> Vec<
         .map(|opened| {
             let shown = display_path(&opened.path, workspace);
             let mut digest = None;
-            let mut read = None;
             let result = match read_open_file(&opened) {
                 Ok(contents) => {
                     digest = Some(kraai_workspace_fs::content_digest(&contents));
-                    let rendered = render_file(&shown, &contents);
-                    read = Some(contents);
-                    Ok(rendered)
+                    Ok(FileText::Contents(contents))
                 }
                 Err(OpenReadFailure::Remove(reason)) => Err(reason),
-                Err(OpenReadFailure::Unavailable(error)) => Ok(format!(
+                Err(OpenReadFailure::Unavailable(error)) => Ok(FileText::Rendered(format!(
                     "Opened file: {shown}\n[temporarily unavailable: {error}]"
-                )),
+                ))),
             };
             FileRead {
                 opened,
                 shown,
                 result,
                 digest,
-                contents: read,
             }
         })
         .collect()
 }
 
-/// Takes the contents read of each file, for [`shown_exactly`].
-pub(crate) fn take_contents(files: &mut [FileRead]) -> Vec<(PathBuf, OpenText)> {
-    files
-        .iter_mut()
-        .filter_map(|file| {
-            let contents = file.contents.take()?;
-            Some((
-                file.opened.path.clone(),
-                OpenText {
-                    display: file.shown.clone(),
-                    contents,
-                },
-            ))
-        })
-        .collect()
-}
-
-/// Whether the current entry of the file at `path` is a snapshot of it, not an earlier snapshot
-/// the model updated through its own edits.
-pub(crate) fn shows_exactly(entries: &[ContextEntry], path: &Path) -> bool {
-    entries.iter().any(|entry| {
-        entry.state == ContextEntryState::Current
-            && matches!(&entry.source, ContextSource::File { path: shown, .. } if shown == path)
-    })
-}
-
-/// The files whose current entry shows the contents that were read.
-pub(crate) fn shown_exactly(
-    entries: &[ContextEntry],
-    contents: Vec<(PathBuf, OpenText)>,
-) -> Vec<OpenText> {
-    contents
-        .into_iter()
-        .filter(|(path, _)| shows_exactly(entries, path))
-        .map(|(_, text)| text)
-        .collect()
-}
-
 pub(crate) struct EntryUpdate {
     pub(crate) entries: Vec<ContextEntry>,
+    pub(crate) shown: Vec<OpenText>,
     pub(crate) mutations: Vec<ContextStateMutation>,
     pub(crate) file_notifications: Vec<String>,
     pub(crate) sections: Vec<SectionChange>,
@@ -144,6 +116,7 @@ pub(crate) fn update_entries(
         .collect();
     let mut update = EntryUpdate {
         entries: Vec::new(),
+        shown: Vec::new(),
         mutations: Vec::new(),
         file_notifications: Vec::new(),
         sections: Vec::new(),
@@ -186,19 +159,24 @@ pub(crate) fn update_entries(
         match read.result {
             Ok(text) => {
                 let known = read.digest.is_some() && read.digest == read.opened.known;
-                let changes =
+                let (changes, state) =
                     match existing.and_then(|index| Some((index, entries.get_mut(index)?))) {
                         Some((_, entry))
-                            if entry.text == text
-                                && (known || entry.state == ContextEntryState::Current) =>
+                            if (known || entry.state == ContextEntryState::Current)
+                                && text.matches(&read.shown, &entry.text) =>
                         {
-                            None
+                            (None, entry.state)
                         }
                         Some((index, entry)) => {
                             retire(index, entry);
-                            Some(entry.changes.saturating_add(1))
+                            let state = if known {
+                                ContextEntryState::Edited
+                            } else {
+                                ContextEntryState::Current
+                            };
+                            (Some(entry.changes.saturating_add(1)), state)
                         }
-                        None => Some(0),
+                        None => (Some(0), ContextEntryState::Current),
                     };
                 if !known && (read.digest.is_some() || read.opened.known.is_some()) {
                     update.mutations.push(ContextStateMutation::ShowFile {
@@ -206,15 +184,25 @@ pub(crate) fn update_entries(
                         digest: read.digest,
                     });
                 }
-                let Some(changes) = changes else {
-                    continue;
-                };
-                let state = if known && existing.is_some() {
-                    ContextEntryState::Edited
-                } else {
-                    ContextEntryState::Current
-                };
-                appended.push(new_entry(source, text, changes, state));
+                match text {
+                    FileText::Contents(contents) => {
+                        if let Some(changes) = changes {
+                            let text = render_file(&read.shown, &contents);
+                            appended.push(new_entry(source, text, changes, state));
+                        }
+                        if state == ContextEntryState::Current {
+                            update.shown.push(OpenText {
+                                display: read.shown,
+                                contents,
+                            });
+                        }
+                    }
+                    FileText::Rendered(text) => {
+                        if let Some(changes) = changes {
+                            appended.push(new_entry(source, text, changes, state));
+                        }
+                    }
+                }
             }
             Err(reason) => {
                 update.file_notifications.push(format!(
@@ -390,16 +378,41 @@ fn without_verbatim_prefix(path: &Path) -> PathBuf {
     }
 }
 
+fn file_footer(contents: &str) -> &'static str {
+    if !contents.is_empty() && !contents.ends_with('\n') {
+        "\n```\nNo newline at end of file."
+    } else {
+        "```"
+    }
+}
+
+fn matches_snapshot(previous: &str, path: &str, contents: &str) -> bool {
+    let Some(mut rest) = previous
+        .strip_prefix("Opened file: ")
+        .and_then(|text| text.strip_prefix(path))
+        .and_then(|text| text.strip_prefix("\n```text\n"))
+    else {
+        return false;
+    };
+    for (index, line) in contents.split_inclusive('\n').enumerate() {
+        let Some((number, body)) = rest.split_once('|') else {
+            return false;
+        };
+        if number.starts_with(['0', '+']) || number.parse::<usize>() != Ok(index + 1) {
+            return false;
+        }
+        let Some(next) = body.strip_prefix(line) else {
+            return false;
+        };
+        rest = next;
+    }
+    rest == file_footer(contents)
+}
+
 fn render_file(path: &str, contents: &str) -> String {
     let mut text = format!("Opened file: {path}\n```text\n");
     append_text_with_line_numbers(&mut text, contents);
-    if !contents.is_empty() && !contents.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str("```");
-    if !contents.is_empty() && !contents.ends_with('\n') {
-        text.push_str("\nNo newline at end of file.");
-    }
+    text.push_str(file_footer(contents));
     text
 }
 

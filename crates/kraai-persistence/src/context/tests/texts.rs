@@ -295,3 +295,39 @@ async fn deleting_a_session_deletes_its_texts_only() {
     );
     fs::remove_dir_all(root).await.unwrap();
 }
+
+#[tokio::test]
+async fn reread_context_replays_open_files_without_loading_snapshot_text() {
+    let fixture = Fixture::new().await;
+    let a = fixture.root.join("a");
+    let b = fixture.root.join("b");
+    fixture
+        .save(vec![
+            file_entry(&a, "e", ContextEntryState::Current, "first"),
+            file_entry(&b, "f", ContextEntryState::Edited, "second"),
+        ])
+        .await
+        .unwrap();
+    let store = &fixture.store;
+    store
+        .append_runtime(
+            &fixture.session,
+            "test",
+            vec![ContextStateMutation::OpenFile {
+                path: b.clone(),
+                scope: OpenFileScope::Host,
+            }],
+        )
+        .await
+        .unwrap();
+    let expected = store.load(&fixture.session).await.unwrap();
+    rusqlite::Connection::open(fixture.root.join("kraai.sqlite3"))
+        .unwrap()
+        .execute("DELETE FROM context_texts", [])
+        .unwrap();
+    let context = store.reread_context(&fixture.session).await.unwrap();
+    assert_eq!(context.opened, expected.open_files());
+    assert_eq!(context.shown, HashSet::from([a]));
+    assert!(store.load(&fixture.session).await.is_err());
+    fixture.cleanup().await;
+}

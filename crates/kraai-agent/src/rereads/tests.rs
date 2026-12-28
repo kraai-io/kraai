@@ -414,3 +414,21 @@ fn the_index_finds_the_same_runs_as_comparing_lines() {
         );
     }
 }
+
+#[test]
+fn reread_gate_matches_whole_output_thresholds() {
+    for ending in ["", "\n", "\r\n"] {
+        for line_count in [3, 4, 5] {
+            for size in [399, 400, 401] {
+                let prefix = "界\r\n".repeat(line_count - 1);
+                let padding = "x".repeat(size - prefix.len() - ending.len());
+                let output = format!("{prefix}{padding}{ending}");
+                let lines = lines(&output);
+                assert_eq!(
+                    could_contain_reread(&output),
+                    large_enough(&lines, !ending.is_empty(), 0, lines.len())
+                );
+            }
+        }
+    }
+}

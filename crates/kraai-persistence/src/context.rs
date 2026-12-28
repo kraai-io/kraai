@@ -397,9 +397,17 @@ pub struct SavedRefresh {
     pub generation: u64,
 }
 
+pub struct RereadContext {
+    pub opened: Vec<OpenedFile>,
+    pub shown: HashSet<PathBuf>,
+    pub dropped: Vec<DroppedRead>,
+}
+
 #[async_trait::async_trait]
 pub trait ContextStateStore: Send + Sync {
     async fn load(&self, session_id: &SessionId) -> Result<ContextStateDocument>;
+
+    async fn reread_context(&self, session_id: &SessionId) -> Result<RereadContext>;
 
     async fn list(&self, session_id: &SessionId) -> Result<Vec<ContextStateEvent>> {
         Ok(self.load(session_id).await?.events)
@@ -545,6 +553,33 @@ fn execution_source(
 
 #[async_trait::async_trait]
 impl ContextStateStore for SqliteContextStateStore {
+    async fn reread_context(&self, session_id: &SessionId) -> Result<RereadContext> {
+        let session = session_id.clone();
+        self.database
+            .read(move |connection, _| {
+                let stored = read_stored(connection, &session)?;
+                let shown = stored
+                    .entries
+                    .into_iter()
+                    .filter_map(|entry| {
+                        if let ContextSource::File { path, .. } = entry.source
+                            && entry.state == ContextEntryState::Current
+                        {
+                            Some(path)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                Ok(RereadContext {
+                    opened: open_files(&stored.opened, &stored.events),
+                    shown,
+                    dropped: drops::read(connection, &session)?,
+                })
+            })
+            .await
+    }
+
     async fn load(&self, session_id: &SessionId) -> Result<ContextStateDocument> {
         let session = session_id.clone();
         self.database

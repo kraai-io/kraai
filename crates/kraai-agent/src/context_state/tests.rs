@@ -129,9 +129,10 @@ fn read(path: &str, opened: &str, result: Result<&str, &str>) -> FileRead {
             known: None,
         },
         shown: path.into(),
-        result: result.map(str::to_string).map_err(str::to_string),
+        result: result
+            .map(|text| FileText::Rendered(text.into()))
+            .map_err(str::to_string),
         digest: None,
-        contents: None,
     }
 }
 
@@ -533,4 +534,15 @@ fn an_edited_file_that_closes_is_withdrawn_after_its_last_shown_snapshot() {
             },
         ]
     );
+}
+
+#[test]
+fn snapshot_reuse_checks_the_entire_rendering() {
+    for contents in ["", "a", "a\n", "a\r\n", "\n\n", "界|x\n2|y\n```", "a\nb"] {
+        let previous = render_file("a", contents);
+        assert!(matches_snapshot(&previous, "a", contents));
+        assert!(!matches_snapshot(&previous, "b", contents));
+        assert!(!matches_snapshot(&previous, "a", &format!("{contents}\n")));
+        assert!(!matches_snapshot(&format!("{previous}x"), "a", contents));
+    }
 }

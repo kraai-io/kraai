@@ -160,7 +160,7 @@ impl RuntimeCore {
         let Ok(stdout) = std::str::from_utf8(&completed.output.stdout) else {
             return Ok(None);
         };
-        if stdout.is_empty() {
+        if !kraai_agent::could_contain_reread(stdout) {
             return Ok(None);
         }
         let source = self

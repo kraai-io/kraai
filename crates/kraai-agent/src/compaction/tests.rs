@@ -1239,7 +1239,7 @@ async fn compaction_keeps_only_current_entries_and_returns_what_it_saved() {
         ..file(text, state)
     };
     context.entries = crate::context_plan::compacted(
-        &[
+        [
             file("old contents", ContextEntryState::Superseded),
             other("closed contents", ContextEntryState::Superseded),
             other("closed.rs was closed", ContextEntryState::Withdrawal),
@@ -1326,7 +1326,7 @@ async fn file_removal_notifications_survive_compaction_without_becoming_retained
     let shown = "seen.txt was automatically closed because it no longer exists.";
     let unseen = "removed.txt was automatically closed because it no longer exists.";
     context.entries = crate::context_plan::compacted(
-        &[
+        [
             notice(shown),
             file("open files", ContextEntryState::Current),
             notice(unseen),

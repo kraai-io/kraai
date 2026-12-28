@@ -1,7 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource};
-use kraai_types::{ITEM_OVERHEAD_TOKENS, MessageId, estimate_text_tokens};
+use kraai_types::{BYTES_PER_TOKEN, ITEM_OVERHEAD_TOKENS, MessageId, estimate_text_tokens};
 
 use crate::context_state::Subject;
 use crate::context_state::render::FILE_REPLACED;
@@ -85,44 +85,7 @@ pub(crate) fn plan(
     let total = before.last().copied().unwrap_or(0);
     let reusable = candidate.reusable.min(candidate.tokens.len());
     let reused = at(reusable);
-    let positions = entry_positions(candidate.slots, candidate.entries.len());
-    let spans = snapshot_spans(candidate.entries, &positions);
-    let dropped = candidate
-        .drops
-        .iter()
-        .enumerate()
-        .filter(|(_, tokens)| **tokens > 0)
-        .map(|(position, _)| position);
-    let mut cuts: Vec<_> = candidate
-        .entries
-        .iter()
-        .zip(&positions)
-        .filter(|(entry, _)| {
-            entry.state == ContextEntryState::Superseded && entry.source != ContextSource::Usage
-        })
-        .filter_map(|(_, position)| *position)
-        .chain(dropped)
-        .filter(|position| *position < reusable)
-        .filter(|position| {
-            candidate
-                .opaque_reasoning
-                .is_none_or(|reasoning| reasoning < *position)
-        })
-        .collect();
-    cuts.push(reusable);
-    cuts.sort_unstable();
-    cuts.dedup();
-    let options: Vec<_> = cuts
-        .into_iter()
-        .map(|cut| {
-            let (removed, added) = changed_tokens(candidate, &positions, &spans, cut);
-            Cleanup {
-                cut,
-                removed,
-                added,
-            }
-        })
-        .collect();
+    let options = cleanups(candidate, reusable);
     let cached = |cut: usize| economics.cached_tokens(reused.min(at(cut)));
     let full_cache = economics.cached_tokens(reused);
     let free = options
@@ -243,62 +206,87 @@ fn latest_snapshot_kept(
         .is_some_and(|span| span.last < cut)
 }
 
-/// The tokens a cleanup at `cut` removes and adds. Outdated snapshots and reads of open files at
-/// or after `cut` go, and so do withdrawals once nothing before them shows the file or section
-/// they withdraw. A file the model edited since its latest snapshot is shown again once that
-/// snapshot is gone.
-fn changed_tokens(
-    candidate: &Candidate<'_>,
-    positions: &[Option<usize>],
-    spans: &HashMap<Subject<'_>, SnapshotSpan>,
-    cut: usize,
-) -> (usize, usize) {
-    let tokens = |position: usize| candidate.tokens.get(position).copied().unwrap_or(0);
-    let without = |subject: &ContextSource| {
-        spans
-            .get(&Subject::from(subject))
-            .is_none_or(|span| span.first >= cut)
-    };
-    let shown_again = candidate
-        .entries
-        .iter()
-        .filter(|entry| {
-            entry.state == ContextEntryState::Edited
-                && !latest_snapshot_kept(spans, &entry.source, cut)
-        })
-        .map(|entry| {
-            let text = if without(&entry.source) {
-                estimate_text_tokens(&entry.text)
-            } else {
-                estimate_text_tokens(&format!("{}\n{FILE_REPLACED}", entry.text))
-            };
-            text.saturating_add(ITEM_OVERHEAD_TOKENS)
-        })
-        .fold(0, usize::saturating_add);
-    let removed = candidate
-        .entries
-        .iter()
-        .zip(positions)
-        .filter_map(|(entry, position)| Some((entry, (*position)?)))
-        .filter(|(_, position)| *position >= cut)
-        .filter(|(entry, _)| match entry.state {
-            ContextEntryState::Superseded => true,
-            ContextEntryState::Withdrawal => without(&entry.source),
-            ContextEntryState::Current | ContextEntryState::Notice | ContextEntryState::Edited => {
-                false
+#[derive(Default)]
+struct TokenChange {
+    propose_cut: bool,
+    removed: usize,
+    added: usize,
+    removed_markers: usize,
+}
+
+fn cleanups(candidate: &Candidate<'_>, reusable: usize) -> Vec<Cleanup> {
+    let positions = entry_positions(candidate.slots, candidate.entries.len());
+    let spans = snapshot_spans(candidate.entries, &positions);
+    let mut changes = BTreeMap::<usize, TokenChange>::new();
+    changes.entry(reusable).or_default().propose_cut = true;
+    for (position, &tokens) in candidate.drops.iter().enumerate() {
+        if tokens > 0 {
+            let change = changes.entry(position.min(reusable)).or_default();
+            change.propose_cut = true;
+            change.removed = change.removed.saturating_add(tokens);
+        }
+    }
+    for (entry, position) in candidate.entries.iter().zip(positions) {
+        let snapshot_span = || spans.get(&Subject::from(&entry.source));
+        match entry.state {
+            ContextEntryState::Superseded | ContextEntryState::Withdrawal => {
+                let Some(position) = position else {
+                    continue;
+                };
+                let superseded = entry.state == ContextEntryState::Superseded;
+                let cut = if superseded {
+                    position
+                } else {
+                    snapshot_span().map_or(position, |span| position.min(span.first))
+                };
+                let change = changes.entry(cut.min(reusable)).or_default();
+                change.propose_cut |= superseded && entry.source != ContextSource::Usage;
+                let tokens = candidate.tokens.get(position).copied().unwrap_or(0);
+                change.removed = change.removed.saturating_add(tokens);
             }
-        })
-        .map(|(_, position)| tokens(position))
-        .chain(
-            candidate
-                .drops
-                .get(cut..)
-                .unwrap_or_default()
-                .iter()
-                .copied(),
-        )
-        .fold(0, usize::saturating_add);
-    (removed, shown_again)
+            ContextEntryState::Edited => {
+                let span = snapshot_span();
+                let last = span.map_or(reusable, |span| span.last.min(reusable));
+                let text = estimate_text_tokens(&entry.text);
+                let mut added = text.saturating_add(ITEM_OVERHEAD_TOKENS);
+                if let Some(span) = span.filter(|span| span.first < last) {
+                    let marked =
+                        (entry.text.len() + 1 + FILE_REPLACED.len()).div_ceil(BYTES_PER_TOKEN);
+                    let marker = marked.saturating_sub(text);
+                    added = added.saturating_add(marker);
+                    let first = changes.entry(span.first).or_default();
+                    first.removed_markers = first.removed_markers.saturating_add(marker);
+                }
+                let change = changes.entry(last).or_default();
+                change.added = change.added.saturating_add(added);
+            }
+            ContextEntryState::Current | ContextEntryState::Notice => {}
+        }
+    }
+
+    let mut options = Vec::new();
+    let mut removed = 0_usize;
+    let mut added = 0_usize;
+    for (cut, change) in changes.into_iter().rev() {
+        removed = removed.saturating_add(change.removed);
+        added = added
+            .saturating_sub(change.removed_markers)
+            .saturating_add(change.added);
+        if change.propose_cut
+            && (cut == reusable
+                || candidate
+                    .opaque_reasoning
+                    .is_none_or(|reasoning| reasoning < cut))
+        {
+            options.push(Cleanup {
+                cut,
+                removed,
+                added,
+            });
+        }
+    }
+    options.reverse();
+    options
 }
 
 pub(crate) struct Rebuild<'a> {
@@ -319,7 +307,9 @@ pub(crate) fn rebuild(
     entries: Vec<ContextEntry>,
     cut: usize,
     rebuild: &Rebuild<'_>,
-) -> Vec<ContextEntry> {
+) -> (Vec<ContextEntry>, bool) {
+    let original_len = entries.len();
+    let mut changed = false;
     let positions = entry_positions(rebuild.slots, entries.len());
     let spans = snapshot_spans(&entries, &positions);
     let hidden: Vec<_> = entries
@@ -334,30 +324,36 @@ pub(crate) fn rebuild(
     let mut kept = Vec::new();
     let mut moved = Vec::new();
     let mut edited = Vec::new();
-    for ((entry, position), hidden) in entries.into_iter().zip(positions).zip(hidden) {
+    for (index, ((entry, position), hidden)) in
+        entries.into_iter().zip(positions).zip(hidden).enumerate()
+    {
         if entry.state == ContextEntryState::Edited {
-            edited.push((entry, hidden));
+            edited.push((index, entry, hidden));
             continue;
         }
         let Some(position) = position else {
             continue;
         };
         if position < cut {
-            kept.push(entry);
+            kept.push((index, entry));
             continue;
         }
         match (entry.state, &entry.source) {
             (ContextEntryState::Superseded, _) => {}
             (ContextEntryState::Notice, _) if full && position < rebuild.reusable => {}
-            (ContextEntryState::Current, ContextSource::File { .. }) => moved.push(entry),
+            (ContextEntryState::Current, ContextSource::File { .. }) => moved.push((index, entry)),
             (ContextEntryState::Current, ContextSource::Instruction { .. }) => {
                 let anchor = if full { None } else { rebuild.latest.cloned() };
                 let added = entry.added && entry.anchor == anchor;
-                sections.push(ContextEntry {
-                    anchor,
-                    added,
-                    ..entry
-                });
+                changed |= entry.anchor != anchor;
+                sections.push((
+                    index,
+                    ContextEntry {
+                        anchor,
+                        added,
+                        ..entry
+                    },
+                ));
             }
             (
                 ContextEntryState::Withdrawal
@@ -365,20 +361,24 @@ pub(crate) fn rebuild(
                 | ContextEntryState::Edited,
                 _,
             )
-            | (ContextEntryState::Current, ContextSource::Usage) => kept.push(entry),
+            | (ContextEntryState::Current, ContextSource::Usage) => kept.push((index, entry)),
         }
     }
-    for (entry, hidden) in edited {
+    for (index, entry, hidden) in edited {
         if hidden {
-            kept.push(entry);
+            kept.push((index, entry));
         } else {
-            moved.push(ContextEntry {
-                state: ContextEntryState::Current,
-                ..entry
-            });
+            changed = true;
+            moved.push((
+                index,
+                ContextEntry {
+                    state: ContextEntryState::Current,
+                    ..entry
+                },
+            ));
         }
     }
-    let (sections, moved) = arrange(
+    let (sections, mut moved) = arrange(
         sections.into_iter().chain(moved),
         rebuild.instruction_order,
         rebuild.sequence,
@@ -389,7 +389,7 @@ pub(crate) fn rebuild(
         (Vec::new(), sections)
     };
     let mut shown: Vec<ContextSource> = Vec::new();
-    kept.retain(|entry| {
+    kept.retain(|(_, entry)| {
         if entry.state == ContextEntryState::Withdrawal {
             return shown.iter().any(|seen| seen.same_subject(&entry.source));
         }
@@ -398,59 +398,78 @@ pub(crate) fn rebuild(
         }
         true
     });
-    let mut rebuilt = top;
-    rebuilt.extend(kept);
-    rebuilt.extend(sections);
-    rebuilt.extend(moved.into_iter().map(|entry| ContextEntry {
-        anchor: rebuild.latest.cloned(),
-        ..entry
-    }));
-    rebuilt
+    for (_, entry) in &mut moved {
+        if entry.anchor.as_ref() != rebuild.latest {
+            changed = true;
+            entry.anchor = rebuild.latest.cloned();
+        }
+    }
+    let rebuilt: Vec<_> = top
+        .into_iter()
+        .chain(kept)
+        .chain(sections)
+        .chain(moved)
+        .enumerate()
+        .map(|(position, (index, entry))| {
+            changed |= index != position;
+            entry
+        })
+        .collect();
+    changed |= rebuilt.len() != original_len;
+    (rebuilt, changed)
 }
 
 /// What a compacted request keeps: the current version of each instruction section and file,
 /// before the conversation, in the order a full rebuild puts them, then the notices the model
 /// has not seen or that follow a message compaction keeps.
 pub(crate) fn compacted(
-    entries: &[ContextEntry],
+    entries: impl IntoIterator<Item = ContextEntry>,
     unsent: &dyn Fn(usize) -> bool,
     kept: &HashSet<&MessageId>,
     instruction_order: &[&str],
     sequence: u64,
 ) -> Vec<ContextEntry> {
+    let mut notices = Vec::new();
     let current = entries
-        .iter()
-        .filter(|entry| entry.state.is_current())
-        .map(|entry| ContextEntry {
-            anchor: None,
-            added: false,
-            state: ContextEntryState::Current,
-            ..entry.clone()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, mut entry)| {
+            if entry.state.is_current() {
+                entry.anchor = None;
+                entry.added = false;
+                entry.state = ContextEntryState::Current;
+                return Some((index, entry));
+            }
+            if entry.state == ContextEntryState::Notice {
+                entry.anchor = entry.anchor.filter(|anchor| kept.contains(anchor));
+                if entry.anchor.is_some() || unsent(index) {
+                    notices.push(entry);
+                }
+            }
+            None
         });
     let (sections, files) = arrange(current, instruction_order, sequence);
-    let notices = entries.iter().enumerate().filter_map(|(index, entry)| {
-        let anchor = entry.anchor.as_ref().filter(|anchor| kept.contains(anchor));
-        (entry.state == ContextEntryState::Notice && (anchor.is_some() || unsent(index))).then(
-            || ContextEntry {
-                anchor: anchor.cloned(),
-                ..entry.clone()
-            },
-        )
-    });
-    sections.into_iter().chain(files).chain(notices).collect()
+    sections
+        .into_iter()
+        .chain(files)
+        .map(|(_, entry)| entry)
+        .chain(notices)
+        .collect()
 }
+
+type IndexedEntry = (usize, ContextEntry);
 
 /// Splits current entries into instruction sections in their precedence order and files in
 /// the order [`order_by_stability`] gives them.
 fn arrange(
-    current: impl IntoIterator<Item = ContextEntry>,
+    current: impl IntoIterator<Item = IndexedEntry>,
     instruction_order: &[&str],
     sequence: u64,
-) -> (Vec<ContextEntry>, Vec<ContextEntry>) {
+) -> (Vec<IndexedEntry>, Vec<IndexedEntry>) {
     let (mut sections, mut files): (Vec<_>, Vec<_>) = current
         .into_iter()
-        .partition(|entry| matches!(entry.source, ContextSource::Instruction { .. }));
-    sections.sort_by_key(|entry| match &entry.source {
+        .partition(|(_, entry)| matches!(entry.source, ContextSource::Instruction { .. }));
+    sections.sort_by_key(|(_, entry)| match &entry.source {
         ContextSource::Instruction { key, .. } => instruction_order
             .iter()
             .position(|known| known == key)
@@ -463,7 +482,7 @@ fn arrange(
 
 /// Files least likely to change per token come first, so a change rewrites as little as
 /// possible after it.
-fn order_by_stability(files: &mut [ContextEntry], sequence: u64) {
+fn order_by_stability(files: &mut [IndexedEntry], sequence: u64) {
     let weight = |entry: &ContextEntry| {
         (
             u128::from(entry.changes).saturating_add(1),
@@ -471,11 +490,13 @@ fn order_by_stability(files: &mut [ContextEntry], sequence: u64) {
             estimate_text_tokens(&entry.text).max(1) as u128,
         )
     };
-    let path = |entry: &ContextEntry| match &entry.source {
-        ContextSource::File { path, .. } => Some(path.clone()),
-        ContextSource::Instruction { .. } | ContextSource::Usage => None,
-    };
-    files.sort_by(|left, right| {
+    fn path(entry: &ContextEntry) -> Option<&std::path::Path> {
+        match &entry.source {
+            ContextSource::File { path, .. } => Some(path),
+            ContextSource::Instruction { .. } | ContextSource::Usage => None,
+        }
+    }
+    files.sort_by(|(_, left), (_, right)| {
         let (left_changes, left_age, left_tokens) = weight(left);
         let (right_changes, right_age, right_tokens) = weight(right);
         let left_rate = left_changes
