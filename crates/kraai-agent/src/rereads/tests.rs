@@ -262,9 +262,16 @@ fn notices_name_every_file_they_are_about() {
 fn the_byte_threshold_counts_only_newlines_in_stdout() {
     let line = "x".repeat(99);
     let file = format!("{line}\n").repeat(4);
-    let files = [ReadFile::new("src/lib.rs", &file)];
-    assert_eq!(shown_files(&file, &files), [0]);
-    assert!(shown_files(file.trim_end(), &files).is_empty());
+    let files = || {
+        vec![
+            ReadFile::new("other", "unrelated"),
+            ReadFile::new("src/lib.rs", &file),
+        ]
+    };
+    let shown = shown_files(&file, files());
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].display, "src/lib.rs");
+    assert!(shown_files(file.trim_end(), files()).is_empty());
 }
 
 #[test]

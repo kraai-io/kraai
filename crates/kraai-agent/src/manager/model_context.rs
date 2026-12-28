@@ -861,7 +861,7 @@ fn drop_open_reads(
     if shown.is_empty() {
         return (drops, savings);
     }
-    let open = rereads::drops::index(shown);
+    let open = std::cell::LazyCell::new(|| rereads::drops::index(shown));
     for (message, &position) in history.iter().zip(&candidate.indices) {
         if opaque_reasoning.is_some_and(|reasoning| position <= reasoning) {
             continue;
@@ -869,7 +869,10 @@ fn drop_open_reads(
         let Some(item) = candidate.request.messages.get(position) else {
             continue;
         };
-        let Some(drop) = rereads::drops::drop_open_reads(&message.id, item, &open) else {
+        let Some(stdout) = rereads::drops::eligible_stdout(item) else {
+            continue;
+        };
+        let Some(drop) = rereads::drops::drop_open_reads(&message.id, stdout, &open) else {
             continue;
         };
         let after =

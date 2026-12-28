@@ -25,11 +25,11 @@ impl AgentManager {
             (script.to_owned(), workspace.to_owned(), stdout.to_owned());
         let candidates = tokio::task::spawn_blocking(move || {
             let files = rereads::read_candidate_files(&script, &workspace, &context.opened);
-            let shown = rereads::shown_files(&stdout, &files);
-            (!shown.is_empty()).then_some((files, shown, stdout, context.opened))
+            let shown = rereads::shown_files(&stdout, files);
+            (!shown.is_empty()).then_some((shown, stdout, context.opened))
         })
         .await?;
-        let Some((files, shown, stdout, opened)) = candidates else {
+        let Some((mut files, stdout, opened)) = candidates else {
             return Ok(None);
         };
         let Some(generation) = self
@@ -40,6 +40,23 @@ impl AgentManager {
         else {
             return Ok(None);
         };
+        let is_open = |file: &rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
+        let shown_exactly =
+            |file: &rereads::ReadFile| is_open(file) && context.shown.contains(&file.path);
+        let read_open: Vec<_> = files.iter().filter(|file| shown_exactly(file)).collect();
+        let mut notices = Vec::new();
+        if !read_open.is_empty() {
+            notices.push(rereads::already_open(&read_open));
+        }
+        if read_open.len() == files.len() {
+            return Ok(Some(AbridgedStdout {
+                stdout,
+                references: Vec::new(),
+                notices,
+                reminder: false,
+            }));
+        }
+        files.retain(|file| !shown_exactly(file));
         let history = self
             .retained_history(
                 &record.session_id,
@@ -59,22 +76,6 @@ impl AgentManager {
                 )
             })
             .unzip();
-        let is_open = |file: &rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
-        let shown_exactly =
-            |file: &rereads::ReadFile| is_open(file) && context.shown.contains(&file.path);
-        let read_open: Vec<_> = shown
-            .iter()
-            .filter_map(|index| files.get(*index))
-            .filter(|file| shown_exactly(file))
-            .collect();
-        let mut notices = Vec::new();
-        if !read_open.is_empty() {
-            notices.push(rereads::already_open(&read_open));
-        }
-        let files: Vec<_> = files
-            .into_iter()
-            .filter(|file| !shown_exactly(file))
-            .collect();
         let reminded = history
             .iter()
             .any(|message| rereads::reminded(&message.content, &retained));
