@@ -1,0 +1,273 @@
+use super::*;
+use crate::{AppendMessageRequest, Persistence, SessionStore, StreamDelta};
+use kraai_types::{
+    AssistantPhase, ConversationItem, MessageGeneration, MessageStatus, ModelId, ProviderId,
+    StreamId, TokenUsage,
+};
+use rusqlite::Connection;
+use std::sync::atomic::Ordering;
+
+fn text(value: &str) -> StreamDelta {
+    StreamDelta::Text {
+        index: 0,
+        phase: AssistantPhase::FinalAnswer,
+        text: value.into(),
+    }
+}
+
+async fn start(path: &Path) -> (Persistence, Message) {
+    let writer = Persistence::open(path).await.unwrap();
+    let session = crate::tests::session("chat");
+    writer.sessions().save(&session).await.unwrap();
+    let message = writer
+        .conversations()
+        .append_message(AppendMessageRequest {
+            session_id: session.id,
+            content: ConversationItem::Assistant { items: Vec::new() },
+            status: MessageStatus::Streaming {
+                stream_id: StreamId::new("stream"),
+            },
+            agent_profile_id: None,
+            generation: Some(MessageGeneration {
+                provider_id: ProviderId::new("provider"),
+                model_id: ModelId::new("model"),
+                options: Default::default(),
+                max_context: None,
+                usage: None,
+                request_digest: None,
+            }),
+            title_if_first_message: None,
+        })
+        .await
+        .unwrap()
+        .message;
+    (writer, message)
+}
+
+async fn check(reader: &SqliteMessageStore, message: &Message, replayed: usize) {
+    let snapshot = reader
+        .read_conversation(&SessionId::new("chat"), 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let warm = snapshot.history.get(&message.id).unwrap();
+    let cold = reader.get(&message.id).await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(warm).unwrap(),
+        serde_json::to_value(cold).unwrap()
+    );
+    assert_eq!(reader.streams.replayed.swap(0, Ordering::Relaxed), replayed);
+}
+
+#[tokio::test]
+async fn snapshots_replay_only_new_deltas_across_retries_resets_and_owner_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, message) = start(directory.path()).await;
+    let reader = SqliteMessageStore::new(directory.path());
+    let session = SessionId::new("chat");
+    writer.sessions().claim_turn(&session).await.unwrap();
+    let deltas = vec![text("a"); 128];
+    let messages = writer.messages();
+    messages
+        .append_stream_deltas(&message.id, 0, &deltas)
+        .await
+        .unwrap();
+    check(&reader, &message, 128).await;
+    let revision = writer
+        .sessions()
+        .observe(&session)
+        .await
+        .unwrap()
+        .unwrap()
+        .revision;
+    messages
+        .append_stream_deltas(&message.id, 0, &deltas)
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .sessions()
+            .observe(&session)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision,
+        revision
+    );
+    check(&reader, &message, 0).await;
+    messages
+        .append_stream_deltas(&message.id, 127, &[text("a"), text("b")])
+        .await
+        .unwrap();
+    check(&reader, &message, 1).await;
+    writer.sessions().release_turn(&session).await.unwrap();
+
+    let next = Persistence::open(directory.path()).await.unwrap();
+    next.sessions().claim_turn(&session).await.unwrap();
+    next.messages()
+        .append_stream_deltas(
+            &message.id,
+            129,
+            &[
+                StreamDelta::Reset,
+                text("retry"),
+                StreamDelta::Usage {
+                    usage: TokenUsage {
+                        output_tokens: 7,
+                        ..Default::default()
+                    },
+                    request_digest: Some(9),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let snapshot = reader
+        .read_conversation(&session, 0)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snapshot
+            .older
+            .first()
+            .unwrap()
+            .generation
+            .as_ref()
+            .unwrap()
+            .request_digest,
+        Some(9)
+    );
+    assert_eq!(reader.streams.replayed.swap(0, Ordering::Relaxed), 3);
+    check(&reader, &message, 0).await;
+
+    next.messages().save(&message).await.unwrap();
+    next.messages()
+        .append_stream_deltas(&message.id, 0, &[text("replacement")])
+        .await
+        .unwrap();
+    check(&reader, &message, 1).await;
+}
+
+#[tokio::test]
+async fn replacing_a_base_or_any_part_of_a_prefix_forces_full_replay() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, mut message) = start(directory.path()).await;
+    let reader = SqliteMessageStore::new(directory.path());
+    let foreign = Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    let append = |sequence: i64, value: &str| {
+        foreign.execute(
+            "INSERT OR REPLACE INTO stream_deltas(message_id, sequence, data) VALUES (?1, ?2, ?3)",
+            rusqlite::params![message.id.as_str(), sequence, serde_json::to_string(&text(value)).unwrap()],
+        ).unwrap();
+    };
+    append(0, "a");
+    append(2, "c");
+    check(&reader, &message, 2).await;
+    append(1, "b");
+    check(&reader, &message, 3).await;
+    append(0, "replacement");
+    check(&reader, &message, 3).await;
+    message.agent_profile_id = Some("other".to_owned());
+    foreign
+        .execute(
+            "UPDATE records SET data = ?1 WHERE kind = 'message'",
+            [serde_json::to_string(&message).unwrap()],
+        )
+        .unwrap();
+    check(&reader, &message, 3).await;
+    foreign
+        .execute_batch(
+            "DELETE FROM stream_deltas;
+         CREATE TEMP TABLE copy AS SELECT * FROM records WHERE kind = 'message';
+         DELETE FROM records WHERE kind = 'message';
+         INSERT INTO records SELECT * FROM copy;",
+        )
+        .unwrap();
+    for sequence in 0..3 {
+        append(sequence, "new");
+    }
+    check(&reader, &message, 3).await;
+    foreign
+        .execute(
+            "UPDATE stream_deltas SET data = 'invalid' WHERE sequence = 1",
+            [],
+        )
+        .unwrap();
+    assert!(
+        reader
+            .read_conversation(&SessionId::new("chat"), 1)
+            .await
+            .is_err()
+    );
+    reader.streams.replayed.store(0, Ordering::Relaxed);
+    message.status = MessageStatus::Complete;
+    writer.messages().save(&message).await.unwrap();
+    check(&reader, &message, 0).await;
+}
+
+#[tokio::test]
+async fn an_older_read_transaction_cannot_reuse_a_newer_prefix() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, message) = start(directory.path()).await;
+    let reader = SqliteMessageStore::new(directory.path());
+    writer
+        .messages()
+        .append_stream_deltas(&message.id, 0, &[text("first")])
+        .await
+        .unwrap();
+    let mut connection = Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    let behind = connection.transaction().unwrap();
+    let read = |cache: Option<&StreamCache>| {
+        read_message(&behind, message.id.as_str(), cache)
+            .unwrap()
+            .unwrap()
+    };
+    let original = read(None);
+    writer
+        .messages()
+        .append_stream_deltas(&message.id, 1, &[text("second")])
+        .await
+        .unwrap();
+    check(&reader, &message, 2).await;
+    assert_eq!(read(Some(&reader.streams)).content, original.content);
+    let current = reader
+        .read_conversation(&SessionId::new("chat"), 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        current.history.get(&message.id).unwrap().display_text(),
+        "firstsecond"
+    );
+}
+
+#[tokio::test]
+async fn existing_streams_get_a_prefix_on_upgrade() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, message) = start(directory.path()).await;
+    writer
+        .messages()
+        .append_stream_deltas(&message.id, 0, &[text("existing")])
+        .await
+        .unwrap();
+    writer.sessions().sqlite_database().close().await.unwrap();
+    Connection::open(directory.path().join("kraai.sqlite3"))
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER stream_insert;
+         DROP TRIGGER stream_update;
+         DROP TRIGGER stream_delete;
+         DROP TABLE stream_prefixes;
+         PRAGMA user_version = 9;",
+        )
+        .unwrap();
+    let reader = SqliteMessageStore::new(directory.path());
+    check(&reader, &message, 1).await;
+    check(&reader, &message, 0).await;
+    reader
+        .append_stream_deltas(&message.id, 1, &[text("new")])
+        .await
+        .unwrap();
+    check(&reader, &message, 1).await;
+}

@@ -1,11 +1,14 @@
 use color_eyre::eyre::{Result, eyre};
 use kraai_types::{
-    AssistantItem, AssistantPhase, ConversationItem, Message, MessageId, MessageStatus, TokenUsage,
+    AssistantItem, AssistantPhase, ConversationItem, Message, MessageId, TokenUsage,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::database::{LeaseTokens, assert_owner, bump_revision, read_record, record_session};
+mod cache;
+pub(crate) use cache::{StreamCache, read_message};
+
+use crate::database::{LeaseTokens, assert_owner, bump_revision, record_session};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -89,22 +92,6 @@ impl StreamDelta {
     }
 }
 
-pub(crate) fn read_message(connection: &Connection, id: &str) -> Result<Option<Message>> {
-    let Some(mut message) = read_record::<Message>(connection, "message", id)? else {
-        return Ok(None);
-    };
-    if matches!(message.status, MessageStatus::Streaming { .. }) {
-        let mut statement = connection.prepare_cached(
-            "SELECT data FROM stream_deltas WHERE message_id = ?1 ORDER BY sequence",
-        )?;
-        let rows = statement.query_map([id], |row| row.get::<_, String>(0))?;
-        for row in rows {
-            serde_json::from_str::<StreamDelta>(&row?)?.apply(&mut message)?;
-        }
-    }
-    Ok(Some(message))
-}
-
 pub(crate) fn append_stream_deltas(
     connection: &Connection,
     leases: &LeaseTokens,
@@ -118,14 +105,18 @@ pub(crate) fn append_stream_deltas(
     let mut statement = connection.prepare_cached(
         "INSERT OR IGNORE INTO stream_deltas(message_id, sequence, data) VALUES (?1, ?2, ?3)",
     )?;
+    let mut inserted = false;
     for (sequence, delta) in (first_sequence..).zip(deltas) {
-        statement.execute(params![
+        inserted |= statement.execute(params![
             message_id.as_str(),
             i64::try_from(sequence)?,
             serde_json::to_string(delta)?
-        ])?;
+        ])? != 0;
     }
-    bump_revision(connection, &session)
+    if inserted {
+        bump_revision(connection, &session)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn clear_stream_deltas(connection: &Connection, message_id: &str) -> Result<()> {

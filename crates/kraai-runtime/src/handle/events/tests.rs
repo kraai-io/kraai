@@ -31,6 +31,35 @@ fn scoped_subscribers_are_isolated_and_receive_service_failures() {
 }
 
 #[test]
+fn streaming_traffic_cannot_displace_timer_updates() {
+    let sender = RuntimeEventSender::new(2);
+    let mut timers = sender.subscribe_timers();
+    let session = SessionId::new("first");
+    let mut scoped = sender.subscribe_session(&session);
+    sender.send(Event::StreamStart {
+        session_id: session.clone(),
+        message_id: "message".into(),
+    });
+    assert!(matches!(
+        scoped.try_recv().unwrap().event,
+        Event::TurnTimingChanged { .. }
+    ));
+    for _ in 0..32 {
+        sender.send(Event::ItemDelta {
+            session_id: session.clone(),
+            message_id: "message".into(),
+            item_index: 0,
+            delta: "text".into(),
+        });
+    }
+    let other = SessionId::new("second");
+    sender.resume_timer(&other);
+    assert_eq!(timers.try_recv().unwrap(), session);
+    assert_eq!(timers.try_recv().unwrap(), other);
+    assert!(timers.is_empty());
+}
+
+#[test]
 fn scoped_channels_preserve_order_and_release_detached_sessions() {
     let sender = RuntimeEventSender::new(4);
     let mut first = sender.subscribe_session(&SessionId::new("first"));

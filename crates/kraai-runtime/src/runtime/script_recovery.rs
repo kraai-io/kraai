@@ -1,6 +1,6 @@
 use color_eyre::eyre::Result;
 use kraai_execution_types::{OutputByteCounts, ScriptExecutionPhase, ScriptExecutionStatus};
-use kraai_persistence::ScriptExecutionCompletion;
+use kraai_persistence::{ScriptExecutionCompletion, SessionStore};
 use kraai_types::SessionId;
 
 use super::core::RuntimeCore;
@@ -17,13 +17,7 @@ impl RuntimeCore {
             .execution_store
             .list_unsettled_for_session(session_id)
             .await?;
-        if records.is_empty()
-            || !self
-                .agent_manager
-                .list_session_ids()
-                .await?
-                .contains(session_id)
-        {
+        if records.is_empty() || self.session_store.get(session_id).await?.is_none() {
             return Ok(());
         }
         let candidates = records

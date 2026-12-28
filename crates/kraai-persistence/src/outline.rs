@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::database::read_record;
-use crate::stream_deltas::read_message;
+use crate::stream_deltas::{StreamCache, read_message};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MessageOutline {
@@ -75,13 +75,17 @@ impl From<Message> for MessageOutline {
     }
 }
 
-pub(crate) fn read_outline(connection: &Connection, id: &str) -> Result<Option<MessageOutline>> {
+pub(crate) fn read_outline(
+    connection: &Connection,
+    id: &str,
+    streams: Option<&StreamCache>,
+) -> Result<Option<MessageOutline>> {
     let outline = read_record::<MessageOutline>(connection, "message", id)?;
     if outline
         .as_ref()
         .is_some_and(|outline| matches!(outline.status, MessageStatus::Streaming { .. }))
     {
-        return Ok(read_message(connection, id)?.map(Into::into));
+        return Ok(read_message(connection, id, streams)?.map(Into::into));
     }
     Ok(outline)
 }

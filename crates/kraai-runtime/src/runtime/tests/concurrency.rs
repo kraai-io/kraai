@@ -527,12 +527,7 @@ async fn slow_snapshot_history_does_not_block_commands_or_state_events() {
     let data_dir =
         std::env::temp_dir().join(format!("kraai-slow-history-{}", ulid::Ulid::generate()));
     tokio::fs::create_dir_all(&data_dir).await.unwrap();
-    let store = Arc::new(PausedMessageStore {
-        inner: SqliteMessageStore::new(&data_dir),
-        pause: AtomicBool::new(false),
-        entered: tokio::sync::Notify::new(),
-        release: tokio::sync::Notify::new(),
-    });
+    let store = Arc::new(PausedMessageStore::new(&data_dir));
     let harness = RuntimeTestHarness::new_with_message_store(
         kraai_provider_core::ProviderManager::new(),
         Some(store.clone()),
@@ -599,15 +594,99 @@ async fn slow_snapshot_history_does_not_block_commands_or_state_events() {
     tokio::fs::remove_dir_all(data_dir).await.unwrap();
 }
 
+#[tokio::test]
+async fn foreign_update_during_snapshot_is_not_covered_by_stale_history() {
+    let owner = RuntimeTestHarness::new(vec![vec![ScriptedChunk::plain("reply")]]).await;
+    let session = create_session_with_profile(&owner.handle, "test-profile").await;
+    let store = Arc::new(PausedMessageStore::new(&owner.data_dir));
+    let observer = RuntimeTestHarness::new_in_directory(
+        kraai_provider_core::ProviderManager::new(),
+        Some(store.clone()),
+        Some(owner.data_dir.clone()),
+    )
+    .await;
+    assert!(observer.handle.load_session(session.clone()).await.unwrap());
+    let mut updates = observer.handle.subscribe_session(&session);
+    store.pause_capture.store(true, Ordering::SeqCst);
+    let snapshot = tokio::spawn({
+        let handle = observer.handle.clone();
+        let session = session.clone();
+        async move { handle.get_session_snapshot(session).await }
+    });
+    hang_guard(store.entered.notified()).await.unwrap();
+    owner
+        .handle
+        .send_message(
+            session.clone(),
+            "prompt".into(),
+            "mock-model".into(),
+            "mock".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    owner.events.wait_for("owner completion", |events| events.iter().any(|event| matches!(event, Event::TurnCompleted { session_id } if session_id == &session))).await;
+    let update = hang_guard(async {
+        loop {
+            let update = updates.recv().await.unwrap();
+            if matches!(update.event, Event::HistoryUpdated { .. }) {
+                break update;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    store.release.notify_one();
+    let stale = hang_guard(snapshot).await.unwrap().unwrap().unwrap();
+    assert!(stale.history.is_empty());
+    assert!(stale.event_sequence < update.sequence);
+    let current = observer.handle.get_session_snapshot(session).await.unwrap();
+    assert!(
+        current
+            .history
+            .values()
+            .any(|message| message.display_text() == "reply")
+    );
+    observer.shutdown().await;
+    owner.shutdown().await;
+}
+
 struct PausedMessageStore {
+    pause_capture: AtomicBool,
     inner: SqliteMessageStore,
     pause: AtomicBool,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
 
+impl PausedMessageStore {
+    fn new(root: &std::path::Path) -> Self {
+        Self {
+            inner: SqliteMessageStore::new(root),
+            pause: AtomicBool::new(false),
+            pause_capture: AtomicBool::new(false),
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl MessageStore for PausedMessageStore {
+    async fn read_conversation(
+        &self,
+        session: &kraai_types::SessionId,
+        limit: usize,
+    ) -> Result<Option<kraai_persistence::ConversationSnapshot>> {
+        if !self.pause_capture.swap(false, Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let snapshot = self.inner.read_conversation(session, limit).await?;
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(snapshot)
+    }
+
     fn sqlite_database(&self) -> Option<kraai_persistence::SqliteDatabase> {
         self.inner.sqlite_database()
     }

@@ -14,7 +14,7 @@ use rusqlite::{
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
-pub(crate) const SCHEMA_VERSION: i64 = 9;
+pub(crate) const SCHEMA_VERSION: i64 = 10;
 const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
     WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
@@ -119,6 +119,13 @@ impl Database {
         }
         if matches!(version, 3..=6) {
             crate::provider_types::migrate_to_v7(&transaction)?;
+        }
+        if matches!(version, 3..=9) {
+            transaction.execute(
+                "INSERT OR IGNORE INTO stream_prefixes(message_id, through)
+                 SELECT message_id, MAX(sequence) FROM stream_deltas GROUP BY message_id",
+                [],
+            )?;
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
@@ -366,6 +373,15 @@ pub(crate) fn read_record<T: DeserializeOwned>(
     kind: &str,
     id: &str,
 ) -> Result<Option<T>> {
+    read_record_with(connection, kind, id, |json| Ok(serde_json::from_str(json)?))
+}
+
+pub(crate) fn read_record_with<T>(
+    connection: &Connection,
+    kind: &str,
+    id: &str,
+    decode: impl FnOnce(&str) -> Result<T>,
+) -> Result<Option<T>> {
     let mut statement =
         connection.prepare_cached("SELECT data FROM records WHERE kind = ?1 AND id = ?2")?;
     let mut rows = statement.query(params![kind, id])?;
@@ -377,7 +393,7 @@ pub(crate) fn read_record<T: DeserializeOwned>(
         return Err(rusqlite::Error::InvalidColumnType(0, "data".into(), value.data_type()).into());
     };
     let json = std::str::from_utf8(json).map_err(|error| rusqlite::Error::Utf8Error(0, error))?;
-    Ok(Some(serde_json::from_str(json)?))
+    decode(json).map(Some)
 }
 
 pub(crate) fn parse_session_id(value: String) -> Result<SessionId> {

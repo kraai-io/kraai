@@ -29,7 +29,21 @@ pub(crate) fn consume_queued_messages(
     Ok(())
 }
 
+fn queue_count(connection: &Connection, session: &SessionId) -> Result<usize> {
+    let count: i64 = connection
+        .prepare_cached("SELECT COUNT(*) FROM queued_messages WHERE session_id = ?1")?
+        .query_row([session.as_str()], |row| row.get(0))?;
+    Ok(usize::try_from(count)?)
+}
+
 impl SqliteSessionStore {
+    pub async fn queued_message_count(&self, session_id: &SessionId) -> Result<usize> {
+        let session = session_id.clone();
+        self.database
+            .read(move |connection, _| queue_count(connection, &session))
+            .await
+    }
+
     pub async fn enqueue_message(
         &self,
         session_id: &SessionId,
@@ -44,12 +58,7 @@ impl SqliteSessionStore {
                      (SELECT COALESCE(MAX(sequence) + 1, 0) FROM queued_messages WHERE session_id = ?1), ?2)",
                     params![session.as_str(), data],
                 )?;
-                let count: i64 = transaction.query_row(
-                    "SELECT COUNT(*) FROM queued_messages WHERE session_id = ?1",
-                    [session.as_str()],
-                    |row| row.get(0),
-                )?;
-                Ok(usize::try_from(count)?)
+                queue_count(transaction, &session)
             })
             .await
     }

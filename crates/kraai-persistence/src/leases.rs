@@ -1,7 +1,7 @@
-use crate::SqliteSessionStore;
-use crate::database::{begin_write, now_nanos};
+use crate::database::{begin_write, now_nanos, read_record};
+use crate::{MessageOutline, SqliteSessionStore};
 use color_eyre::eyre::{Result, ensure, eyre};
-use kraai_types::SessionId;
+use kraai_types::{MessageStatus, SessionId};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::time::Duration;
 
@@ -346,9 +346,8 @@ fn read_activity(
             record.phase == kraai_execution_types::ScriptExecutionPhase::AwaitingApproval
         });
     let streaming = match tip {
-        Some(tip) => crate::stream_deltas::read_message(connection, tip)?.is_some_and(|message| {
-            matches!(message.status, kraai_types::MessageStatus::Streaming { .. })
-        }),
+        Some(tip) => read_record::<MessageOutline>(connection, "message", tip)?
+            .is_some_and(|message| matches!(message.status, MessageStatus::Streaming { .. })),
         None => false,
     };
     Ok(ForeignSessionActivity {

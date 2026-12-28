@@ -25,6 +25,60 @@ async fn message_ids_do_not_load_message_payloads() {
 }
 
 #[tokio::test]
+async fn foreign_activity_reads_the_tip_status_without_replaying_stream_deltas() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open_persistence(directory.path()).await.unwrap();
+    let observer = open_persistence(directory.path()).await.unwrap();
+    let session = session("chat");
+    owner.sessions().save(&session).await.unwrap();
+    owner.sessions().claim_turn(&session.id).await.unwrap();
+    let mut streaming = request("chat", "");
+    streaming.content = ConversationItem::Assistant { items: Vec::new() };
+    streaming.status = MessageStatus::Streaming {
+        stream_id: kraai_types::StreamId::new("stream"),
+    };
+    let mut tip = owner
+        .conversations()
+        .append_message(streaming)
+        .await
+        .unwrap()
+        .message;
+    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO stream_deltas(message_id, sequence, data) VALUES (?1, 0, 'invalid JSON')",
+            [tip.id.as_str()],
+        )
+        .unwrap();
+    assert!(observer.messages().get(&tip.id).await.is_err());
+
+    let sessions = observer.sessions();
+    let activity = sessions
+        .foreign_activity_of(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(activity.streaming);
+    assert_eq!(
+        sessions
+            .foreign_session_activity()
+            .await
+            .unwrap()
+            .get(&session.id),
+        Some(&activity)
+    );
+
+    tip.status = MessageStatus::Complete;
+    owner.messages().save(&tip).await.unwrap();
+    let activity = sessions
+        .foreign_activity_of(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!activity.streaming);
+}
+
+#[tokio::test]
 async fn database_creation_records_the_schema_version() {
     let directory = tempfile::tempdir().unwrap();
     let persistence = open_persistence(directory.path()).await.unwrap();
@@ -767,8 +821,8 @@ fn a_schema_change_comes_with_a_new_version() {
             crate::preferences::hex_bytes(&hash).as_str()
         ),
         (
-            9,
-            "8434205ade5e488c65d67df82d05e7ee4396cac97a28782f278ffe8f0fd0ae40"
+            10,
+            "796476626eeb798624fa9d4121edfb5b8f17c6282d7b9891c24d9ec43f25540f"
         ),
         "A database at the current version never runs schema.sql again, so raise SCHEMA_VERSION"
     );

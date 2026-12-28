@@ -19,10 +19,10 @@ impl AgentManager {
         *write(&self.history_observer) = Some(observer);
     }
 
-    pub(super) fn history_upserted(&self, session_id: &SessionId, message: &Message) {
+    pub(super) fn history_upserted(&self, session_id: &SessionId, message: Message) {
         self.history_changed(|| HistoryChange::Upserted {
             session_id: session_id.clone(),
-            message: Box::new(message.clone()),
+            message: Box::new(message),
         });
     }
 

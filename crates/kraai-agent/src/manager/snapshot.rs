@@ -11,14 +11,13 @@ use super::{AgentManager, AgentResult, SessionContextUsage};
 
 pub const SNAPSHOT_HISTORY_LIMIT: usize = 200;
 
-/// Completion or cancellation can replace or delete in-flight messages, so they are copied here.
 pub struct SessionSnapshotReader {
     session: SessionMeta,
     profile_locked: bool,
     streaming: bool,
     messages: Arc<dyn MessageStore>,
     storage_root: std::path::PathBuf,
-    in_flight: HashMap<MessageId, Message>,
+    in_flight: HashMap<MessageId, Arc<Message>>,
     requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
     history: BTreeMap<MessageId, Message>,
     older: Vec<MessageOutline>,
@@ -76,7 +75,7 @@ impl AgentManager {
     pub(super) async fn capture_in_flight_messages(
         &self,
         session_id: Option<&SessionId>,
-    ) -> HashMap<MessageId, Message> {
+    ) -> HashMap<MessageId, Arc<Message>> {
         let streaming = self.streaming_messages.read().await;
         let in_flight: HashMap<_, _> = streaming
             .iter()
@@ -141,7 +140,11 @@ impl SessionSnapshotReader {
                     .await?,
             );
         }
-        history.extend(self.in_flight);
+        history.extend(
+            self.in_flight
+                .into_iter()
+                .map(|(id, message)| (id, Arc::unwrap_or_clone(message))),
+        );
         let mut context_usage = None;
         let mut cursor = self.session.tip_id.clone();
         while let Some(message) = cursor.as_ref().and_then(|id| history.get(id)) {

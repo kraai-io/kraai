@@ -62,7 +62,7 @@ impl AgentManager {
             )
             .await?;
         if append.linked_now {
-            self.history_upserted(session_id, &append.message);
+            self.history_upserted(session_id, append.message);
         }
         Ok(append.linked_now)
     }
@@ -166,13 +166,14 @@ impl AgentManager {
                 input.consumed_queue_through,
             )
             .await?;
-        for message in &appended.messages {
-            self.history_upserted(session_id, message);
-        }
         let message = appended
             .messages
             .pop()
             .ok_or_else(|| eyre!("Starting a stream linked no assistant message"))?;
+        for user in appended.messages {
+            self.history_upserted(session_id, user);
+        }
+        self.history_upserted(session_id, message.clone());
         let message_id = message.id.clone();
 
         self.streaming_messages.write().await.insert(
@@ -185,7 +186,7 @@ impl AgentManager {
                 } else {
                     appended.previous_title
                 },
-                message,
+                message: Arc::new(message),
                 text_item_ids: HashMap::new(),
                 pending_deltas: Vec::new(),
                 first_pending_sequence: 0,
@@ -226,8 +227,9 @@ impl AgentManager {
         message_id: &MessageId,
         item_id: &str,
         phase: AssistantPhase,
-        chunk: &str,
+        chunk: impl Into<String> + Send,
     ) -> Option<StreamedItem> {
+        let chunk = chunk.into();
         let mut streaming = self.streaming_messages.write().await;
         let state = streaming.get_mut(message_id)?;
         let ConversationItem::Assistant { items } = &state.message.content else {
@@ -245,22 +247,19 @@ impl AgentManager {
             .record(kraai_persistence::StreamDelta::Text {
                 index,
                 phase,
-                text: chunk.to_string(),
+                text: chunk.clone(),
             })
             .ok()?;
         drop(streaming);
         Some(if started {
             StreamedItem::Started {
                 index,
-                item: AssistantItem::Text {
-                    phase,
-                    text: chunk.to_string(),
-                },
+                item: AssistantItem::Text { phase, text: chunk },
             }
         } else {
             StreamedItem::Delta {
                 index,
-                delta: chunk.to_string(),
+                delta: chunk,
             }
         })
     }
@@ -324,16 +323,17 @@ impl AgentManager {
         let Some(mut state) = state else {
             return Ok(None);
         };
-        let original_status = std::mem::replace(&mut state.message.status, MessageStatus::Complete);
-        if let Err(error) = self.message_store.save(&state.message).await {
-            state.message.status = original_status;
+        let message = Arc::make_mut(&mut state.message);
+        let original_status = std::mem::replace(&mut message.status, MessageStatus::Complete);
+        if let Err(error) = self.message_store.save(message).await {
+            message.status = original_status;
             self.streaming_messages
                 .write()
                 .await
                 .insert(message_id.clone(), state);
             return Err(error.into());
         }
-        self.history_upserted(&state.session_id, &state.message);
+        self.history_upserted(&state.session_id, Arc::unwrap_or_clone(state.message));
         Ok(Some(state.session_id))
     }
 
@@ -392,23 +392,20 @@ impl AgentManager {
         let Some(mut state) = state else {
             return Ok(None);
         };
-        let original_status = state.message.status.clone();
-        if let ConversationItem::Assistant { items } = &mut state.message.content {
+        let message = Arc::make_mut(&mut state.message);
+        let original_status = message.status.clone();
+        if let ConversationItem::Assistant { items } = &mut message.content {
             items.retain(|item| !matches!(item, AssistantItem::ScriptCall(_)));
         }
 
-        let persisted = state
-            .message
-            .content
-            .assistant_items()
-            .is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|item| !matches!(item, AssistantItem::Reasoning { .. }))
-            });
+        let persisted = message.content.assistant_items().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| !matches!(item, AssistantItem::Reasoning { .. }))
+        });
         let persist_result = if persisted {
-            state.message.status = status;
-            self.message_store.save(&state.message).await
+            message.status = status;
+            self.message_store.save(message).await
         } else {
             self.conversation_store
                 .restore_tip_title_and_delete_message(
@@ -420,7 +417,7 @@ impl AgentManager {
                 .await
         };
         if let Err(error) = persist_result {
-            state.message.status = original_status;
+            message.status = original_status;
             self.streaming_messages
                 .write()
                 .await
@@ -428,7 +425,7 @@ impl AgentManager {
             return Err(error.into());
         }
         if persisted {
-            self.history_upserted(&state.session_id, &state.message);
+            self.history_upserted(&state.session_id, Arc::unwrap_or_clone(state.message));
         } else {
             self.history_removed(&state.session_id, vec![message_id.clone()]);
         }
@@ -471,15 +468,12 @@ impl AgentManager {
 
         let mut result = kraai_persistence::history_by_id(self.history_context(&tip_id).await?);
 
-        let streaming = self.streaming_messages.read().await;
-        let mut streaming_messages: Vec<_> = streaming
-            .iter()
-            .filter(|(_, state)| state.session_id == *session_id)
-            .map(|(message_id, state)| (message_id.clone(), state.message.clone()))
-            .collect();
-        drop(streaming);
-        streaming_messages.sort_by(|(left, _), (right, _)| left.cmp(right));
-        result.extend(streaming_messages);
+        let streaming_messages = self.capture_in_flight_messages(Some(session_id)).await;
+        result.extend(
+            streaming_messages
+                .into_iter()
+                .map(|(id, message)| (id, Arc::unwrap_or_clone(message))),
+        );
 
         Ok(result)
     }

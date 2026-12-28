@@ -336,7 +336,7 @@ pub(in crate::runtime) async fn apply_stream_event(
             delta,
         } => {
             let streamed = agent
-                .append_text_chunk(message_id, &item_id, phase, &delta)
+                .append_text_chunk(message_id, &item_id, phase, delta)
                 .await;
             send_streamed_item(runtime, session_id, message_id, streamed);
             None

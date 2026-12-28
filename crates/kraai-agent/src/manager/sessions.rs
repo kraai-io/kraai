@@ -268,10 +268,6 @@ impl AgentManager {
         Ok(self.session_store.list().await?)
     }
 
-    pub async fn list_session_ids(&self) -> AgentResult<HashSet<SessionId>> {
-        Ok(self.session_store.list_ids().await?)
-    }
-
     pub async fn list_user_input_history(&self, limit: usize) -> AgentResult<Vec<String>> {
         Ok(self
             .persistence

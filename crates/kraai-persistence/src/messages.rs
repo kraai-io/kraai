@@ -6,7 +6,7 @@ use crate::message_references::{
 };
 use crate::outline::MessageOutline;
 use crate::settled_history::SettledHistories;
-use crate::stream_deltas::read_message;
+use crate::stream_deltas::{StreamCache, read_message};
 use color_eyre::eyre::{Result, ensure};
 use kraai_types::{Message, MessageId, SessionId};
 use std::collections::{BTreeMap, HashSet};
@@ -95,6 +95,7 @@ pub trait MessageStore: Send + Sync {
 pub struct SqliteMessageStore {
     pub(crate) database: Database,
     settled: Arc<SettledHistories>,
+    streams: Arc<StreamCache>,
 }
 
 impl SqliteMessageStore {
@@ -105,6 +106,7 @@ impl SqliteMessageStore {
         Self {
             database,
             settled: Arc::default(),
+            streams: Arc::default(),
         }
     }
 }
@@ -119,9 +121,10 @@ impl MessageStore for SqliteMessageStore {
     ) -> Result<()> {
         let (session_id, from) = (session_id.clone(), from.clone());
         let settled = self.settled.clone();
+        let streams = self.streams.clone();
         self.database
             .read(move |connection, _| {
-                let mut chain = HistoryChain::new(connection, Some(from));
+                let mut chain = HistoryChain::new(connection, Some(from)).with_streams(&streams);
                 chain.skip(limit)?;
                 if chain.next_id().is_some() {
                     settled.read(connection, &session_id, chain)?;
@@ -138,12 +141,14 @@ impl MessageStore for SqliteMessageStore {
     ) -> Result<Option<ConversationSnapshot>> {
         let session_id = session_id.clone();
         let settled = self.settled.clone();
+        let streams = self.streams.clone();
         self.database
             .read(move |connection, _| {
                 let Some(session) = crate::sessions::read_session(connection, &session_id)? else {
                     return Ok(None);
                 };
-                let mut chain = HistoryChain::new(connection, session.tip_id.clone());
+                let mut chain =
+                    HistoryChain::new(connection, session.tip_id.clone()).with_streams(&streams);
                 let history = crate::history_by_id(chain.messages(limit)?);
                 let (older, requests) = settled.read(connection, &session_id, chain)?;
                 Ok(Some(ConversationSnapshot {
@@ -163,7 +168,7 @@ impl MessageStore for SqliteMessageStore {
     async fn get(&self, id: &MessageId) -> Result<Option<Message>> {
         let id = id.to_string();
         self.database
-            .read(move |connection, _| read_message(connection, &id))
+            .read(move |connection, _| read_message(connection, &id, None))
             .await
     }
 
@@ -239,7 +244,7 @@ impl MessageStore for SqliteMessageStore {
                 }
                 crate::sessions::assert_session_revision(current.as_ref(), &session)?;
                 for message in &messages {
-                    if let Some(existing) = read_message(transaction, message.id.as_str())? {
+                    if let Some(existing) = read_message(transaction, message.id.as_str(), None)? {
                         ensure!(
                             serde_json::to_value(&existing)? == serde_json::to_value(message)?,
                             "Message ID reused with different content"
@@ -297,3 +302,6 @@ pub struct LinkRequest<'a> {
     pub expected_tip: Option<&'a MessageId>,
     pub consumed_queue_through: Option<i64>,
 }
+
+#[cfg(test)]
+mod tests;

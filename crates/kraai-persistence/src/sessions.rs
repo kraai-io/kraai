@@ -6,7 +6,6 @@ use color_eyre::eyre::{Result, ensure};
 use kraai_types::{Message, MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,15 +29,6 @@ pub struct SessionMeta {
 #[async_trait::async_trait]
 pub trait SessionStore: Send + Sync {
     async fn list(&self) -> Result<Vec<SessionMeta>>;
-
-    async fn list_ids(&self) -> Result<HashSet<SessionId>> {
-        Ok(self
-            .list()
-            .await?
-            .into_iter()
-            .map(|session| session.id)
-            .collect())
-    }
 
     async fn get(&self, id: &SessionId) -> Result<Option<SessionMeta>>;
 

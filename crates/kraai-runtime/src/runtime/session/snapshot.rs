@@ -46,6 +46,9 @@ impl SessionActor {
     }
 
     async fn capture_snapshot(&self) -> Result<CapturedSnapshot> {
+        let barrier = self.runtime.sessions.barrier(&self.session_id);
+        let guard = barrier.write().await;
+        let turn = self.runtime.event_tx.turn_snapshot(&self.session_id);
         let store = &self.runtime.session_store;
         let observation = store.observe(&self.session_id).await?;
         if let Some(observation) = &observation {
@@ -62,9 +65,7 @@ impl SessionActor {
             .as_ref()
             .filter(|_| !owns_turn)
             .and_then(|observation| stored_turn_timer(&self.session_id, observation));
-        let barrier = self.runtime.sessions.barrier(&self.session_id);
-        let guard = barrier.write().await;
-        let queued_messages = store.queued_messages(&self.session_id).await?.len();
+        let queued_messages = store.queued_message_count(&self.session_id).await?;
         let reader = self
             .runtime
             .agent_manager
@@ -72,7 +73,6 @@ impl SessionActor {
             .await?;
         let is_running =
             self.runtime.agent_manager.is_turn_active(&self.session_id) || foreign_owner;
-        let turn = self.runtime.event_tx.turn_snapshot(&self.session_id);
         let turn_timer = stored_timer.unwrap_or(turn.timer);
         drop(guard);
         Ok(CapturedSnapshot {
