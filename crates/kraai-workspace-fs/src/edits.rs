@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
@@ -20,10 +21,12 @@ pub fn apply_exact_edits(
     if edits.is_empty() {
         return Ok(contents.to_owned());
     }
-    let lines = index_lines(contents);
+    let offsets = requested_offsets(contents, edits);
     let mut pending = Vec::with_capacity(edits.len());
     for (index, edit) in edits.iter().enumerate() {
-        pending.push(validate_edit(path, contents, &lines, index, edit)?);
+        let validated = at_given_lines(path, contents, &offsets, index, edit)
+            .or_else(|error| unique_match(contents, edit).ok_or(error))?;
+        pending.push(validated);
     }
 
     pending.sort_by_key(|edit| (edit.start_line, edit.end_line));
@@ -61,12 +64,6 @@ pub fn apply_exact_edits(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LineSpan {
-    content_start: usize,
-    content_end: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingEdit<'a> {
     start_line: usize,
     end_line: usize,
@@ -75,69 +72,53 @@ struct PendingEdit<'a> {
     new_text: &'a str,
 }
 
-fn validate_edit<'a>(
-    path: &Path,
-    contents: &str,
-    lines: &[LineSpan],
-    index: usize,
-    edit: &'a ExactTextEdit,
-) -> Result<PendingEdit<'a>, WorkspaceFsError> {
-    at_given_lines(path, contents, lines, index, edit)
-        .or_else(|error| unique_match(contents, lines, edit).ok_or(error))
+fn requested_offsets(contents: &str, edits: &[ExactTextEdit]) -> BTreeMap<usize, usize> {
+    let mut offsets = BTreeMap::new();
+    for edit in edits {
+        offsets.insert(edit.start_line.saturating_sub(1) as usize, 0);
+        offsets.insert(edit.end_line as usize, 0);
+    }
+    let mut boundaries = std::iter::once(0)
+        .chain(contents.match_indices('\n').map(|(index, _)| index + 1))
+        .chain((!contents.ends_with('\n')).then_some(contents.len()))
+        .enumerate();
+    offsets.retain(|line, byte| {
+        let Some((_, end)) = boundaries.find(|(index, _)| index == line) else {
+            return false;
+        };
+        *byte = end;
+        true
+    });
+    offsets
 }
 
 fn at_given_lines<'a>(
     path: &Path,
     contents: &str,
-    lines: &[LineSpan],
+    offsets: &BTreeMap<usize, usize>,
     index: usize,
     edit: &'a ExactTextEdit,
 ) -> Result<PendingEdit<'a>, WorkspaceFsError> {
     let edit_number = index.saturating_add(1);
-    let start_line =
-        usize::try_from(edit.start_line).map_err(|_error| WorkspaceFsError::InvalidLineRange {
-            path: path.to_path_buf(),
-            edit_number,
-            start_line: edit.start_line,
-            end_line: edit.end_line,
-        })?;
-    let end_line =
-        usize::try_from(edit.end_line).map_err(|_error| WorkspaceFsError::InvalidLineRange {
-            path: path.to_path_buf(),
-            edit_number,
-            start_line: edit.start_line,
-            end_line: edit.end_line,
-        })?;
-    if start_line == 0 || end_line < start_line || end_line > lines.len() {
-        return Err(WorkspaceFsError::InvalidLineRange {
-            path: path.to_path_buf(),
-            edit_number,
-            start_line: edit.start_line,
-            end_line: edit.end_line,
-        });
+    let invalid = || WorkspaceFsError::InvalidLineRange {
+        path: path.to_path_buf(),
+        edit_number,
+        start_line: edit.start_line,
+        end_line: edit.end_line,
+    };
+    let start_line = usize::try_from(edit.start_line).map_err(|_error| invalid())?;
+    let end_line = usize::try_from(edit.end_line).map_err(|_error| invalid())?;
+    if start_line == 0 || end_line < start_line {
+        return Err(invalid());
     }
-    let first = lines.get(start_line.saturating_sub(1)).ok_or_else(|| {
-        WorkspaceFsError::InvalidLineRange {
+    let &start_byte = offsets.get(&(start_line - 1)).ok_or_else(invalid)?;
+    let &end_byte = offsets.get(&end_line).ok_or_else(invalid)?;
+    let actual = contents.get(start_byte..end_byte).ok_or_else(|| {
+        WorkspaceFsError::InvalidTextBoundary {
             path: path.to_path_buf(),
             edit_number,
-            start_line: edit.start_line,
-            end_line: edit.end_line,
         }
     })?;
-    let last = lines.get(end_line.saturating_sub(1)).ok_or_else(|| {
-        WorkspaceFsError::InvalidLineRange {
-            path: path.to_path_buf(),
-            edit_number,
-            start_line: edit.start_line,
-            end_line: edit.end_line,
-        }
-    })?;
-    let actual = contents
-        .get(first.content_start..last.content_end)
-        .ok_or_else(|| WorkspaceFsError::InvalidTextBoundary {
-            path: path.to_path_buf(),
-            edit_number,
-        })?;
     if actual != edit.old_text {
         return Err(WorkspaceFsError::OldTextMismatch {
             path: path.to_path_buf(),
@@ -149,17 +130,13 @@ fn at_given_lines<'a>(
     Ok(PendingEdit {
         start_line,
         end_line,
-        start_byte: first.content_start,
-        end_byte: last.content_end,
+        start_byte,
+        end_byte,
         new_text: &edit.new_text,
     })
 }
 
-fn unique_match<'a>(
-    contents: &str,
-    lines: &[LineSpan],
-    edit: &'a ExactTextEdit,
-) -> Option<PendingEdit<'a>> {
+fn unique_match<'a>(contents: &str, edit: &'a ExactTextEdit) -> Option<PendingEdit<'a>> {
     let old_text = edit.old_text.as_str();
     if old_text.is_empty() {
         return None;
@@ -168,53 +145,22 @@ fn unique_match<'a>(
         .kind(Some(AhoCorasickKind::NoncontiguousNFA))
         .build([old_text])
         .ok()?;
-    let mut matches = searcher
-        .find_overlapping_iter(contents)
-        .filter_map(|found| {
-            let first = lines
-                .binary_search_by_key(&found.start(), |line| line.content_start)
-                .ok()?;
-            let last = lines
-                .binary_search_by_key(&found.end(), |line| line.content_end)
-                .ok()?;
-            Some(PendingEdit {
-                start_line: first.saturating_add(1),
-                end_line: last.saturating_add(1),
-                start_byte: found.start(),
-                end_byte: found.end(),
-                new_text: &edit.new_text,
-            })
-        });
+    let mut matches = searcher.find_overlapping_iter(contents).filter(|found| {
+        (found.start() == 0 || contents.as_bytes().get(found.start() - 1) == Some(&b'\n'))
+            && (found.end() == contents.len() || old_text.ends_with('\n'))
+    });
     let found = matches.next()?;
-    matches.next().is_none().then_some(found)
-}
-
-fn index_lines(contents: &str) -> Vec<LineSpan> {
-    if contents.is_empty() {
-        return vec![LineSpan {
-            content_start: 0,
-            content_end: 0,
-        }];
+    if matches.next().is_some() {
+        return None;
     }
-    let bytes = contents.as_bytes();
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            lines.push(LineSpan {
-                content_start: start,
-                content_end: index.saturating_add(1),
-            });
-            start = index.saturating_add(1);
-        }
-    }
-    if start < bytes.len() {
-        lines.push(LineSpan {
-            content_start: start,
-            content_end: bytes.len(),
-        });
-    }
-    lines
+    let preceding = contents.get(..found.start())?.matches('\n').count();
+    Some(PendingEdit {
+        start_line: preceding + 1,
+        end_line: preceding + old_text.split_inclusive('\n').count(),
+        start_byte: found.start(),
+        end_byte: found.end(),
+        new_text: &edit.new_text,
+    })
 }
 
 #[cfg(test)]

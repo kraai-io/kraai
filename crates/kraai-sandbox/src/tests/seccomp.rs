@@ -4,7 +4,9 @@ use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 
 #[test]
 fn restricted_network_enforces_kernel_policy_and_preserves_subprocess_ipc() {
+    let root = tempfile::tempdir().expect("socket directory");
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .current_dir(root.path())
         .args([
             "--exact",
             "tests::seccomp::restricted_network_child",
@@ -30,11 +32,9 @@ fn restricted_network_child() {
     if std::env::var("KRAAI_SECCOMP_TEST_CHILD").as_deref() != Ok("policy") {
         return;
     }
-    let dir = super::temp_dir("seccomp");
-    std::fs::create_dir_all(&dir).expect("create socket directory");
-    let path = dir.join("host.sock");
-    let listener = UnixListener::bind(&path).expect("host socket");
-    let mut existing = UnixStream::connect(&path).expect("trusted startup connection");
+    let path = std::path::Path::new("host.sock");
+    let listener = UnixListener::bind(path).expect("host socket");
+    let mut existing = UnixStream::connect(path).expect("trusted startup connection");
     let (mut peer, _) = listener.accept().expect("accept trusted connection");
     let mut reused = rustix::io::fcntl_dupfd_cloexec(&existing, 20)
         .expect("reserve descriptor for reuse after startup");
@@ -55,7 +55,7 @@ fn restricted_network_child() {
         rustix::io::DupFlags::CLOEXEC,
     )
     .expect("replace bootstrap descriptor");
-    let bootstrap_address = rustix::net::SocketAddrUnix::new(&path).expect("host address");
+    let bootstrap_address = rustix::net::SocketAddrUnix::new(path).expect("host address");
     rustix::net::connect(&reused, &bootstrap_address)
         .expect("trusted bootstrap permits the reserved descriptor");
 
@@ -94,7 +94,7 @@ fn restricted_network_child() {
         Some(libc::EPERM)
     );
     assert_eq!(
-        UnixStream::connect(&path)
+        UnixStream::connect(path)
             .expect_err("new connection must be denied")
             .raw_os_error(),
         Some(libc::EPERM)
@@ -110,7 +110,7 @@ fn restricted_network_child() {
     rustix::io::dup3(&socket, &mut reused, rustix::io::DupFlags::CLOEXEC)
         .expect("replace the reserved startup descriptor");
     assert_eq!(reused.as_raw_fd(), startup_descriptor);
-    let address = rustix::net::SocketAddrUnix::new(&path).expect("host socket address");
+    let address = rustix::net::SocketAddrUnix::new(path).expect("host socket address");
     assert_eq!(
         rustix::net::connect(&reused, &address),
         Err(rustix::io::Errno::PERM)
@@ -190,5 +190,4 @@ fn restricted_network_child() {
         .status()
         .expect("spawn child under restricted policy");
     assert!(status.success());
-    std::fs::remove_dir_all(dir).expect("remove socket directory");
 }

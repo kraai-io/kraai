@@ -53,6 +53,50 @@ fn edits_use_original_ranges_and_preserve_untouched_text() {
 }
 
 #[test]
+fn sparse_edits_index_only_requested_boundaries() {
+    let contents = format!("first\r\n{}last", "\n".repeat(100_000));
+    let edits = [
+        edit(100_002, 100_002, "last", "end"),
+        edit(1, 1, "first\r\n", "start\n"),
+    ];
+    assert_eq!(
+        requested_offsets(&contents, &edits),
+        BTreeMap::from([(0, 0), (1, 7), (100_001, 100_007), (100_002, 100_011)])
+    );
+    assert_eq!(
+        apply_exact_edits(Path::new("file"), &contents, &edits).unwrap(),
+        format!("start\n{}end", "\n".repeat(100_000))
+    );
+}
+
+#[test]
+fn trailing_newline_does_not_create_an_extra_editable_line() {
+    let error =
+        apply_exact_edits(Path::new("file"), "one\n", &[edit(2, 2, "", "extra")]).unwrap_err();
+    assert!(matches!(error, WorkspaceFsError::InvalidLineRange { .. }));
+}
+
+#[test]
+fn relocated_ranges_report_overlap_at_their_actual_lines() {
+    let error = apply_exact_edits(
+        Path::new("file"),
+        "prefix\n\nα\r\nβ\n終",
+        &[edit(1, 2, "β\n終", ""), edit(2, 3, "α\r\nβ\n", "")],
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        WorkspaceFsError::OverlappingEdits {
+            first_start: 3,
+            first_end: 4,
+            second_start: 4,
+            second_end: 5,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn overlap_errors_use_sorted_original_line_ranges() {
     let error = apply_exact_edits(
         Path::new("file"),
