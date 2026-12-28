@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{Result, ensure, eyre};
-use kraai_runtime::{CreateSessionRequest, Event, RuntimeHandle, RuntimeStartupState};
+use kraai_runtime::{CreateSessionRequest, Event, RuntimeHandle, RuntimeStartupState, TurnOutcome};
 use kraai_test_support::hang_guard;
 use kraai_types::{Message, MessageId, SessionId};
+use tokio::sync::broadcast::error::RecvError;
 
 use super::model;
 
@@ -71,7 +72,22 @@ async fn complete_turn(handle: &RuntimeHandle, session: &SessionId) -> Result<()
         )
         .await?;
     loop {
-        let event = events.recv().await?.event;
+        let event = match events.recv().await {
+            Ok(event) => event.event,
+            Err(RecvError::Closed) => return Err(eyre!("Runtime closed the event stream")),
+            Err(RecvError::Lagged(_)) => {
+                let snapshot = handle.get_session_snapshot(session.clone()).await?;
+                ensure!(
+                    snapshot.pending_script.is_none() && snapshot.retry_wait_millis.is_none(),
+                    "Turn stalled during event recovery"
+                );
+                match snapshot.turn_outcome {
+                    Some(TurnOutcome::Completed) => return Ok(()),
+                    Some(outcome) => return Err(eyre!("Turn did not complete: {outcome:?}")),
+                    None => continue,
+                }
+            }
+        };
         if matches!(event, Event::TurnCompleted { .. }) {
             return Ok(());
         }
