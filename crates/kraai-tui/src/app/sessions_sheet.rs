@@ -13,14 +13,15 @@ impl AppState {
             .list
             .iter()
             .filter(|session| {
-                format!(
-                    "{} {} {}",
-                    session.id,
-                    session.title.as_deref().unwrap_or_default(),
-                    session.workspace_dir
-                )
-                .to_lowercase()
-                .contains(&query)
+                query.is_empty()
+                    || format!(
+                        "{} {} {}",
+                        session.id,
+                        session.title.as_deref().unwrap_or_default(),
+                        session.workspace_dir
+                    )
+                    .to_lowercase()
+                    .contains(&query)
             })
             .partition(|session| self.in_this_workspace(session));
         here.into_iter().chain(elsewhere).collect()
@@ -53,10 +54,24 @@ impl App {
         self.request(RuntimeRequest::ListSessions);
     }
 
+    pub(super) fn refresh_sessions_if_needed(&mut self) {
+        if self.state.mode == UiMode::Sessions
+            || self.event_lag_session_resync_pending
+            || self.state.usage.cost_recovery_list_pending
+            || self.pending_session_model_save()
+        {
+            self.request(RuntimeRequest::ListSessions);
+        } else {
+            self.state.sessions.list.clear();
+        }
+    }
+
     pub(super) fn replace_sessions(&mut self, sessions: Vec<Session>) {
-        let highlighted = (self.state.mode == UiMode::Sessions)
-            .then(|| self.state.highlighted_session())
-            .flatten();
+        if self.state.mode != UiMode::Sessions {
+            self.state.sessions.list = sessions;
+            return;
+        }
+        let highlighted = self.state.highlighted_session();
         self.state.sessions.list = sessions;
         if let Some(index) = highlighted.as_ref().and_then(|id| {
             self.state

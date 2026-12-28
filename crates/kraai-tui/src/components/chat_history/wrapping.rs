@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use ratatui::style::Style;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -12,42 +14,41 @@ pub(super) fn push_prose(
     if width == 0 {
         return;
     }
-    let graphemes: Vec<_> = spans
+    let mut graphemes = spans
         .iter()
         .flat_map(|span| {
             span.text
                 .graphemes(true)
                 .map(move |text| (text, span.style, display_width(text)))
         })
-        .collect();
-    if graphemes.is_empty() {
+        .peekable();
+    if graphemes.peek().is_none() {
         lines.push(ChatHistory::single_span_line(String::new(), style));
         return;
     }
-    let mut remaining = graphemes.as_slice();
-    while !remaining.is_empty() {
-        let mut used = 0;
-        let mut end = 0;
+    let mut pending = VecDeque::new();
+    let mut used = 0;
+    while graphemes.peek().is_some() {
         let mut boundary = None;
-        let mut in_word = false;
-        for (index, &(text, _, size)) in remaining.iter().enumerate() {
+        let mut in_word = !pending.is_empty();
+        while let Some(&(text, style, size)) = graphemes.peek() {
             let whitespace = text.chars().all(char::is_whitespace);
             if whitespace && in_word {
-                boundary = Some(index);
+                boundary = Some(pending.len());
             }
             if used + size > width {
                 break;
             }
+            graphemes.next();
+            pending.push_back((text, style, size));
             used += size;
-            end = index + 1;
             in_word = !whitespace;
         }
-        let wrapped = end < remaining.len();
-        if wrapped && let Some(boundary) = boundary {
-            end = boundary;
-        }
+        let wrapped = graphemes.peek().is_some();
+        let end = boundary.filter(|_| wrapped).unwrap_or(pending.len());
         let mut row: Vec<RenderedSpan> = Vec::new();
-        for &(text, style, _) in remaining.iter().take(end) {
+        for (text, style, size) in pending.drain(..end) {
+            used -= size;
             if let Some(last) = row.last_mut()
                 && last.style == style
             {
@@ -63,14 +64,20 @@ pub(super) fn push_prose(
             spans: row,
             bg: style.bg,
         });
-        remaining = remaining.get(end.max(1)..).unwrap_or_default();
-        if wrapped {
-            while remaining
-                .first()
+        if end == 0 {
+            graphemes.next();
+        }
+        while let Some((_, _, size)) =
+            pending.pop_front_if(|(text, _, _)| text.chars().all(char::is_whitespace))
+        {
+            used -= size;
+        }
+        while pending.is_empty()
+            && graphemes
+                .peek()
                 .is_some_and(|(text, _, _)| text.chars().all(char::is_whitespace))
-            {
-                remaining = remaining.get(1..).unwrap_or_default();
-            }
+        {
+            graphemes.next();
         }
     }
 }

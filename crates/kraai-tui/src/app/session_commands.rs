@@ -48,6 +48,23 @@ impl App {
             return;
         }
 
+        self.submit_content(
+            message,
+            model_id,
+            provider_id,
+            types::SubmissionSource::Composer {
+                queued: is_queueing,
+            },
+        );
+    }
+
+    fn submit_content(
+        &mut self,
+        message: kraai_types::MessageContent,
+        model_id: String,
+        provider_id: String,
+        source: types::SubmissionSource,
+    ) {
         if let Some(session_id) = self.state.current_session_id.clone() {
             self.dispatch_send_message(
                 session_id,
@@ -55,9 +72,7 @@ impl App {
                 model_id,
                 provider_id,
                 self.state.models.selected_options.clone(),
-                types::SubmissionSource::Composer {
-                    queued: is_queueing,
-                },
+                source,
             );
             return;
         }
@@ -73,6 +88,9 @@ impl App {
             profile_id: self.state.agents.selected_profile_id.clone(),
         }) == RuntimeRequestDelivery::Disconnected
         {
+            if matches!(source, types::SubmissionSource::Pending) {
+                self.recover_message_draft(message);
+            }
             return;
         }
         self.state.sessions.pending_submit = Some(PendingSubmit {
@@ -83,7 +101,9 @@ impl App {
             provider_id,
             options: self.state.models.selected_options.clone(),
         });
-        self.clear_message_draft();
+        if matches!(source, types::SubmissionSource::Composer { .. }) {
+            self.clear_message_draft();
+        }
     }
 
     fn submission_model(&mut self) -> Option<(String, String)> {
@@ -210,11 +230,8 @@ impl App {
     }
 
     pub(super) fn maybe_send_startup_message(&mut self) {
-        if self.startup_message_sent {
-            return;
-        }
-
-        if !self.state.config_loaded
+        if self.startup_options.message.is_none()
+            || !self.state.config_loaded
             || self.state.sessions.pending_submit.is_some()
             || self.state.turn.is_streaming
         {
@@ -228,12 +245,19 @@ impl App {
             return;
         }
 
-        let Some(message) = self.startup_options.message.take() else {
+        let Some((model_id, provider_id)) = self.submission_model() else {
             return;
         };
-
-        self.startup_message_sent = true;
-        self.submit_message(message);
+        if let Some(message) = self.startup_options.message.take()
+            && !message.trim().is_empty()
+        {
+            self.submit_content(
+                message.into(),
+                model_id,
+                provider_id,
+                types::SubmissionSource::Pending,
+            );
+        }
     }
 
     pub(super) fn save_workspace_preferences(&mut self) {

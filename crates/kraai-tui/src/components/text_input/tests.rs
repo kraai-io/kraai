@@ -77,7 +77,7 @@ fn wraps_wide_graphemes_without_rendering_truncation() {
 
     let area = Rect::new(0, 0, 8, 4);
     let mut buffer = Buffer::empty(area);
-    TextInput::new(input, input.len(), &WrappedLines::default()).render(area, &mut buffer);
+    TextInput::new(input, input.len(), &WrappedLines::default()).draw(area, &mut buffer);
 
     assert_eq!(buffer[(1, 2)].symbol(), "好");
     assert_eq!(
@@ -117,7 +117,7 @@ fn multiline_layout_preserves_blank_lines_and_cursor_viewport() {
     assert_eq!(widget.get_height(area.width), 7);
     assert_eq!(widget.get_cursor_position(area), (3, 5));
     let mut buffer = Buffer::empty(area);
-    widget.render(area, &mut buffer);
+    widget.draw(area, &mut buffer);
     assert_eq!(buffer[(3, 4)].symbol(), "👩‍💻");
     assert_eq!(buffer[(3, 5)].symbol(), " ");
 }
@@ -129,7 +129,7 @@ fn prefix_shifts_the_cursor_and_takes_the_accent_colour() {
     let widget = TextInput::with_prefix("/model ", "son", 3, &wrapped);
     assert_eq!(widget.get_cursor_position(area), (11, 1));
     let mut buffer = Buffer::empty(area);
-    widget.render(area, &mut buffer);
+    widget.draw(area, &mut buffer);
     let row: String = (1..11).map(|x| buffer[(x, 1)].symbol()).collect();
     assert_eq!(row, "/model son");
     assert_eq!(buffer[(1, 1)].fg, crate::theme::ACCENT);

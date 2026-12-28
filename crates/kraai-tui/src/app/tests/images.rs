@@ -472,3 +472,38 @@ fn failed_submission_does_not_merge_an_identical_independent_draft() {
         "same message\n\nsame message"
     );
 }
+
+#[test]
+fn startup_submits_only_cli_text_and_preserves_the_live_draft() {
+    for import in ["none", "pending", "finished"] {
+        let mut harness = test_harness();
+        ready(&mut harness);
+        harness.app.startup_options.message = Some("  startup  ".into());
+        harness.app.set_input_text("still typing".into());
+        if import == "pending" {
+            begin_paste(&mut harness);
+        } else if import == "finished" {
+            paste(&mut harness);
+        }
+        let text = harness.app.state.composer.text.clone();
+        harness.app.maybe_send_startup_message();
+        let pending = harness.app.state.sessions.pending_submit.as_ref().unwrap();
+        assert_eq!(pending.message.as_text(), Some("  startup  "));
+        let creation_id = pending.creation_id;
+        harness
+            .app
+            .handle_runtime_response(RuntimeResponse::CreateSession {
+                creation_id,
+                result: Ok(SessionId::new("created")),
+            });
+        assert_eq!(harness.app.state.composer.text, text);
+        assert_eq!(
+            harness.app.state.composer.images.pending(),
+            import == "pending"
+        );
+        assert_eq!(
+            harness.app.state.composer.images.len(),
+            usize::from(import != "none")
+        );
+    }
+}

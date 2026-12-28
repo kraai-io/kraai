@@ -234,7 +234,7 @@ impl App {
                 result: Ok(()),
             } => {
                 let is_foreground = self.state.current_session_id.as_ref() == Some(&session_id);
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
                 if is_foreground {
                     self.state.agents.selected_profile_id = Some(profile_id);
                     self.save_workspace_preferences();

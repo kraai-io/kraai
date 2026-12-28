@@ -195,7 +195,7 @@ impl App {
                 self.request(RuntimeRequest::GetSessionSnapshot {
                     session_id: session_id.clone(),
                 });
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
             }
             Err(error) => {
                 if error.kind == RuntimeErrorKind::Conflict {
@@ -278,6 +278,14 @@ impl App {
             .entry(session_id.clone())
             .or_default()
             .is_running = Some(true);
+    }
+
+    pub(super) fn pending_session_model_save(&self) -> bool {
+        self.state
+            .models
+            .session_saves
+            .values()
+            .any(|save| save.desired.is_some() && save.in_flight.is_none() && !save.failed)
     }
 
     pub(super) fn refresh_session_model_saves(&mut self) {

@@ -73,7 +73,6 @@ pub struct App {
     startup_options: StartupOptions,
     persist_workspace_preferences: bool,
     sandbox_check: fn() -> Option<String>,
-    startup_message_sent: bool,
     startup_sync: StartupSync,
     state: AppState,
     last_statusline_animation_tick: Option<Instant>,

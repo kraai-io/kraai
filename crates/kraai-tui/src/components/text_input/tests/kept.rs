@@ -162,7 +162,7 @@ fn assert_matches_whole_text(text: &str, cursor: usize, area: Rect, wrapped: &Wr
     let below = whole.cursor_in(whole.row + 1);
     assert_eq!(input().cursor_below(area.width), below, "{context}");
     let mut buffer = Buffer::empty(area);
-    input().render(area, &mut buffer);
+    assert_eq!(input().draw(area, &mut buffer), Some(position));
     assert_eq!(buffer, whole.drawn(area, 0), "{context}");
 }
 
@@ -237,7 +237,7 @@ fn a_prefix_matches_a_wrap_of_the_whole_text() {
             let position = input().get_cursor_position(area);
             assert_eq!(position, expected.cursor_position(area));
             let mut buffer = Buffer::empty(area);
-            input().render(area, &mut buffer);
+            assert_eq!(input().draw(area, &mut buffer), Some(position));
             assert_eq!(buffer, expected.drawn(area, prefix_len));
         }
     }

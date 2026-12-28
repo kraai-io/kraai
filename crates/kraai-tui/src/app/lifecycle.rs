@@ -2,7 +2,7 @@ use super::runtime_bridge::{RuntimeEventBridgeMessage, spawn_event_bridge, spawn
 use super::types::{RuntimeRequest, StartupOptions, UiMode};
 use super::ui::{activity_text, format_token_count};
 use super::{App, AppState, STATUSLINE_ANIMATION_INTERVAL, StartupSync};
-use super::{cursor, frame_pacer, input, refreshes, ui};
+use super::{cursor, frame_pacer, input, refreshes};
 use crate::components::running_dot;
 use color_eyre::eyre::Result;
 use kraai_runtime::RuntimeHandle;
@@ -35,7 +35,6 @@ impl App {
             startup_options,
             persist_workspace_preferences: true,
             sandbox_check: || None,
-            startup_message_sent: false,
             startup_sync: StartupSync::WaitingForRuntime,
             state,
             last_statusline_animation_tick: None,
@@ -126,24 +125,13 @@ impl App {
 
             terminal.draw(|frame| {
                 let area = frame.area();
-                frame.render_widget(&self.state, area);
-
-                cursor.position = None;
-                let [_, _, input_area] = ui::chat_layout(&self.state, area);
                 if self.state.mode == UiMode::Chat {
-                    self.state.composer.width = input_area.width;
+                    self.state.composer.width = area.width;
                 }
-                if self.state.composer_cursor_enabled()
-                    && input_area.width > 0
-                    && input_area.height > 0
-                {
-                    cursor.position = Some(
-                        self.state
-                            .composer_input()
-                            .get_cursor_position(input_area)
-                            .into(),
-                    );
-                }
+                cursor.position = self
+                    .state
+                    .render_frame(area, frame.buffer_mut())
+                    .map(Into::into);
                 if let Some(position) = cursor.position
                     && (!self.state.cursor_preferences.custom_blink() || cursor.visible)
                 {

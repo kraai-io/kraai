@@ -50,7 +50,6 @@ fn test_harness() -> TestHarness {
             startup_options: StartupOptions::default(),
             persist_workspace_preferences: false,
             sandbox_check: || None,
-            startup_message_sent: false,
             startup_sync: super::StartupSync::Complete,
             state: AppState::default(),
             last_statusline_animation_tick: None,
@@ -370,12 +369,12 @@ fn background_script_approval_does_not_replace_foreground_state() {
             .map(|script| script.execution_id.as_str()),
         Some("foreground-execution")
     );
-    assert!(
-        harness
-            .drain_requests()
-            .iter()
-            .any(|request| matches!(request, RuntimeRequest::ListSessions))
-    );
+    assert!(harness.drain_requests().is_empty());
+    harness.app.open_sessions_sheet();
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::ListSessions]
+    ));
 }
 
 #[test]
