@@ -4,6 +4,7 @@
 
 mod catalog;
 mod chat;
+mod context;
 mod fixtures;
 mod images;
 mod nushell;

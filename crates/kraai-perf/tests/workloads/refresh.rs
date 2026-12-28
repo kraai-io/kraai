@@ -73,3 +73,69 @@ async fn save_requests(persistence: &Persistence, session: &SessionId) -> Result
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn growing_remote_stream() -> Result<()> {
+    use kraai_persistence::{AppendMessageRequest, StreamDelta};
+    use kraai_types::{AssistantPhase, ConversationItem, MessageStatus, StreamId};
+
+    const BATCHES: u64 = 64;
+    const BATCH_SIZE: u64 = 64;
+
+    let directory = fixtures::directory()?;
+    let writer = Persistence::open(directory.path()).await?;
+    let observer = Persistence::open(directory.path()).await?;
+    let session = history::create_session(&writer, directory.path()).await?;
+    writer.sessions().claim_turn(&session).await?;
+    let message = writer
+        .conversations()
+        .append_message(AppendMessageRequest {
+            session_id: session.clone(),
+            content: ConversationItem::Assistant { items: Vec::new() },
+            status: MessageStatus::Streaming {
+                stream_id: StreamId::new("remote"),
+            },
+            agent_profile_id: None,
+            generation: None,
+            title_if_first_message: None,
+        })
+        .await?
+        .message;
+
+    let mut expected = String::new();
+    for batch in 0..BATCHES {
+        let first = batch * BATCH_SIZE;
+        let mut deltas = Vec::new();
+        for sequence in first..first + BATCH_SIZE {
+            let text = format!("delta {sequence:04}\n");
+            expected.push_str(&text);
+            deltas.push(StreamDelta::Text {
+                index: 0,
+                phase: AssistantPhase::FinalAnswer,
+                text,
+            });
+        }
+        writer
+            .messages()
+            .append_stream_deltas(&message.id, first, &deltas)
+            .await?;
+
+        let snapshot = section_async(async {
+            observer
+                .messages()
+                .read_conversation(&session, SNAPSHOT_HISTORY_LIMIT)
+                .await
+        })
+        .await?
+        .ok_or_eyre("The remote chat disappeared")?;
+        let streamed = snapshot
+            .history
+            .get(&message.id)
+            .ok_or_eyre("The streaming message disappeared")?;
+        ensure!(
+            streamed.display_text() == expected,
+            "Remote stream text differs after batch {batch}"
+        );
+    }
+    Ok(())
+}
