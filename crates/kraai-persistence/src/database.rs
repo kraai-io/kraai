@@ -149,7 +149,14 @@ impl Database {
             let Some(remaining) = BUSY_TIMEOUT.checked_sub(started.elapsed()) else {
                 return false;
             };
-            let delay = Duration::from_micros(rand::rng().random_range(500..=5_000));
+            let window = match attempt {
+                0 => 50..=250,
+                1 => 100..=500,
+                2 => 200..=1_000,
+                3 => 400..=2_000,
+                _ => 500..=5_000,
+            };
+            let delay = Duration::from_micros(rand::rng().random_range(window));
             std::thread::sleep(delay.min(remaining));
             true
         }))?;

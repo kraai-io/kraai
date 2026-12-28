@@ -158,7 +158,15 @@ pub fn run_stdio(
     builder: kraai_runtime::RuntimeBuilder,
     options: Options,
 ) -> color_eyre::Result<()> {
-    tokio::runtime::Runtime::new()?.block_on(run(builder, options))
+    let mut executor = tokio::runtime::Builder::new_multi_thread();
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        executor.worker_threads(workers.min(2));
+    }
+    executor
+        .enable_all()
+        .build()?
+        .block_on(run(builder, options))
 }
 
 async fn run(builder: kraai_runtime::RuntimeBuilder, options: Options) -> color_eyre::Result<()> {
