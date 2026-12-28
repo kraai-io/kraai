@@ -92,12 +92,14 @@ impl RuntimeCore {
                         continue;
                     }
                 }
-                let sessions = runtime.session_store.owned_turns();
-                for (session, expected) in sessions {
-                    if cancelling.contains(&session) {
-                        continue;
-                    }
-                    if let Err(error) = runtime.session_store.renew_turn(&session).await {
+                let mut sessions = runtime.session_store.owned_turns();
+                sessions.retain(|(session, _)| !cancelling.contains(session));
+                for (session, expected, error) in runtime.session_store.renew_turns(&sessions).await
+                {
+                    if runtime
+                        .session_store
+                        .lease_token_matches(&session, expected)
+                    {
                         runtime.send_session_error(
                             &session,
                             format!("Session lease renewal failed: {error}"),

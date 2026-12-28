@@ -42,6 +42,22 @@ fn lease_expiry(now: i64, duration: Duration) -> Result<i64> {
         .ok_or_else(|| eyre!("Lease expiry overflow"))
 }
 
+fn renew(connection: &Connection, session: &SessionId, expected: i64, expiry: i64) -> Result<()> {
+    let updated = connection
+        .prepare_cached(
+            "UPDATE sessions SET lease_expires_at = ?3
+             WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
+        )?
+        .execute(params![session.as_str(), expected, expiry])?;
+    ensure!(
+        updated == 1,
+        kraai_execution_types::DomainError::conflict(format!(
+            "Ownership of session {session} was lost"
+        ))
+    );
+    Ok(())
+}
+
 impl SqliteSessionStore {
     pub async fn observe(&self, session_id: &SessionId) -> Result<Option<SessionObservation>> {
         let session = session_id.clone();
@@ -133,27 +149,98 @@ impl SqliteSessionStore {
             .leases()
             .get(session_id)
             .ok_or_else(|| eyre!("Session is not owned by this runtime"))?;
-        let session = session_id.clone();
+        self.renew_expected(session_id.clone(), expected).await
+    }
+
+    async fn renew_expected(&self, session: SessionId, expected: i64) -> Result<()> {
         let duration = self.turn_lease_duration;
         self.database
             .transaction(move |connection, _| {
-                let updated = connection
+                renew(
+                    connection,
+                    &session,
+                    expected,
+                    lease_expiry(now_nanos()?, duration)?,
+                )
+            })
+            .await
+    }
+
+    pub async fn renew_turns(
+        &self,
+        turns: &[(SessionId, i64)],
+    ) -> Vec<(SessionId, i64, color_eyre::Report)> {
+        if turns.is_empty() {
+            return Vec::new();
+        }
+        let batch = turns.to_vec();
+        let duration = self.turn_lease_duration;
+        let result = self
+            .database
+            .transaction(move |connection, leases| {
+                let expiry = lease_expiry(now_nanos()?, duration)?;
+                let mut failed = Vec::new();
+                for (session, expected) in batch {
+                    if leases.get(&session) != Some(expected) {
+                        continue;
+                    }
+                    if let Err(error) = renew(connection, &session, expected, expiry) {
+                        if !error.is::<kraai_execution_types::DomainError>() {
+                            return Err(error);
+                        }
+                        failed.push((session, expected, error));
+                    }
+                }
+                Ok(failed)
+            })
+            .await;
+        let error = match result {
+            Ok(failed) => return failed,
+            Err(error) => error,
+        };
+        let busy = error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code)
+            == Some(rusqlite::ErrorCode::DatabaseBusy);
+        let mut failed = Vec::new();
+        for (session, expected) in turns {
+            if !self.lease_token_matches(session, *expected) {
+                continue;
+            }
+            if busy
+                && self
+                    .lease_still_active(session, *expected)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::warn!(%session, "Database busy, retrying lease renewal on the next heartbeat");
+                continue;
+            }
+            if !busy && turns.len() > 1 {
+                if let Err(error) = self.renew_expected(session.clone(), *expected).await {
+                    failed.push((session.clone(), *expected, error));
+                }
+            } else {
+                failed.push((session.clone(), *expected, eyre!("{error:#}")));
+            }
+        }
+        failed
+    }
+
+    async fn lease_still_active(&self, session: &SessionId, expected: i64) -> Result<bool> {
+        let session = session.clone();
+        self.database
+            .read(move |connection, _| {
+                Ok(connection
                     .prepare_cached(
-                        "UPDATE sessions SET lease_expires_at = ?3
-                         WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
+                        "SELECT lease_active AND lease_token = ?2 AND lease_expires_at > ?3
+                         FROM sessions WHERE id = ?1",
                     )?
-                    .execute(params![
-                        session.as_str(),
-                        expected,
-                        lease_expiry(now_nanos()?, duration)?
-                    ])?;
-                ensure!(
-                    updated == 1,
-                    kraai_execution_types::DomainError::conflict(format!(
-                        "Ownership of session {session} was lost"
-                    ))
-                );
-                Ok(())
+                    .query_row(params![session.as_str(), expected, now_nanos()?], |row| {
+                        row.get(0)
+                    })
+                    .optional()?
+                    .unwrap_or(false))
             })
             .await
     }

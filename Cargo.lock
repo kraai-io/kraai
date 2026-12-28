@@ -3405,6 +3405,7 @@ dependencies = [
  "kraai-test-support",
  "kraai-types",
  "nix 0.32.0",
+ "rand 0.10.5",
  "rusqlite",
  "serde",
  "serde_json",

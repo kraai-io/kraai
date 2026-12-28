@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Context, Result, ensure, eyre};
 use kraai_types::SessionId;
+use rand::RngExt;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
     params, types::ValueRef,
@@ -17,7 +18,8 @@ pub(crate) const SCHEMA_VERSION: i64 = 9;
 const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
     WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+static WRITERS: LazyLock<crate::keyed_locks::KeyedLocks<PathBuf>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
 pub(crate) struct LeaseTokens(Mutex<BTreeMap<SessionId, i64>>);
@@ -53,6 +55,7 @@ impl LeaseTokens {
 pub struct Database {
     path: PathBuf,
     writer: Arc<Mutex<Option<Connection>>>,
+    queue: Arc<tokio::sync::OnceCell<Arc<tokio::sync::Mutex<()>>>>,
     initialized: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     readers: Arc<Mutex<Vec<Connection>>>,
@@ -65,6 +68,7 @@ impl Database {
         Self {
             path: directory.join("kraai.sqlite3"),
             writer: Arc::default(),
+            queue: Arc::default(),
             initialized: Arc::default(),
             closed: Arc::default(),
             readers: Arc::default(),
@@ -128,9 +132,20 @@ impl Database {
     }
 
     fn connect(&self) -> Result<Connection> {
-        let connection = Connection::open(&self.path)
+        let mut connection = Connection::open(&self.path)
             .with_context(|| format!("Failed to open database {}", self.path.display()))?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
+        let mut started = Instant::now();
+        connection.busy_handler(Some(move |attempt| {
+            if attempt == 0 {
+                started = Instant::now();
+            }
+            let Some(remaining) = BUSY_TIMEOUT.checked_sub(started.elapsed()) else {
+                return false;
+            };
+            let delay = Duration::from_micros(rand::rng().random_range(500..=5_000));
+            std::thread::sleep(delay.min(remaining));
+            true
+        }))?;
         // Otherwise SQLite parses a cached statement again whenever a parameter that its query
         // planner compared with a literal is bound.
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
@@ -240,10 +255,15 @@ impl Database {
         &self,
         operation: impl FnOnce(&mut Connection, &LeaseTokens) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        let queue = self.queue.get_or_init(|| WRITERS.shared(&self.path)).await;
+        let permit = queue.clone().lock_owned().await;
         let database = self.clone();
-        tokio::task::spawn_blocking(move || database.with_writer(operation))
-            .await
-            .context("Database task failed")?
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            database.with_writer(operation)
+        })
+        .await
+        .context("Database task failed")?
     }
 
     pub(crate) async fn transaction<T: Send + 'static>(
