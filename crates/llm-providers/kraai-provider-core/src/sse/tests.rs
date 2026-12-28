@@ -39,6 +39,31 @@ async fn fragmented_empty_data_and_whitespace_keep_event_boundaries() {
 }
 
 #[tokio::test]
+async fn bare_cr_dispatches_without_waiting_for_lf_or_eof() {
+    let payload = b"data: first\r\rdata: second\r\ndata: third\n\rdata: [DONE]\r\r";
+    for size in 1..=payload.len() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let source = stream::iter(payload.chunks(size).map(Ok)).chain(stream::pending());
+        kraai_test_support::hang_guard(forward_sse_events(source, tx))
+            .await
+            .unwrap();
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event.unwrap());
+        }
+        assert_eq!(
+            events,
+            [
+                SseEvent::Data("first".into()),
+                SseEvent::Data("second\nthird".into()),
+                SseEvent::Done,
+            ],
+            "chunk size {size}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn done_discards_invalid_and_oversized_trailing_data() {
     let mut payload = b"data: first\n\ndata: [DONE]\n\n".to_vec();
     payload.extend(std::iter::repeat_n(0xff, MAX_SSE_EVENT_BYTES + 1));
