@@ -1,8 +1,9 @@
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use color_eyre::eyre::{Report, Result, eyre};
-use kraai_types::{Message, MessageId};
+use kraai_types::{Message, MessageId, MessageStatus};
 use rusqlite::Connection;
 
 use crate::MessageStore;
@@ -21,7 +22,7 @@ pub(crate) struct HistoryChain<'a> {
     connection: &'a Connection,
     streams: Option<&'a StreamCache>,
     next: Option<MessageId>,
-    visited: HashSet<MessageId>,
+    visited: HashMap<MessageId, bool>,
 }
 
 impl<'a> HistoryChain<'a> {
@@ -30,7 +31,7 @@ impl<'a> HistoryChain<'a> {
             connection,
             streams: None,
             next: from,
-            visited: HashSet::new(),
+            visited: HashMap::new(),
         }
     }
 
@@ -42,7 +43,9 @@ impl<'a> HistoryChain<'a> {
     pub(crate) fn messages(&mut self, limit: usize) -> Result<Vec<Message>> {
         let mut messages = Vec::new();
         while messages.len() < limit
-            && let Some(message) = self.advance(read_message, |message| &message.parent_id)?
+            && let Some(message) = self.advance(read_message, |message| {
+                (&message.parent_id, &message.status)
+            })?
         {
             messages.push(message);
         }
@@ -55,10 +58,7 @@ impl<'a> HistoryChain<'a> {
 
     pub(crate) fn skip(&mut self, count: usize) -> Result<()> {
         for _ in 0..count {
-            if self
-                .advance(read_outline, |outline| &outline.parent_id)?
-                .is_none()
-            {
+            if self.advance_outline()?.is_none() {
                 break;
             }
         }
@@ -71,28 +71,45 @@ impl<'a> HistoryChain<'a> {
     ) -> Result<Vec<MessageOutline>> {
         let mut outlines = Vec::new();
         while (end.is_none() || self.next_id() != end)
-            && let Some(outline) = self.advance(read_outline, |outline| &outline.parent_id)?
+            && let Some(outline) = self.advance_outline()?
         {
             outlines.push(outline);
         }
         Ok(outlines)
     }
 
+    fn advance_outline(&mut self) -> Result<Option<MessageOutline>> {
+        self.advance(read_outline, |outline| {
+            (&outline.parent_id, &outline.status)
+        })
+    }
+
     fn advance<T>(
         &mut self,
         read: impl FnOnce(&Connection, &str, Option<&StreamCache>) -> Result<Option<T>>,
-        parent: impl FnOnce(&T) -> &Option<MessageId>,
+        metadata: impl FnOnce(&T) -> (&Option<MessageId>, &MessageStatus),
     ) -> Result<Option<T>> {
         let Some(id) = self.next.take() else {
             return Ok(None);
         };
-        if !self.visited.insert(id.clone()) {
-            return Err(history_cycle(&id));
-        }
-        let message = read(self.connection, id.as_str(), self.streams)?
-            .ok_or_else(|| missing_history_message(&id))?;
-        self.next.clone_from(parent(&message));
+        let entry = match self.visited.entry(id) {
+            Entry::Occupied(entry) => return Err(history_cycle(entry.key())),
+            Entry::Vacant(entry) => entry,
+        };
+        let message = read(self.connection, entry.key().as_str(), self.streams)?
+            .ok_or_else(|| missing_history_message(entry.key()))?;
+        let (parent, status) = metadata(&message);
+        entry.insert(matches!(status, MessageStatus::Streaming { .. }));
+        self.next.clone_from(parent);
         Ok(Some(message))
+    }
+}
+
+impl Drop for HistoryChain<'_> {
+    fn drop(&mut self) {
+        if let Some(streams) = self.streams {
+            streams.evict_where(|id| self.visited.get(id).is_some_and(|&streaming| !streaming));
+        }
     }
 }
 
