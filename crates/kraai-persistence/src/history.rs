@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use color_eyre::eyre::{Report, Result, eyre};
 use kraai_types::{Message, MessageId};
@@ -6,7 +7,7 @@ use rusqlite::Connection;
 
 use crate::MessageStore;
 use crate::outline::{MessageOutline, read_outline};
-use crate::stream_deltas::read_message;
+use crate::stream_deltas::{StreamCache, read_message};
 
 pub(crate) fn missing_history_message(id: &MessageId) -> Report {
     eyre!("Message {id} disappeared while reading session history")
@@ -18,6 +19,7 @@ pub(crate) fn history_cycle(id: &MessageId) -> Report {
 
 pub(crate) struct HistoryChain<'a> {
     connection: &'a Connection,
+    streams: Option<&'a StreamCache>,
     next: Option<MessageId>,
     visited: HashSet<MessageId>,
 }
@@ -26,9 +28,15 @@ impl<'a> HistoryChain<'a> {
     pub(crate) fn new(connection: &'a Connection, from: Option<MessageId>) -> Self {
         Self {
             connection,
+            streams: None,
             next: from,
             visited: HashSet::new(),
         }
+    }
+
+    pub(crate) fn with_streams(mut self, streams: &'a StreamCache) -> Self {
+        self.streams = Some(streams);
+        self
     }
 
     pub(crate) fn messages(&mut self, limit: usize) -> Result<Vec<Message>> {
@@ -72,7 +80,7 @@ impl<'a> HistoryChain<'a> {
 
     fn advance<T>(
         &mut self,
-        read: impl FnOnce(&Connection, &str) -> Result<Option<T>>,
+        read: impl FnOnce(&Connection, &str, Option<&StreamCache>) -> Result<Option<T>>,
         parent: impl FnOnce(&T) -> &Option<MessageId>,
     ) -> Result<Option<T>> {
         let Some(id) = self.next.take() else {
@@ -81,8 +89,8 @@ impl<'a> HistoryChain<'a> {
         if !self.visited.insert(id.clone()) {
             return Err(history_cycle(&id));
         }
-        let message =
-            read(self.connection, id.as_str())?.ok_or_else(|| missing_history_message(&id))?;
+        let message = read(self.connection, id.as_str(), self.streams)?
+            .ok_or_else(|| missing_history_message(&id))?;
         self.next.clone_from(parent(&message));
         Ok(Some(message))
     }
@@ -92,7 +100,7 @@ impl<'a> HistoryChain<'a> {
 /// logarithmic number of store round trips.
 pub struct HistoryCursor<'a> {
     store: &'a dyn MessageStore,
-    overlay: Option<&'a HashMap<MessageId, Message>>,
+    overlay: Option<&'a HashMap<MessageId, Arc<Message>>>,
     next: Option<MessageId>,
     visited: HashSet<MessageId>,
     page_size: usize,
@@ -109,7 +117,7 @@ impl<'a> HistoryCursor<'a> {
         }
     }
 
-    pub fn with_overlay(mut self, overlay: &'a HashMap<MessageId, Message>) -> Self {
+    pub fn with_overlay(mut self, overlay: &'a HashMap<MessageId, Arc<Message>>) -> Self {
         self.overlay = Some(overlay);
         self
     }
@@ -139,7 +147,7 @@ impl<'a> HistoryCursor<'a> {
         let overlay = self.overlay;
         let mut page = Vec::new();
         while let Some(message) = overlay.and_then(|overlay| overlay.get(&cursor)) {
-            self.push(&mut page, cursor, message.clone())?;
+            self.push(&mut page, cursor, message.as_ref().clone())?;
             match message.parent_id.clone() {
                 Some(parent) if page.len() < self.page_size => cursor = parent,
                 _ => return Ok(Some(self.finish_page(page))),
@@ -157,7 +165,7 @@ impl<'a> HistoryCursor<'a> {
             requested = message.parent_id.clone();
             let message = overlay
                 .and_then(|overlay| overlay.get(&id))
-                .cloned()
+                .map(|message| message.as_ref().clone())
                 .unwrap_or(message);
             self.push(&mut page, id, message)?;
         }

@@ -12,7 +12,7 @@ use kraai_provider_core::{
     base_url_field, checked_base_url, send_with_retry, stream_sse_data, validate_base_url,
 };
 use kraai_types::{ModelId, ProviderId};
-use reqwest::header::{ACCEPT, HeaderValue};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
 use reqwest::{RequestBuilder, Response};
 use serde_json::Value;
 
@@ -191,11 +191,13 @@ impl AnthropicProvider {
         context: &ProviderRequestContext,
     ) -> Result<Response> {
         let client = self.client.get().await?;
+        let encoded = bytes::Bytes::from(serde_json::to_vec(body)?);
         let response = send_with_retry("messages", &DEFAULT_HTTP_RETRY_POLICY, context, || {
             let mut builder = self
                 .api_request(client.post(format!("{}/messages", self.base_url)))
                 .header(ACCEPT, HeaderValue::from_static("text/event-stream"))
-                .json(body);
+                .header(CONTENT_TYPE, "application/json")
+                .body(encoded.clone());
             for (name, value) in headers {
                 builder = builder.header(name, value);
             }

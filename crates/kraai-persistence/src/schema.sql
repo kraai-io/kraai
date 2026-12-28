@@ -43,6 +43,27 @@ CREATE TABLE IF NOT EXISTS stream_deltas (
     data TEXT NOT NULL,
     PRIMARY KEY (message_id, sequence)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS stream_prefixes (
+    epoch INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id TEXT NOT NULL UNIQUE,
+    through INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS stream_insert AFTER INSERT ON stream_deltas
+BEGIN
+    DELETE FROM stream_prefixes WHERE message_id = NEW.message_id AND through >= NEW.sequence;
+    UPDATE stream_prefixes SET through = NEW.sequence WHERE message_id = NEW.message_id;
+    INSERT INTO stream_prefixes(message_id, through)
+        SELECT NEW.message_id, (SELECT MAX(sequence) FROM stream_deltas WHERE message_id = NEW.message_id)
+        WHERE NOT EXISTS (SELECT 1 FROM stream_prefixes WHERE message_id = NEW.message_id);
+END;
+CREATE TRIGGER IF NOT EXISTS stream_update AFTER UPDATE ON stream_deltas
+BEGIN
+    DELETE FROM stream_prefixes WHERE message_id IN (OLD.message_id, NEW.message_id);
+END;
+CREATE TRIGGER IF NOT EXISTS stream_delete AFTER DELETE ON stream_deltas
+BEGIN
+    DELETE FROM stream_prefixes WHERE message_id = OLD.message_id;
+END;
 CREATE TABLE IF NOT EXISTS queued_messages (
     session_id TEXT NOT NULL,
     sequence INTEGER NOT NULL,

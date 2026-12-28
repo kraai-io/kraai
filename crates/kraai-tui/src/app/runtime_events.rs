@@ -111,12 +111,12 @@ impl App {
                     self.set_error(format!("Session error: {error}"));
                     self.request_sync_for_session(&session_id);
                 } else {
-                    self.request(RuntimeRequest::ListSessions);
+                    self.refresh_sessions_if_needed();
                 }
             }
             Event::StreamStart { session_id, .. } => {
                 self.mark_session_model_active(&session_id);
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
                     return;
                 }
@@ -186,7 +186,7 @@ impl App {
                 activity,
                 ..
             } => {
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     self.state.turn.is_streaming =
                         activity == kraai_runtime::SessionActivity::Streaming;
@@ -217,7 +217,7 @@ impl App {
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
                     self.request_sync_for_session(&session_id);
                 }
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
             }
             Event::StreamError {
                 session_id, error, ..
@@ -236,7 +236,7 @@ impl App {
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
                     self.request_sync_for_session(&session_id);
                 }
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
             }
             Event::StreamCancelled { session_id, .. } => {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
@@ -252,7 +252,7 @@ impl App {
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
                     self.request_sync_for_session(&session_id);
                 }
-                self.request(RuntimeRequest::ListSessions);
+                self.refresh_sessions_if_needed();
             }
             Event::StreamRestarted {
                 session_id,
@@ -290,7 +290,7 @@ impl App {
                     self.set_error(format!("Continuation failed: {error}"));
                     self.request_sync_for_session(&session_id);
                 } else {
-                    self.request(RuntimeRequest::ListSessions);
+                    self.refresh_sessions_if_needed();
                 }
             }
             Event::HistoryUpdated { session_id } => {
@@ -300,7 +300,7 @@ impl App {
                     self.request(RuntimeRequest::GetSessionSnapshot {
                         session_id: session_id.clone(),
                     });
-                    self.request(RuntimeRequest::ListSessions);
+                    self.refresh_sessions_if_needed();
                 }
             }
             Event::ProviderAuthUpdated { status } => {
@@ -319,7 +319,7 @@ impl App {
             }
             Event::ScriptApprovalRequested { session_id, script } => {
                 if self.state.current_session_id.as_ref() != Some(&session_id) {
-                    self.request(RuntimeRequest::ListSessions);
+                    self.refresh_sessions_if_needed();
                     return;
                 }
                 if !apply_state {
@@ -341,7 +341,7 @@ impl App {
                     self.state.turn.script_phase = ScriptPhase::Idle;
                     self.state.turn.profile_lock_stale_after_terminal_event = false;
                 } else {
-                    self.request(RuntimeRequest::ListSessions);
+                    self.refresh_sessions_if_needed();
                 }
             }
         }

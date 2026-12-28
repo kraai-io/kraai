@@ -388,13 +388,16 @@ impl RuntimeCore {
                     let streaming_sessions = agent.streaming_session_ids().await;
                     let mut sessions: Vec<_> = sessions
                         .into_iter()
-                        .map(|session| Session {
-                            profile_locked: agent.is_profile_locked(&session.id),
-                            waiting_for_approval: self.sessions.activity(&session.id)
-                                == ActivityKind::AwaitingApproval,
-                            is_streaming: streaming_sessions.contains(&session.id),
-                            is_running: agent.is_turn_active(&session.id),
-                            ..Session::from_session_meta(session)
+                        .map(|session| {
+                            let is_running = agent.is_turn_active(&session.id);
+                            Session {
+                                profile_locked: is_running,
+                                waiting_for_approval: self.sessions.activity(&session.id)
+                                    == ActivityKind::AwaitingApproval,
+                                is_streaming: streaming_sessions.contains(&session.id),
+                                is_running,
+                                ..Session::from_session_meta(session)
+                            }
                         })
                         .collect();
                     let foreign = self.session_store.foreign_session_activity().await?;

@@ -65,16 +65,18 @@ impl HintScan {
 
     pub(crate) fn push(&mut self, stream: OutputStream, bytes: &[u8]) {
         let mut partial = std::mem::take(&mut self.lines(stream).partial);
-        partial.extend_from_slice(bytes);
-        let mut start = 0;
-        while let Some(end) = partial
-            .get(start..)
-            .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
-        {
-            self.line(stream, partial.get(start..start + end).unwrap_or_default());
-            start += end + 1;
+        let mut lines = bytes.split(|byte| *byte == b'\n');
+        let tail = lines.next_back().unwrap_or_default();
+        for line in lines {
+            if partial.is_empty() {
+                self.line(stream, line);
+            } else {
+                partial.extend_from_slice(line);
+                self.line(stream, &partial);
+                partial.clear();
+            }
         }
-        partial.drain(..start);
+        partial.extend_from_slice(tail);
         if partial.len() > MAX_LINE_BYTES {
             self.line(stream, &partial);
             let carry = partial.split_off(partial.len() - LINE_CARRY_BYTES);

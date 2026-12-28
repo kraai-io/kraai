@@ -49,7 +49,12 @@ test('sessions, settings, structured errors, subscriptions and shutdown', { time
   const events = runtime.subscribe();
   const pending = events.next();
   events.close();
-  assert.deepEqual(await pending, { type: 'closed' });
+  const [closed] = await Promise.all([
+    pending,
+    assert.rejects(events.next(), /only one pending next\(\) is allowed/),
+  ]);
+  assert.deepEqual(closed, { type: 'closed' });
+  assert.deepEqual(await events.next(), { type: 'closed' });
   const second = runtime.subscribe();
   const read = second.next();
   unwrap(await runtime.shutdown());

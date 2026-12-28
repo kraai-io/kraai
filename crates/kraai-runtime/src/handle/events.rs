@@ -19,6 +19,7 @@ pub(crate) struct RuntimeEventSender {
 
 struct EventState {
     tx: broadcast::Sender<RuntimeEvent>,
+    timer_updates: broadcast::Sender<SessionId>,
     sessions: std::collections::HashMap<SessionId, broadcast::Sender<RuntimeEvent>>,
     capacity: usize,
     sequence: u64,
@@ -33,6 +34,7 @@ impl RuntimeEventSender {
         Self {
             state: Arc::new(Mutex::new(EventState {
                 tx,
+                timer_updates: broadcast::channel(capacity).0,
                 sessions: Default::default(),
                 capacity,
                 sequence: 0,
@@ -107,9 +109,18 @@ impl RuntimeEventSender {
             sequence: state.sequence,
             event,
         };
+        if let Event::TurnTimingChanged { session_id, .. } = &event.event {
+            let _ = state.timer_updates.send(session_id.clone());
+        }
         if let Some(session_id) = event.event.session_id() {
             if let Some(sender) = state.sessions.get(session_id) {
-                let _ = sender.send(event.clone());
+                if state.tx.receiver_count() == 0 {
+                    let _ = sender.send(event);
+                    return;
+                }
+                if sender.receiver_count() > 0 {
+                    let _ = sender.send(event.clone());
+                }
             }
         } else if matches!(event.event, Event::ServiceError { .. }) {
             for sender in state.sessions.values() {
@@ -242,6 +253,14 @@ impl RuntimeEventSender {
             outcome: state.outcomes.get(session_id).cloned(),
             retry_until: state.retries.get(session_id).copied(),
         }
+    }
+
+    pub(crate) fn subscribe_timers(&self) -> broadcast::Receiver<SessionId> {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .timer_updates
+            .subscribe()
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {

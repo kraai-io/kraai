@@ -44,33 +44,32 @@ pub(crate) fn normalize_conversation(
         provider_id,
         <crate::AnthropicFactory as kraai_provider_core::ProviderFactory>::TYPE_ID,
     ) {
-        let item = item.into_owned();
-        if leading && let ConversationItem::System { text } = &item {
+        let item = item.as_ref();
+        if leading && let ConversationItem::System { text } = item {
             conversation.system.push(text_block(text));
             continue;
         }
         leading = false;
         match item {
-            ConversationItem::Compaction { payload, .. } => compactions.push(payload),
-            ConversationItem::System { text } => {
-                turns.push((Role::System, vec![text_block(&text)]))
-            }
+            ConversationItem::Compaction { payload, .. } => compactions.push(payload.clone()),
+            ConversationItem::System { text } => turns.push((Role::System, vec![text_block(text)])),
             ConversationItem::FileContext { text } => {
-                push(&mut turns, Role::User, [text_block(&text)]);
+                push(&mut turns, Role::User, [text_block(text)]);
             }
             ConversationItem::User { content } => {
-                push(&mut turns, Role::User, content_blocks(&content, images)?);
+                push(&mut turns, Role::User, content_blocks(content, images)?);
             }
             ConversationItem::Assistant { items } => {
                 let mut blocks = Vec::new();
                 for item in items {
                     match item {
-                        AssistantItem::Reasoning { payload, .. } => blocks.push(payload),
+                        AssistantItem::Reasoning { payload, .. } => blocks.push(payload.clone()),
                         AssistantItem::Text { text, .. } if text.is_empty() => {}
-                        AssistantItem::Text { text, .. } => blocks.push(text_block(&text)),
+                        AssistantItem::Text { text, .. } => blocks.push(text_block(text)),
                         AssistantItem::ScriptCall(call) => {
                             conversation.has_tool_history = true;
-                            let input = replayed_input(call.input, call.arguments_error.is_some())?;
+                            let input =
+                                replayed_input(call.input.clone(), call.arguments_error.is_some())?;
                             blocks.push(json!({
                                 "type": "tool_use",
                                 "id": call.call_id,
@@ -104,16 +103,26 @@ pub(crate) fn normalize_conversation(
     }
     conversation.messages = turns
         .into_iter()
-        .map(|(role, mut content)| match role {
-            Role::System => json!({"role": role.name(), "content": content
-                .iter()
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .collect::<String>()}),
-            Role::User => {
-                content.sort_by_key(|block| block.get("type") != Some(&json!("tool_result")));
-                json!({"role": role.name(), "content": content})
-            }
-            Role::Assistant => json!({"role": role.name(), "content": content}),
+        .map(|(role, mut content)| {
+            let content = match role {
+                Role::System => Value::String(
+                    content
+                        .iter()
+                        .filter_map(|block| block.get("text").and_then(Value::as_str))
+                        .collect(),
+                ),
+                Role::User => {
+                    content.sort_by_key(|block| {
+                        block.get("type").and_then(Value::as_str) != Some("tool_result")
+                    });
+                    Value::Array(content)
+                }
+                Role::Assistant => Value::Array(content),
+            };
+            Value::Object(Map::from_iter([
+                ("role".into(), Value::from(role.name())),
+                ("content".into(), content),
+            ]))
         })
         .collect();
     Ok(conversation)

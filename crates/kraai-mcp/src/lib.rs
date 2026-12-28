@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 pub use auth::{McpAuthState, McpAuthStatus};
 pub use catalog::McpPrompt;
-use catalog::ToolDefinition;
+use catalog::{Catalog, ToolDefinition};
 pub use config::{McpConfig, OAuthConfig, ServerConfig, TransportConfig};
 use server::Server;
 
@@ -204,27 +204,24 @@ impl McpManager {
         json!(self.servers.iter().map(|(name, server)| json!({"server": name, "description": server.config.description})).collect::<Vec<_>>())
     }
 
-    async fn catalog(&self) -> (Vec<ToolDefinition>, Vec<String>) {
+    async fn catalog(&self) -> (Catalog, Vec<String>) {
         let results = stream::iter(self.servers.clone())
             .map(|(name, server)| async move { (name, server.tools().await) })
             .buffered(8)
             .collect::<Vec<_>>()
             .await;
-        let mut definitions = Vec::new();
+        let mut catalog = Catalog::default();
         let mut warnings = Vec::new();
         for (name, (tools, warning)) in results {
             if let Some(error) = warning {
                 warnings.push(format!("MCP server {name}: {error}"));
             }
-            definitions.extend(tools.into_iter().map(|tool| ToolDefinition {
-                server: name.clone(),
-                tool,
-            }));
+            catalog.servers.push((name, tools));
         }
-        (definitions, warnings)
+        (catalog, warnings)
     }
 
-    async fn server_tools(&self, name: &str) -> Result<Vec<rmcp::model::Tool>, String> {
+    async fn server_tools(&self, name: &str) -> Result<Arc<[rmcp::model::Tool]>, String> {
         match self
             .server(name)
             .map_err(|error| error.to_string())?
@@ -237,9 +234,13 @@ impl McpManager {
     }
 
     pub async fn prompt(&self) -> McpPrompt {
-        let (definitions, warnings) = self.catalog().await;
+        let (catalog, warnings) = self.catalog().await;
         McpPrompt {
-            text: catalog::render(&definitions, self.server_list(), self.prompt_max_bytes),
+            text: catalog::render(
+                catalog.definitions(),
+                self.server_list(),
+                self.prompt_max_bytes,
+            ),
             warnings,
         }
     }
@@ -260,23 +261,22 @@ impl McpHost for McpManager {
         let result = match request {
             McpRequest::Servers => self.server_list(),
             McpRequest::Tools { server } => {
-                json!(self.server_tools(&server).await?.into_iter().map(|tool| json!({"server": server, "name": tool.name, "description": tool.description})).collect::<Vec<_>>())
+                Value::Array(self.server_tools(&server).await?.iter().map(|tool| json!({"server": server, "name": tool.name, "description": tool.description})).collect())
             }
             McpRequest::Describe { server, tool } => {
-                let definition = self
-                    .server_tools(&server)
-                    .await?
-                    .into_iter()
+                let tools = self.server_tools(&server).await?;
+                let definition = tools
+                    .iter()
                     .find(|candidate| candidate.name == tool)
                     .ok_or_else(|| format!("Unknown MCP tool {server}/{tool}"))?;
                 json!(ToolDefinition {
-                    server,
+                    server: &server,
                     tool: definition
                 })
             }
             McpRequest::Search { query, limit } => {
-                let (definitions, warnings) = self.catalog().await;
-                catalog::search(definitions, &query, limit, warnings)
+                let (catalog, warnings) = self.catalog().await;
+                catalog::search(catalog.definitions(), &query, limit, warnings)
             }
             McpRequest::Call {
                 server,

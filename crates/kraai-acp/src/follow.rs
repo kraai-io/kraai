@@ -2,10 +2,9 @@ use std::pin::Pin;
 
 use agent_client_protocol::{Error, Result, v1::schema as acp};
 use kraai_runtime::{
-    Event, PendingScriptInfo, RuntimeErrorKind, RuntimeEvent, RuntimeHandle, SessionSnapshot,
-    TurnOutcome,
+    Event, PendingScriptInfo, RuntimeErrorKind, RuntimeEvent, RuntimeHandle, TurnOutcome,
 };
-use kraai_types::{ConversationItem, Message, MessageContent, MessageId};
+use kraai_types::{ConversationItem, Message, MessageContent};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -375,17 +374,14 @@ impl Follower {
 
     async fn sync(&mut self) -> Result<()> {
         self.own_user = false;
-        let snapshot = self
+        let mut snapshot = self
             .runtime
             .get_session_snapshot(self.render.session_id.clone())
             .await
             .map_err(error::runtime)?;
-        let own_user = self
-            .own
-            .as_ref()
-            .and_then(|own| own_user(&snapshot, &own.stream));
+        let own_stream = self.own.as_ref().map(|own| own.stream.as_str());
         self.render
-            .sync(&self.runtime, &snapshot, own_user.as_ref())
+            .sync(&self.runtime, &mut snapshot, own_stream)
             .await?;
         match (&snapshot.pending_script, &self.permission) {
             (Some(script), Some(permission)) if permission.execution_id == script.execution_id => {}
@@ -499,22 +495,6 @@ impl Follower {
             Err(error) => Err(error::runtime(error)),
         }
     }
-}
-
-fn own_user(snapshot: &SessionSnapshot, stream: &str) -> Option<MessageId> {
-    let mut cursor = snapshot
-        .history
-        .get(&MessageId::new(stream))?
-        .parent_id
-        .clone();
-    while let Some(id) = cursor {
-        let message = snapshot.history.get(&id)?;
-        if matches!(message.content, ConversationItem::User { .. }) {
-            return Some(id);
-        }
-        cursor = message.parent_id.clone();
-    }
-    None
 }
 
 fn closed() -> Error {

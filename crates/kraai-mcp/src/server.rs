@@ -34,7 +34,7 @@ pub(crate) struct Server {
 #[derive(Default)]
 struct State {
     connection: Option<Box<dyn Connection>>,
-    tools: Vec<Tool>,
+    tools: Arc<[Tool]>,
     expires: Option<Instant>,
     catalog_generation: u64,
     catalog_failure: Option<(Instant, String)>,
@@ -199,7 +199,7 @@ impl Server {
         }
     }
 
-    pub(crate) async fn tools(&self) -> (Vec<Tool>, Option<String>) {
+    pub(crate) async fn tools(&self) -> (Arc<[Tool]>, Option<String>) {
         let peer = match self.peer().await {
             Ok(peer) => peer,
             Err(error) => return (self.state.lock().await.tools.clone(), Some(error)),
@@ -226,6 +226,7 @@ impl Server {
         drop(peer);
         match result {
             Ok(Ok((tools, ttl))) => {
+                let tools: Arc<[Tool]> = tools.into();
                 state.tools = tools.clone();
                 state.expires = Some(Instant::now() + ttl);
                 state.catalog_generation = generation;

@@ -17,21 +17,19 @@ impl AgentManager {
         workspace: &Path,
         stdout: &str,
     ) -> AgentResult<Option<AbridgedStdout>> {
-        let document = self.context_state_store.load(&record.session_id).await?;
-        let opened = document.open_files();
-        let (script, workspace, stdout, open_files) = (
-            script.to_owned(),
-            workspace.to_owned(),
-            stdout.to_owned(),
-            opened.clone(),
-        );
+        let context = self
+            .context_state_store
+            .reread_context(&record.session_id)
+            .await?;
+        let (script, workspace, stdout) =
+            (script.to_owned(), workspace.to_owned(), stdout.to_owned());
         let candidates = tokio::task::spawn_blocking(move || {
-            let files = rereads::read_candidate_files(&script, &workspace, &open_files);
+            let files = rereads::read_candidate_files(&script, &workspace, &context.opened);
             let shown = rereads::shown_files(&stdout, &files);
-            (!shown.is_empty()).then_some((files, shown, stdout))
+            (!shown.is_empty()).then_some((files, shown, stdout, context.opened))
         })
         .await?;
-        let Some((files, shown, stdout)) = candidates else {
+        let Some((files, shown, stdout, opened)) = candidates else {
             return Ok(None);
         };
         let Some(generation) = self
@@ -50,7 +48,7 @@ impl AgentManager {
             )
             .await?;
         let retained: HashSet<_> = history.iter().map(|message| &message.id).collect();
-        let dropped = rereads::drops::by_message(&document.dropped);
+        let dropped = rereads::drops::by_message(&context.dropped);
         let (ids, results): (Vec<_>, Vec<_>) = history
             .iter()
             .filter(|message| matches!(message.content, ConversationItem::ScriptResult { .. }))
@@ -62,9 +60,8 @@ impl AgentManager {
             })
             .unzip();
         let is_open = |file: &rereads::ReadFile| opened.iter().any(|open| open.path == file.path);
-        let shown_exactly = |file: &rereads::ReadFile| {
-            is_open(file) && crate::context_state::shows_exactly(&document.entries, &file.path)
-        };
+        let shown_exactly =
+            |file: &rereads::ReadFile| is_open(file) && context.shown.contains(&file.path);
         let read_open: Vec<_> = shown
             .iter()
             .filter_map(|index| files.get(*index))

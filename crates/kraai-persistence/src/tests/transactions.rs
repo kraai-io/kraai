@@ -673,3 +673,84 @@ async fn compaction_validation_preserves_the_saved_checkpoint() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn a_busy_heartbeat_keeps_only_live_claims_and_renews_after_the_lock_clears() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open_persistence(directory.path()).await.unwrap();
+    let sessions = owner.sessions();
+    for name in ["live", "expired", "taken"] {
+        sessions.save(&session(name)).await.unwrap();
+        sessions.claim_turn(&SessionId::new(name)).await.unwrap();
+    }
+    let turns = sessions.owned_turns();
+    sessions
+        .sqlite_database()
+        .run(|writer, _| {
+            writer.busy_timeout(Duration::ZERO)?;
+            writer.execute_batch(
+                "UPDATE sessions SET lease_expires_at = 0 WHERE id = 'expired';
+                 UPDATE sessions SET lease_token = lease_token + 1 WHERE id = 'taken';",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let live = SessionId::new("live");
+    let expiry = sessions
+        .observe(&live)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease_expires_at;
+    let mut writer = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    let held = writer
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let failed = sessions.renew_turns(&turns).await;
+    assert_eq!(
+        failed
+            .iter()
+            .map(|(id, ..)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["expired", "taken"]
+    );
+    held.rollback().unwrap();
+    let failed = sessions.renew_turns(&turns).await;
+    assert!(matches!(failed.as_slice(), [(id, _, _)] if id.as_str() == "taken"));
+    assert!(
+        sessions
+            .observe(&live)
+            .await
+            .unwrap()
+            .unwrap()
+            .lease_expires_at
+            > expiry
+    );
+}
+
+#[tokio::test]
+async fn a_failed_heartbeat_write_does_not_cancel_other_agents() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open_persistence(directory.path()).await.unwrap();
+    let sessions = owner.sessions();
+    for name in ["first", "second", "third"] {
+        sessions.save(&session(name)).await.unwrap();
+        sessions.claim_turn(&SessionId::new(name)).await.unwrap();
+    }
+    sessions
+        .sqlite_database()
+        .run(|writer, _| {
+            writer.execute_batch(
+                "CREATE TRIGGER fail_renew BEFORE UPDATE OF lease_expires_at ON sessions
+                 WHEN NEW.id = 'second' BEGIN SELECT RAISE(ABORT, 'cannot renew'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let failed = sessions.renew_turns(&sessions.owned_turns()).await;
+    assert!(
+        matches!(failed.as_slice(), [(id, _, error)] if id.as_str() == "second" && error.to_string().contains("cannot renew"))
+    );
+}

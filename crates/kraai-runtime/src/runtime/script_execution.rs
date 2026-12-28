@@ -9,7 +9,7 @@ use kraai_execution_types::{
     SandboxCapabilities, SandboxCapability, ScriptExecutionId, ScriptExecutionStatus,
     ScriptOutputStream, ScriptProfileSnapshot, ScriptRewrites,
 };
-use kraai_nushell_runtime::{OutputFiles, RuntimeError, ScriptExecutionPlan};
+use kraai_nushell_runtime::{LiveOutput, OutputFiles, RuntimeError, ScriptExecutionPlan};
 use kraai_persistence::{
     NewScriptExecution, PersistedScriptOutput, ScriptExecutionCompletion, ScriptExecutionRecord,
 };
@@ -19,7 +19,7 @@ use kraai_script_protocol::{
 };
 use kraai_types::{MessageId, SessionId, ToolCallId};
 use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::time::Instant;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::core::RuntimeCore;
@@ -160,7 +160,7 @@ impl RuntimeCore {
         let Ok(stdout) = std::str::from_utf8(&completed.output.stdout) else {
             return Ok(None);
         };
-        if stdout.is_empty() {
+        if !kraai_agent::could_contain_reread(stdout) {
             return Ok(None);
         }
         let source = self
@@ -245,12 +245,13 @@ impl RuntimeCore {
             self.execution_store.clone(),
             execution_id.clone(),
             output_rx,
-            TailSink {
-                events: self.event_tx.clone(),
-                session_id: request.session_id.clone(),
-                call_id: request.call_id.to_string(),
-            },
         ));
+        let sink = TailSink {
+            events: self.event_tx.clone(),
+            session_id: request.session_id.clone(),
+            call_id: request.call_id.to_string(),
+        };
+        let (live_output, tail) = live_output_channel();
 
         let host_path = host.executable.display().to_string();
         let mut plan = ScriptExecutionPlan::new(
@@ -280,6 +281,7 @@ impl RuntimeCore {
         plan.mcp = self.agent_manager.session_mcp(&request.session_id);
         plan.nushell_startup = request.profile.nushell_startup;
         plan.output_events = Some(output_tx);
+        plan.live_output = Some(live_output);
         plan.image_attachment_handler = Arc::new(super::images::DurableImageAttachments {
             session_id: request.session_id.clone(),
             agent: self.agent_manager.clone(),
@@ -298,7 +300,13 @@ impl RuntimeCore {
             barrier,
         });
 
-        let execution = kraai_nushell_runtime::execute(plan, cancellation).await;
+        let execution = kraai_nushell_runtime::execute(plan, cancellation);
+        tokio::pin!(execution);
+        let execution = tokio::select! {
+            biased;
+            () = sink.forward(tail) => execution.await,
+            result = &mut execution => result,
+        };
         let output_persistence_error = output_task
             .await
             .map_err(|error| eyre!("output persistence task failed: {error}"))?
@@ -339,13 +347,34 @@ struct TailSink {
     call_id: String,
 }
 
+fn output_stream(stream: OutputStream) -> ScriptOutputStream {
+    match stream {
+        OutputStream::Stdout => ScriptOutputStream::Stdout,
+        OutputStream::Stderr => ScriptOutputStream::Stderr,
+    }
+}
+
+fn live_output_channel() -> (LiveOutput, watch::Receiver<OutputTail>) {
+    let (tx, rx) = watch::channel(OutputTail::default());
+    let live_output = Box::new(move |stream, bytes: &[u8]| {
+        for chunk in bytes.chunks(64 * 1024) {
+            tx.send_modify(|tail| tail.push(output_stream(stream), chunk));
+        }
+    });
+    (live_output, rx)
+}
+
 impl TailSink {
-    fn send(&self, tail: &OutputTail) {
-        self.events.send(crate::Event::ScriptOutputTail {
-            session_id: self.session_id.clone(),
-            call_id: self.call_id.clone(),
-            lines: tail.lines(),
-        });
+    async fn forward(self, mut tail: watch::Receiver<OutputTail>) {
+        while tail.changed().await.is_ok() {
+            let lines = tail.borrow_and_update().lines();
+            self.events.send(crate::Event::ScriptOutputTail {
+                session_id: self.session_id.clone(),
+                call_id: self.call_id.clone(),
+                lines,
+            });
+            tokio::time::sleep(TAIL_INTERVAL).await;
+        }
     }
 }
 
@@ -353,53 +382,18 @@ async fn persist_output_events(
     store: Arc<dyn kraai_persistence::ScriptExecutionStore>,
     execution_id: ScriptExecutionId,
     mut events: UnboundedReceiver<OutputEvent>,
-    sink: TailSink,
 ) -> std::result::Result<(), String> {
-    let chunk = |event: OutputEvent| {
-        let stream = match event.stream {
-            OutputStream::Stdout => ScriptOutputStream::Stdout,
-            OutputStream::Stderr => ScriptOutputStream::Stderr,
-        };
-        (stream, event.bytes)
-    };
+    let chunk = |event: OutputEvent| (output_stream(event.stream), event.bytes);
     let mut first_error = None;
-    let mut tail = OutputTail::default();
-    let mut unsent = false;
-    let mut next_send = Instant::now();
-    loop {
-        let event = if unsent {
-            tokio::select! {
-                event = events.recv() => event,
-                () = tokio::time::sleep_until(next_send) => {
-                    sink.send(&tail);
-                    unsent = false;
-                    next_send = Instant::now() + TAIL_INTERVAL;
-                    continue;
-                }
-            }
-        } else {
-            events.recv().await
-        };
-        let Some(event) = event else {
-            break;
-        };
+    while let Some(event) = events.recv().await {
         let mut batch = vec![chunk(event)];
         while let Ok(event) = events.try_recv() {
             batch.push(chunk(event));
         }
-        for (stream, bytes) in &batch {
-            tail.push(*stream, bytes);
-        }
-        unsent = true;
         if let Err(error) = store.append_output(&execution_id, batch).await
             && first_error.is_none()
         {
             first_error = Some(error.to_string());
-        }
-        if Instant::now() >= next_send {
-            sink.send(&tail);
-            unsent = false;
-            next_send = Instant::now() + TAIL_INTERVAL;
         }
     }
     first_error.map_or(Ok(()), Err)

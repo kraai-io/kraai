@@ -3,11 +3,7 @@ use std::io::Write;
 
 use base64::Engine;
 use color_eyre::eyre::Result;
-use ratatui::{
-    buffer::Buffer,
-    layout::{Constraint, Flex, Layout, Rect},
-    widgets::Widget,
-};
+use ratatui::{buffer::Buffer, layout::Rect};
 
 use super::AppState;
 
@@ -42,35 +38,54 @@ fn footer_height(state: &AppState, area: Rect) -> u16 {
 }
 
 pub(super) fn chat_layout(state: &AppState, area: Rect) -> [Rect; 3] {
-    Layout::vertical([
-        Constraint::Min(0),
-        Constraint::Length(footer_height(state, area)),
-        Constraint::Length(bottom_panel_height(state, area)),
-    ])
-    .flex(Flex::End)
-    .areas(area)
+    let footer = footer_height(state, area);
+    let input = bottom_panel_height(state, area);
+    let history = area.height - footer - input;
+    let status_y = area.y.saturating_add(history);
+    [
+        Rect {
+            height: history,
+            ..area
+        },
+        Rect {
+            y: status_y,
+            height: footer,
+            ..area
+        },
+        Rect {
+            y: status_y.saturating_add(footer),
+            height: input,
+            ..area
+        },
+    ]
 }
 
-impl Widget for &AppState {
-    fn render(self, area: Rect, buf: &mut Buffer)
-    where
-        Self: Sized,
-    {
+impl AppState {
+    pub(super) fn render_frame(&self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
         let [chat_history_area, status_area, input_area] = chat_layout(self, area);
 
         self.draw_chat(chat_history_area, buf);
         render_status(self, status_area, buf);
 
-        if self.mode == UiMode::Chat && self.has_local_script_approval() {
+        let cursor = if self.mode == UiMode::Chat && self.has_local_script_approval() {
             render_script_approval_panel(self, input_area, buf);
+            None
         } else {
-            self.composer_input().render(input_area, buf);
-        }
+            self.composer_input().draw(input_area, buf)
+        };
         if let Some(sheet) = sheets::active(self) {
             sheet::render(&sheet, &self.sheet.scroll, chat_history_area, area, buf);
         }
 
         error::render_error(self, area, buf);
+        cursor.filter(|_| self.composer_cursor_enabled())
+    }
+}
+
+#[cfg(test)]
+impl ratatui::widgets::Widget for &AppState {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        self.render_frame(area, buf);
     }
 }
 

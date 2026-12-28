@@ -182,6 +182,20 @@ fn agent_failures_get_a_hint_when_the_agent_socket_exists() {
 }
 
 #[test]
+fn fragmented_denials_count_blank_lines_and_the_unterminated_tail() {
+    for (gap, expected) in [("\n", Some(SandboxHint::ProtectedEntry)), ("\n\n", None)] {
+        let mut scan = HintScan::new(context());
+        for byte in b"permission den" {
+            scan.push(OutputStream::Stderr, std::slice::from_ref(byte));
+        }
+        scan.push(OutputStream::Stdout, b"unrelated\n");
+        scan.push(OutputStream::Stderr, format!("ied\n{gap}AGEN").as_bytes());
+        scan.push(OutputStream::Stderr, b"TS.md");
+        assert_eq!(scan.hint(&output(1, "")), expected);
+    }
+}
+
+#[test]
 fn a_denial_split_by_the_line_size_cap_still_gets_a_hint() {
     let stderr = format!("{}permission denied AGENTS.md\n", "x".repeat(65_523));
     assert_eq!(

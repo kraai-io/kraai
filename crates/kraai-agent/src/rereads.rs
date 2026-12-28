@@ -17,6 +17,14 @@ const MAX_CANDIDATE_FILES: usize = 16;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ANCHORS: usize = 32;
 
+pub fn could_contain_reread(stdout: &str) -> bool {
+    stdout.len() >= MIN_ABRIDGED_BYTES
+        && stdout
+            .split_terminator('\n')
+            .nth(MIN_ABRIDGED_LINES - 1)
+            .is_some()
+}
+
 pub(crate) struct ReadFile {
     pub(crate) path: PathBuf,
     display: String,

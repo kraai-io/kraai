@@ -29,18 +29,22 @@ impl ObservedSessions {
         keep: impl Fn(&SessionId) -> bool,
     ) {
         let mut sessions = self.lock();
-        for (session, observed) in &mut *sessions {
-            if !keep(session) {
+        for (id, observed) in &mut *sessions {
+            if id != &session && !keep(id) {
                 *observed = None;
             }
         }
-        sessions.insert(
-            session,
-            Some(Observed {
-                interest: Interest::Open,
-                observation,
-            }),
-        );
+        let current = sessions.entry(session).or_default();
+        match current {
+            Some(observed) => observed.interest = Interest::Open,
+            None => {
+                *current = Some(Observed {
+                    interest: Interest::Open,
+                    observation,
+                })
+            }
+        }
+        drop(sessions);
     }
 
     pub(crate) fn close(&self, session: SessionId, observation: SessionObservation) {
@@ -58,25 +62,19 @@ impl ObservedSessions {
     }
 
     pub(crate) fn snapshot(&self, session: &SessionId, observation: SessionObservation) {
-        let open = Observed {
-            interest: Interest::Open,
-            observation,
+        let mut sessions = self.lock();
+        let interest = match sessions.get(session) {
+            Some(Some(_)) => return,
+            Some(None) => Interest::Listed(None),
+            None => Interest::Open,
         };
-        self.lock()
-            .entry(session.clone())
-            .and_modify(|observed| match observed {
-                Some(observed) if observed.interest == Interest::Open => {
-                    *observed = open.clone();
-                }
-                Some(_) => {}
-                None => {
-                    *observed = Some(Observed {
-                        interest: Interest::Listed(None),
-                        observation: open.observation.clone(),
-                    });
-                }
-            })
-            .or_insert_with(|| Some(open.clone()));
+        sessions.insert(
+            session.clone(),
+            Some(Observed {
+                interest,
+                observation,
+            }),
+        );
     }
 
     pub(crate) fn update(&self, session: &SessionId, previous: &Interest, observed: Observed) {

@@ -84,6 +84,13 @@ impl Case {
         }
     }
 
+    fn cleanups(&self) -> Vec<(usize, usize, usize)> {
+        cleanups(&self.candidate(), self.reusable)
+            .into_iter()
+            .map(|option| (option.cut, option.removed, option.added))
+            .collect()
+    }
+
     fn plan(&self, economics: &Economics<'_>) -> Plan {
         plan(&self.candidate(), economics, None, None)
     }
@@ -304,16 +311,7 @@ fn withdrawals_go_with_the_last_snapshot_they_withdraw() {
         opaque_reasoning: None,
         drops: Vec::new(),
     };
-    let positions = entry_positions(&case.slots, case.entries.len());
-    let spans = snapshot_spans(&case.entries, &positions);
-    assert_eq!(
-        changed_tokens(&case.candidate(), &positions, &spans, 3),
-        (1_000, 0)
-    );
-    assert_eq!(
-        changed_tokens(&case.candidate(), &positions, &spans, 1),
-        (2_010, 0)
-    );
+    assert_eq!(case.cleanups(), [(1, 2_010, 0), (3, 1_000, 0), (6, 0, 0)]);
 }
 
 fn rebuild_with(
@@ -322,7 +320,8 @@ fn rebuild_with(
     cut: usize,
     reusable: usize,
 ) -> Vec<ContextEntry> {
-    rebuild(
+    let original = entries.clone();
+    let (rebuilt, changed) = rebuild(
         entries,
         cut,
         &Rebuild {
@@ -333,7 +332,9 @@ fn rebuild_with(
             sequence: 3,
             instruction_order: &["first", "second"],
         },
-    )
+    );
+    assert_eq!(changed, original != rebuilt);
+    rebuilt
 }
 
 #[test]
@@ -480,16 +481,17 @@ fn files_that_change_least_per_token_come_first() {
         text: "x".repeat(size),
         ..file(path, Current, None)
     };
-    let mut files = vec![
+    let files = [
         with("busy", 5, 9, 400),
         with("small stable", 0, 0, 40),
         with("large stable", 0, 0, 4_000),
         with("old churn", 5, 0, 400),
     ];
+    let mut files: Vec<_> = files.into_iter().enumerate().collect();
     order_by_stability(&mut files, 10);
     let order: Vec<_> = files
         .iter()
-        .map(|entry| match &entry.source {
+        .map(|(_, entry)| match &entry.source {
             ContextSource::File { path, .. } => path.display().to_string(),
             ContextSource::Instruction { key, .. } => key.clone(),
             ContextSource::Usage => "usage".into(),
@@ -617,16 +619,13 @@ fn an_edited_file_is_shown_again_only_when_the_cut_removes_its_last_snapshot() {
         ],
         reusable: 7,
         opaque_reasoning: None,
-        drops: Vec::new(),
+        drops: vec![0, 0, 0, 0, 10],
     };
-    let positions = entry_positions(&case.slots, case.entries.len());
-    let spans = snapshot_spans(&case.entries, &positions);
+    let a = estimate_text_tokens("a Edited") + ITEM_OVERHEAD_TOKENS;
+    let b = estimate_text_tokens("b Edited") + ITEM_OVERHEAD_TOKENS;
     assert_eq!(
-        changed_tokens(&case.candidate(), &positions, &spans, 4),
-        (
-            1_000,
-            estimate_text_tokens("b Edited") + ITEM_OVERHEAD_TOKENS
-        )
+        case.cleanups(),
+        [(2, 2_010, a + b), (4, 1_010, b), (5, 1_000, b), (7, 0, 0)]
     );
     assert_eq!(
         rebuild_with(case.entries, &case.slots, 4, 7),
@@ -653,21 +652,15 @@ fn an_edited_file_is_shown_again_when_the_cut_keeps_only_an_older_snapshot() {
             file("a", Superseded, Some("m2")),
             file("a", edited, Some("m3")),
         ],
-        reusable: 7,
+        reusable: 4,
         opaque_reasoning: None,
         drops: Vec::new(),
     };
-    let positions = entry_positions(&case.slots, case.entries.len());
-    let spans = snapshot_spans(&case.entries, &positions);
+    let plain = estimate_text_tokens("a Edited") + ITEM_OVERHEAD_TOKENS;
+    let marked = estimate_text_tokens(&format!("a Edited\n{FILE_REPLACED}")) + ITEM_OVERHEAD_TOKENS;
+    assert_eq!(case.cleanups(), [(1, 2_000, plain), (4, 1_000, marked)]);
     assert_eq!(
-        changed_tokens(&case.candidate(), &positions, &spans, 4),
-        (
-            1_000,
-            estimate_text_tokens(&format!("a Edited\n{FILE_REPLACED}")) + ITEM_OVERHEAD_TOKENS
-        )
-    );
-    assert_eq!(
-        rebuild_with(case.entries, &case.slots, 4, 7),
+        rebuild_with(case.entries, &case.slots, 4, 4),
         [
             file("a", Superseded, Some("m1")),
             ContextEntry {
@@ -686,7 +679,7 @@ fn compaction_shows_edited_files_as_current() {
         file("a", ContextEntryState::Edited, Some("m2")),
     ];
     assert_eq!(
-        compacted(&entries, &|_| false, &HashSet::new(), &[], 1),
+        compacted(entries, &|_| false, &HashSet::new(), &[], 1),
         [ContextEntry {
             state: Current,
             anchor: None,
@@ -772,5 +765,6 @@ fn a_cleanup_never_runs_only_to_remove_context_usage() {
         entries: vec![file("a", Superseded, Some("m0")), usage("m1"), usage("m2")],
         ..case
     };
+    assert_eq!(with_stale_file.cleanups(), [(1, 5_040, 0), (5, 0, 0)]);
     assert_eq!(with_stale_file.plan(&priced).cut, 1);
 }

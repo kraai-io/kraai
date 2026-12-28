@@ -5,7 +5,6 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Style},
-    widgets::Widget,
 };
 
 mod wrapped_lines;
@@ -77,21 +76,26 @@ impl<'a> TextInput<'a> {
         rows.min(usize::from(MAX_ROWS)) as u16 + V_PADDING * 2
     }
 
+    #[cfg(test)]
     pub fn get_cursor_position(&self, area: Rect) -> (u16, u16) {
         let visible = visible_rows(area);
         let window = self.window(area.width, visible);
-        let row = window.cursor_row - first_visible_row(&window, visible);
-        (
-            area.x
-                .saturating_add(H_PADDING)
-                .saturating_add(window.cursor_column.min(u16::MAX as usize) as u16)
-                .min(area.right().saturating_sub(1)),
-            area.y
-                .saturating_add(V_PADDING.min(area.height.saturating_sub(1)))
-                .saturating_add(row as u16)
-                .min(area.bottom().saturating_sub(1)),
-        )
+        cursor_position(&window, area, visible)
     }
+}
+
+fn cursor_position(window: &Window<'_>, area: Rect, visible: u16) -> (u16, u16) {
+    let row = window.cursor_row - first_visible_row(window, visible);
+    (
+        area.x
+            .saturating_add(H_PADDING)
+            .saturating_add(window.cursor_column.min(u16::MAX as usize) as u16)
+            .min(area.right().saturating_sub(1)),
+        area.y
+            .saturating_add(V_PADDING.min(area.height.saturating_sub(1)))
+            .saturating_add(row as u16)
+            .min(area.bottom().saturating_sub(1)),
+    )
 }
 
 fn visible_rows(area: Rect) -> u16 {
@@ -104,22 +108,23 @@ fn first_visible_row(window: &Window<'_>, visible: u16) -> usize {
         .saturating_sub(usize::from(visible.saturating_sub(1)))
 }
 
-impl Widget for TextInput<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer)
-    where
-        Self: Sized,
-    {
+impl TextInput<'_> {
+    pub(crate) fn draw(self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
         for y in area.y..area.y + area.height {
             for x in area.x..area.x + area.width {
                 buf[(x, y)].set_char(' ').set_style(INPUT_STYLE);
             }
         }
 
-        if area.width <= H_PADDING * 2 || area.height == 0 {
-            return;
+        if area.width == 0 || area.height == 0 {
+            return None;
         }
         let visible = visible_rows(area);
         let window = self.window(area.width, visible);
+        let cursor = cursor_position(&window, area, visible);
+        if area.width <= H_PADDING * 2 {
+            return Some(cursor);
+        }
         let rows = window
             .rows()
             .skip(first_visible_row(&window, visible))
@@ -131,6 +136,9 @@ impl Widget for TextInput<'_> {
                 let x = area.x + H_PADDING;
                 let text = line.text();
                 buf.set_stringn(x, y, &text[row.start..row.rendered_end], width, INPUT_STYLE);
+                if self.prefix_len <= line.start + row.start {
+                    continue;
+                }
                 let prefix_end = self
                     .prefix_len
                     .saturating_sub(line.start)
@@ -139,6 +147,7 @@ impl Widget for TextInput<'_> {
                 buf.set_stringn(x, y, prefix, width, INPUT_STYLE.fg(crate::theme::ACCENT));
             }
         }
+        Some(cursor)
     }
 }
 

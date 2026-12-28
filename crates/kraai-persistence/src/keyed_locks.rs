@@ -33,6 +33,14 @@ impl<K: Eq + Hash + Send + Sync> KeyedLocks<K> {
         K: Borrow<Q>,
         Q: Eq + Hash + ToOwned<Owned = K> + Sync + ?Sized,
     {
+        self.shared(key).await.lock_owned().await
+    }
+
+    pub(crate) async fn shared<Q>(&self, key: &Q) -> Arc<Mutex<()>>
+    where
+        K: Borrow<Q>,
+        Q: Eq + Hash + ToOwned<Owned = K> + Sync + ?Sized,
+    {
         let existing = self
             .registry
             .read()
@@ -40,7 +48,7 @@ impl<K: Eq + Hash + Send + Sync> KeyedLocks<K> {
             .locks
             .get(key)
             .and_then(Weak::upgrade);
-        let lock = if let Some(lock) = existing {
+        if let Some(lock) = existing {
             lock
         } else {
             let mut registry = self.registry.write().await;
@@ -62,8 +70,7 @@ impl<K: Eq + Hash + Send + Sync> KeyedLocks<K> {
             };
             drop(registry);
             lock
-        };
-        lock.lock_owned().await
+        }
     }
 }
 

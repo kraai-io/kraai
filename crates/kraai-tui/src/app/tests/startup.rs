@@ -65,7 +65,7 @@ fn initial_config_and_lag_share_one_startup_batch_then_reloads_sync_again() {
         .app
         .handle_runtime_response(RuntimeResponse::UserInputHistory(Ok(Vec::new())));
     harness.app.handle_runtime_event(Event::ConfigLoaded);
-    assert_eq!(harness.drain_requests().len(), 5);
+    assert_eq!(harness.drain_requests().len(), 4);
 }
 
 #[test]
@@ -93,7 +93,16 @@ fn missed_initial_config_and_failed_startup_still_finish_synchronizing() {
         harness.app.handle_runtime_event_bridge_message(
             RuntimeEventBridgeMessage::StartupComplete(Ok(state)),
         );
-        assert_startup_batch(&harness.drain_requests());
+        assert!(matches!(
+            harness.drain_requests().as_slice(),
+            [
+                RuntimeRequest::GetMcpAuthStatuses,
+                RuntimeRequest::ListModels,
+                RuntimeRequest::ListUserInputHistory { .. },
+                RuntimeRequest::GetAgentProfileCatalog,
+                RuntimeRequest::FinishStartupSync,
+            ]
+        ));
         harness
             .app
             .handle_runtime_response(RuntimeResponse::Models(Ok(HashMap::new())));
@@ -119,7 +128,6 @@ fn startup_message_waits_for_all_selections_and_is_submitted_once() {
     for selection in 0..4 {
         harness.app.maybe_send_startup_message();
         assert!(harness.drain_requests().is_empty());
-        assert!(!harness.app.startup_message_sent);
         assert_eq!(harness.app.startup_options.message.as_ref(), Some(&message));
         match selection {
             0 => harness.app.state.config_loaded = true,
@@ -132,7 +140,7 @@ fn startup_message_waits_for_all_selections_and_is_submitted_once() {
     harness.app.state.turn.is_streaming = true;
     harness.app.maybe_send_startup_message();
     assert!(harness.drain_requests().is_empty());
-    assert!(!harness.app.startup_message_sent);
+    assert!(harness.app.startup_options.message.is_some());
     harness.app.state.turn.is_streaming = false;
 
     harness.app.maybe_send_startup_message();
@@ -151,7 +159,31 @@ fn startup_message_waits_for_all_selections_and_is_submitted_once() {
             .and_then(|submit| submit.message.as_text()),
         Some(message.as_str()),
     );
-    assert!(harness.app.startup_message_sent);
+    assert!(harness.app.startup_options.message.is_none());
     harness.app.maybe_send_startup_message();
     assert!(harness.drain_requests().is_empty());
+}
+
+#[test]
+fn stream_events_refresh_the_session_list_only_when_visible() {
+    let mut harness = test_harness();
+    let start = || Event::StreamStart {
+        session_id: SessionId::new("chat"),
+        message_id: "reply".into(),
+    };
+    harness.app.handle_runtime_event(start());
+    assert!(harness.drain_requests().is_empty());
+    harness.app.open_sessions_sheet();
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::ListSessions]
+    ));
+    harness
+        .app
+        .handle_runtime_response(RuntimeResponse::Sessions(Ok(Vec::new())));
+    harness.app.handle_runtime_event(start());
+    assert!(matches!(
+        harness.drain_requests().as_slice(),
+        [RuntimeRequest::ListSessions]
+    ));
 }

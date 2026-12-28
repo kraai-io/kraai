@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use kraai_execution_types::WebSearchResponse;
 use serde_json::Value;
 
@@ -6,13 +8,18 @@ pub(super) fn decode(body: &str, max_chars: usize) -> Result<WebSearchResponse, 
     if body.trim_start().starts_with('{') {
         return decode_message(body, max_chars)?.ok_or_else(missing_result);
     }
-    let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
-    for event in normalized.split("\n\n") {
-        let data = event
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:").map(|data| data.trim_prefix(' ')))
-            .collect::<Vec<_>>()
-            .join("\n");
+    let mut lines = body.lines().flat_map(|line| line.split('\r'));
+    while let Some(first) = lines.find_map(sse_data) {
+        let mut data = Cow::Borrowed(first);
+        for part in lines
+            .by_ref()
+            .take_while(|line| !line.is_empty())
+            .filter_map(sse_data)
+        {
+            let payload = data.to_mut();
+            payload.push('\n');
+            payload.push_str(part);
+        }
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
@@ -21,6 +28,10 @@ pub(super) fn decode(body: &str, max_chars: usize) -> Result<WebSearchResponse, 
         }
     }
     Err(missing_result())
+}
+
+fn sse_data(line: &str) -> Option<&str> {
+    line.strip_prefix("data:").map(|data| data.trim_prefix(' '))
 }
 
 fn missing_result() -> String {
@@ -71,16 +82,12 @@ fn decode_message(body: &str, max_chars: usize) -> Result<Option<WebSearchRespon
     if !blocks.is_empty() && texts.is_empty() {
         return Err(String::from("web search response contains no text blocks"));
     }
-    let content = texts.join("\n\n");
-    let end = content
-        .char_indices()
-        .nth(max_chars)
-        .map(|(offset, _)| offset);
-    let truncated = end.is_some();
-    let mut content = content;
-    if let Some(end) = end {
-        content.truncate(end);
-    }
+    let mut chars = texts.into_iter().enumerate().flat_map(|(index, text)| {
+        let separator = if index == 0 { "" } else { "\n\n" };
+        separator.chars().chain(text.chars())
+    });
+    let content = chars.by_ref().take(max_chars).collect();
+    let truncated = chars.next().is_some();
     Ok(Some(WebSearchResponse {
         provider: String::from("exa"),
         content,

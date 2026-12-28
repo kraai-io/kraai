@@ -8,6 +8,7 @@ mod profiles;
 mod request_usage;
 mod rereads;
 pub use request_usage::{AuxiliaryRequestUsage, AuxiliaryUsageRecorder};
+pub use rereads::could_contain_reread;
 mod skills;
 mod turn_history;
 

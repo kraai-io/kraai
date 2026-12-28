@@ -101,3 +101,64 @@ async fn read() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn concurrent_agent_writes() -> Result<()> {
+    use kraai_persistence::SessionStore;
+    use kraai_types::SessionId;
+    use tokio::task::JoinSet;
+
+    const AGENTS: usize = 16;
+    const ROUNDS: usize = 12;
+
+    let directory = fixtures::directory()?;
+    let mut agents = Vec::new();
+    let mut sessions = Vec::new();
+    for index in 0..AGENTS {
+        let client = Persistence::open(directory.path()).await?;
+        let id = SessionId::new(format!("agent-{index}"));
+        let session = kraai_persistence::SessionMeta {
+            revision: 0,
+            id: id.clone(),
+            tip_id: None,
+            workspace_dir: directory.path().to_owned(),
+            created_at: 1,
+            updated_at: 1,
+            title: None,
+            selected_profile_id: None,
+            selected_model: None,
+        };
+        client.sessions().save(&session).await?;
+        client.sessions().claim_turn(&id).await?;
+        sessions.push(id.clone());
+        agents.push((client, id));
+    }
+    let agents = section_async(async {
+        let mut writers = JoinSet::new();
+        for (client, id) in agents {
+            writers.spawn(async move {
+                for index in 0..ROUNDS {
+                    history::append(&client, &id, vec![history::content(index, 2048)]).await?;
+                    client.sessions().renew_turn(&id).await?;
+                }
+                eyre::Ok(client)
+            });
+        }
+        let mut clients = Vec::new();
+        while let Some(result) = writers.join_next().await {
+            clients.push(result??);
+        }
+        eyre::Ok(clients)
+    })
+    .await?;
+    let observer = agents.first().ok_or_eyre("Missing clients")?;
+    for session in sessions {
+        let snapshot = observer
+            .messages()
+            .read_conversation(&session, ROUNDS + 1)
+            .await?
+            .ok_or_eyre("Missing session")?;
+        ensure!(snapshot.history.len() == ROUNDS, "Agent lost messages");
+    }
+    Ok(())
+}

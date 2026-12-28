@@ -2,6 +2,49 @@ use std::task::{Context, Waker};
 
 use super::*;
 
+impl EventSubscription {
+    async fn read(&self) -> napi::Result<EventRead> {
+        let pending = self.begin_read()?;
+        Ok(pending.0.read().await)
+    }
+}
+
+#[tokio::test]
+async fn read_permit_spans_scheduling_and_delivery_of_buffered_events() {
+    let (sender, receiver) = broadcast::channel(2);
+    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    sender
+        .send(RuntimeEvent {
+            sequence: 1,
+            event: kraai_runtime::Event::ConfigLoaded,
+        })
+        .unwrap();
+
+    let pending = subscription.begin_read().unwrap();
+    assert!(subscription.begin_read().is_err());
+    assert!(matches!(pending.0.read().await, EventRead::Event { .. }));
+    assert!(subscription.begin_read().is_err());
+    drop(pending);
+    assert!(subscription.begin_read().is_ok());
+}
+
+#[tokio::test]
+async fn pending_read_outlives_the_subscription_wrapper() {
+    let (sender, receiver) = broadcast::channel(2);
+    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let pending = subscription.begin_read().unwrap();
+    drop(subscription);
+    sender
+        .send(RuntimeEvent {
+            sequence: 1,
+            event: kraai_runtime::Event::ConfigLoaded,
+        })
+        .unwrap();
+    assert!(matches!(pending.0.read().await, EventRead::Event { .. }));
+    drop(pending);
+    assert_eq!(sender.receiver_count(), 0);
+}
+
 #[tokio::test]
 async fn reports_lag_and_preserves_sequence() {
     let (sender, receiver) = broadcast::channel(2);
@@ -129,7 +172,7 @@ async fn abandoned_reads_release_the_permit_and_closed_receiver() {
 async fn close_mutex_contention_is_not_a_second_pending_read() {
     let (sender, receiver) = broadcast::channel(2);
     let subscription = EventSubscription::new(receiver, CancellationToken::new());
-    let receiver_guard = subscription.receiver.lock().await;
+    let receiver_guard = subscription.state.receiver.lock().await;
     subscription.close();
     let mut pending = Box::pin(subscription.read());
     assert!(

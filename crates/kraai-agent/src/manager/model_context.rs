@@ -262,21 +262,22 @@ impl AgentManager {
             .and_then(|layouts| layouts.submitted.as_ref());
         let workspace = prompt.workspace_dir.clone();
         let opened = document.open_files();
-        let mut files = tokio::task::spawn_blocking(move || {
-            crate::context_state::read_open_files(opened, &workspace)
+        let instructions = prompt.instructions.clone();
+        let retained = Arc::clone(history);
+        let compacted = previous.is_some();
+        let update = tokio::task::spawn_blocking(move || {
+            let files = crate::context_state::read_open_files(opened, &workspace);
+            crate::context_state::update_entries(
+                document.entries,
+                files,
+                instructions,
+                &retained,
+                compacted,
+                sequence,
+                &workspace,
+            )
         })
         .await?;
-        let contents = crate::context_state::take_contents(&mut files);
-        let update = crate::context_state::update_entries(
-            document.entries,
-            files,
-            prompt.instructions.clone(),
-            history,
-            previous.is_some(),
-            sequence,
-            &prompt.workspace_dir,
-        );
-        let shown = crate::context_state::shown_exactly(&update.entries, contents);
 
         let observation = self
             .cache_observation(session_id, history, submitted, selection)
@@ -338,8 +339,14 @@ impl AgentManager {
             .rev()
             .find(|(message, _)| own_opaque_reasoning(message))
             .map(|(_, position)| *position);
-        let (drops, savings) =
-            drop_open_reads(history, &candidate, &tokens, opaque_reasoning, &shown);
+        let (drops, savings) = drop_open_reads(
+            history,
+            &candidate,
+            &tokens,
+            opaque_reasoning,
+            &update.shown,
+        );
+        drop(update.shown);
         let compaction_estimate = (!history.is_empty()).then(|| {
             let native = providers
                 .supports_native_compaction(provider_id, model_id)
@@ -385,8 +392,8 @@ impl AgentManager {
             .iter()
             .map(|section| section.key)
             .collect();
-        let mut entries = context_plan::rebuild(
-            update.entries.clone(),
+        let (mut entries, changed) = context_plan::rebuild(
+            update.entries,
             plan.cut,
             &Rebuild {
                 slots: &candidate.slots,
@@ -404,7 +411,7 @@ impl AgentManager {
             .collect();
         let all_dropped: Vec<_> = document.dropped.iter().chain(&dropped).cloned().collect();
         let (mut request, mut items, mut digests, indices, mut slots) =
-            if entries == update.entries && dropped.is_empty() {
+            if !changed && dropped.is_empty() {
                 (
                     candidate.request,
                     hashes,
@@ -483,7 +490,7 @@ impl AgentManager {
             session_id: session_id.clone(),
             prefix: prompt.prefix.clone(),
             entries: context_plan::compacted(
-                &saved.entries,
+                saved.entries,
                 &unsent,
                 &kept,
                 &instruction_order,

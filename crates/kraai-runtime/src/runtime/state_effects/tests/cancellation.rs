@@ -21,6 +21,13 @@ impl ContextStateStore for PausedContextStore {
         self.inner.load(session_id).await
     }
 
+    async fn reread_context(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<kraai_persistence::RereadContext> {
+        self.inner.reread_context(session_id).await
+    }
+
     async fn append_command(
         &self,
         session_id: &SessionId,

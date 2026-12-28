@@ -11,6 +11,7 @@ fn targets(directory: &std::path::Path) -> RenderTargets {
         },
         limits: Limits::default(),
         events: None,
+        live_output: None,
         hints: None,
     }
 }

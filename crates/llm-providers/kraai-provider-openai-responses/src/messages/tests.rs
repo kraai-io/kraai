@@ -1,8 +1,19 @@
 use super::*;
 use kraai_execution_types::ImageAttachment;
 use kraai_provider_core::{ImageResolver, ProviderRequestContext};
+use kraai_types::ProviderId;
 use serde_json::json;
 use std::sync::Arc;
+
+fn wire(
+    messages: &[ConversationItem],
+    provider: &ProviderId,
+    images: &ResolvedImages,
+) -> serde_json::Value {
+    let history: Vec<_> =
+        kraai_provider_core::prepare_history(messages, provider, "openai-responses").collect();
+    serde_json::to_value(normalize_conversation(&history, images).unwrap()).unwrap()
+}
 
 #[test]
 fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
@@ -22,35 +33,24 @@ fn encrypted_reasoning_replays_unchanged_only_to_its_provider() {
             },
         ],
     }];
-    let input = serde_json::to_value(
-        normalize_conversation(
-            &history,
-            &provider,
-            "openai-responses",
-            &ResolvedImages::default(),
-        )
-        .expect("normalized"),
-    )
-    .expect("input");
+    let input = wire(&history, &provider, &ResolvedImages::default());
     assert_eq!(input.get(0), Some(&payload));
     assert_eq!(
         input.get(1).and_then(|item| item.get("type")),
         Some(&json!("message"))
     );
-    let other = normalize_conversation(
+    let other = wire(
         &history,
         &ProviderId::new("other"),
-        "openai-responses",
         &ResolvedImages::default(),
-    )
-    .expect("normalized");
-    assert_eq!(other.len(), 1);
+    );
+    assert_eq!(other, json!([input.get(1).unwrap()]));
     assert_eq!(history.first().expect("history").display_text(), "Answer");
 }
 
 #[test]
 fn system_messages_become_developer_messages_in_place() {
-    let normalized = normalize_conversation(
+    let normalized = wire(
         &[
             ConversationItem::System {
                 text: String::from(" first\n"),
@@ -66,12 +66,10 @@ fn system_messages_become_developer_messages_in_place() {
             },
         ],
         &ProviderId::new("codex"),
-        "openai-responses",
         &ResolvedImages::default(),
-    )
-    .expect("normalized");
+    );
     assert_eq!(
-        serde_json::to_value(normalized).expect("serialized input"),
+        normalized,
         json!([
             {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": " first\n"}]},
             {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": ""}]},
@@ -83,7 +81,7 @@ fn system_messages_become_developer_messages_in_place() {
 
 #[test]
 fn normalizes_typed_cross_provider_history() {
-    let normalized = normalize_conversation(
+    let normalized = wire(
         &[
             ConversationItem::System {
                 text: " System\n".to_string(),
@@ -120,13 +118,10 @@ fn normalizes_typed_cross_provider_history() {
             },
         ],
         &ProviderId::new("codex"),
-        "openai-responses",
         &ResolvedImages::default(),
-    )
-    .expect("normalized");
-
+    );
     assert_eq!(
-        serde_json::to_value(normalized).expect("serialized input"),
+        normalized,
         json!([
             {
                 "type": "message",
@@ -162,6 +157,49 @@ fn normalizes_typed_cross_provider_history() {
             }
         ])
     );
+}
+
+#[test]
+fn script_results_borrow_plain_text_and_join_multipart_output() {
+    let result = |id, output| ConversationItem::ScriptResult {
+        outcome: kraai_execution_types::ScriptExecutionOutcome {
+            status: kraai_execution_types::ScriptExecutionStatus::Completed,
+            exit_code: Some(0),
+        },
+        call_id: ToolCallId::new(id),
+        output,
+        abridged: None,
+    };
+    let plain = String::from("plain");
+    let original = plain.as_ptr();
+    let messages = [
+        result("one", plain.into()),
+        result(
+            "two",
+            MessageContent(vec![
+                ContentPart::Text {
+                    text: "first".into(),
+                },
+                ContentPart::Text {
+                    text: "second".into(),
+                },
+            ]),
+        ),
+    ];
+    let provider = ProviderId::new("codex");
+    let history: Vec<_> =
+        kraai_provider_core::prepare_history(&messages, &provider, "openai-responses").collect();
+    let images = ResolvedImages::default();
+    let input = normalize_conversation(&history, &images).unwrap();
+    let [
+        ResponsesRequestItem::CustomToolCallOutput(single),
+        ResponsesRequestItem::CustomToolCallOutput(multi),
+    ] = input.as_slice()
+    else {
+        panic!("expected two tool results");
+    };
+    assert_eq!(single.output.as_ptr(), original);
+    assert_eq!(multi.output, "first\nsecond");
 }
 
 struct Resolver;
@@ -208,16 +246,7 @@ async fn ordered_images_and_script_results_use_distinct_wire_messages() {
     ];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
     let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
-    let wire = serde_json::to_value(
-        normalize_conversation(
-            &messages,
-            &ProviderId::new("codex"),
-            "openai-responses",
-            &images,
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let wire = wire(&messages, &ProviderId::new("codex"), &images);
     let parts = json!([
         { "type": "input_text", "text": "before" },
         { "type": "input_image", "image_url": "data:image/png;base64,AQ==" },

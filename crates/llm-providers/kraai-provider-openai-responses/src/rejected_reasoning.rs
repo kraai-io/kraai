@@ -12,7 +12,7 @@ pub(crate) struct RejectedReasoning {
     order: VecDeque<[u8; 32]>,
 }
 
-fn fingerprint(item: &ResponsesRequestItem) -> Option<[u8; 32]> {
+fn fingerprint(item: &ResponsesRequestItem<'_>) -> Option<[u8; 32]> {
     let ResponsesRequestItem::Reasoning(payload) = item else {
         return None;
     };
@@ -20,7 +20,7 @@ fn fingerprint(item: &ResponsesRequestItem) -> Option<[u8; 32]> {
 }
 
 impl RejectedReasoning {
-    pub(crate) fn filter(&self, items: &mut Vec<ResponsesRequestItem>) {
+    pub(crate) fn filter(&self, items: &mut Vec<ResponsesRequestItem<'_>>) {
         if self.fingerprints.is_empty() {
             return;
         }
@@ -28,7 +28,7 @@ impl RejectedReasoning {
             .retain(|item| fingerprint(item).is_none_or(|hash| !self.fingerprints.contains(&hash)));
     }
 
-    pub(crate) fn reject(&mut self, items: &[ResponsesRequestItem], response: &str) {
+    pub(crate) fn reject(&mut self, items: &[ResponsesRequestItem<'_>], response: &str) {
         let Some(item) = identified_item(items, response) else {
             return;
         };
@@ -45,10 +45,10 @@ impl RejectedReasoning {
     }
 }
 
-fn identified_item<'a>(
-    items: &'a [ResponsesRequestItem],
+fn identified_item<'a, 'b>(
+    items: &'a [ResponsesRequestItem<'b>],
     response: &str,
-) -> Option<&'a ResponsesRequestItem> {
+) -> Option<&'a ResponsesRequestItem<'b>> {
     let error: serde_json::Value = serde_json::from_str(response).ok()?;
     if let Some(param) = error
         .pointer("/error/param")

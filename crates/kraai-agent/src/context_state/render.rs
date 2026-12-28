@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use super::Subject;
 use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource};
 
 pub(crate) const FILE_REPLACED: &str = "Earlier snapshots of this file are outdated.";
@@ -6,19 +9,21 @@ pub(crate) const FILE_REPLACED: &str = "Earlier snapshots of this file are outda
 /// dropping later entries never changes how earlier ones render. `None` marks a withdrawal
 /// with nothing left to withdraw.
 pub(crate) fn render_entries(entries: &[ContextEntry]) -> Vec<Option<String>> {
-    let mut shown: Vec<&ContextSource> = Vec::new();
+    let mut shown = HashSet::new();
     entries
         .iter()
         .map(|entry| {
-            let replaces = shown.iter().any(|seen| seen.same_subject(&entry.source));
-            match entry.state {
-                ContextEntryState::Withdrawal => return replaces.then(|| entry.text.clone()),
+            let subject = Subject::from(&entry.source);
+            let replaces = match entry.state {
+                ContextEntryState::Withdrawal => {
+                    return shown.contains(&subject).then(|| entry.text.clone());
+                }
                 ContextEntryState::Notice => return Some(entry.text.clone()),
                 ContextEntryState::Edited => return None,
                 ContextEntryState::Current | ContextEntryState::Superseded => {
-                    shown.push(&entry.source);
+                    !shown.insert(subject)
                 }
-            }
+            };
             Some(match &entry.source {
                 ContextSource::File { .. } if replaces => {
                     format!("{}\n{FILE_REPLACED}", entry.text)

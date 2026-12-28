@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Context, Result, ensure, eyre};
 use kraai_types::SessionId;
+use rand::RngExt;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
     params, types::ValueRef,
@@ -13,11 +14,12 @@ use rusqlite::{
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
-pub(crate) const SCHEMA_VERSION: i64 = 9;
+pub(crate) const SCHEMA_VERSION: i64 = 10;
 const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
     WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+static WRITERS: LazyLock<crate::keyed_locks::KeyedLocks<PathBuf>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
 pub(crate) struct LeaseTokens(Mutex<BTreeMap<SessionId, i64>>);
@@ -53,6 +55,7 @@ impl LeaseTokens {
 pub struct Database {
     path: PathBuf,
     writer: Arc<Mutex<Option<Connection>>>,
+    queue: Arc<tokio::sync::OnceCell<Arc<tokio::sync::Mutex<()>>>>,
     initialized: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     readers: Arc<Mutex<Vec<Connection>>>,
@@ -65,6 +68,7 @@ impl Database {
         Self {
             path: directory.join("kraai.sqlite3"),
             writer: Arc::default(),
+            queue: Arc::default(),
             initialized: Arc::default(),
             closed: Arc::default(),
             readers: Arc::default(),
@@ -116,6 +120,13 @@ impl Database {
         if matches!(version, 3..=6) {
             crate::provider_types::migrate_to_v7(&transaction)?;
         }
+        if matches!(version, 3..=9) {
+            transaction.execute(
+                "INSERT OR IGNORE INTO stream_prefixes(message_id, through)
+                 SELECT message_id, MAX(sequence) FROM stream_deltas GROUP BY message_id",
+                [],
+            )?;
+        }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
         Ok(())
@@ -128,9 +139,20 @@ impl Database {
     }
 
     fn connect(&self) -> Result<Connection> {
-        let connection = Connection::open(&self.path)
+        let mut connection = Connection::open(&self.path)
             .with_context(|| format!("Failed to open database {}", self.path.display()))?;
-        connection.busy_timeout(BUSY_TIMEOUT)?;
+        let mut started = Instant::now();
+        connection.busy_handler(Some(move |attempt| {
+            if attempt == 0 {
+                started = Instant::now();
+            }
+            let Some(remaining) = BUSY_TIMEOUT.checked_sub(started.elapsed()) else {
+                return false;
+            };
+            let delay = Duration::from_micros(rand::rng().random_range(500..=5_000));
+            std::thread::sleep(delay.min(remaining));
+            true
+        }))?;
         // Otherwise SQLite parses a cached statement again whenever a parameter that its query
         // planner compared with a literal is bound.
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
@@ -240,10 +262,15 @@ impl Database {
         &self,
         operation: impl FnOnce(&mut Connection, &LeaseTokens) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        let queue = self.queue.get_or_init(|| WRITERS.shared(&self.path)).await;
+        let permit = queue.clone().lock_owned().await;
         let database = self.clone();
-        tokio::task::spawn_blocking(move || database.with_writer(operation))
-            .await
-            .context("Database task failed")?
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            database.with_writer(operation)
+        })
+        .await
+        .context("Database task failed")?
     }
 
     pub(crate) async fn transaction<T: Send + 'static>(
@@ -346,6 +373,15 @@ pub(crate) fn read_record<T: DeserializeOwned>(
     kind: &str,
     id: &str,
 ) -> Result<Option<T>> {
+    read_record_with(connection, kind, id, |json| Ok(serde_json::from_str(json)?))
+}
+
+pub(crate) fn read_record_with<T>(
+    connection: &Connection,
+    kind: &str,
+    id: &str,
+    decode: impl FnOnce(&str) -> Result<T>,
+) -> Result<Option<T>> {
     let mut statement =
         connection.prepare_cached("SELECT data FROM records WHERE kind = ?1 AND id = ?2")?;
     let mut rows = statement.query(params![kind, id])?;
@@ -357,7 +393,7 @@ pub(crate) fn read_record<T: DeserializeOwned>(
         return Err(rusqlite::Error::InvalidColumnType(0, "data".into(), value.data_type()).into());
     };
     let json = std::str::from_utf8(json).map_err(|error| rusqlite::Error::Utf8Error(0, error))?;
-    Ok(Some(serde_json::from_str(json)?))
+    decode(json).map(Some)
 }
 
 pub(crate) fn parse_session_id(value: String) -> Result<SessionId> {

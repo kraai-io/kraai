@@ -1,7 +1,9 @@
-use std::mem::DropGuard;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kraai_runtime::RuntimeEvent;
+use napi::Env;
+use napi::bindgen_prelude::{AsyncBlock, AsyncBlockBuilder};
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
@@ -20,6 +22,12 @@ pub(crate) enum EventRead {
 
 #[napi]
 pub struct EventSubscription {
+    state: Arc<SubscriptionState>,
+}
+
+struct PendingRead(Arc<SubscriptionState>);
+
+struct SubscriptionState {
     receiver: Mutex<Option<broadcast::Receiver<RuntimeEvent>>>,
     reading: AtomicBool,
     closed: CancellationToken,
@@ -31,29 +39,41 @@ impl EventSubscription {
         closed: CancellationToken,
     ) -> Self {
         Self {
-            receiver: Mutex::new(Some(receiver)),
-            reading: AtomicBool::new(false),
-            closed,
+            state: Arc::new(SubscriptionState {
+                receiver: Mutex::new(Some(receiver)),
+                reading: AtomicBool::new(false),
+                closed,
+            }),
         }
     }
 
-    async fn read(&self) -> napi::Result<EventRead> {
-        self.reading
+    fn begin_read(&self) -> napi::Result<PendingRead> {
+        self.state
+            .reading
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_reading| {
                 napi::Error::from_reason(
                     "only one pending next() is allowed: operation would block",
                 )
             })?;
-        let _pending_read = DropGuard::new(self, |subscription| {
-            if subscription.closed.is_cancelled() {
-                subscription.release_receiver();
-            }
-            subscription.reading.store(false, Ordering::Release);
-        });
+        Ok(PendingRead(Arc::clone(&self.state)))
+    }
+}
+
+impl Drop for PendingRead {
+    fn drop(&mut self) {
+        if self.0.closed.is_cancelled() {
+            self.0.release_receiver();
+        }
+        self.0.reading.store(false, Ordering::Release);
+    }
+}
+
+impl SubscriptionState {
+    async fn read(&self) -> EventRead {
         let mut receiver = self.receiver.lock().await;
         let Some(events) = receiver.as_mut() else {
-            return Ok(EventRead::Closed);
+            return EventRead::Closed;
         };
         let event = tokio::select! {
             biased;
@@ -68,7 +88,7 @@ impl EventSubscription {
             drop(receiver.take());
         }
         drop(receiver);
-        Ok(event)
+        event
     }
 
     fn release_receiver(&self) {
@@ -81,20 +101,23 @@ impl EventSubscription {
 #[napi]
 impl EventSubscription {
     #[napi(skip_typescript)]
-    pub async fn next(&self) -> napi::Result<Value> {
-        crate::wire::value(self.read().await?)
+    pub fn next(&self, env: Env) -> napi::Result<AsyncBlock<Value>> {
+        let pending = self.begin_read();
+        AsyncBlockBuilder::build_with_map(
+            &env,
+            async move {
+                let pending = pending?;
+                let result = crate::wire::value(pending.0.read().await);
+                Ok((pending, result))
+            },
+            |_env, (_pending, result)| result,
+        )
     }
 
     #[napi]
     pub fn close(&self) {
-        self.closed.cancel();
-        self.release_receiver();
-    }
-}
-
-impl Drop for EventSubscription {
-    fn drop(&mut self) {
-        self.closed.cancel();
+        self.state.closed.cancel();
+        self.state.release_receiver();
     }
 }
 

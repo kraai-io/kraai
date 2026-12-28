@@ -1,6 +1,6 @@
 use super::core::RuntimeCore;
 use super::observed_sessions::{Interest, Observed};
-use crate::{Event, RuntimeEvent};
+use crate::Event;
 use kraai_persistence::LEASE_RENEWAL_INTERVAL;
 use kraai_types::SessionId;
 use std::collections::{BTreeSet, HashMap};
@@ -36,15 +36,11 @@ impl RuntimeCore {
 
     pub(crate) fn spawn_turn_timer_persistence(&self) -> JoinHandle<()> {
         let runtime = self.clone();
-        let mut events = self.event_tx.subscribe();
+        let mut timers = self.event_tx.subscribe_timers();
         tokio::spawn(async move {
             loop {
-                let sessions = match events.recv().await {
-                    Ok(RuntimeEvent {
-                        event: Event::TurnTimingChanged { session_id, .. },
-                        ..
-                    }) => vec![session_id],
-                    Ok(_) => continue,
+                let sessions = match timers.recv().await {
+                    Ok(session_id) => vec![session_id],
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         runtime.session_store.owned_sessions()
                     }
@@ -92,12 +88,14 @@ impl RuntimeCore {
                         continue;
                     }
                 }
-                let sessions = runtime.session_store.owned_turns();
-                for (session, expected) in sessions {
-                    if cancelling.contains(&session) {
-                        continue;
-                    }
-                    if let Err(error) = runtime.session_store.renew_turn(&session).await {
+                let mut sessions = runtime.session_store.owned_turns();
+                sessions.retain(|(session, _)| !cancelling.contains(session));
+                for (session, expected, error) in runtime.session_store.renew_turns(&sessions).await
+                {
+                    if runtime
+                        .session_store
+                        .lease_token_matches(&session, expected)
+                    {
                         runtime.send_session_error(
                             &session,
                             format!("Session lease renewal failed: {error}"),

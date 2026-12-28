@@ -11,6 +11,15 @@ fn plain_text_wraps_at_word_boundaries() {
 }
 
 #[test]
+fn wrapping_keeps_partial_words_and_only_skips_spaces_at_a_break() {
+    assert_eq!(
+        wrap_words("a   bcdefghi      jk  ", 6),
+        ["a", "bcdefg", "hi", "jk  "]
+    );
+    assert_eq!(wrap_words("界  a界b", 1), ["", "a", "", "b"]);
+}
+
+#[test]
 fn wraps_words_across_style_boundaries() {
     let plain = Style::default();
     let bold = plain.add_modifier(Modifier::BOLD);
