@@ -117,6 +117,7 @@ impl Database {
             "Database {} is read-only",
             self.path.display()
         );
+        connection.set_prepared_statement_cache_capacity(64);
         enable_wal(&connection)?;
         connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {

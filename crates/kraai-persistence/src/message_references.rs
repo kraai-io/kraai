@@ -146,6 +146,31 @@ pub(crate) fn write_message_record(
     )
 }
 
+fn only_associated_session(connection: &Connection, id: &str, session: &SessionId) -> Result<bool> {
+    let only_session = connection
+        .prepare_cached(
+            "SELECT EXISTS(
+                SELECT 1 FROM sessions WHERE id = ?2
+                AND NOT EXISTS(
+                    SELECT 1 FROM records WHERE kind = 'message' AND id = ?1 AND session_id != ?2
+                )
+                AND NOT EXISTS(SELECT 1 FROM sessions WHERE tip_id = ?1 AND id IS NOT ?2)
+                AND (
+                    NOT EXISTS(
+                        SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
+                        AND json_extract(data, '$.parent_id') = ?1
+                    )
+                    OR NOT EXISTS(
+                        SELECT 1 FROM sessions INDEXED BY sessions_tip
+                        WHERE tip_id IS NOT NULL AND id IS NOT ?2
+                    )
+                )
+            )",
+        )?
+        .query_row(params![id, session.as_str()], |row| row.get(0))?;
+    Ok(only_session)
+}
+
 pub(crate) fn write_message_json(
     connection: &Connection,
     leases: &LeaseTokens,
@@ -154,7 +179,14 @@ pub(crate) fn write_message_json(
     associated_session: Option<&SessionId>,
     json: serde_json::Result<String>,
 ) -> Result<()> {
-    let sessions = assert_message_owners(connection, leases, id, associated_session)?;
+    let sessions = if leases.exclusive
+        && let Some(session) = associated_session
+        && only_associated_session(connection, id, session)?
+    {
+        BTreeSet::new()
+    } else {
+        assert_message_owners(connection, leases, id, associated_session)?
+    };
     write_record_json(connection, kind, id, associated_session, &json?)?;
     if kind == "message" {
         crate::stream_deltas::clear_stream_deltas(connection, id)?;

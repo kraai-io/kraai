@@ -27,6 +27,61 @@ async fn ensure_revisions_advanced(persistence: &Persistence, before: Vec<i64>) 
 }
 
 #[tokio::test]
+async fn exclusive_writes_notify_shared_tips_and_descendant_forks_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Persistence::open_exclusive(directory.path()).await.unwrap();
+    db.sessions().save(&session("fork-a")).await.unwrap();
+    let mut root = db
+        .conversations()
+        .append_message(request("fork-a", "original"))
+        .await
+        .unwrap()
+        .message;
+    let mut fork = session("fork-b");
+    fork.tip_id = Some(root.id.clone());
+    db.sessions().save(&fork).await.unwrap();
+
+    for (depth, text) in [(0, "shared tip"), (2, "shared ancestor")] {
+        append_chain(&db, "fork-b", depth).await;
+        let before = revisions(&db).await;
+        root.content = ConversationItem::User {
+            content: text.into(),
+        };
+        db.messages().save(&root).await.unwrap();
+        ensure_revisions_advanced(&db, before).await;
+    }
+
+    move_tip(&db, "fork-b", None).await;
+    let before = revisions(&db).await;
+    db.messages().save(&root).await.unwrap();
+    assert_eq!(revisions(&db).await, [before[0] + 1, before[1]]);
+}
+
+#[tokio::test]
+async fn exclusive_unlinked_writes_inherit_the_parent_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Persistence::open_exclusive(directory.path()).await.unwrap();
+    for id in ["fork-a", "fork-b"] {
+        db.sessions().save(&session(id)).await.unwrap();
+    }
+    let mut child = db
+        .conversations()
+        .append_message(request("fork-a", "parent"))
+        .await
+        .unwrap()
+        .message;
+    child.parent_id = Some(child.id.clone());
+    child.id = MessageId::new("unlinked-child");
+    let before = revisions(&db).await;
+    db.messages().save(&child).await.unwrap();
+    assert_eq!(revisions(&db).await, [before[0] + 1, before[1]]);
+
+    child.parent_id = None;
+    db.messages().save(&child).await.unwrap();
+    assert_eq!(revisions(&db).await, [before[0] + 2, before[1]]);
+}
+
+#[tokio::test]
 async fn shared_records_fence_and_notify_every_surviving_fork() {
     let directory = tempfile::tempdir().unwrap();
     let a = open_persistence(directory.path()).await.unwrap();

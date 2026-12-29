@@ -1,4 +1,5 @@
-use super::message_referenced;
+use super::{message_referenced, only_associated_session};
+use kraai_types::SessionId;
 use rusqlite::{Connection, params};
 
 const HISTORIES: u64 = 1500;
@@ -43,6 +44,34 @@ fn add_record(connection: &Connection, kind: &str, id: &str, data: &str) {
 
 fn with_parent(parent: Option<&str>) -> String {
     serde_json::json!({ "parent_id": parent }).to_string()
+}
+
+#[test]
+fn exclusive_writes_can_skip_a_walk_only_for_one_live_association() {
+    let connection = database();
+    let session = SessionId::new("session-0");
+    let can_skip = |id| only_associated_session(&connection, id, &session).unwrap();
+    assert!(!can_skip("new"));
+
+    add_session(&connection, 0, Some("tip"));
+    add_record(&connection, "message", "root", &with_parent(None));
+    add_record(&connection, "message", "tip", &with_parent(Some("root")));
+    assert!(can_skip("root"));
+
+    add_session(&connection, 1, Some("other"));
+    assert!(can_skip("new"));
+    assert!(can_skip("tip"));
+    assert!(!can_skip("root"));
+
+    for stored in ["session-1", "invalid id"] {
+        connection
+            .execute(
+                "UPDATE records SET session_id = ?1 WHERE id = 'tip'",
+                [stored],
+            )
+            .unwrap();
+        assert!(!can_skip("tip"));
+    }
 }
 
 fn reached_from_a_tip(connection: &Connection, id: &str) -> rusqlite::Result<bool> {
