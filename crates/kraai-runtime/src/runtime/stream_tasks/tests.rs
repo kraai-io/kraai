@@ -46,3 +46,19 @@ async fn cancelled_wait_keeps_session_tasks_registered() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn idle_cleanup_keeps_outstanding_tokens_trackable() {
+    let tasks = StreamTasks::default();
+    let id = SessionId::new("session");
+    let token = tasks.auxiliary_token(&id);
+    tasks.forget_idle(&id);
+    let waiting = tasks.wait_session(&id);
+    tokio::pin!(waiting);
+    assert!(futures::poll!(&mut waiting).is_pending());
+    drop(token);
+    tasks.forget_idle(&id);
+    waiting.await;
+    assert!(tasks.sessions.lock().unwrap().is_empty());
+    assert!(tasks.auxiliary.lock().unwrap().is_empty());
+}

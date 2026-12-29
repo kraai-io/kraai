@@ -81,10 +81,19 @@ impl StreamTasks {
         if let Some(tracker) = tracker {
             tracker.close();
             tracker.wait().await;
-            trackers
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .remove(session_id);
+            Self::remove_idle(trackers, session_id);
+        }
+    }
+
+    pub(super) fn forget_idle(&self, session_id: &SessionId) {
+        Self::remove_idle(&self.sessions, session_id);
+        Self::remove_idle(&self.auxiliary, session_id);
+    }
+
+    fn remove_idle(trackers: &Mutex<HashMap<SessionId, TaskTracker>>, session_id: &SessionId) {
+        let mut trackers = trackers.lock().unwrap_or_else(|error| error.into_inner());
+        if trackers.get(session_id).is_some_and(TaskTracker::is_empty) {
+            trackers.remove(session_id);
         }
     }
 

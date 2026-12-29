@@ -14,6 +14,32 @@ use tokio_util::sync::CancellationToken;
 use super::harness::{RuntimeTestHarness, ScriptedChunk, create_session_with_profile};
 use crate::{Event, SessionActivity};
 
+#[tokio::test]
+async fn idle_mailboxes_retire_after_queued_commands_and_preserve_live_barriers() {
+    let harness = RuntimeTestHarness::new(Vec::new()).await;
+    let id = create_session_with_profile(&harness.handle, "test-profile").await;
+    let runtime = &harness.runtime;
+    let barrier = runtime.sessions.barrier(&id);
+    let weak = Arc::downgrade(&barrier);
+    let (first, second) = tokio::join!(
+        runtime.with_session_actor(&id, |actor| Box::pin(async { actor.test_mailbox() })),
+        runtime.with_session_actor(&id, |actor| Box::pin(async { actor.test_mailbox() })),
+    );
+    assert!(first.same_channel(&second));
+    hang_guard(first.closed()).await.unwrap();
+    assert!(Arc::ptr_eq(&barrier, &runtime.sessions.barrier(&id)));
+    drop(barrier);
+
+    let next = runtime
+        .with_session_actor(&id, |actor| Box::pin(async { actor.test_mailbox() }))
+        .await;
+    assert!(!first.same_channel(&next));
+    hang_guard(next.closed()).await.unwrap();
+    assert!(weak.upgrade().is_none());
+    harness.handle.get_session_snapshot(id).await.unwrap();
+    harness.shutdown().await;
+}
+
 struct HandoffProvider {
     requests: tokio::sync::mpsc::UnboundedSender<kraai_provider_core::ProviderRequest>,
     first_request: AtomicBool,

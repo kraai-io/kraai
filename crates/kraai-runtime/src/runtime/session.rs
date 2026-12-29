@@ -95,27 +95,48 @@ impl SessionActors {
         actors.senders.insert(session_id.clone(), sender);
     }
 
-    fn remove(&self, session_id: &SessionId, sender: &mpsc::UnboundedSender<SessionMessage>) {
+    fn remove(
+        &self,
+        session_id: &SessionId,
+        sender: &mpsc::UnboundedSender<SessionMessage>,
+        idle: Option<&mpsc::UnboundedReceiver<SessionMessage>>,
+    ) -> bool {
         let mut actors = lock(&self.actors);
+        if idle.is_some_and(|mailbox| actors.closed || !mailbox.is_empty()) {
+            return false;
+        }
         if actors
             .senders
             .get(session_id)
-            .is_some_and(|current| current.same_channel(sender))
+            .is_some_and(|current| !current.same_channel(sender))
         {
-            actors.senders.remove(session_id);
+            return false;
         }
-        drop(actors);
+        actors.senders.remove(session_id);
         lock(&self.activity).remove(session_id);
+        drop(actors);
+        let mut barriers = lock(&self.barriers);
+        if barriers
+            .get(session_id)
+            .is_some_and(|barrier| Arc::strong_count(barrier) == 1)
+        {
+            barriers.remove(session_id);
+        }
+        true
     }
 
     pub(crate) async fn stop_one(&self, session: &SessionId) {
-        let sender = lock(&self.actors).senders.get(session).cloned();
-        if let Some(sender) = sender {
+        let done = {
+            let actors = lock(&self.actors);
+            let Some(sender) = actors.senders.get(session) else {
+                return;
+            };
             let (response, done) = oneshot::channel();
-            if sender.send(SessionMessage::Stop { response }).is_ok() {
-                let _ = done.await;
-            }
-        }
+            let _ = sender.send(SessionMessage::Stop { response });
+            drop(actors);
+            done
+        };
+        let _ = done.await;
     }
 
     pub(crate) async fn stop(&self) {
