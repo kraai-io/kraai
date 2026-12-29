@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use color_eyre::eyre::Result;
-use kraai_runtime::RuntimeBuilder;
+use kraai_runtime::RuntimeClient;
 
 #[derive(Parser)]
 #[command(version = kraai_runtime::VERSION)]
@@ -30,19 +30,16 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let mut builder = RuntimeBuilder::new(kraai_providers::DefaultProviders)
-        .use_current_executable_as_nushell_host();
-    if let Some(path) = cli.provider_config {
-        builder = builder.provider_config_path(path);
-    }
-    if let Some(path) = cli.storage_root {
-        builder = builder.storage_root(path);
-    }
+    let client = RuntimeClient {
+        provider_config_path: cli.provider_config,
+        storage_root: cli.storage_root,
+        ..Default::default()
+    };
     let options = kraai_acp::Options {
         provider: cli.provider,
         model: cli.model,
         profile: cli.agent_profile,
         options: cli.options,
     };
-    kraai_acp::run_stdio(builder, options)
+    kraai_acp::run_client(client, options)
 }

@@ -3163,6 +3163,7 @@ dependencies = [
  "kraai-runtime",
  "kraai-test-support",
  "kraai-types",
+ "nix 0.32.0",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3558,6 +3559,7 @@ dependencies = [
  "async-trait",
  "color-eyre",
  "futures",
+ "hmac",
  "image",
  "kraai-agent",
  "kraai-commands",
@@ -3573,10 +3575,13 @@ dependencies = [
  "kraai-test-support",
  "kraai-types",
  "kraai-workspace-fs",
+ "nix 0.32.0",
  "notify 9.0.1",
+ "rand 0.10.5",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -3586,13 +3591,13 @@ dependencies = [
  "tracing-subscriber",
  "ts-rs",
  "ulid",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "kraai-runtime-node"
 version = "0.1.0"
 dependencies = [
- "kraai-providers",
  "kraai-runtime",
  "kraai-types",
  "napi",

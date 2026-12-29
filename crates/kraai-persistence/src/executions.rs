@@ -98,7 +98,15 @@ pub struct PersistedScriptOutput {
 
 #[async_trait::async_trait]
 pub trait ScriptExecutionStore: Send + Sync {
-    async fn create(&self, execution: NewScriptExecution) -> Result<ScriptExecutionRecord>;
+    async fn create(&self, execution: NewScriptExecution) -> Result<ScriptExecutionRecord> {
+        self.create_with_message(execution, None).await
+    }
+
+    async fn create_with_message(
+        &self,
+        execution: NewScriptExecution,
+        message: Option<&kraai_types::Message>,
+    ) -> Result<ScriptExecutionRecord>;
 
     async fn get(&self, id: &ScriptExecutionId) -> Result<Option<ScriptExecutionRecord>>;
 
@@ -224,7 +232,23 @@ fn coalesce_output(
 
 #[async_trait::async_trait]
 impl ScriptExecutionStore for SqliteScriptExecutionStore {
-    async fn create(&self, execution: NewScriptExecution) -> Result<ScriptExecutionRecord> {
+    async fn create_with_message(
+        &self,
+        execution: NewScriptExecution,
+        message: Option<&kraai_types::Message>,
+    ) -> Result<ScriptExecutionRecord> {
+        let completed = if let Some(message) = message {
+            ensure!(
+                message.id == execution.source_message_id
+                    && message.status == kraai_types::MessageStatus::Complete
+                    && message.content.assistant_items().is_some_and(|items| items.iter().any(|item|
+                        matches!(item, kraai_types::AssistantItem::ScriptCall(call) if call.call_id == execution.call_id))),
+                "Execution does not match the completed assistant message"
+            );
+            Some(serde_json::to_string(message)?)
+        } else {
+            None
+        };
         ScriptExecutionId::try_new(execution.id.as_str()).map_err(|error| eyre!(error))?;
         self.database
             .transaction(move |transaction, leases| {
@@ -238,6 +262,18 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                     .is_none(),
                     "Script execution already exists"
                 );
+                if let Some(json) = completed {
+                    let source = execution.source_message_id.as_str();
+                    let current: bool = transaction.prepare_cached(
+                        "SELECT EXISTS (SELECT 1 FROM sessions JOIN records ON records.id = sessions.tip_id
+                            WHERE sessions.id = ?1 AND sessions.tip_id = ?2 AND records.kind = 'message'
+                            AND json_type(records.data, '$.status.Streaming') = 'object')"
+                    )?.query_row(params![execution.session_id.as_str(), source], |row| row.get(0))?;
+                    ensure!(current, "Script source is not the active streaming tip");
+                    crate::message_references::write_message_json(
+                        transaction, leases, "message", source, Some(&execution.session_id), Ok(json),
+                    )?;
+                }
                 let timestamp = now_millis();
                 let record = ScriptExecutionRecord {
                     id: execution.id,

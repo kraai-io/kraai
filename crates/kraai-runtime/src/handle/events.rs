@@ -1,8 +1,14 @@
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::{FutureExt, future::BoxFuture, stream::FuturesUnordered};
 use kraai_types::SessionId;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
+use crate::shared::{
+    Interest,
+    events::{Routes, Sink},
+};
 use crate::{Event, RuntimeEvent};
 
 pub(crate) struct TurnSnapshot {
@@ -17,7 +23,15 @@ pub(crate) struct RuntimeEventSender {
     state: Arc<Mutex<EventState>>,
 }
 
+mod control;
+use control::Controller;
+pub(crate) use control::Reservation;
+
+type ReceiverDrops = FuturesUnordered<BoxFuture<'static, ()>>;
+
 struct EventState {
+    routes: Routes,
+    interest_changed: Option<watch::Sender<()>>,
     tx: Option<broadcast::Sender<RuntimeEvent>>,
     config_updates: broadcast::Sender<()>,
     timer_updates: broadcast::Sender<SessionId>,
@@ -27,12 +41,15 @@ struct EventState {
     timers: std::collections::HashMap<SessionId, crate::TurnTimer>,
     outcomes: std::collections::HashMap<SessionId, crate::TurnOutcome>,
     retries: std::collections::HashMap<SessionId, std::time::Instant>,
+    controllers: BTreeMap<SessionId, Controller>,
 }
 
 impl RuntimeEventSender {
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
             state: Arc::new(Mutex::new(EventState {
+                routes: Routes::default(),
+                interest_changed: None,
                 tx: None,
                 config_updates: broadcast::channel(1).0,
                 timer_updates: broadcast::channel(capacity).0,
@@ -42,6 +59,7 @@ impl RuntimeEventSender {
                 timers: Default::default(),
                 outcomes: Default::default(),
                 retries: Default::default(),
+                controllers: BTreeMap::new(),
             })),
         }
     }
@@ -100,16 +118,73 @@ impl RuntimeEventSender {
         drop(state);
     }
 
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "service failures reach independent session receivers in any order"
-    )]
     fn publish(state: &mut EventState, event: Event) {
         state.sequence += 1;
         let event = RuntimeEvent {
             sequence: state.sequence,
             event,
         };
+        if state.routes.is_empty() {
+            Self::deliver(state, event);
+            return;
+        }
+        let event = Arc::new(event);
+        if let Event::ScriptApprovalRequested { session_id, .. } = &event.event {
+            if let Some(owner) = state.controllers.get(session_id) {
+                state.routes.approval(owner.connection, &event);
+            }
+        } else {
+            Self::publish_to_clients(state, &event, None);
+        }
+        if state.tx.is_some()
+            || !state.sessions.is_empty()
+            || matches!(
+                event.event,
+                Event::TurnTimingChanged { .. } | Event::ConfigLoaded | Event::ModelsUpdated
+            )
+        {
+            Self::deliver(state, Arc::unwrap_or_clone(event));
+        }
+    }
+
+    fn publish_to_clients(state: &EventState, event: &Arc<RuntimeEvent>, except: Option<u64>) {
+        state.routes.publish(event, except, |id, session| {
+            state
+                .controllers
+                .get(session)
+                .is_some_and(|owner| owner.connection == id)
+        });
+    }
+
+    pub(crate) fn notify_observers(&self, session_id: SessionId, origin: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sequence += 1;
+        let event = Arc::new(RuntimeEvent {
+            sequence: state.sequence,
+            event: Event::HistoryUpdated { session_id },
+        });
+        Self::publish_to_clients(&state, &event, Some(origin));
+        drop(state);
+    }
+
+    pub(crate) fn forward(&self, event: RuntimeEvent) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sequence = event.sequence;
+        if matches!(event.event, Event::ServiceError { .. }) {
+            if let Some(global) = &state.tx {
+                let _ = global.send(event);
+            }
+        } else {
+            Self::deliver(&state, event);
+        }
+        drop(state);
+    }
+
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "service failures reach independent subscribers"
+    )]
+    fn deliver(state: &EventState, event: RuntimeEvent) {
         if matches!(event.event, Event::ConfigLoaded | Event::ModelsUpdated) {
             let _ = state.config_updates.send(());
         }
@@ -220,6 +295,7 @@ impl RuntimeEventSender {
         state.timers.remove(session_id);
         state.outcomes.remove(session_id);
         state.retries.remove(session_id);
+        state.controllers.remove(session_id);
     }
 
     pub(crate) fn finish_turn(&self, session_id: &SessionId) {
@@ -270,16 +346,57 @@ impl RuntimeEventSender {
             .subscribe()
     }
 
-    pub(crate) fn subscribe_config(&self) -> broadcast::Receiver<()> {
+    pub(crate) fn register(&self, id: u64, interest: Interest, sink: Arc<Sink>) {
         self.state
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .config_updates
-            .subscribe()
+            .unwrap_or_else(PoisonError::into_inner)
+            .routes
+            .register(id, interest, sink);
+    }
+
+    pub(crate) fn interest(&self) -> (Interest, watch::Receiver<()>, ReceiverDrops) {
+        fn watch<T: Send + 'static>(sender: &broadcast::Sender<T>, drops: &ReceiverDrops) -> bool {
+            if sender.receiver_count() == 0 {
+                return false;
+            }
+            let sender = sender.clone();
+            drops.push(async move { sender.closed().await }.boxed());
+            true
+        }
+
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = state
+            .interest_changed
+            .get_or_insert_with(|| watch::channel(()).0)
+            .subscribe();
+        let drops = FuturesUnordered::new();
+        let interest = Interest {
+            global: state.tx.as_ref().is_some_and(|tx| watch(tx, &drops)),
+            config: watch(&state.config_updates, &drops),
+            sessions: state
+                .sessions
+                .iter()
+                .filter(|(_, sender)| watch(sender, &drops))
+                .map(|(id, _)| id.clone())
+                .collect(),
+        };
+        drop(state);
+        (interest, changed, drops)
+    }
+
+    pub(crate) fn subscribe_config(&self) -> broadcast::Receiver<()> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(changed) = &state.interest_changed {
+            changed.send_replace(());
+        }
+        state.config_updates.subscribe()
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(changed) = &state.interest_changed {
+            changed.send_replace(());
+        }
         let capacity = state.capacity;
         state
             .tx
@@ -288,12 +405,12 @@ impl RuntimeEventSender {
     }
 
     pub(crate) fn has_session_subscribers(&self, session_id: &SessionId) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .sessions
-            .get(session_id)
-            .is_some_and(|sender| sender.receiver_count() > 0)
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.routes.watches(session_id)
+            || state
+                .sessions
+                .get(session_id)
+                .is_some_and(|sender| sender.receiver_count() > 0)
     }
 
     pub(crate) fn subscribe_session(
@@ -301,6 +418,9 @@ impl RuntimeEventSender {
         session_id: &SessionId,
     ) -> broadcast::Receiver<RuntimeEvent> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(changed) = &state.interest_changed {
+            changed.send_replace(());
+        }
         state
             .sessions
             .retain(|_, sender| sender.receiver_count() > 0);

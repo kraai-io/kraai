@@ -226,6 +226,7 @@ fn session_snapshot_at(
         SessionActivity::Idle
     };
     SessionSnapshot {
+        read_only: false,
         requests: std::collections::BTreeMap::new(),
         turn_timer: Default::default(),
         event_sequence,

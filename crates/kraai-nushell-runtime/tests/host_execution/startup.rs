@@ -149,3 +149,53 @@ async fn startup_warnings_are_quiet_without_hiding_script_diagnostics() {
         }
     }
 }
+
+#[tokio::test]
+async fn client_startup_uses_its_home_and_the_sandbox_owns_pwd_and_temp() {
+    let workspace = TestWorkspace::new();
+    let home = workspace.0.join("home");
+    let config = if cfg!(windows) {
+        home.join("AppData/Roaming")
+    } else if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.join(".config")
+    };
+    let directory = config.join("nushell");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("env.nu"),
+        "$env.STARTUP_CLIENT = $env.CLIENT",
+    )
+    .unwrap();
+
+    let mut execution = plan(
+        b"[$env.STARTUP_CLIENT ($env.PWD == $env.EXPECTED_WORKSPACE) ($env.TMPDIR != 'other')] | to json --raw".to_vec(),
+        &workspace,
+    );
+    execution.isolated_environment = true;
+    execution.nushell_startup = NushellStartup::Inherit;
+    execution.environment.extend([
+        ("CLIENT".into(), "second".into()),
+        ("PWD".into(), "other".into()),
+        ("TMPDIR".into(), "other".into()),
+        ("HOME".into(), home.display().to_string()),
+        ("USERPROFILE".into(), home.display().to_string()),
+        (
+            "EXPECTED_WORKSPACE".into(),
+            workspace.0.display().to_string(),
+        ),
+    ]);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        execution.capabilities = SandboxCapabilities::new([SandboxCapability::WorkspaceRead]);
+        execution.runtime_roots = sandbox_runtime_roots(host_executable());
+    }
+    let result = execute(execution, CancellationToken::new()).await.unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&result.output.stdout),
+        "[\"second\",true,true]\n",
+        "{}",
+        String::from_utf8_lossy(&result.output.stderr)
+    );
+}

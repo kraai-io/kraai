@@ -88,13 +88,8 @@ impl SessionActor {
     }
 
     async fn discard_queue(&self, discard: bool) -> Result<bool> {
-        if !discard
-            || !self
-                .runtime
-                .session_store
-                .owns_turn(&self.session_id)
-                .await?
-        {
+        let store = &self.runtime.session_store;
+        if !discard || !(store.exclusive() || store.owns_turn(&self.session_id).await?) {
             return Ok(false);
         }
         self.runtime
@@ -213,10 +208,11 @@ impl SessionActor {
                 "Cannot change MCP servers while the session has pending work"
             )));
         }
+        let environment = self.runtime.event_tx.client_environment(&self.session_id);
         let previous = self
             .runtime
             .agent_manager
-            .replace_session_mcp_servers(&self.session_id, config)
+            .replace_session_mcp_servers(&self.session_id, config, environment)
             .await?;
         if let Some(previous) = previous {
             previous.shutdown().await;

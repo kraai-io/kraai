@@ -77,6 +77,12 @@ fn build_engine(
         &nu_config::SystemEnv,
     )?;
     nu_cli::gather_parent_env_vars(&mut engine_state, &request.workspace_root);
+    for (name, value) in &request.deferred_environment {
+        engine_state.add_env_var(
+            name.clone(),
+            nu_protocol::Value::string(value, nu_protocol::Span::unknown()),
+        );
+    }
 
     let mut working_set = StateWorkingSet::new(&engine_state);
     output::register(&mut working_set, sink)?;

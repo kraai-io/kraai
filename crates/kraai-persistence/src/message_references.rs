@@ -2,7 +2,7 @@ use crate::database::{
     LeaseTokens, assert_owner, bump_revision, parse_session_id, record_session, write_record_json,
 };
 use color_eyre::eyre::{Result, ensure};
-use kraai_types::{Message, SessionId};
+use kraai_types::{MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
@@ -106,7 +106,8 @@ pub(crate) fn assert_message_owners(
 pub(crate) fn message_session_for_save(
     connection: &Connection,
     leases: &LeaseTokens,
-    message: &Message,
+    id: &MessageId,
+    parent_id: Option<&MessageId>,
 ) -> Result<Option<SessionId>> {
     let (session, exists): (Option<String>, bool) = connection
         .prepare_cached(
@@ -114,11 +115,11 @@ pub(crate) fn message_session_for_save(
              FROM records LEFT JOIN sessions ON sessions.id = records.session_id
              WHERE records.kind = 'message' AND records.id = ?1",
         )?
-        .query_row([message.id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_row([id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?
         .unwrap_or_default();
     let session = session.map(parse_session_id).transpose()?;
-    if !exists && let Some(parent) = &message.parent_id {
+    if !exists && let Some(parent) = parent_id {
         assert_message_owners(connection, leases, parent.as_str(), None)?;
         if session.is_none() {
             return record_session(connection, "message", parent.as_str());

@@ -173,19 +173,47 @@ impl SessionActor {
             rewrites,
             reached_output_limit,
         } = completed;
-        let call_id = call.as_ref().map(|call| call.call_id.clone());
-        if let Some(call) = call {
+        let plan = if let Some(call) = call {
+            let call_id = call.call_id.clone();
             let streamed = self
                 .runtime
                 .agent_manager
                 .append_script_call(&message_id, call)
                 .await;
             send_streamed_item(&self.runtime, &self.session_id, &message_id, streamed);
-        }
+            match self
+                .plan_script(
+                    message_id.clone(),
+                    call_id,
+                    script,
+                    invalid_script,
+                    protocol_error,
+                    rewrites,
+                )
+                .await
+            {
+                Ok(plan) => Some(plan),
+                Err(error) => {
+                    self.stream_failed(
+                        kind,
+                        message_id,
+                        error.to_string(),
+                        StreamFailure::Completion,
+                    )
+                    .await;
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let (execution, action) = plan.unzip();
+        let execution =
+            execution.map(|execution| (self.runtime.execution_store.as_ref(), execution));
         match self
             .runtime
             .agent_manager
-            .complete_message(&message_id)
+            .complete_response(&message_id, execution)
             .await
         {
             Ok(Some(_)) => {}
@@ -213,15 +241,7 @@ impl SessionActor {
                 )],
             });
         }
-        self.process_completed_stream_output(
-            message_id,
-            call_id,
-            script,
-            invalid_script,
-            protocol_error,
-            rewrites,
-        )
-        .await;
+        self.process_completed_stream_output(action).await;
     }
 
     async fn stream_failed(

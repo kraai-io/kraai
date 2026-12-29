@@ -7,6 +7,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+hmac.workspace = true
 kraai-agent.workspace = true
 kraai-commands.workspace = true
 kraai-execution-types.workspace = true
@@ -15,16 +16,20 @@ kraai-mcp.workspace = true
 kraai-nushell-runtime.workspace = true
 kraai-persistence.workspace = true
 kraai-provider-core.workspace = true
+kraai-providers.workspace = true
 kraai-sandbox.workspace = true
 kraai-script-protocol.workspace = true
 kraai-types.workspace = true
+rand.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 
 async-trait.workspace = true
 color-eyre.workspace = true
 futures.workspace = true
 notify.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 toml.workspace = true
@@ -47,12 +52,23 @@ workspace = true
 
 [dev-dependencies]
 image.workspace = true
-kraai-providers.workspace = true
 kraai-test-support = { workspace = true }
 kraai-workspace-fs.workspace = true
 rusqlite.workspace = true
-tempfile = { workspace = true }
 ulid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["fs", "user"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Pipes",
+] }
 
 [lints]
 workspace = true

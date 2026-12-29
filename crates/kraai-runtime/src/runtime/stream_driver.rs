@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use kraai_agent::{ContextCompaction, PendingStreamRequest, SavedContext};
 use kraai_execution_types::{SandboxCapabilities, ScriptRewrites};
 use kraai_provider_core::{
@@ -26,9 +27,23 @@ const OVERFLOW_AFTER_COMPACTION: &str =
 const EMPTY_RESPONSE_NOTICE: &str = "Your previous response was empty. Continue.";
 pub(super) const POST_BOUNDARY_DRAIN_YIELD_INTERVAL: usize = 256;
 
+pub(super) struct ScriptInvocation {
+    pub(super) block: ScriptBlock,
+    pub(super) client_environment: Option<Arc<BTreeMap<String, String>>>,
+}
+
+impl std::fmt::Debug for ScriptInvocation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ScriptInvocation")
+            .field("block", &self.block)
+            .finish_non_exhaustive()
+    }
+}
+
 struct CompletedProtocolBoundary {
     call: ScriptCall,
-    script: Option<ScriptBlock>,
+    script: Option<ScriptInvocation>,
     invalid_script: Option<InvalidScriptBlock>,
     protocol_error: Option<ProtocolError>,
     rewrites: ScriptRewrites,
@@ -45,7 +60,7 @@ pub(super) enum StreamDriveResult {
 #[derive(Debug)]
 pub(super) struct CompletedStreamOutput {
     pub(super) call: Option<ScriptCall>,
-    pub(super) script: Option<ScriptBlock>,
+    pub(super) script: Option<ScriptInvocation>,
     pub(super) invalid_script: Option<InvalidScriptBlock>,
     pub(super) protocol_error: Option<ProtocolError>,
     pub(super) rewrites: ScriptRewrites,
@@ -539,8 +554,10 @@ impl StreamReader {
             .script_turn_context(&self.session_id)
             .ok()
             .map(|turn| turn.profile);
-        let call = super::bash_habits::rewrite_script_call(call, profile).await;
-        response.boundary = Some(protocol_boundary(call, rewrites));
+        let environment = self.event_tx.client_environment(&self.session_id);
+        let call =
+            super::bash_habits::rewrite_script_call(call, profile, environment.as_deref()).await;
+        response.boundary = Some(protocol_boundary(call, rewrites, environment));
     }
 
     /// A runtime that lost the session to another instance must not issue model requests for it.
@@ -560,7 +577,7 @@ impl StreamReader {
 
     async fn read_response(
         &self,
-        mut stream: BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
+        stream: BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
         provider_id: &ProviderId,
         request_digest: u64,
         response: &mut ResponseState,
@@ -569,6 +586,8 @@ impl StreamReader {
             Ok(provider_type) => provider_type,
             Err(error) => return ResponseEnd::Failed(error.to_string()),
         };
+        let mut stream = stream.peekable();
+        let mut previous_text = None;
         let mut drained_events = 0_usize;
         loop {
             let Some(event) = stream.next().await else {
@@ -612,7 +631,7 @@ impl StreamReader {
                 Ok(ProviderStreamEvent::TextDelta {
                     item_id,
                     phase,
-                    delta,
+                    mut delta,
                 }) => {
                     if draining {
                         tracing::trace!(
@@ -620,6 +639,11 @@ impl StreamReader {
                             "Discarding text after script protocol boundary"
                         );
                         continue;
+                    }
+                    if previous_text.as_ref() == Some(&item_id) {
+                        append_ready_text(&mut stream, &item_id, phase, &mut delta);
+                    } else {
+                        previous_text = Some(item_id.clone());
                     }
                     response.answered |= !delta.trim().is_empty();
                     self.forward(StreamEvent::Text {
@@ -667,6 +691,32 @@ impl StreamReader {
                 return ResponseEnd::Stopped;
             }
         }
+    }
+}
+
+fn append_ready_text(
+    stream: &mut futures::stream::Peekable<
+        BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
+    >,
+    item: &str,
+    phase: kraai_types::AssistantPhase,
+    text: &mut String,
+) {
+    const MAX_BYTES: usize = 16 * 1024;
+    const MAX_CHUNKS: usize = 32;
+    for _ in 1..MAX_CHUNKS {
+        let Some(remaining) = MAX_BYTES.checked_sub(text.len()) else {
+            break;
+        };
+        let next = std::pin::Pin::new(&mut *stream).next_if(|event| {
+            matches!(event, Ok(ProviderStreamEvent::TextDelta { item_id, phase: next_phase, delta })
+                if item_id == item && *next_phase == phase && delta.len() <= remaining)
+        });
+        let Some(Some(Ok(ProviderStreamEvent::TextDelta { delta, .. }))) = next.now_or_never()
+        else {
+            break;
+        };
+        text.push_str(&delta);
     }
 }
 
@@ -755,7 +805,11 @@ fn output_limit_notice(limit: Option<usize>) -> String {
     )
 }
 
-fn protocol_boundary(call: ScriptCall, mut rewrites: ScriptRewrites) -> CompletedProtocolBoundary {
+fn protocol_boundary(
+    call: ScriptCall,
+    mut rewrites: ScriptRewrites,
+    client_environment: Option<Arc<BTreeMap<String, String>>>,
+) -> CompletedProtocolBoundary {
     if let Some(rewrite) = &call.rewrite {
         rewrites.bash.clone_from(&rewrite.changes);
     }
@@ -766,7 +820,10 @@ fn protocol_boundary(call: ScriptCall, mut rewrites: ScriptRewrites) -> Complete
     match parsed {
         Ok(script) => CompletedProtocolBoundary {
             call,
-            script: Some(script),
+            script: Some(ScriptInvocation {
+                block: script,
+                client_environment,
+            }),
             invalid_script: None,
             protocol_error: None,
             rewrites,
@@ -803,3 +860,6 @@ fn log_file_contexts(session_id: &SessionId, message_id: &MessageId, request: &P
 
 #[cfg(not(debug_assertions))]
 fn log_file_contexts(_: &SessionId, _: &MessageId, _: &ProviderRequest) {}
+
+#[cfg(test)]
+mod tests;

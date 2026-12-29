@@ -1343,3 +1343,79 @@ async fn recovery_reports_a_script_that_was_running_as_interrupted() {
 
     harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn pending_scripts_keep_their_own_client_environment_across_reconnects() {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    let script = "# permissions=workspace-write\n$env.EDITOR";
+    let harness = RuntimeTestHarness::new(vec![
+        vec![ScriptedChunk::native_call("first", script)],
+        vec![ScriptedChunk::native_call("second", script)],
+    ])
+    .await;
+    let first = create_session_with_profile(&harness.handle, "test-profile").await;
+    let second = create_session_with_profile(&harness.handle, "test-profile").await;
+    let environment = |editor: &str| {
+        Some(Arc::new(BTreeMap::from([
+            ("EDITOR".into(), editor.to_owned()),
+            ("PATH".into(), format!("{editor}-bin")),
+            ("PWD".into(), "other-directory".into()),
+            ("KRAAI_SCRIPT_RUNTIME_ROOTS".into(), "other-root".into()),
+        ])))
+    };
+    harness
+        .handle
+        .set_client_environment(&first, environment("one"));
+    harness
+        .handle
+        .set_client_environment(&second, environment("two"));
+    for session in [&first, &second] {
+        harness
+            .handle
+            .send_message(
+                session.clone(),
+                "run it".into(),
+                "mock-model".into(),
+                "mock".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        harness.events.wait_for("approval", |events| {
+            events.iter().any(|event| {
+                matches!(event, Event::ScriptApprovalRequested { session_id, .. } if session_id == session)
+            })
+        }).await;
+    }
+
+    harness.handle.set_client_environment(&first, None);
+    harness
+        .handle
+        .set_client_environment(&second, environment("three"));
+    for (session, editor) in [(&first, "one"), (&second, "two")] {
+        let pending = super::harness::take_pending_approval(&harness.runtime, session).await;
+        let request = pending.request;
+        assert!(request.isolated_environment);
+        assert_eq!(
+            request.environment,
+            BTreeMap::from([
+                ("EDITOR".into(), editor.to_owned()),
+                ("PATH".into(), format!("{editor}-bin")),
+            ])
+        );
+        assert_eq!(request.workspace_root, harness.data_dir.join("workspace"));
+        assert!(!request.runtime_roots.contains(&"other-root".into()));
+        assert_eq!(
+            pending.additions,
+            [kraai_execution_types::SandboxCapability::WorkspaceWrite]
+        );
+    }
+    let sender = &harness.runtime.event_tx;
+    assert!(sender.client_environment(&first).is_none());
+    assert_eq!(sender.client_environment(&second), environment("three"));
+    sender.forget_session(&second);
+    assert!(sender.client_environment(&second).is_none());
+    harness.shutdown().await;
+}

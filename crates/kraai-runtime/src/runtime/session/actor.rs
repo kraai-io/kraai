@@ -42,9 +42,11 @@ pub(crate) enum SessionMessage {
         response: Responder<()>,
     },
     PendingScript {
+        connection: Option<u64>,
         response: Responder<Option<PendingScriptInfo>>,
     },
     Snapshot {
+        connection: Option<u64>,
         response: Responder<SessionSnapshot>,
     },
     SetMcpServers {
@@ -98,8 +100,8 @@ impl SessionMessage {
             Self::Approve { response, .. } | Self::Deny { response, .. } => {
                 drop(response.send(Err(error())));
             }
-            Self::PendingScript { response } => drop(response.send(Err(error()))),
-            Self::Snapshot { response } => drop(response.send(Err(error()))),
+            Self::PendingScript { response, .. } => drop(response.send(Err(error()))),
+            Self::Snapshot { response, .. } => drop(response.send(Err(error()))),
             Self::SetMcpServers { response, .. } => drop(response.send(Err(error()))),
             Self::Undo { response } => drop(response.send(Err(error()))),
             Self::Delete { response } => drop(response.send(Err(error()))),
@@ -226,7 +228,7 @@ pub(in crate::runtime) struct SessionActor {
     pub(super) catalog_wait: Option<CatalogWait>,
     pub(super) stopping: bool,
     stopped: Vec<oneshot::Sender<()>>,
-    published: (SessionActivity, bool),
+    published: (ActivityKind, bool),
 }
 
 pub(super) fn spawn(
@@ -245,7 +247,7 @@ pub(super) fn spawn(
         catalog_wait: None,
         stopping: false,
         stopped: Vec::new(),
-        published: (SessionActivity::Idle, false),
+        published: (ActivityKind::Idle, false),
     };
     tasks.spawn(actor.run(receiver));
     sender
@@ -280,7 +282,11 @@ impl SessionActor {
                 exit = self.handle(message).await;
             }
             // After the message's events, so clients that stop at idle already saw how a turn ended.
+            let was_running = self.published.1;
             self.publish_state();
+            if was_running && !self.published.1 && !self.stopping {
+                self.runtime.release_closed_session(&self.session_id).await;
+            }
             if exit || (self.stopping && !self.has_child()) {
                 break;
             }
@@ -288,14 +294,14 @@ impl SessionActor {
         if let Some(wait) = self.catalog_wait.take() {
             wait.reject(RuntimeError::unavailable("Session actor stopped"));
         }
-        for stopped in self.stopped.drain(..) {
-            let _ = stopped.send(());
-        }
         for message in self.deferred.drain(..) {
             message.reject();
         }
         self.runtime.sessions.remove(&self.session_id, &self.sender);
         receiver.close();
+        for stopped in self.stopped.drain(..) {
+            let _ = stopped.send(());
+        }
         while let Ok(message) = receiver.try_recv() {
             message.reject();
         }
@@ -329,10 +335,26 @@ impl SessionActor {
                 let result = self.deny(&execution_id).await;
                 let _ = response.send(result.map_err(RuntimeError::from));
             }
-            SessionMessage::PendingScript { response } => {
-                let _ = response.send(Ok(self.pending_script_info()));
+            SessionMessage::PendingScript {
+                response,
+                connection,
+            } => {
+                let _ = response.send(Ok(
+                    if !self
+                        .runtime
+                        .event_tx
+                        .read_only(&self.session_id, connection)
+                    {
+                        self.pending_script_info()
+                    } else {
+                        None
+                    },
+                ));
             }
-            SessionMessage::Snapshot { response } => self.snapshot(response).await,
+            SessionMessage::Snapshot {
+                response,
+                connection,
+            } => self.snapshot(response, connection).await,
             SessionMessage::SetMcpServers { config, response } => {
                 let result = self.set_mcp_servers(config).await;
                 let _ = response.send(result.map_err(RuntimeError::from));
@@ -372,20 +394,25 @@ impl SessionActor {
 
     fn publish_state(&mut self) {
         let activity = self.state.kind();
-        self.runtime
-            .sessions
-            .publish_activity(&self.session_id, activity);
-        let running = activity != ActivityKind::Idle
-            || self.runtime.agent_manager.is_turn_active(&self.session_id);
-        let state = (SessionActivity::from(activity), running);
-        if state == self.published {
+        let (previous, was_running) = self.published;
+        if activity != previous {
+            self.runtime
+                .sessions
+                .publish_activity(&self.session_id, activity);
+        } else if activity != ActivityKind::Idle {
             return;
         }
-        self.published = state;
+        let running = activity != ActivityKind::Idle
+            || self.runtime.agent_manager.is_turn_active(&self.session_id);
+        self.published = (activity, running);
+        let activity = SessionActivity::from(activity);
+        if activity == SessionActivity::from(previous) && running == was_running {
+            return;
+        }
         self.runtime.send_event(Event::SessionStateChanged {
             session_id: self.session_id.clone(),
-            activity: state.0,
-            is_running: state.1,
+            activity,
+            is_running: running,
         });
     }
 

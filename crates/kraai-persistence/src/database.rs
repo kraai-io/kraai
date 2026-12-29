@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Context, Result, ensure, eyre};
@@ -14,19 +14,23 @@ use rusqlite::{
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::Semaphore;
 
-pub(crate) const SCHEMA_VERSION: i64 = 10;
+mod writer;
+
+pub(crate) const SCHEMA_VERSION: i64 = 11;
 const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
     WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
-static WRITERS: LazyLock<crate::keyed_locks::KeyedLocks<PathBuf>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
-pub(crate) struct LeaseTokens(Mutex<BTreeMap<SessionId, i64>>);
+pub(crate) struct LeaseTokens {
+    pub(crate) exclusive: bool,
+    held: Mutex<BTreeMap<SessionId, i64>>,
+}
 
 impl LeaseTokens {
     fn tokens(&self) -> std::sync::MutexGuard<'_, BTreeMap<SessionId, i64>> {
-        self.0
+        self.held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -51,11 +55,16 @@ impl LeaseTokens {
     }
 }
 
+struct Writer {
+    connection: Connection,
+    _lock: std::fs::File,
+}
+
 #[derive(Clone)]
 pub struct Database {
     path: PathBuf,
-    writer: Arc<Mutex<Option<Connection>>>,
-    queue: Arc<tokio::sync::OnceCell<Arc<tokio::sync::Mutex<()>>>>,
+    writer: Arc<Mutex<Option<Writer>>>,
+    queue: Arc<writer::Queue>,
     initialized: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     readers: Arc<Mutex<Vec<Connection>>>,
@@ -65,15 +74,23 @@ pub struct Database {
 
 impl Database {
     pub(crate) fn new(directory: &Path) -> Self {
+        Self::with_access(directory, false)
+    }
+
+    pub(crate) fn with_access(directory: &Path, exclusive: bool) -> Self {
+        let path = directory.join("kraai.sqlite3");
         Self {
-            path: directory.join("kraai.sqlite3"),
+            queue: writer::Queue::shared(&path),
+            path,
             writer: Arc::default(),
-            queue: Arc::default(),
             initialized: Arc::default(),
             closed: Arc::default(),
             readers: Arc::default(),
             reader_permits: Arc::new(Semaphore::new(READER_CONNECTIONS)),
-            leases: Arc::default(),
+            leases: Arc::new(LeaseTokens {
+                exclusive,
+                ..Default::default()
+            }),
         }
     }
 
@@ -81,12 +98,19 @@ impl Database {
         &self.leases
     }
 
-    fn open_writer(&self) -> Result<Connection> {
+    fn open_writer(&self) -> Result<Writer> {
         let parent = self
             .path
             .parent()
             .ok_or_else(|| eyre!("Database has no parent"))?;
         kraai_io::fs::create_dir_all(parent)?;
+        let lock = kraai_io::lock::open_private_lock_file(&parent.join("kraai.lock"))?;
+        let acquired = if self.leases.exclusive {
+            lock.try_lock()
+        } else {
+            lock.try_lock_shared()
+        };
+        acquired.wrap_err("Kraai storage is already in use. Connect to the shared runtime or close other instances")?;
         let mut connection = self.connect()?;
         ensure!(
             !connection.is_readonly("main")?,
@@ -98,7 +122,10 @@ impl Database {
         if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {
             self.update_schema(&mut connection)?;
         }
-        Ok(connection)
+        Ok(Writer {
+            connection,
+            _lock: lock,
+        })
     }
 
     fn update_schema(&self, connection: &mut Connection) -> Result<()> {
@@ -111,6 +138,17 @@ impl Database {
             self.path.display()
         );
         transaction.execute_batch(include_str!("schema.sql"))?;
+        if version > 0 && version < 11 {
+            let active: bool = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM sessions WHERE lease_active AND lease_expires_at >= ?1)",
+                [now_nanos()?],
+                |row| row.get(0),
+            )?;
+            ensure!(
+                !active,
+                "An older Kraai runtime still owns active turns. Close it before updating storage"
+            );
+        }
         if version == 3 || version == 4 {
             crate::context::migrate_to_v5(&transaction, version == 3)?;
         }
@@ -180,9 +218,10 @@ impl Database {
             self.initialized.store(true, Ordering::Release);
         }
         let result = operation(
-            writer
+            &mut writer
                 .as_mut()
-                .ok_or_else(|| eyre!("Database was not initialized"))?,
+                .ok_or_else(|| eyre!("Database was not initialized"))?
+                .connection,
             &self.leases,
         );
         drop(writer);
@@ -264,35 +303,6 @@ impl Database {
         .await
         .context("Database task failed")?
     }
-
-    pub(crate) async fn run<T: Send + 'static>(
-        &self,
-        operation: impl FnOnce(&mut Connection, &LeaseTokens) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        let queue = self.queue.get_or_init(|| WRITERS.shared(&self.path)).await;
-        let permit = queue.clone().lock_owned().await;
-        let database = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            database.with_writer(operation)
-        })
-        .await
-        .context("Database task failed")?
-    }
-
-    pub(crate) async fn transaction<T: Send + 'static>(
-        &self,
-        operation: impl FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        self.run(move |connection, leases| {
-            write_transaction(
-                connection,
-                std::any::type_name_of_val(&operation),
-                |transaction| operation(transaction, leases),
-            )
-        })
-        .await
-    }
 }
 
 /// SQLite ignores the busy timeout here when another client is creating the same database, because
@@ -357,6 +367,9 @@ pub(crate) fn assert_owner(
     leases: &LeaseTokens,
     session: &SessionId,
 ) -> Result<()> {
+    if leases.exclusive {
+        return Ok(());
+    }
     let ownership: Option<(bool, i64)> = connection
         .prepare_cached("SELECT lease_active, lease_token FROM sessions WHERE id = ?1")?
         .query_row([session.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))

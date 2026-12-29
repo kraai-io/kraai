@@ -2,7 +2,9 @@ mod events;
 mod methods;
 mod wire;
 
-use kraai_runtime::{RuntimeBuilder, RuntimeHandle};
+use std::path::{Path, PathBuf};
+
+use kraai_runtime::{RuntimeClient, RuntimeHandle};
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,8 +18,19 @@ pub use events::EventSubscription;
 pub struct RuntimeOptions {
     pub provider_config_path: Option<String>,
     pub storage_root: Option<String>,
-    pub nushell_host_path: String,
+    pub runtime_host_path: String,
+    pub nushell_host_path: Option<String>,
     pub script_runtime_roots: Option<Vec<String>>,
+}
+
+fn host_path(option: &str, path: String) -> napi::Result<PathBuf> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() || !path.is_file() {
+        return Err(napi::Error::from_reason(format!(
+            "{option} must be an existing absolute path"
+        )));
+    }
+    Ok(path)
 }
 
 #[napi]
@@ -32,30 +45,28 @@ impl Runtime {
     pub fn create(options: Value) -> napi::Result<Self> {
         let options: RuntimeOptions =
             wire::decode(options).map_err(|error| napi::Error::from_reason(error.to_string()))?;
-        let path = std::path::PathBuf::from(options.nushell_host_path);
-        if !path.is_absolute() || !path.is_file() {
-            return Err(napi::Error::from_reason(
-                "nushell_host_path must be an existing absolute path",
-            ));
-        }
-        let mut builder =
-            RuntimeBuilder::new(kraai_providers::DefaultProviders).nushell_host_path(path);
-        if let Some(roots) = options.script_runtime_roots {
-            builder = builder.script_runtime_roots(roots.into_iter().map(Into::into).collect());
-        }
+        let program = host_path("runtime_host_path", options.runtime_host_path)?;
+        let mut client = RuntimeClient {
+            nushell_host_path: options
+                .nushell_host_path
+                .map(|path| host_path("nushell_host_path", path))
+                .transpose()?,
+            script_runtime_roots: options
+                .script_runtime_roots
+                .map(|roots| roots.into_iter().map(Into::into).collect()),
+            provider_config_path: options.provider_config_path.map(Into::into),
+            ..Default::default()
+        };
         if let Some(path) = options.storage_root {
-            if !std::path::Path::new(&path).is_absolute() {
+            if !Path::new(&path).is_absolute() {
                 return Err(napi::Error::from_reason(
                     "storage_root must be a non-empty absolute path",
                 ));
             }
-            builder = builder.storage_root(path.into());
-        }
-        if let Some(path) = options.provider_config_path {
-            builder = builder.provider_config_path(path.into());
+            client.storage_root = Some(path.into());
         }
         Ok(Self {
-            handle: builder.build_on(&tokio::runtime::Handle::current()),
+            handle: client.connect_shared_on(&tokio::runtime::Handle::current(), program),
             closed: CancellationToken::new(),
         })
     }
@@ -92,7 +103,7 @@ impl Drop for Runtime {
     }
 }
 
-pub fn export_types(directory: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn export_types(directory: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let cfg = ts_rs::Config::new()
         .with_large_int("number")
         .with_out_dir(directory);

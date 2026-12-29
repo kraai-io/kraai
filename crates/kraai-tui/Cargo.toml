@@ -26,7 +26,6 @@ image.workspace = true
 kraai-execution-types.workspace = true
 kraai-io = { workspace = true, features = ["async"] }
 kraai-persistence = { workspace = true }
-kraai-providers.workspace = true
 kraai-runtime = { workspace = true }
 kraai-sandbox = { workspace = true }
 kraai-script-protocol = { workspace = true }
@@ -44,6 +43,7 @@ unicode-width = { workspace = true }
 embed-resource.workspace = true
 
 [dev-dependencies]
+kraai-providers.workspace = true
 kraai-test-support = { workspace = true }
 tempfile = { workspace = true }
 

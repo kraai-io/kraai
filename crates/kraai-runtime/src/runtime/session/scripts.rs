@@ -1,10 +1,10 @@
 use color_eyre::eyre::{Context, Result, eyre};
 use kraai_execution_types::{
-    PermissionResolution, SandboxCapabilities, SandboxCapability, ScriptExecutionId,
-    ScriptExecutionStatus, ScriptRewrites,
+    PermissionResolution, SandboxCapability, ScriptExecutionId, ScriptExecutionStatus,
+    ScriptRewrites,
 };
 use kraai_persistence::{NewScriptExecution, ScriptExecutionCompletion};
-use kraai_script_protocol::{InvalidScriptBlock, ProtocolError, ScriptBlock};
+use kraai_script_protocol::{InvalidScriptBlock, ProtocolError};
 use kraai_types::{MessageId, ToolCallId};
 use tokio_util::sync::CancellationToken;
 
@@ -12,6 +12,7 @@ use super::super::script_environment::{configured_runtime_roots, script_environm
 use super::super::script_execution::{
     CompletedScriptExecution, EffectiveScriptRequest, PendingScriptApproval,
 };
+use super::super::stream_driver::ScriptInvocation;
 use super::actor::{Responder, ScriptJob, SessionActor, SessionMessage, TurnState};
 use crate::api::{Event, PendingScriptInfo};
 
@@ -28,73 +29,86 @@ fn host_failure(completed: &CompletedScriptExecution) -> color_eyre::Report {
 }
 
 #[derive(Clone, Copy)]
-enum ScriptDecision {
+pub(super) enum ScriptDecision {
     Allow,
     Deny,
     Prompt,
 }
 
+pub(super) enum ScriptAction {
+    Invalid {
+        id: ScriptExecutionId,
+        call_id: ToolCallId,
+        input: String,
+        error: ProtocolError,
+    },
+    Invoke {
+        pending: Box<PendingScriptApproval>,
+        input: String,
+        decision: ScriptDecision,
+    },
+}
+
 impl SessionActor {
-    pub(super) async fn process_completed_stream_output(
-        &mut self,
+    pub(super) async fn plan_script(
+        &self,
         source_message_id: MessageId,
-        call_id: Option<ToolCallId>,
-        script: Option<ScriptBlock>,
+        call_id: ToolCallId,
+        script: Option<ScriptInvocation>,
         invalid_script: Option<InvalidScriptBlock>,
         protocol_error: Option<ProtocolError>,
         rewrites: ScriptRewrites,
-    ) {
-        let call_id = match call_id {
-            Some(call_id) => call_id,
-            None if script.is_none() && protocol_error.is_none() => {
-                self.finish_turn().await;
-                self.runtime.send_event(Event::TurnCompleted {
-                    session_id: self.session_id.clone(),
-                });
-                self.drain().await;
-                return;
-            }
-            None => {
-                self.fail_script_turn(&eyre!(
-                    "completed script response did not contain a call id"
-                ))
-                .await;
-                return;
-            }
-        };
-        let result = match (protocol_error, script) {
-            (Some(error), _) => {
-                let invalid = invalid_script.unwrap_or(InvalidScriptBlock {
-                    input: String::new(),
-                    source: Vec::new(),
-                    timeout: None,
-                    requested_capabilities: SandboxCapabilities::default(),
-                });
-                self.finish_invalid_script(source_message_id, call_id, invalid, error, rewrites)
-                    .await
-            }
-            (None, Some(script)) => {
-                self.prepare_or_execute_script(source_message_id, call_id, script, rewrites)
-                    .await
-            }
-            (None, None) => Ok(()),
-        };
-        if let Err(error) = result {
-            self.fail_script_turn(&error).await;
+    ) -> Result<(NewScriptExecution, ScriptAction)> {
+        if let Some(error) = protocol_error {
+            let invalid = invalid_script.ok_or_else(|| eyre!("Missing invalid script input"))?;
+            let profile = self
+                .runtime
+                .agent_manager
+                .script_turn_context(&self.session_id)?
+                .profile;
+            let id = ScriptExecutionId::new(kraai_persistence::next_id());
+            let execution = NewScriptExecution {
+                id: id.clone(),
+                session_id: self.session_id.clone(),
+                source_message_id,
+                call_id: call_id.clone(),
+                effective_capabilities: profile.permissions.capabilities().clone(),
+                profile,
+                source: invalid.source,
+                rewrites,
+                requested_capabilities: invalid.requested_capabilities,
+                timeout: invalid.timeout,
+            };
+            return Ok((
+                execution,
+                ScriptAction::Invalid {
+                    id,
+                    call_id,
+                    input: invalid.input,
+                    error,
+                },
+            ));
         }
+        let invocation = script.ok_or_else(|| eyre!("Missing script input"))?;
+        self.plan_invocation(source_message_id, call_id, invocation, rewrites)
+            .await
     }
 
-    async fn prepare_or_execute_script(
-        &mut self,
+    async fn plan_invocation(
+        &self,
         source_message_id: MessageId,
         call_id: ToolCallId,
-        script: ScriptBlock,
+        invocation: ScriptInvocation,
         rewrites: ScriptRewrites,
-    ) -> Result<()> {
+    ) -> Result<(NewScriptExecution, ScriptAction)> {
         let turn = self
             .runtime
             .agent_manager
             .script_turn_context(&self.session_id)?;
+        let ScriptInvocation {
+            block: script,
+            client_environment,
+        } = invocation;
         let resolution = turn.profile.permissions.resolve(
             &script.requested_capabilities,
             &turn.profile.permission_rules,
@@ -142,16 +156,64 @@ impl SessionActor {
             requested_capabilities: script.requested_capabilities,
             effective_capabilities,
             timeout: script.timeout,
-            environment: script_environment(&turn.profile)?,
+            environment: script_environment(
+                turn.profile.environment,
+                turn.profile.path,
+                client_environment.as_deref(),
+            )?,
+            isolated_environment: client_environment.is_some(),
             runtime_roots,
             profile: turn.profile,
         };
-        self.runtime.prepare_script_execution(&request).await?;
+        Ok((
+            request.execution(),
+            ScriptAction::Invoke {
+                pending: Box::new(PendingScriptApproval { request, additions }),
+                input: script.input,
+                decision,
+            },
+        ))
+    }
+
+    pub(super) async fn process_completed_stream_output(&mut self, script: Option<ScriptAction>) {
+        let result = match script {
+            None => {
+                self.finish_turn().await;
+                self.runtime.send_event(Event::TurnCompleted {
+                    session_id: self.session_id.clone(),
+                });
+                self.drain().await;
+                return;
+            }
+            Some(ScriptAction::Invoke {
+                pending,
+                input,
+                decision,
+            }) => self.invoke_script(*pending, input, decision).await,
+            Some(ScriptAction::Invalid {
+                id,
+                call_id,
+                input,
+                error,
+            }) => self.finish_invalid_script(id, call_id, input, error).await,
+        };
+        if let Err(error) = result {
+            self.fail_script_turn(&error).await;
+        }
+    }
+
+    async fn invoke_script(
+        &mut self,
+        pending: PendingScriptApproval,
+        input: String,
+        decision: ScriptDecision,
+    ) -> Result<()> {
+        let PendingScriptApproval { request, additions } = pending;
         self.runtime.send_event(Event::ScriptPrepared {
             session_id: self.session_id.clone(),
             execution_id: request.id.to_string(),
             call_id: request.call_id.to_string(),
-            source: script.input,
+            source: input,
         });
 
         match decision {
@@ -192,38 +254,16 @@ impl SessionActor {
 
     async fn finish_invalid_script(
         &mut self,
-        source_message_id: MessageId,
+        id: ScriptExecutionId,
         call_id: ToolCallId,
-        invalid: InvalidScriptBlock,
+        input: String,
         error: ProtocolError,
-        rewrites: ScriptRewrites,
     ) -> Result<()> {
-        let turn = self
-            .runtime
-            .agent_manager
-            .script_turn_context(&self.session_id)?;
-        let id = ScriptExecutionId::new(kraai_persistence::next_id());
-        let effective_capabilities = turn.profile.permissions.capabilities().clone();
-        self.runtime
-            .execution_store
-            .create(NewScriptExecution {
-                id: id.clone(),
-                session_id: self.session_id.clone(),
-                source_message_id,
-                call_id: call_id.clone(),
-                profile: turn.profile,
-                source: invalid.source,
-                rewrites,
-                requested_capabilities: invalid.requested_capabilities,
-                effective_capabilities,
-                timeout: invalid.timeout,
-            })
-            .await?;
         self.runtime.send_event(Event::ScriptPrepared {
             session_id: self.session_id.clone(),
             execution_id: id.to_string(),
             call_id: call_id.to_string(),
-            source: invalid.input,
+            source: input,
         });
         let completed = self
             .finish_prepared_execution(
@@ -330,6 +370,9 @@ impl SessionActor {
     }
 
     fn start_prepared_script(&mut self, request: EffectiveScriptRequest) {
+        if self.runtime.event_tx.disconnecting(&self.session_id) {
+            return;
+        }
         self.runtime.event_tx.resume_timer(&self.session_id);
         let generation = self.generation();
         let cancel = CancellationToken::new();

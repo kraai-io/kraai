@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use agent_client_protocol::{Result, v1::schema as acp};
@@ -15,6 +15,25 @@ pub(crate) struct ConfigUpdates {
     wake: Notify,
 }
 
+pub(crate) struct SessionRefresh {
+    updates: Arc<ConfigUpdates>,
+    pending: AtomicBool,
+}
+
+impl SessionRefresh {
+    pub(crate) fn new(updates: Arc<ConfigUpdates>) -> Self {
+        Self {
+            updates,
+            pending: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn request(&self) {
+        self.pending.store(true, Ordering::Release);
+        self.updates.wake.notify_one();
+    }
+}
+
 pub(crate) struct Publication {
     pub current: OwnedMutexGuard<PublishedConfig>,
     generation: Arc<AtomicU64>,
@@ -27,11 +46,11 @@ impl Drop for Publication {
     }
 }
 
-struct NotifyOnDrop(Arc<ConfigUpdates>);
+struct NotifyOnDrop(Arc<SessionRefresh>);
 
 impl Drop for NotifyOnDrop {
     fn drop(&mut self) {
-        self.0.wake.notify_one();
+        self.0.request();
     }
 }
 
@@ -39,7 +58,7 @@ pub(crate) async fn lock(session: &Session) -> Publication {
     Publication {
         current: session.configuration.clone().lock_owned().await,
         generation: session.config_generation.clone(),
-        _updated: NotifyOnDrop(session.config_updated.clone()),
+        _updated: NotifyOnDrop(session.config_refresh.clone()),
     }
 }
 
@@ -66,21 +85,25 @@ pub(crate) async fn run(
     mut events: broadcast::Receiver<()>,
 ) -> Result<()> {
     loop {
-        tokio::select! {
-            () = server.config_updated.wake.notified() => {},
+        let refresh_all = tokio::select! {
+            () = server.config_updated.wake.notified() => false,
             event = events.recv() => {
                 if matches!(event, Err(broadcast::error::RecvError::Closed)) {
                     return Ok(());
                 }
+                events = events.resubscribe();
+                true
             }
-        }
-        events = events.resubscribe();
+        };
         let sessions = server
             .sessions
             .lock()
             .await
             .iter()
             .filter(|(_, session)| session.ready.load(Ordering::Acquire))
+            .filter(|(_, session)| {
+                session.config_refresh.pending.swap(false, Ordering::AcqRel) || refresh_all
+            })
             .map(|(id, session)| {
                 (
                     id.clone(),

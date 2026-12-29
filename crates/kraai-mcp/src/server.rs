@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Stdio;
 use std::sync::{
     Arc,
@@ -29,6 +29,7 @@ pub(crate) struct Server {
     state: Mutex<State>,
     generation: Arc<AtomicU64>,
     process_guard: Option<kraai_sandbox::ProcessGuard>,
+    environment: Option<Arc<BTreeMap<String, String>>>,
 }
 
 #[derive(Default)]
@@ -65,6 +66,7 @@ impl Server {
         server: std::sync::Weak<Self>,
         events: tokio::sync::broadcast::Sender<crate::McpAuthStatus>,
         process_guard: Option<kraai_sandbox::ProcessGuard>,
+        environment: Option<Arc<BTreeMap<String, String>>>,
     ) -> Self {
         let auth = match &config.transport {
             TransportConfig::Http {
@@ -90,6 +92,7 @@ impl Server {
             state: Mutex::default(),
             generation: Arc::new(AtomicU64::new(1)),
             process_guard,
+            environment,
         }
     }
 
@@ -149,6 +152,9 @@ impl Server {
             } => {
                 let mut process =
                     kraai_sandbox::process_tree(command, args, self.process_guard.as_ref());
+                if let Some(environment) = self.environment.as_deref() {
+                    process.command_mut().env_clear().envs(environment);
+                }
                 process.command_mut().envs(env);
                 if let Some(cwd) = cwd {
                     process.command_mut().current_dir(cwd);

@@ -188,6 +188,7 @@ impl AgentManager {
                 },
                 message: Arc::new(message),
                 text_item_ids: HashMap::new(),
+                publish_deltas: !self.persistence.sessions().exclusive(),
                 pending_deltas: Vec::new(),
                 first_pending_sequence: 0,
                 sealed_deltas: 0,
@@ -215,7 +216,7 @@ impl AgentManager {
     }
 
     pub async fn discard_streaming_state(&self, session_id: &SessionId) {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         self.streaming_messages
             .write()
             .await
@@ -317,15 +318,38 @@ impl AgentManager {
         Some(StreamedItem::Started { index, item })
     }
 
+    async fn take_stream(&self, message_id: &MessageId) -> Option<StreamingMessageState> {
+        let _persistence = self.publication_guard().await;
+        self.streaming_messages.write().await.remove(message_id)
+    }
+
     pub async fn complete_message(&self, message_id: &MessageId) -> AgentResult<Option<SessionId>> {
-        let _persistence = self.streaming_persistence.lock().await;
-        let state = self.streaming_messages.write().await.remove(message_id);
+        self.complete_response(message_id, None).await
+    }
+
+    pub async fn complete_response(
+        &self,
+        message_id: &MessageId,
+        script: Option<(
+            &dyn kraai_persistence::ScriptExecutionStore,
+            kraai_persistence::NewScriptExecution,
+        )>,
+    ) -> AgentResult<Option<SessionId>> {
+        let state = self.take_stream(message_id).await;
         let Some(mut state) = state else {
             return Ok(None);
         };
         let message = Arc::make_mut(&mut state.message);
         let original_status = std::mem::replace(&mut message.status, MessageStatus::Complete);
-        if let Err(error) = self.message_store.save(message).await {
+        let saved = if let Some((store, execution)) = script {
+            store
+                .create_with_message(execution, Some(message))
+                .await
+                .map(drop)
+        } else {
+            self.message_store.save(message).await
+        };
+        if let Err(error) = saved {
             message.status = original_status;
             self.streaming_messages
                 .write()
@@ -341,8 +365,7 @@ impl AgentManager {
         &self,
         message_id: &MessageId,
     ) -> AgentResult<Option<SessionId>> {
-        let _persistence = self.streaming_persistence.lock().await;
-        let state = self.streaming_messages.write().await.remove(message_id);
+        let state = self.take_stream(message_id).await;
         let Some(state) = state else {
             return Ok(None);
         };
@@ -387,8 +410,7 @@ impl AgentManager {
         message_id: &MessageId,
         status: MessageStatus,
     ) -> AgentResult<Option<CancelledStreamResult>> {
-        let _persistence = self.streaming_persistence.lock().await;
-        let state = self.streaming_messages.write().await.remove(message_id);
+        let state = self.take_stream(message_id).await;
         let Some(mut state) = state else {
             return Ok(None);
         };
@@ -543,8 +565,16 @@ impl AgentManager {
 }
 
 impl AgentManager {
+    async fn publication_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if self.persistence.sessions().exclusive() {
+            None
+        } else {
+            Some(self.streaming_persistence.lock().await)
+        }
+    }
+
     pub async fn publish_streaming_snapshots(&self) -> Vec<(SessionId, AgentError)> {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         let batches: Vec<_> = self
             .streaming_messages
             .write()

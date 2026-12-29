@@ -210,8 +210,12 @@ struct PausedExecutionStore {
 
 #[async_trait::async_trait]
 impl ScriptExecutionStore for PausedExecutionStore {
-    async fn create(&self, execution: NewScriptExecution) -> Result<ScriptExecutionRecord> {
-        let record = self.inner.create(execution).await?;
+    async fn create_with_message(
+        &self,
+        execution: NewScriptExecution,
+        message: Option<&kraai_types::Message>,
+    ) -> Result<ScriptExecutionRecord> {
+        let record = self.inner.create_with_message(execution, message).await?;
         self.entered.notify_one();
         self.release.notified().await;
         Ok(record)

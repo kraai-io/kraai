@@ -3,12 +3,12 @@ import http.server
 import json
 import os
 import queue
+import select
 import signal
 import sqlite3
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 HANG_TIMEOUT = 120
 
@@ -30,7 +30,6 @@ class Reply:
         self.release = threading.Event()
         if not held:
             self.release.set()
-        self.started = threading.Event()
 
 
 class Provider:
@@ -101,7 +100,6 @@ class Provider:
                         )
                     else:
                         emit({"content": reply.text})
-                    reply.started.set()
                     reply.release.wait()
                     if reply.script is None:
                         emit({}, "stop")
@@ -154,7 +152,6 @@ class Client:
             start_new_session=True,
         )
         self.messages = queue.Queue()
-        self.descendants = []
         self.next_id = 0
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -229,6 +226,19 @@ class Client:
             {"sessionId": session, "prompt": [{"type": "text", "text": text}]},
         )
 
+    def streamed(self, session, text):
+        def matches(value):
+            params = value.get("params", {})
+            update = params.get("update", {})
+            return (
+                value.get("method") == "session/update"
+                and params.get("sessionId") == session
+                and update.get("sessionUpdate") == "agent_message_chunk"
+                and update["content"].get("text") == text
+            )
+
+        self.until(matches)
+
     def approve(self):
         request = self.until(
             lambda value: value.get("method") == "session/request_permission"
@@ -241,34 +251,18 @@ class Client:
             }
         )
 
-    def track_descendants(self):
-        pending = [self.process.pid]
-        seen = set(pending)
-        while pending:
-            for path in Path(f"/proc/{pending.pop()}/task").glob("*/children"):
-                with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-                    for child in map(int, path.read_text().split()):
-                        if child not in seen:
-                            seen.add(child)
-                            self.descendants.append(os.pidfd_open(child))
-                            pending.append(child)
-
     def close(self):
+        if self.log.closed:
+            return
         if self.process.poll() is None:
-            self.track_descendants()
             self.process.send_signal(signal.SIGCONT)
+        with contextlib.suppress(BrokenPipeError):
             self.process.stdin.close()
-            try:
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=HANG_TIMEOUT)
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(self.process.pid, signal.SIGKILL)
-        for descriptor in self.descendants:
-            with contextlib.suppress(ProcessLookupError):
-                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
-            os.close(descriptor)
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=HANG_TIMEOUT)
         self.reader.join(timeout=2)
         self.process.stdout.close()
         self.log.close()
@@ -308,11 +302,31 @@ supports_images = true
 """)
         self.clients = []
         self.database = root / "state/data/kraai.sqlite3"
+        self.pid_file = root / "state/shared-runtime/pid"
+        self.server_pid = None
+        self.server_fd = None
 
     def client(self, name):
         client = Client(self.binary, self.root, name)
         self.clients.append(client)
+        if self.server_pid is None:
+            self.server_pid = int(self.pid_file.read_text())
+            self.server_fd = os.pidfd_open(self.server_pid)
+        self.assert_server()
         return client
+
+    def kill_server(self):
+        self.assert_server()
+        signal.pidfd_send_signal(self.server_fd, signal.SIGKILL)
+        assert select.select([self.server_fd], [], [], HANG_TIMEOUT)[0]
+        os.close(self.server_fd)
+        self.server_fd = None
+        self.server_pid = None
+
+    def assert_server(self):
+        assert self.server_pid not in [client.process.pid for client in self.clients]
+        assert int(self.pid_file.read_text()) == self.server_pid
+        assert not select.select([self.server_fd], [], [], 0)[0], "Server exited"
 
     def query(self, sql, params=()):
         with contextlib.closing(
@@ -320,16 +334,18 @@ supports_images = true
         ) as connection:
             return connection.execute(sql, params).fetchall()
 
-    def lease(self, session):
+    def unfinished(self, session):
         rows = self.query(
             "SELECT lease_active, lease_expires_at FROM sessions WHERE id = ?",
             (session,),
         )
         assert len(rows) == 1, rows
-        return rows[0]
+        active, expires_at = rows[0]
+        assert expires_at == 0, rows
+        return bool(active)
 
     def idle(self, session):
-        wait_for("lease release", lambda: not self.lease(session)[0])
+        wait_for("turn to finish", lambda: not self.unfinished(session))
 
     def records(self, session, kind="message"):
         return {
@@ -340,20 +356,19 @@ supports_images = true
             )
         }
 
-    def streaming_message(self, session, text):
-        rows = self.query(
-            """SELECT records.id FROM records WHERE session_id = ? AND kind = 'message'
-            AND (instr(records.data, ?) OR EXISTS (
-                SELECT 1 FROM stream_deltas
-                WHERE message_id = records.id AND instr(stream_deltas.data, ?)))""",
-            (session, text, text),
-        )
-        return rows[0][0] if rows else None
-
     def close(self):
-        for client in self.clients:
-            client.close()
-        self.provider.close()
+        try:
+            for client in self.clients:
+                client.close()
+            if self.server_fd is not None:
+                if not select.select([self.server_fd], [], [], HANG_TIMEOUT)[0]:
+                    signal.pidfd_send_signal(self.server_fd, signal.SIGKILL)
+                    raise AssertionError("Server outlived its last client")
+                assert not self.pid_file.exists(), "Server left its PID file behind"
+        finally:
+            if self.server_fd is not None:
+                os.close(self.server_fd)
+            self.provider.close()
 
     def logs(self):
         for path in self.root.glob("*.log"):

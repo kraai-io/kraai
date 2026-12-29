@@ -321,3 +321,77 @@ async fn binding_a_cached_statement_again_does_not_parse_it_again() {
     database.close().await.unwrap();
     fs::remove_dir_all(data_dir).await.unwrap();
 }
+
+#[tokio::test]
+async fn execution_failure_rolls_back_its_completed_assistant_message() {
+    use crate::{AppendMessageRequest, Persistence, SessionStore};
+    use kraai_types::{AssistantItem, ConversationItem, MessageStatus, ScriptCall, StreamId};
+
+    let directory = tempfile::tempdir().unwrap();
+    let db = Persistence::open_exclusive(directory.path()).await.unwrap();
+    let id = ScriptExecutionId::new(Ulid::generate());
+    let mut prepared = execution(&id);
+    let session = crate::tests::session("session");
+    db.sessions().save(&session).await.unwrap();
+    db.sessions().claim_turn(&session.id).await.unwrap();
+    let streaming = db
+        .conversations()
+        .append_message(AppendMessageRequest {
+            session_id: session.id,
+            content: ConversationItem::Assistant { items: Vec::new() },
+            status: MessageStatus::Streaming {
+                stream_id: StreamId::new("stream"),
+            },
+            agent_profile_id: None,
+            generation: None,
+            title_if_first_message: None,
+        })
+        .await
+        .unwrap()
+        .message;
+    prepared.source_message_id = streaming.id.clone();
+    let mut completed = streaming.clone();
+    completed.status = MessageStatus::Complete;
+    completed.content = ConversationItem::Assistant {
+        items: vec![AssistantItem::ScriptCall(ScriptCall {
+            call_id: prepared.call_id.clone(),
+            name: "kraai_nushell".into(),
+            input: "1 + 1".into(),
+            arguments_error: None,
+            rewrite: None,
+        })],
+    };
+    let connection = Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_preparation BEFORE INSERT ON records WHEN NEW.kind = 'execution'
+         BEGIN SELECT RAISE(FAIL, 'injected execution failure'); END;",
+        )
+        .unwrap();
+    let store = db.executions();
+    let error = store
+        .create_with_message(prepared.clone(), Some(&completed))
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("injected execution failure"),
+        "{error:#}"
+    );
+    let stored = db.messages().get(&streaming.id).await.unwrap().unwrap();
+    assert_eq!(stored.status, streaming.status);
+    assert_eq!(stored.content, streaming.content);
+    assert!(store.get(&id).await.unwrap().is_none());
+    connection
+        .execute_batch("DROP TRIGGER fail_preparation")
+        .unwrap();
+    let record = store
+        .create_with_message(prepared, Some(&completed))
+        .await
+        .unwrap();
+    assert_eq!(record.phase, ScriptExecutionPhase::Prepared);
+    assert_eq!(record.source_message_id, completed.id);
+    let stored = db.messages().get(&completed.id).await.unwrap().unwrap();
+    assert_eq!(stored.status, completed.status);
+    assert_eq!(stored.content, completed.content);
+    assert_eq!(store.read_source(&id).await.unwrap(), b"1 + 1");
+}

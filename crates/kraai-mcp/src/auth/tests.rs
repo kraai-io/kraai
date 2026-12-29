@@ -92,8 +92,8 @@ async fn session_auth_events_are_isolated_from_base_and_sibling_aliases() {
         .unwrap()
     };
     let base = crate::McpManager::new(config("configured")).unwrap();
-    let first = base.with_session_servers(config("attached")).unwrap();
-    let second = base.with_session_servers(config("attached")).unwrap();
+    let first = base.with_session_servers(config("attached"), None).unwrap();
+    let second = base.with_session_servers(config("attached"), None).unwrap();
     let mut base_events = base.subscribe_auth();
     let mut first_events = first.subscribe_auth();
     let mut second_events = second.subscribe_auth();

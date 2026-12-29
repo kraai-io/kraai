@@ -126,9 +126,11 @@ fn session_aliases_cannot_shadow_enabled_or_disabled_configuration() {
     for enabled in [true, false] {
         let config: McpConfig = serde_json::from_value(serde_json::json!({"servers":{"configured":{"enabled":enabled,"transport":{"type":"stdio","command":"unused"}}}})).unwrap();
         let manager = McpManager::new(config.clone()).unwrap();
-        assert!(manager.with_session_servers(config).is_err());
+        assert!(manager.with_session_servers(config, None).is_err());
         let attached: McpConfig = serde_json::from_value(serde_json::json!({"servers":{"temporary":{"transport":{"type":"stdio","command":"unused"}}}})).unwrap();
-        let overlay = manager.with_session_servers(attached.clone()).unwrap();
-        assert!(overlay.with_session_servers(attached).is_err());
+        let overlay = manager
+            .with_session_servers(attached.clone(), None)
+            .unwrap();
+        assert!(overlay.with_session_servers(attached, None).is_err());
     }
 }

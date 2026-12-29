@@ -59,7 +59,8 @@ async fn type_with_background_agents() -> Result<()> {
     terminal.wait_for(MODEL)?;
     terminal.type_and_wait('é')?;
 
-    let handle = runtime::start(directory).await?;
+    let handle = kraai_perf::client(directory)
+        .connect_shared_on(&tokio::runtime::Handle::current(), runtime::PROGRAM.into());
     let mut agents = Vec::new();
     for _ in 0..AGENTS {
         let session = runtime::create_session(&handle, directory).await?;

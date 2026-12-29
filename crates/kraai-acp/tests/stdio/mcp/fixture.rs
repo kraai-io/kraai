@@ -202,7 +202,7 @@ impl StdioFixture {
 #[cfg(unix)]
 const STDIO: &str = r#"
 printf '%s\n' "$$" > "$ACP_MCP_PID"
-printf '%s\n' "$PWD" "$ACP_MCP_VALUE" > "$ACP_MCP_RECORD"
+printf '%s\n' "$PWD" "$ACP_MCP_VALUE" "$ACP_MCP_OWNER" "${ACP_MCP_LAUNCHER_ONLY-unset}" > "$ACP_MCP_RECORD"
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
     case "$line" in

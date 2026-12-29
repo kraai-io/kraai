@@ -135,14 +135,29 @@ async fn http_attachments_call_tools_with_headers_and_remain_session_scoped() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
-    let mut harness = Harness::new(vec![
-        script("stdio"),
-        "done".into(),
-        script("after reload"),
-        "done again".into(),
-    ])
+async fn stdio_attachment_uses_owner_env_and_exits_on_clear_and_disconnect() {
+    let mut harness = Harness::new_with_env(
+        vec![
+            script("stdio"),
+            "done".into(),
+            script("after reload"),
+            "done again".into(),
+            script("new owner"),
+            "finished".into(),
+        ],
+        &[
+            ("ACP_MCP_OWNER", "launcher"),
+            ("ACP_MCP_LAUNCHER_ONLY", "present"),
+        ],
+    )
     .await;
+    harness.initialize().await;
+    harness.session().await;
+    let launcher = crate::shared_runtime::Client::spawn_with_env(
+        harness.root.path(),
+        &[("ACP_MCP_OWNER", "peer"), ("ACP_MCP_VALUE", "peer default")],
+    )
+    .activate(&mut harness);
     harness.initialize().await;
     let server = fixture::StdioFixture::new(&harness);
     let id = session(&mut harness, json!([server.config()])).await;
@@ -165,7 +180,7 @@ async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
     assert_eq!(
         tokio::fs::read_to_string(&server.record).await.unwrap(),
         format!(
-            "{}\nstdio env received\ncalled\n",
+            "{}\nstdio env received\npeer\nunset\ncalled\n",
             tokio::fs::canonicalize(harness.root.path())
                 .await
                 .unwrap()
@@ -179,7 +194,18 @@ async fn stdio_attachment_receives_env_cwd_and_exits_on_clear_and_disconnect() {
     assert!(tool_status(&execute(&mut harness, &id).await, "completed"));
     let pid = server.pid().await;
     harness.stop().await;
-    server.wait_for_exit(&pid).await
+    server.wait_for_exit(&pid).await;
+
+    launcher.activate(&mut harness);
+    load(&mut harness, &id, json!([server.config()])).await;
+    assert!(tool_status(&execute(&mut harness, &id).await, "completed"));
+    assert!(
+        tokio::fs::read_to_string(&server.record)
+            .await
+            .unwrap()
+            .ends_with("\nstdio env received\nlauncher\npresent\ncalled\n")
+    );
+    harness.stop().await
 }
 
 #[tokio::test]

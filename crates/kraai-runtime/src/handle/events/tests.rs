@@ -299,3 +299,22 @@ fn config_notifications_do_not_subscribe_to_streaming_traffic() {
     }
     assert!(scoped.is_empty());
 }
+
+#[test]
+fn remote_service_warnings_only_reach_global_subscribers() {
+    let events = RuntimeEventSender::new(4);
+    let mut global = events.subscribe();
+    let mut scoped = events.subscribe_session(&SessionId::new("chat"));
+    events.forward(RuntimeEvent {
+        sequence: 1,
+        event: Event::ServiceError {
+            error: crate::RuntimeError::unavailable("Model refresh failed"),
+        },
+    });
+    assert_eq!(global.try_recv().unwrap().sequence, 1);
+    assert!(scoped.is_empty());
+    events.send(Event::ServiceError {
+        error: crate::RuntimeError::unavailable("Connection lost"),
+    });
+    assert_eq!(scoped.try_recv().unwrap().sequence, 2);
+}

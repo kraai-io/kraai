@@ -10,7 +10,6 @@ version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kraai-providers.workspace = true
 kraai-runtime = { workspace = true, features = ["typescript"] }
 kraai-types = { workspace = true, features = ["typescript"] }
 napi.workspace = true

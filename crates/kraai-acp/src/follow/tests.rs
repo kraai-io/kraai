@@ -212,6 +212,7 @@ provider_id = "mock"
                 self.runtime.clone(),
                 events,
                 Renderer::new(self.id.clone(), self.connection(), 0),
+                self.session.config_refresh.clone(),
                 None,
             )
             .spawn(released)
@@ -518,6 +519,7 @@ async fn dismissing_another_clients_approval_denies_only_that_script() {
         fixture.runtime.clone(),
         fixture.runtime.subscribe_session(&fixture.id),
         Renderer::new(fixture.id.clone(), fixture.connection(), 0),
+        fixture.session.config_refresh.clone(),
         None,
     );
     fixture.send(&fixture.runtime, "other").await;

@@ -4,21 +4,20 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Layout {
-    SeparateDatabases,
-    SharedDatabase,
-    OneRuntime,
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "launches up to 128 ACP processes, run alone with --ignored --nocapture"]
 async fn process_sweep() -> Result<()> {
     for count in [1, 4, 8, 16, 32, 64, 128] {
-        measure(count, Layout::SharedDatabase).await?;
+        measure(count, Layout::SharedDatabase, model::DELTA_BYTES).await?;
+        measure(count, Layout::SharedServer, model::DELTA_BYTES).await?;
+        if count == 128 {
+            measure(count, Layout::SharedDatabase, 2048).await?;
+            measure(count, Layout::SharedServer, 2048).await?;
+        }
         if count > 1 {
-            measure(count, Layout::SeparateDatabases).await?;
-            measure(count, Layout::OneRuntime).await?;
+            measure(count, Layout::SeparateDatabases, model::DELTA_BYTES).await?;
+            measure(count, Layout::OneRuntime, model::DELTA_BYTES).await?;
+            measure(count, Layout::OneSharedClient, model::DELTA_BYTES).await?;
         }
     }
     Ok(())
@@ -29,7 +28,7 @@ async fn direct_runtime() -> Result<()> {
     const COUNT: usize = 128;
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(COUNT).await?;
+    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES).await?;
     runtime::prepare(directory, &server.url)?;
     let handle = runtime::start(directory).await?;
     let mut sessions = Vec::with_capacity(COUNT);
@@ -76,45 +75,27 @@ async fn direct_runtime() -> Result<()> {
     Ok(())
 }
 
-async fn model_fixture(count: usize) -> Result<(String, ModelServer)> {
-    let reply = "A fixed model reply.\n".repeat(768);
-    let replies = (0..count * ROUNDS)
-        .map(|_| Reply::Text(reply.clone()))
-        .collect();
-    Ok((reply, ModelServer::start(replies).await?))
-}
-
-async fn measure(count: usize, layout: Layout) -> Result<()> {
+async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> {
     let shared = layout != Layout::SeparateDatabases;
-    let processes = if layout == Layout::OneRuntime {
-        1
-    } else {
-        count
-    };
     let root = fixtures::directory()?;
     let directory = root.path();
     let workspace = directory.join("work");
     fs::create_dir(&workspace)?;
-    let (reply, server) = model_fixture(count).await?;
-    let homes: Vec<_> = (0..processes)
-        .map(|index| directory.join(if shared { 0 } else { index }.to_string()))
-        .collect();
-    for home in homes.iter().take(if shared { 1 } else { count }) {
-        runtime::prepare(home, &server.url)?;
-    }
-    let logs: Vec<_> = (0..processes)
+    let (reply, server) = model_fixture(count, chunk_size).await?;
+    let homes = layout.prepare(directory, count, &server.url)?;
+    let frontends = homes.len();
+    let writers = if layout.shared_server() { 1 } else { frontends };
+    let logs: Vec<_> = (0..writers)
         .map(|index| directory.join(format!("writes-{index}")))
         .collect();
     let started = Instant::now();
-    let mut agents = hang_guard(try_join_all(
-        homes
-            .iter()
-            .zip(&logs)
-            .map(|(home, log)| Agent::start(home, &workspace, Some(log))),
-    ))
-    .await??;
+    let mut agents =
+        hang_guard(try_join_all(homes.iter().zip(logs.iter().cycle()).map(
+            |(home, log)| Agent::start(home, &workspace, layout, Some(log)),
+        )))
+        .await??;
     let mut sessions = Vec::new();
-    if layout == Layout::OneRuntime {
+    if layout.multiplexed() {
         let agent = &mut agents[0];
         sessions.push(agent.session.clone());
         for id in 2..=count {
@@ -122,7 +103,11 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         }
     }
     let startup = started.elapsed();
+    let server_pid = layout.server_pid(&homes[0], &agents)?;
     let mut turns = Vec::with_capacity(count * ROUNDS);
+    let mut first_text = Vec::with_capacity(count * ROUNDS);
+    let mut after_first = Vec::with_capacity(count * ROUNDS);
+    let mut rounds = Vec::with_capacity(ROUNDS);
     let mut elapsed = Duration::ZERO;
     let starts = logs
         .iter()
@@ -130,27 +115,50 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         .collect::<std::io::Result<Vec<_>>>()?;
     for round in 0..ROUNDS {
         let start = Instant::now();
-        let responses = if layout == Layout::OneRuntime {
+        rounds.push(start);
+        let responses = if layout.multiplexed() {
             hang_guard(multiplex(&mut agents[0], &sessions, round, start)).await??
         } else {
             hang_guard(try_join_all(agents.iter_mut().map(|agent| async move {
                 let text = agent.prompt(round).await?;
-                color_eyre::eyre::Ok((text, start.elapsed()))
+                let first = agent
+                    .first_text
+                    .ok_or_eyre("Missing first text")?
+                    .duration_since(start);
+                color_eyre::eyre::Ok((text, first, start.elapsed()))
             })))
             .await??
         };
         elapsed += start.elapsed();
-        for (text, took) in responses {
+        for (text, first, took) in responses {
+            first_text.push(first.as_micros());
+            after_first.push(took.saturating_sub(first).as_micros());
             ensure!(text == reply, "Incomplete streamed reply");
             turns.push(took.as_micros());
         }
     }
+    let arrivals = server.arrivals().await;
+    ensure!(
+        arrivals.len() == count * ROUNDS,
+        "Unexpected model request count"
+    );
+    let mut to_model = Vec::with_capacity(arrivals.len());
+    for (round, start) in arrivals.chunks_exact(count).zip(rounds) {
+        for received in round {
+            to_model.push(received.duration_since(start).as_micros());
+        }
+    }
+    let mut queued = Vec::new();
     let mut waits = Vec::new();
     let mut held = Vec::new();
     let mut by_operation = BTreeMap::<String, (usize, u128, u128)>::new();
     for (path, offset) in logs.iter().zip(starts) {
         let log = fs::read_to_string(path)?;
         for line in log[usize::try_from(offset)?..].lines() {
+            if let Some(wait) = line.trim().strip_prefix("queue\t") {
+                queued.push(wait.parse::<u128>()?);
+                continue;
+            }
             let mut fields = line.trim().splitn(3, '\t');
             let wait = fields
                 .next()
@@ -173,26 +181,30 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         }
     }
     ensure!(
-        waits.len() >= turns.len(),
+        !waits.is_empty() && queued.len() >= turns.len(),
         "Missing database write measurements"
     );
     let idle = if shared {
-        idle(&agents).await?
+        idle(&agents, server_pid).await?
     } else {
         Value::Null
     };
+    ensure!(
+        layout.server_pid(&homes[0], &agents)? == server_pid,
+        "Shared server changed during measurement"
+    );
     let row = json!({
-        "idle":idle,
-        "agents":count, "processes":processes, "shared":shared, "startup_ms":startup.as_millis(),
+        "layout":layout, "idle":idle, "delta_bytes":chunk_size,
+        "to_model_us":distribution(to_model), "first_text_us":distribution(first_text),
+        "after_first_text_us":distribution(after_first),
+        "agents":count, "frontends":frontends, "server_pid":server_pid,
+        "processes":frontends + usize::from(server_pid.is_some()),
+        "shared":shared, "startup_ms":startup.as_millis(),
         "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
-        "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
+        "writer_queue_us":distribution(queued), "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
         "writes_count_wait_us_transaction_us":by_operation,
     });
     hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;
-    ensure!(
-        server.prompts().await.len() == count * ROUNDS,
-        "Unexpected model request count"
-    );
     println!("{row}");
     Ok(())
 }
@@ -202,12 +214,12 @@ async fn multiplex(
     sessions: &[String],
     round: usize,
     start: Instant,
-) -> Result<Vec<(String, Duration)>> {
+) -> Result<Vec<(String, Duration, Duration)>> {
     let mut active = BTreeMap::new();
     let mut pending = BTreeMap::new();
     for (index, session) in sessions.iter().enumerate() {
         let id = (round + 1) * sessions.len() + index + 1;
-        active.insert(session.as_str(), String::new());
+        active.insert(session.as_str(), (String::new(), None));
         pending.insert(id, session.as_str());
         agent.send(id, "session/prompt", json!({
             "sessionId":session, "prompt":[{"type":"text","text":format!("Run round {round}")}]
@@ -224,16 +236,21 @@ async fn multiplex(
             let session = pending
                 .remove(&usize::try_from(id)?)
                 .ok_or_eyre("Unknown request ID")?;
-            let text = active.remove(session).ok_or_eyre("Unknown session")?;
-            results.push((text, start.elapsed()));
+            let (text, first) = active.remove(session).ok_or_eyre("Unknown session")?;
+            results.push((
+                text,
+                first.ok_or_eyre("Missing first text")?,
+                start.elapsed(),
+            ));
         } else if let Some(chunk) = message_text(&message)? {
             let id = message["params"]["sessionId"]
                 .as_str()
                 .ok_or_eyre("Missing session ID")?;
-            active
-                .get_mut(id)
-                .ok_or_eyre("Unexpected stream")?
-                .push_str(chunk);
+            let (text, first) = active.get_mut(id).ok_or_eyre("Unexpected stream")?;
+            if !chunk.is_empty() {
+                first.get_or_insert_with(|| start.elapsed());
+            }
+            text.push_str(chunk);
         }
     }
     Ok(results)
@@ -246,34 +263,51 @@ fn distribution(mut values: Vec<u128>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-async fn idle(agents: &[Agent]) -> Result<Value> {
-    let processes: Vec<_> = agents
+fn memory_kib(data: &str, field: &str) -> Result<u64> {
+    Ok(data
+        .lines()
+        .find_map(|line| line.strip_prefix(field))
+        .and_then(|value| value.split_whitespace().next())
+        .ok_or_eyre("Missing memory measurement")?
+        .parse()?)
+}
+
+#[cfg(target_os = "linux")]
+async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
+    let frontends = agents
         .iter()
-        .map(|agent| {
-            let pid = agent
-                .child
-                .id()
-                .ok_or_eyre("ACP exited during measurement")?;
-            color_eyre::eyre::Ok(std::path::PathBuf::from(format!("/proc/{pid}")))
-        })
-        .collect::<Result<_>>()?;
+        .map(|agent| agent.child.id().ok_or_eyre("ACP exited during measurement"));
+    let mut rss_kib = 0_u64;
+    let mut rss_anon_kib = 0_u64;
     let mut private_kib = 0_u64;
     let mut pss_kib = 0_u64;
     let mut anonymous_kib = 0_u64;
+    let mut rollup_error = None;
     let mut tasks = Vec::new();
-    for process in processes {
-        for line in fs::read_to_string(process.join("smaps_rollup"))?.lines() {
-            let mut fields = line.split_whitespace();
-            let target = match fields.next() {
-                Some("Private_Clean:" | "Private_Dirty:") => &mut private_kib,
-                Some("Pss:") => &mut pss_kib,
-                Some("Anonymous:") => &mut anonymous_kib,
-                _ => continue,
-            };
-            *target += fields
-                .next()
-                .ok_or_eyre("Missing memory measurement")?
-                .parse::<u64>()?;
+    for pid in frontends.chain(server_pid.map(Ok)) {
+        let process = PathBuf::from(format!("/proc/{}", pid?));
+        let status = fs::read_to_string(process.join("status"))?;
+        rss_kib += memory_kib(&status, "VmRSS:")?;
+        rss_anon_kib += memory_kib(&status, "RssAnon:")?;
+        if rollup_error.is_none() {
+            let path = process.join("smaps_rollup");
+            match fs::read_to_string(&path) {
+                Ok(data) => {
+                    private_kib +=
+                        memory_kib(&data, "Private_Clean:")? + memory_kib(&data, "Private_Dirty:")?;
+                    pss_kib += memory_kib(&data, "Pss:")?;
+                    anonymous_kib += memory_kib(&data, "Anonymous:")?;
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                    ) =>
+                {
+                    rollup_error = Some(format!("{}: {error}", path.display()));
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
         for entry in fs::read_dir(process.join("task"))? {
             tasks.push(entry?.path().join("schedstat"));
@@ -305,12 +339,17 @@ async fn idle(agents: &[Agent]) -> Result<Value> {
         .zip(before)
         .map(|(end, start)| end.saturating_sub(start))
         .sum();
-    Ok(
-        json!({"wall_ms":started.elapsed().as_millis(),"cpu_us":cpu_ns / 1000,"private_kib":private_kib,"pss_kib":pss_kib,"anonymous_kib":anonymous_kib,"threads":tasks.len()}),
-    )
+    Ok(json!({
+        "wall_ms":started.elapsed().as_millis(), "cpu_us":cpu_ns / 1000, "threads":tasks.len(),
+        "rss_kib":rss_kib, "rss_anon_kib":rss_anon_kib,
+        "private_kib":rollup_error.is_none().then_some(private_kib),
+        "pss_kib":rollup_error.is_none().then_some(pss_kib),
+        "anonymous_kib":rollup_error.is_none().then_some(anonymous_kib),
+        "smaps_rollup_error":rollup_error,
+    }))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn idle(_agents: &[Agent]) -> std::future::Ready<Result<Value>> {
+fn idle(_agents: &[Agent], _server_pid: Option<u32>) -> std::future::Ready<Result<Value>> {
     std::future::ready(Ok(Value::Null))
 }

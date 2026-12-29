@@ -108,7 +108,10 @@ impl Server {
             .await
             .map_err(error::runtime)?;
         let messages = history::read(&self.runtime, &mut snapshot, &Default::default()).await?;
-        if !session.ready.load(Ordering::Acquire) {
+        if !snapshot.read_only
+            && !snapshot.session.is_running
+            && !session.ready.load(Ordering::Acquire)
+        {
             let saved = self
                 .runtime
                 .get_session_model(id.clone())
@@ -121,7 +124,7 @@ impl Server {
                 .map_err(error::runtime)?;
         }
         let config = config::options(&self.runtime, &id).await?;
-        if snapshot.session.is_running || snapshot.queued_messages > 0 {
+        if snapshot.read_only || snapshot.session.is_running || snapshot.queued_messages > 0 {
             session.defer_mcp(Some(mcp));
         } else {
             self.runtime
@@ -139,6 +142,7 @@ impl Server {
                 self.runtime.clone(),
                 events,
                 render,
+                session.config_refresh.clone(),
                 snapshot.pending_script,
             )
             .spawn(released)?,
@@ -154,26 +158,24 @@ impl Server {
     }
 }
 
-pub fn run_stdio(
-    builder: kraai_runtime::RuntimeBuilder,
+pub fn run_client(
+    client: kraai_runtime::RuntimeClient,
     options: Options,
 ) -> color_eyre::Result<()> {
-    let mut executor = tokio::runtime::Builder::new_multi_thread();
-    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
-        let workers = std::thread::available_parallelism().map_or(1, usize::from);
-        executor.worker_threads(workers.min(2));
-    }
-    executor
-        .enable_all()
-        .build()?
-        .block_on(run(builder, options))
+    let mut builder = if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    let executor = builder.enable_all().build()?;
+    let runtime = client.connect_shared_on(executor.handle(), std::env::current_exe()?);
+    executor.block_on(run_stdio(runtime, options))
 }
 
-async fn run(builder: kraai_runtime::RuntimeBuilder, options: Options) -> color_eyre::Result<()> {
+pub async fn run_stdio(runtime: RuntimeHandle, options: Options) -> color_eyre::Result<()> {
     use color_eyre::eyre::eyre;
     use kraai_runtime::RuntimeStartupState;
 
-    let runtime = builder.build_on(&tokio::runtime::Handle::current());
     let result = async {
         if let RuntimeStartupState::Failed(error) = runtime.wait_for_startup().await? {
             return Err(eyre!(error));
@@ -269,6 +271,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                                 server.runtime.clone(),
                                 events,
                                 render::Renderer::new(id.clone(), connection.clone(), 0),
+                                session.config_refresh.clone(),
                                 None,
                             )
                             .spawn(released)?,

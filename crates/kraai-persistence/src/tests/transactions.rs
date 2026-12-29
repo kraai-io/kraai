@@ -754,3 +754,87 @@ async fn a_failed_heartbeat_write_does_not_cancel_other_agents() {
         matches!(failed.as_slice(), [(id, _, error)] if id.as_str() == "second" && error.to_string().contains("cannot renew"))
     );
 }
+
+#[tokio::test]
+async fn server_excludes_other_writers_and_recovers_without_a_timeout() {
+    let directory = tempfile::tempdir().unwrap();
+    let session = session("unfinished");
+    let direct = Persistence::open(directory.path()).await.unwrap();
+    direct.sessions().save(&session).await.unwrap();
+    assert!(Persistence::open_exclusive(directory.path()).await.is_err());
+    direct.sessions().sqlite_database().close().await.unwrap();
+    let server = Persistence::open_exclusive(directory.path()).await.unwrap();
+    assert!(Persistence::open(directory.path()).await.is_err());
+    assert!(Persistence::open_exclusive(directory.path()).await.is_err());
+    let store = server.sessions();
+    assert!(store.resume_unfinished_turns().await.unwrap().is_empty());
+    store.claim_turn(&session.id).await.unwrap();
+    assert!(store.owns_turn(&session.id).await.unwrap());
+    assert!(store.claim_turn(&session.id).await.is_err());
+    assert_eq!(
+        store
+            .observe(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .lease_expires_at,
+        0
+    );
+    store.sqlite_database().close().await.unwrap();
+    let next = Persistence::open_exclusive(directory.path()).await.unwrap();
+    let recovered = next.sessions();
+    assert_eq!(
+        recovered.resume_unfinished_turns().await.unwrap(),
+        std::slice::from_ref(&session.id)
+    );
+    assert!(recovered.owns_turn(&session.id).await.unwrap());
+    assert!(recovered.release_turn(&session.id).await.unwrap());
+    assert!(!recovered.owns_turn(&session.id).await.unwrap());
+    assert!(
+        recovered
+            .resume_unfinished_turns()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn schema_upgrade_waits_for_older_active_runtimes() {
+    let directory = tempfile::tempdir().unwrap();
+    let persistence = Persistence::open(directory.path()).await.unwrap();
+    let session = session("previous");
+    persistence.sessions().save(&session).await.unwrap();
+    persistence
+        .sessions()
+        .claim_turn(&session.id)
+        .await
+        .unwrap();
+    persistence
+        .sessions()
+        .sqlite_database()
+        .close()
+        .await
+        .unwrap();
+    let path = directory.path().join("kraai.sqlite3");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.pragma_update(None, "user_version", 10).unwrap();
+    let error = Persistence::open_exclusive(directory.path())
+        .await
+        .err()
+        .unwrap();
+    assert!(format!("{error:#}").contains("older Kraai runtime"));
+    let version = || {
+        old.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(version(), 10);
+    old.execute("UPDATE sessions SET lease_expires_at = 0", [])
+        .unwrap();
+    let server = Persistence::open_exclusive(directory.path()).await.unwrap();
+    assert_eq!(version(), database::SCHEMA_VERSION);
+    assert_eq!(
+        server.sessions().resume_unfinished_turns().await.unwrap(),
+        [session.id]
+    );
+}

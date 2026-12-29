@@ -14,7 +14,7 @@ function packageFactory(runtimeRoots) {
         return { Runtime: { create: options => options } };
       }
       if (id === './dist/host.json') {
-        return { executable: 'bundled-host', runtime_roots: runtimeRoots };
+        return { runtime_executable: 'bundled-acp', runtime_roots: runtimeRoots };
       }
       return require(id);
     },
@@ -25,13 +25,17 @@ function packageFactory(runtimeRoots) {
 test('packaged host receives its declared runtime roots', () => {
   for (const roots of [[], ['/nix/store']]) {
     const options = packageFactory(roots)();
-    assert.equal(options.nushell_host_path, join('/package', 'dist', 'bundled-host'));
+    assert.equal(options.runtime_host_path, join('/package', 'dist', 'bundled-acp'));
+    assert.equal(options.nushell_host_path, null);
     assert.deepEqual(Array.from(options.script_runtime_roots), roots);
   }
 });
 
-test('custom hosts do not inherit packaged roots and accept explicit roots', () => {
+test('only a custom Nushell host clears the packaged script roots', () => {
   const createRuntime = packageFactory(['/nix/store']);
+  const server = createRuntime({ runtime_host_path: '/custom/runtime' });
+  assert.equal(server.runtime_host_path, '/custom/runtime');
+  assert.deepEqual(Array.from(server.script_runtime_roots), ['/nix/store']);
   const custom = createRuntime({ nushell_host_path: '/custom/host' });
   assert.equal(custom.nushell_host_path, '/custom/host');
   assert.deepEqual(Array.from(custom.script_runtime_roots), []);
@@ -59,12 +63,14 @@ test('host roots cover Nix, conventional Linux, and static executables', async (
 test('undefined options preserve defaults without mutating the caller', () => {
   const createRuntime = packageFactory(['/nix/store']);
   for (const input of [
+    { runtime_host_path: undefined },
     { nushell_host_path: undefined },
     { script_runtime_roots: undefined },
     { nushell_host_path: undefined, script_runtime_roots: undefined },
   ]) {
     const options = createRuntime(Object.freeze(input));
-    assert.equal(options.nushell_host_path, join('/package', 'dist', 'bundled-host'));
+    assert.equal(options.runtime_host_path, join('/package', 'dist', 'bundled-acp'));
+    assert.equal(options.nushell_host_path, null);
     assert.deepEqual(Array.from(options.script_runtime_roots), ['/nix/store']);
   }
   const custom = createRuntime({ nushell_host_path: '/custom/host', script_runtime_roots: undefined });
@@ -77,18 +83,18 @@ test('undefined options preserve defaults without mutating the caller', () => {
 
 test('build artifacts use Cargo paths on Linux, macOS and Windows', async () => {
   const { runtimeArtifacts } = await import('../scripts/artifacts.mjs');
-  for (const [addon, host, exporter] of [
-    ['/target/libkraai_runtime_node.so', '/target/kraai-nushell-host', '/target/export-types'],
-    ['/target/libkraai_runtime_node.dylib', '/target/kraai-nushell-host', '/target/export-types'],
-    ['C:\\target\\kraai_runtime_node.dll', 'C:\\target\\kraai-nushell-host.exe', 'C:\\target\\export-types.exe'],
+  for (const [addon, acp, exporter] of [
+    ['/target/libkraai_runtime_node.so', '/target/kraai-acp', '/target/export-types'],
+    ['/target/libkraai_runtime_node.dylib', '/target/kraai-acp', '/target/export-types'],
+    ['C:\\target\\kraai_runtime_node.dll', 'C:\\target\\kraai-acp.exe', 'C:\\target\\export-types.exe'],
   ]) {
     const output = [
       { reason: 'build-script-executed' },
       { reason: 'compiler-artifact', target: { name: 'kraai_runtime_node', crate_types: ['cdylib', 'rlib'] }, filenames: [addon + '.lib', addon] },
-      { reason: 'compiler-artifact', target: { name: 'kraai-nushell-host' }, executable: host },
+      { reason: 'compiler-artifact', target: { name: 'kraai-acp' }, executable: acp },
       { reason: 'compiler-artifact', target: { name: 'export-types' }, executable: exporter },
     ].map(value => JSON.stringify(value)).join('\n');
-    assert.deepEqual(runtimeArtifacts(output), { addon, host, exporter });
+    assert.deepEqual(runtimeArtifacts(output), { addon, acp, exporter });
   }
   assert.throws(() => runtimeArtifacts(''), /Cargo did not produce/);
 });

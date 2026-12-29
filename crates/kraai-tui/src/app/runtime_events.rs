@@ -297,9 +297,15 @@ impl App {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     self.request_sync_for_session(&session_id);
                 } else {
-                    self.request(RuntimeRequest::GetSessionSnapshot {
-                        session_id: session_id.clone(),
-                    });
+                    if self.state.models.session_saves.contains_key(&session_id)
+                        || self
+                            .state
+                            .usage
+                            .cost_recovery_sessions
+                            .contains(&session_id)
+                    {
+                        self.request_sync_for_session(&session_id);
+                    }
                     self.refresh_sessions_if_needed();
                 }
             }

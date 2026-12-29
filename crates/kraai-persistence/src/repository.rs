@@ -27,6 +27,12 @@ impl Persistence {
     pub async fn open(data_dir: &Path) -> Result<Self> {
         Self::open_with_turn_lease(data_dir, LEASE_DURATION).await
     }
+    pub async fn open_exclusive(data_dir: &Path) -> Result<Self> {
+        let database = Database::with_access(data_dir, true);
+        let messages = Arc::new(SqliteMessageStore::with_database(database.clone()));
+        Self::with_database(data_dir, database, messages, LEASE_DURATION).await
+    }
+
     pub async fn open_with_turn_lease(
         data_dir: &Path,
         turn_lease_duration: Duration,

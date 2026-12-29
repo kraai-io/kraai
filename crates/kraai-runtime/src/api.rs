@@ -290,6 +290,7 @@ pub struct HistoryPage {
 #[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionSnapshot {
+    pub read_only: bool,
     pub requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
     pub turn_timer: crate::TurnTimer,
     /// After installing the snapshot, discard events through this sequence for this session only;

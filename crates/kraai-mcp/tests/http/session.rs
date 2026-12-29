@@ -68,10 +68,10 @@ async fn overlay_shutdown_preserves_shared_and_sibling_connections() {
     let (unused_first, first_state, first_task) = fixture().await;
     let (unused_second, second_state, second_task) = fixture().await;
     let first = base
-        .with_session_servers(attachment("attached", &first_state))
+        .with_session_servers(attachment("attached", &first_state), None)
         .unwrap();
     let second = base
-        .with_session_servers(attachment("attached", &second_state))
+        .with_session_servers(attachment("attached", &second_state), None)
         .unwrap();
     assert!(first.prompt().await.warnings.is_empty());
     assert!(second.prompt().await.warnings.is_empty());
@@ -116,7 +116,7 @@ async fn attachment_credentials_do_not_use_the_base_auth_store() {
     )
     .unwrap();
     let overlay = base
-        .with_session_servers(attachment("temporary", &state))
+        .with_session_servers(attachment("temporary", &state), None)
         .unwrap();
     assert!(overlay.prompt().await.warnings.is_empty());
     assert!(overlay.start_login("temporary").await.is_err());

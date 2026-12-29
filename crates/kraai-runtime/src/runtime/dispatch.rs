@@ -72,6 +72,10 @@ impl RuntimeCore {
     }
 
     pub(crate) fn dispatch(&self, command: Command) {
+        self.dispatch_as(command, None);
+    }
+
+    pub(crate) fn dispatch_as(&self, command: Command, connection: Option<u64>) {
         let (session_id, message) = match command {
             Command::SendMessage {
                 session_id,
@@ -143,11 +147,23 @@ impl RuntimeCore {
             Command::GetPendingScript {
                 session_id,
                 response,
-            } => (session_id, SessionMessage::PendingScript { response }),
+            } => (
+                session_id,
+                SessionMessage::PendingScript {
+                    response,
+                    connection,
+                },
+            ),
             Command::GetSessionSnapshot {
                 session_id,
                 response,
-            } => (session_id, SessionMessage::Snapshot { response }),
+            } => (
+                session_id,
+                SessionMessage::Snapshot {
+                    response,
+                    connection,
+                },
+            ),
             Command::SetSessionMcpServers {
                 session_id,
                 config,
@@ -253,9 +269,12 @@ impl RuntimeCore {
             }
             Command::LoadModelList {
                 provider_id,
-                response,
+                mut response,
             } => {
-                let _ = response.send(self.load_model_list(provider_id).await);
+                tokio::select! {
+                    () = response.closed() => {}
+                    loaded = self.load_model_list(provider_id) => { let _ = response.send(loaded); }
+                }
             }
             Command::ListProviderDefinitions { response } => {
                 let _ = response.send(Ok(self.provider_registry.list_definitions()));
@@ -352,7 +371,11 @@ impl RuntimeCore {
                 session_id,
                 response,
             } => {
-                let observation = self.session_store.observe(&session_id).await?;
+                let observation = if self.session_store.exclusive() {
+                    None
+                } else {
+                    self.session_store.observe(&session_id).await?
+                };
                 let loaded = self.agent_manager.prepare_session(&session_id).await;
                 if matches!(loaded, Ok(true))
                     && let Some(observation) = observation
@@ -368,6 +391,10 @@ impl RuntimeCore {
                 session_id,
                 response,
             } => {
+                if self.session_store.exclusive() {
+                    let _ = response.send(Ok(()));
+                    return Ok(());
+                }
                 let closed = self
                     .session_store
                     .observe(&session_id)
@@ -400,7 +427,11 @@ impl RuntimeCore {
                             }
                         })
                         .collect();
-                    let foreign = self.session_store.foreign_session_activity().await?;
+                    let foreign = if self.session_store.exclusive() {
+                        HashMap::new()
+                    } else {
+                        self.session_store.foreign_session_activity().await?
+                    };
                     for session in &mut sessions {
                         if let Some(activity) = foreign.get(&session.id) {
                             session.profile_locked = true;

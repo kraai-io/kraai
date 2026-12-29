@@ -1,12 +1,33 @@
 use std::sync::atomic::Ordering;
 
 use kraai_persistence::ScriptExecutionStore;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::{Harness, Reply, prompt};
 
+pub(super) fn assert_one_cancelled_approval(replay: &[Value]) {
+    assert!(
+        !replay
+            .iter()
+            .any(|message| message["method"] == "session/request_permission")
+    );
+    let mut results = replay
+        .iter()
+        .filter(|message| message["params"]["update"]["sessionUpdate"] == "tool_call_update");
+    let result = results.next().expect("missing recovered tool result");
+    assert!(results.next().is_none(), "{replay:?}");
+    assert_eq!(result["params"]["update"]["status"], "failed");
+    assert!(
+        result
+            .pointer("/params/update/content/0/content/text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.contains("status=\"cancelled\"")),
+        "{result}"
+    );
+}
+
 #[tokio::test]
-async fn restart_after_pending_approval_waits_for_the_next_prompt() {
+async fn disconnect_cancels_pending_approval_before_replay_without_prompting() {
     let mut harness = Harness::new(vec![
         Reply::Script("# timeout=10min permissions=no-sandbox\nprint 'must-not-run'".into()),
         "After restart".into(),
@@ -35,10 +56,7 @@ async fn restart_after_pending_approval_waits_for_the_next_prompt() {
             .and_then(|value| value.get("result"))
             .is_some()
     );
-    assert!(!values.iter().any(|value| {
-        value.pointer("/params/update/sessionUpdate") == Some(&json!("tool_call_update"))
-            && value.pointer("/params/update/status") == Some(&json!("failed"))
-    }));
+    assert_one_cancelled_approval(&values);
     assert_eq!(harness.model_requests.load(Ordering::SeqCst), 1);
     let values = harness.request(4, "session/prompt", prompt(&session)).await;
     assert!(
@@ -48,6 +66,7 @@ async fn restart_after_pending_approval_waits_for_the_next_prompt() {
                 == Some(&json!("After restart")))
     );
     assert_eq!(harness.model_requests.load(Ordering::SeqCst), 2);
+    harness.stop().await;
     let persistence = kraai_persistence::Persistence::open(&harness.root.path().join("state/data"))
         .await
         .unwrap();
@@ -61,5 +80,4 @@ async fn restart_after_pending_approval_waits_for_the_next_prompt() {
         executions.first().and_then(|execution| execution.status),
         Some(kraai_execution_types::ScriptExecutionStatus::Cancelled)
     );
-    harness.stop().await
 }

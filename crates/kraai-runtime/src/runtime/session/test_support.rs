@@ -69,7 +69,7 @@ impl SessionActor {
         &mut self,
     ) -> tokio::sync::oneshot::Receiver<crate::RuntimeResult<crate::SessionSnapshot>> {
         let (response, snapshot) = tokio::sync::oneshot::channel();
-        self.snapshot(response).await;
+        self.snapshot(response, None).await;
         snapshot
     }
 

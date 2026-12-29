@@ -13,6 +13,7 @@ type Shutdown = Shared<BoxFuture<'static, RuntimeResult<()>>>;
 struct LifecycleState {
     thread: Option<std::thread::JoinHandle<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
+    disconnect: Option<oneshot::Sender<oneshot::Sender<()>>>,
     shutdown: Option<Shutdown>,
 }
 
@@ -35,6 +36,15 @@ impl RuntimeLifecycle {
         }
     }
 
+    pub(crate) fn client_disconnect(&self) -> oneshot::Receiver<oneshot::Sender<()>> {
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .disconnect = Some(tx);
+        rx
+    }
+
     pub(crate) fn set_task(&self, task: tokio::task::JoinHandle<()>) {
         if let Ok(mut state) = self.state.lock() {
             state.task = Some(task);
@@ -50,8 +60,12 @@ impl RuntimeLifecycle {
                 let command_tx = command_tx.clone();
                 let thread = state.thread.take();
                 let task = state.task.take();
+                let disconnect = state.disconnect.take();
                 let shutdown = async move {
-                    let response_result = request_shutdown(&command_tx).await;
+                    let response_result = match disconnect {
+                        Some(disconnect) => request_disconnect(disconnect).await,
+                        None => request_shutdown(&command_tx).await,
+                    };
                     let thread_result = if let Some(thread) = thread {
                         tokio::task::spawn_blocking(move || thread.join())
                             .await
@@ -89,6 +103,15 @@ impl Drop for RuntimeLifecycle {
     fn drop(&mut self) {
         self.shutdown_tx.send_replace(true);
     }
+}
+
+async fn request_disconnect(disconnect: oneshot::Sender<oneshot::Sender<()>>) -> RuntimeResult<()> {
+    let (tx, rx) = oneshot::channel();
+    if disconnect.send(tx).is_ok() {
+        rx.await
+            .map_err(|_error| RuntimeHandle::response_channel_closed())?;
+    }
+    Ok(())
 }
 
 pub(super) async fn request_shutdown(command_tx: &mpsc::Sender<Command>) -> RuntimeResult<()> {
