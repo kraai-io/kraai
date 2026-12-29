@@ -156,14 +156,18 @@ impl Agent {
                 json!({"protocolVersion":2,"capabilities":{}}),
             )
             .await?;
-        let (result, _) = agent
-            .request(1, "session/new", json!({"cwd":workspace,"mcpServers":[]}))
+        agent.session = agent.new_session(1, workspace).await?;
+        Ok(agent)
+    }
+
+    async fn new_session(&mut self, id: usize, workspace: &Path) -> Result<String> {
+        let (result, _) = self
+            .request(id, "session/new", json!({"cwd":workspace,"mcpServers":[]}))
             .await?;
-        agent.session = result["sessionId"]
+        Ok(result["sessionId"]
             .as_str()
             .ok_or_eyre("Missing ACP session ID")?
-            .to_owned();
-        Ok(agent)
+            .to_owned())
     }
 
     async fn prompt(&mut self, round: usize) -> Result<String> {
@@ -177,33 +181,38 @@ impl Agent {
         Ok(text)
     }
 
-    async fn request(&mut self, id: usize, method: &str, params: Value) -> Result<(Value, String)> {
+    async fn send(&mut self, id: usize, method: &str, params: Value) -> Result<()> {
         let request = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
         self.input
             .write_all(format!("{request}\n").as_bytes())
             .await?;
+        Ok(())
+    }
+
+    async fn receive(&mut self) -> Result<Value> {
+        let line = self
+            .output
+            .next_line()
+            .await?
+            .ok_or_eyre("ACP closed stdout")?;
+        let message: Value = serde_json::from_str(&line)?;
+        ensure!(
+            message.get("error").is_none(),
+            "ACP request failed: {message}"
+        );
+        Ok(message)
+    }
+
+    async fn request(&mut self, id: usize, method: &str, params: Value) -> Result<(Value, String)> {
+        self.send(id, method, params).await?;
         let mut text = String::new();
         loop {
-            let line = self
-                .output
-                .next_line()
-                .await?
-                .ok_or_eyre("ACP closed stdout")?;
-            let mut message: Value = serde_json::from_str(&line)?;
+            let mut message = self.receive().await?;
             if message["id"] == id {
-                ensure!(
-                    message.get("error").is_none(),
-                    "ACP {method} failed: {message}"
-                );
                 return Ok((message["result"].take(), text));
             }
-            let update = &message["params"]["update"];
-            if update["sessionUpdate"] == "agent_message_chunk" {
-                text.push_str(
-                    update["content"]["text"]
-                        .as_str()
-                        .ok_or_eyre("Missing message text")?,
-                );
+            if let Some(chunk) = message_text(&message)? {
+                text.push_str(chunk);
             }
         }
     }
@@ -213,4 +222,16 @@ impl Agent {
         ensure!(self.child.wait().await?.success(), "ACP process failed");
         Ok(())
     }
+}
+
+fn message_text(message: &Value) -> Result<Option<&str>> {
+    let update = &message["params"]["update"];
+    if update["sessionUpdate"] != "agent_message_chunk" {
+        return Ok(None);
+    }
+    Ok(Some(
+        update["content"]["text"]
+            .as_str()
+            .ok_or_eyre("Missing message text")?,
+    ))
 }
