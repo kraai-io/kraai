@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -36,6 +36,7 @@ impl Terminal {
     pub(crate) fn spawn(directory: &Path, message: Option<&str>) -> Result<Self> {
         let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
         fcntl_setfd(&controller, FdFlags::CLOEXEC)?;
+        rustix::fs::fcntl_setfl(&controller, OFlags::NONBLOCK)?;
         grantpt(&controller)?;
         unlockpt(&controller)?;
         let path = ptsname(&controller, Vec::new())?;
@@ -71,7 +72,6 @@ impl Terminal {
 
     pub(crate) fn wait_for(&mut self, text: &str) -> Result<()> {
         let started = Instant::now();
-        let mut buffer = [0; 16 * 1024];
         let mut searched = self.waited;
         loop {
             if let Some(start) = self
@@ -83,23 +83,45 @@ impl Terminal {
                 return Ok(());
             }
             searched = searched.max((self.drawn.len() + 1).saturating_sub(text.len()));
+            self.wait_io(started, PollFlags::IN)?;
+        }
+    }
+
+    fn wait_io(&mut self, started: Instant, flags: PollFlags) -> Result<()> {
+        loop {
             let remaining = DRAW_TIMEOUT.saturating_sub(started.elapsed());
             ensure!(
                 !remaining.is_zero(),
-                "The TUI did not draw {text:?} in time"
+                "The TUI timed out waiting for {flags:?}"
             );
-            let mut readable = [PollFd::new(&self.controller, PollFlags::IN)];
-            match poll(&mut readable, Some(&Timespec::try_from(remaining)?)) {
+            let mut fds = [PollFd::new(&self.controller, flags)];
+            match poll(&mut fds, Some(&Timespec::try_from(remaining)?)) {
                 Ok(0) | Err(Errno::INTR) => continue,
                 ready => ready?,
             };
-            let read = self
-                .controller
-                .read(&mut buffer)
-                .wrap_err("read the terminal")?;
-            ensure!(read > 0, "The TUI closed its terminal");
-            self.drawn
-                .extend_from_slice(buffer.get(..read).unwrap_or_default());
+            let ready = fds[0].revents();
+            if ready.contains(PollFlags::IN) {
+                let mut buffer = [0; 16 * 1024];
+                match self.controller.read(&mut buffer) {
+                    Ok(0) => color_eyre::eyre::bail!("The TUI closed its terminal"),
+                    Ok(n) => self.drawn.extend_from_slice(&buffer[..n]),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::WouldBlock | ErrorKind::Interrupted
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(error) => return Err(error).wrap_err("read the terminal"),
+                }
+            } else {
+                ensure!(
+                    ready.contains(PollFlags::OUT),
+                    "The TUI closed its terminal: {ready:?}"
+                );
+            }
+            return Ok(());
         }
     }
 
@@ -112,7 +134,21 @@ impl Terminal {
     }
 
     pub(crate) fn press(&mut self, keys: &str) -> Result<()> {
-        Ok(self.controller.write_all(keys.as_bytes())?)
+        let mut pending = keys.as_bytes();
+        let started = Instant::now();
+        while !pending.is_empty() {
+            match self.controller.write(pending) {
+                Ok(0) => color_eyre::eyre::bail!("The TUI stopped reading input"),
+                Ok(n) => pending = &pending[n..],
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
+                {
+                    self.wait_io(started, PollFlags::IN | PollFlags::OUT)?;
+                }
+                Err(error) => return Err(error).wrap_err("write to the terminal"),
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn type_and_wait(&mut self, key: char) -> Result<()> {

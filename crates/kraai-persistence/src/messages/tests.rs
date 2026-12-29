@@ -60,6 +60,39 @@ async fn check(reader: &SqliteMessageStore, message: &Message, replayed: usize) 
 }
 
 #[tokio::test]
+async fn a_linked_batch_rolls_back_when_an_id_conflicts_with_replayed_content() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, message) = start(directory.path()).await;
+    let messages = writer.messages();
+    messages
+        .append_stream_deltas(&message.id, 0, &[text("streamed")])
+        .await
+        .unwrap();
+    let session = writer
+        .sessions()
+        .get(&SessionId::new("chat"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut new = message.clone();
+    new.id = MessageId::new("new");
+    new.parent_id = Some(message.id.clone());
+    let error = messages
+        .save_linked(LinkRequest {
+            messages: &[new.clone(), message.clone()],
+            session: &session,
+            expected_tip: Some(&message.id),
+            consumed_queue_through: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("Message ID reused"));
+    assert!(!messages.exists(&new.id).await.unwrap());
+    let stored = messages.get(&message.id).await.unwrap().unwrap();
+    assert_eq!(stored.display_text(), "streamed");
+}
+
+#[tokio::test]
 async fn snapshots_replay_only_new_deltas_across_retries_resets_and_owner_changes() {
     let directory = tempfile::tempdir().unwrap();
     let (writer, message) = start(directory.path()).await;

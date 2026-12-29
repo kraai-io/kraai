@@ -17,15 +17,9 @@ pub(crate) fn markdown(bytes: usize) -> String {
     text
 }
 
-pub(crate) fn markdown_word(index: usize) -> String {
-    let end = if index % 16 == 15 {
-        "
-
-"
-    } else {
-        " "
-    };
-    format!("{WORD}{end}")
+pub(crate) fn markdown_word(index: usize, marker: char) -> String {
+    let end = if index % 16 == 15 { "\n\n" } else { " " };
+    format!("{WORD}{marker}{end}")
 }
 
 pub(crate) fn code(bytes: usize) -> String {
@@ -43,7 +37,7 @@ fn code_line(line: usize) -> String {
     format!("    let value_{line} = compute(input, {line}).unwrap_or_default();\n")
 }
 
-pub(crate) fn code_word(index: usize) -> String {
+pub(crate) fn code_word(index: usize, marker: char) -> String {
     let end = if index % 8 == 7 { "\n" } else { " " };
-    format!("{WORD}{end}")
+    format!("{WORD}{marker}{end}")
 }

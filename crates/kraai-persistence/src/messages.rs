@@ -1,8 +1,8 @@
 use crate::SessionMeta;
-use crate::database::{Database, assert_owner, record_session};
+use crate::database::{Database, assert_owner, write_transaction};
 use crate::history::HistoryChain;
 use crate::message_references::{
-    assert_message_owners, delete_message_record, write_message_record,
+    delete_message_record, message_session_for_save, write_message_json,
 };
 use crate::outline::MessageOutline;
 use crate::settled_history::SettledHistories;
@@ -202,27 +202,19 @@ impl MessageStore for SqliteMessageStore {
     async fn save(&self, message: &Message) -> Result<()> {
         let message = message.clone();
         self.database
-            .transaction(move |transaction, leases| {
-                let mut session = record_session(transaction, "message", message.id.as_str())?;
-                let associated_session_exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
-                    [session.as_ref().map(SessionId::as_str)],
-                    |row| row.get(0),
-                )?;
-                if !associated_session_exists && let Some(parent) = &message.parent_id {
-                    assert_message_owners(transaction, leases, parent.as_str(), None)?;
-                    if session.is_none() {
-                        session = record_session(transaction, "message", parent.as_str())?;
-                    }
-                }
-                write_message_record(
-                    transaction,
-                    leases,
-                    "message",
-                    message.id.as_str(),
-                    session.as_ref(),
-                    &message,
-                )
+            .run(move |connection, leases| {
+                let json = serde_json::to_string(&message);
+                write_transaction(connection, "save_message", |transaction| {
+                    let session = message_session_for_save(transaction, leases, &message)?;
+                    write_message_json(
+                        transaction,
+                        leases,
+                        "message",
+                        message.id.as_str(),
+                        session.as_ref(),
+                        json,
+                    )
+                })
             })
             .await
     }
@@ -233,37 +225,44 @@ impl MessageStore for SqliteMessageStore {
         let expected = request.expected_tip.cloned();
         let consumed_queue_through = request.consumed_queue_through;
         self.database
-            .transaction(move |transaction, leases| {
-                assert_owner(transaction, leases, &session.id)?;
-                let current = crate::sessions::read_session(transaction, &session.id)?;
-                if current
-                    .as_ref()
-                    .is_none_or(|current| current.tip_id != expected)
-                {
-                    return Ok(false);
-                }
-                crate::sessions::assert_session_revision(current.as_ref(), &session)?;
-                for message in &messages {
-                    if let Some(existing) = read_message(transaction, message.id.as_str(), None)? {
-                        ensure!(
-                            serde_json::to_value(&existing)? == serde_json::to_value(message)?,
-                            "Message ID reused with different content"
-                        );
+            .run(move |connection, leases| {
+                let mut first_json = messages.first().map(serde_json::to_string);
+                write_transaction(connection, "save_linked", |transaction| {
+                    assert_owner(transaction, leases, &session.id)?;
+                    let current = crate::sessions::read_session(transaction, &session.id)?;
+                    if current
+                        .as_ref()
+                        .is_none_or(|current| current.tip_id != expected)
+                    {
+                        return Ok(false);
                     }
-                    write_message_record(
-                        transaction,
-                        leases,
-                        "message",
-                        message.id.as_str(),
-                        Some(&session.id),
-                        message,
-                    )?;
-                }
-                crate::sessions::save_session(transaction, &session)?;
-                if let Some(through) = consumed_queue_through {
-                    crate::queue::consume_queued_messages(transaction, &session.id, through)?;
-                }
-                Ok(true)
+                    crate::sessions::assert_session_revision(current.as_ref(), &session)?;
+                    for message in &messages {
+                        if let Some(existing) =
+                            read_message(transaction, message.id.as_str(), None)?
+                        {
+                            ensure!(
+                                serde_json::to_value(&existing)? == serde_json::to_value(message)?,
+                                "Message ID reused with different content"
+                            );
+                        }
+                        write_message_json(
+                            transaction,
+                            leases,
+                            "message",
+                            message.id.as_str(),
+                            Some(&session.id),
+                            first_json
+                                .take()
+                                .unwrap_or_else(|| serde_json::to_string(message)),
+                        )?;
+                    }
+                    crate::sessions::save_session(transaction, &session)?;
+                    if let Some(through) = consumed_queue_through {
+                        crate::queue::consume_queued_messages(transaction, &session.id, through)?;
+                    }
+                    Ok(true)
+                })
             })
             .await
             .map(Some)

@@ -247,7 +247,7 @@ impl<R: Role> ConnectTo<R> for Stdio {
         client: impl ConnectTo<R::Counterpart>,
     ) -> agent_client_protocol::Result<()> {
         let _closed = self.budget.failed.clone().drop_guard();
-        let stdin = blocking::Unblock::new(io::stdin());
+        let stdin = blocking::Unblock::with_capacity(64 * 1024, io::stdin());
         let stdout = blocking::Unblock::with_capacity(64 * 1024, io::stdout());
         let closed = CancellationToken::new();
         let sink = futures::sink::unfold(

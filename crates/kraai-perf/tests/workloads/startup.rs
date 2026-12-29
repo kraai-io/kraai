@@ -55,12 +55,10 @@ async fn tui() -> Result<()> {
         eyre::Ok(terminal)
     })?;
 
-    terminal.terminate()?;
-    ensure!(
-        history::database(directory).is_dir(),
-        "The TUI ran without the prepared storage"
-    );
-    Ok(())
+    if !String::from_utf8_lossy(terminal.drawn_since(0)).contains(model::MODEL) {
+        terminal.wait_for(model::MODEL)?;
+    }
+    terminal.terminate()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

@@ -47,12 +47,7 @@ pub(crate) fn apply(mut item: ConversationItem, drops: &[&DroppedRead]) -> Conve
     item
 }
 
-/// The stdout lines of `item` that show one of the open files as it is now.
-pub(crate) fn drop_open_reads(
-    message: &MessageId,
-    item: &ConversationItem,
-    open: &[(&OpenText, FileIndex<'_>)],
-) -> Option<DroppedRead> {
+pub(crate) fn eligible_stdout(item: &ConversationItem) -> Option<&str> {
     let ConversationItem::ScriptResult { output, .. } = item else {
         return None;
     };
@@ -61,6 +56,14 @@ pub(crate) fn drop_open_reads(
         ContentPart::Image { .. } => None,
     })?;
     let stdout = text.get(stdout_range(text)?)?;
+    super::could_contain_reread(stdout).then_some(stdout)
+}
+
+pub(crate) fn drop_open_reads(
+    message: &MessageId,
+    stdout: &str,
+    open: &[(&OpenText, FileIndex<'_>)],
+) -> Option<DroppedRead> {
     let output = lines(stdout);
     let terminated = stdout.ends_with('\n');
     let mut dropped: Vec<DroppedLines> = Vec::new();

@@ -459,12 +459,8 @@ impl<'a> ChatHistory<'a> {
     }
 
     fn render_line(line: &RenderedLine, area: Rect, y: u16, buf: &mut Buffer) {
-        let row_style = match line.bg {
-            Some(bg) => Style::default().bg(bg),
-            None => Style::default(),
-        };
-        for x in area.x..area.right() {
-            buf[(x, y)].set_char(' ').set_style(row_style);
+        if let Some(bg) = line.bg {
+            buf.set_style(Rect::new(area.x, y, area.width, 1), Style::default().bg(bg));
         }
 
         let mut x = area.x;

@@ -60,6 +60,23 @@ fn script_message(before: &str, input: &str, after: &str) -> Message {
 }
 
 #[test]
+fn shorter_chat_rows_do_not_keep_old_text_or_background() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut terminal = Terminal::new(TestBackend::new(32, 5)).unwrap();
+    let long = message("1", ChatRole::User, "previous text on a coloured row");
+    let short = message("2", ChatRole::Assistant, "ok");
+    for msg in [&long, &long, &short] {
+        terminal
+            .draw(|frame| frame.render_widget(ChatHistory::new(&[msg]), frame.area()))
+            .unwrap();
+    }
+    let mut expected = Buffer::empty(Rect::new(0, 0, 32, 5));
+    ChatHistory::new(&[&short]).render(expected.area, &mut expected);
+    terminal.backend().assert_buffer(&expected);
+}
+
+#[test]
 fn wraps_unicode_without_panicking() {
     let wrapped = ChatHistory::wrap_with_prefix("你好你好", 4, "", "");
     assert_eq!(wrapped, ["你好", "你好"]);

@@ -8,7 +8,41 @@ fn main() -> Result<()> {
         std::process::exit(exit_code);
     }
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().as_deref() != Some(kraai_perf::TERMINAL_COMMAND.as_ref()) {
+    let command = arguments.next();
+    if command.as_deref() == Some(kraai_perf::ACP_COMMAND.as_ref()) {
+        let directory = arguments.next().ok_or_eyre("Missing directory")?;
+        let options = kraai_acp::Options {
+            provider: arguments.next().and_then(|value| value.into_string().ok()),
+            model: arguments.next().and_then(|value| value.into_string().ok()),
+            profile: Some(kraai_perf::PROFILE.into()),
+            options: Vec::new(),
+        };
+        if let Some(path) = arguments.next() {
+            use tracing_subscriber::prelude::*;
+
+            let filter = tracing_subscriber::filter::Targets::new().with_target(
+                "kraai_persistence::writes",
+                tracing_subscriber::filter::LevelFilter::TRACE,
+            );
+            tracing_subscriber::registry()
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_writer(std::sync::Mutex::new(std::fs::File::create(path)?))
+                        .with_ansi(false)
+                        .without_time()
+                        .with_target(false)
+                        .with_level(false)
+                        .with_filter(filter),
+                )
+                .init();
+        }
+        let builder = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(kraai_perf::runtime(Path::new(&directory)))?;
+        return kraai_acp::run_stdio(builder, options);
+    }
+    if command.as_deref() != Some(kraai_perf::TERMINAL_COMMAND.as_ref()) {
         std::process::exit(kraai_nushell_runtime::run_host_process());
     }
     color_eyre::install()?;

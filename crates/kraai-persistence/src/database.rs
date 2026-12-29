@@ -149,7 +149,14 @@ impl Database {
             let Some(remaining) = BUSY_TIMEOUT.checked_sub(started.elapsed()) else {
                 return false;
             };
-            let delay = Duration::from_micros(rand::rng().random_range(500..=5_000));
+            let window = match attempt {
+                0 => 50..=250,
+                1 => 100..=500,
+                2 => 200..=1_000,
+                3 => 400..=2_000,
+                _ => 500..=5_000,
+            };
+            let delay = Duration::from_micros(rand::rng().random_range(window));
             std::thread::sleep(delay.min(remaining));
             true
         }))?;
@@ -278,10 +285,11 @@ impl Database {
         operation: impl FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.run(move |connection, leases| {
-            let transaction = begin_write(connection)?;
-            let result = operation(&transaction, leases)?;
-            transaction.commit()?;
-            Ok(result)
+            write_transaction(
+                connection,
+                std::any::type_name_of_val(&operation),
+                |transaction| operation(transaction, leases),
+            )
         })
         .await
     }
@@ -304,10 +312,27 @@ fn enable_wal(connection: &Connection) -> Result<()> {
     }
 }
 
-pub(crate) fn begin_write(connection: &mut Connection) -> Result<Transaction<'_>> {
+pub(crate) fn write_transaction<T>(
+    connection: &mut Connection,
+    operation: &'static str,
+    write: impl FnOnce(&Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let started = tracing::enabled!(target: "kraai_persistence::writes", tracing::Level::TRACE)
+        .then(Instant::now);
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let acquired = started.map(|_| Instant::now());
     ensure_schema_not_newer(&transaction)?;
-    Ok(transaction)
+    let result = write(&transaction)?;
+    transaction.commit()?;
+    if let (Some(started), Some(acquired)) = (started, acquired) {
+        tracing::trace!(
+            target: "kraai_persistence::writes",
+            "{}\t{}\t{operation}",
+            acquired.duration_since(started).as_micros(),
+            acquired.elapsed().as_micros(),
+        );
+    }
+    Ok(result)
 }
 
 fn ensure_schema_not_newer(connection: &Connection) -> Result<i64> {
@@ -421,7 +446,22 @@ pub(crate) fn write_record(
     session: Option<&SessionId>,
     value: &impl Serialize,
 ) -> Result<()> {
-    let json = serde_json::to_string(value)?;
+    write_record_json(
+        connection,
+        kind,
+        id,
+        session,
+        &serde_json::to_string(value)?,
+    )
+}
+
+pub(crate) fn write_record_json(
+    connection: &Connection,
+    kind: &str,
+    id: &str,
+    session: Option<&SessionId>,
+    json: &str,
+) -> Result<()> {
     connection
         .prepare_cached(
             "INSERT INTO records(kind, id, session_id, data) VALUES (?1, ?2, ?3, ?4)

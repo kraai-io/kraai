@@ -60,6 +60,54 @@ async fn append() -> Result<()> {
 }
 
 #[tokio::test]
+async fn bulk_append() -> Result<()> {
+    const BATCH: usize = 800;
+    let directory = fixtures::directory()?;
+    let persistence = Persistence::open(directory.path()).await?;
+    let session = history::create_session(&persistence, directory.path()).await?;
+    let messages = history::new_messages(contents(BATCH, STORED_BYTES), None);
+    let appended = section_async(
+        persistence
+            .conversations()
+            .append_messages(&session, None, messages, None, None),
+    )
+    .await?;
+    let tip = appended
+        .messages
+        .last()
+        .ok_or_eyre("Missing batch tip")?
+        .id
+        .clone();
+    drop(appended);
+    drop(persistence);
+    let reopened = Persistence::open(directory.path()).await?;
+    let snapshot = reopened
+        .messages()
+        .read_conversation(&session, BATCH)
+        .await?
+        .ok_or_eyre("Missing session after bulk append")?;
+    ensure!(
+        snapshot.session.tip_id == Some(tip.clone()),
+        "Incorrect batch tip"
+    );
+    let mut next = Some(tip);
+    for index in (0..BATCH).rev() {
+        let id = next.ok_or_eyre("Short batch history")?;
+        let message = snapshot
+            .history
+            .get(&id)
+            .ok_or_eyre("Missing batch message")?;
+        ensure!(
+            message.content == history::content(index, STORED_BYTES),
+            "Changed batch content"
+        );
+        next = message.parent_id.clone();
+    }
+    ensure!(next.is_none(), "Unexpected history before batch");
+    Ok(())
+}
+
+#[tokio::test]
 async fn read() -> Result<()> {
     let directory = fixtures::directory()?;
     let session = history::store(directory.path(), contents(STORED, STORED_BYTES), None).await?;

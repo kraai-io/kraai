@@ -69,6 +69,10 @@ impl RuntimeHandle {
         self.event_tx.subscribe()
     }
 
+    pub fn subscribe_config(&self) -> broadcast::Receiver<()> {
+        self.event_tx.subscribe_config()
+    }
+
     pub fn subscribe_session(&self, session_id: &SessionId) -> broadcast::Receiver<RuntimeEvent> {
         self.event_tx.subscribe_session(session_id)
     }

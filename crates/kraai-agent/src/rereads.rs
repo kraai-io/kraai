@@ -122,21 +122,17 @@ fn read_capped(file: std::fs::File) -> Option<String> {
     (u64::try_from(text.len()).ok()? <= MAX_FILE_BYTES).then_some(text)
 }
 
-pub(crate) fn shown_files(stdout: &str, files: &[ReadFile]) -> Vec<usize> {
+pub(crate) fn shown_files(stdout: &str, mut files: Vec<ReadFile>) -> Vec<ReadFile> {
     let output = lines(stdout);
     let terminated = stdout.ends_with('\n');
+    files.retain(|file| {
+        let index = FileIndex::new(&file.text);
+        index
+            .runs(&output)
+            .iter()
+            .any(|run| large_enough(&output, terminated, run.output, run.len))
+    });
     files
-        .iter()
-        .enumerate()
-        .filter(|(_, file)| {
-            let index = FileIndex::new(&file.text);
-            index
-                .runs(&output)
-                .iter()
-                .any(|run| large_enough(&output, terminated, run.output, run.len))
-        })
-        .map(|(index, _)| index)
-        .collect()
 }
 
 pub(crate) fn abridge(stdout: &str, files: &[ReadFile], earlier: &[&str]) -> Option<Abridged> {
@@ -451,8 +447,8 @@ impl<'a> FileIndex<'a> {
     fn new(text: &'a str) -> Self {
         let mut ids = HashMap::new();
         let mut anchors: Vec<Vec<usize>> = Vec::new();
-        let lines = lines(text)
-            .into_iter()
+        let lines = text
+            .split_terminator('\n')
             .enumerate()
             .map(|(index, line)| {
                 let id = *ids.entry(trim_cr(line)).or_insert(anchors.len());

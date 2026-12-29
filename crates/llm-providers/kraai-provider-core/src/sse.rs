@@ -31,6 +31,7 @@ where
 {
     let mut buffer = Vec::new();
     let mut event_data = None;
+    let mut after_cr = false;
 
     loop {
         let chunk = tokio::select! {
@@ -52,19 +53,18 @@ where
             }
         };
 
-        let chunk = chunk.as_ref();
-        let scanned = buffer.len();
-        buffer.extend_from_slice(chunk);
-
-        let mut consumed = 0;
-        let mut remaining = buffer.as_slice();
-        for (offset, byte) in chunk.iter().enumerate() {
-            if *byte != b'\n' {
+        for part in chunk
+            .as_ref()
+            .split_inclusive(|b| matches!(b, b'\r' | b'\n'))
+        {
+            let follows_cr = after_cr;
+            after_cr = part.ends_with(b"\r");
+            if follows_cr && part == b"\n" {
                 continue;
             }
-            let line_end = scanned + offset + 1;
-            let (line, tail) = remaining.split_at(line_end - consumed);
-            if line.len() - 1 > MAX_SSE_EVENT_BYTES {
+
+            let bytes = part.trim_suffix(b"\n");
+            if buffer.len().saturating_add(bytes.len()) > MAX_SSE_EVENT_BYTES {
                 let _ = tx
                     .send(Err(eyre!(
                         "SSE line exceeds the {MAX_SSE_EVENT_BYTES}-byte limit"
@@ -72,28 +72,24 @@ where
                     .await;
                 return;
             }
-            consumed = line_end;
-            remaining = tail;
+            if !after_cr && !part.ends_with(b"\n") {
+                buffer.extend_from_slice(bytes);
+                continue;
+            }
+            let line = if buffer.is_empty() {
+                bytes
+            } else {
+                buffer.extend_from_slice(bytes);
+                &buffer
+            };
             match process_line(&tx, line, &mut event_data).await {
                 Ok(true) => return,
-                Ok(false) => {}
+                Ok(false) => buffer.clear(),
                 Err(error) => {
                     let _ = tx.send(Err(error)).await;
                     return;
                 }
             }
-        }
-        if consumed != 0 {
-            drop(buffer.drain(..consumed));
-        }
-
-        if buffer.len() > MAX_SSE_EVENT_BYTES {
-            let _ = tx
-                .send(Err(eyre!(
-                    "SSE line exceeds the {MAX_SSE_EVENT_BYTES}-byte limit"
-                )))
-                .await;
-            return;
         }
     }
 
@@ -116,7 +112,7 @@ async fn process_line(
     line: &[u8],
     event_data: &mut Option<String>,
 ) -> Result<bool> {
-    let line = line.trim_suffix(b"\n").trim_suffix(b"\r");
+    let line = line.trim_suffix(b"\r");
 
     if line.is_empty() {
         return flush_event(tx, event_data).await;

@@ -2,6 +2,7 @@
 #![cfg(test)]
 #![cfg(unix)]
 
+mod acp;
 mod catalog;
 mod chat;
 mod context;

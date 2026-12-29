@@ -270,3 +270,32 @@ fn a_retry_wait_lasts_until_its_delay_or_the_turn_ends() {
     sender.send(retry(u64::MAX));
     assert_eq!(until(), None);
 }
+
+#[test]
+fn config_notifications_do_not_subscribe_to_streaming_traffic() {
+    let sender = RuntimeEventSender::new(2);
+    let mut updates = sender.subscribe_config();
+    let id = SessionId::new("session");
+    let mut scoped = sender.subscribe_session(&id);
+    for _ in 0..8 {
+        sender.send(Event::ItemDelta {
+            session_id: id.clone(),
+            message_id: "message".into(),
+            item_index: 0,
+            delta: "text".into(),
+        });
+        assert!(matches!(
+            scoped.try_recv().unwrap().event,
+            Event::ItemDelta { .. }
+        ));
+    }
+    assert!(updates.is_empty());
+    assert!(sender.state.lock().unwrap().tx.is_none());
+    let mut all = sender.subscribe();
+    for event in [Event::ConfigLoaded, Event::ModelsUpdated] {
+        sender.send(event);
+        updates.try_recv().unwrap();
+        all.try_recv().unwrap();
+    }
+    assert!(scoped.is_empty());
+}

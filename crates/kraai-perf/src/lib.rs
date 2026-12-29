@@ -5,6 +5,7 @@ use color_eyre::eyre::Result;
 use kraai_runtime::{ModelCatalog, RuntimeBuilder};
 
 pub const PROFILE: &str = "coding";
+pub const ACP_COMMAND: &str = "acp";
 pub const TERMINAL_COMMAND: &str = "terminal";
 
 pub async fn runtime(directory: &Path) -> Result<RuntimeBuilder> {

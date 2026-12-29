@@ -53,14 +53,18 @@ struct Request {
 
 /// Whether the request holds every stored message once, unchanged and in order.
 pub(crate) fn is_whole_in(request: &str) -> Result<bool> {
+    contains_messages(request, (0..EXCHANGES).flat_map(exchange))
+}
+
+pub(crate) fn contains_messages(
+    request: &str,
+    expected: impl Iterator<Item = ConversationItem>,
+) -> Result<bool> {
     let (_, body) = request
         .split_once("\r\n\r\n")
         .ok_or_else(|| eyre!("The request has no body"))?;
     let Request { messages } = serde_json::from_str(body)?;
-    let stored: Vec<_> = (0..EXCHANGES)
-        .flat_map(exchange)
-        .map(request_message)
-        .collect();
+    let stored: Vec<_> = expected.map(request_message).collect();
     let known: HashSet<_> = stored.iter().collect();
     Ok(messages
         .iter()

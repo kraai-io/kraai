@@ -154,6 +154,41 @@ impl Server {
     }
 }
 
+pub fn run_stdio(
+    builder: kraai_runtime::RuntimeBuilder,
+    options: Options,
+) -> color_eyre::Result<()> {
+    let mut executor = tokio::runtime::Builder::new_multi_thread();
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        executor.worker_threads(workers.min(2));
+    }
+    executor
+        .enable_all()
+        .build()?
+        .block_on(run(builder, options))
+}
+
+async fn run(builder: kraai_runtime::RuntimeBuilder, options: Options) -> color_eyre::Result<()> {
+    use color_eyre::eyre::eyre;
+    use kraai_runtime::RuntimeStartupState;
+
+    let runtime = builder.build_on(&tokio::runtime::Handle::current());
+    let result = async {
+        if let RuntimeStartupState::Failed(error) = runtime.wait_for_startup().await? {
+            return Err(eyre!(error));
+        }
+        tokio::select! {
+            result = serve(runtime.clone(), options, Stdio::new()) => result.map_err(|error| eyre!(error)),
+            result = tokio::signal::ctrl_c() => result.map_err(Into::into),
+        }
+    }.await;
+    let shutdown = runtime.shutdown().await;
+    result?;
+    shutdown?;
+    Ok(())
+}
+
 pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -> Result<()> {
     let server = Arc::new(Server {
         budget: transport.budget.clone(),
@@ -187,7 +222,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                 }
                 let server = initialize.clone();
                 let connection = transport::Connection::new(cx.clone(), server.budget.clone());
-                let updates = server.runtime.subscribe();
+                let updates = server.runtime.subscribe_config();
                 cx.spawn(async move {
                     tokio::select! {
                         biased;

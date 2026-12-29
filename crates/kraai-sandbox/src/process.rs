@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{LaunchPlan, PreparedCommand};
 use crate::config_guard::ConfigGuard;
-use crate::denial_scan::{DenialScan, is_likely_sandbox_denied};
+use crate::denial_scan::DenialScan;
 use crate::error::SandboxError;
 use crate::output::{ExecutionOutput, OutputEvent, OutputStream, Termination};
 use crate::output_capture::{MAX_CAPTURE_BYTES, OutputCapture};
@@ -100,12 +100,14 @@ async fn spawn_and_wait(
         OutputStream::Stdout,
         output_events.clone(),
         stop_output.clone(),
+        sandboxed,
     ));
     let mut stderr_task = tokio::spawn(read_output(
         stderr,
         OutputStream::Stderr,
         output_events,
         stop_output.clone(),
+        sandboxed,
     ));
 
     let timeout_start = tokio::time::Instant::now();
@@ -166,8 +168,7 @@ async fn spawn_and_wait(
         Termination::Exited { code } => code,
         Termination::TimedOut | Termination::Cancelled => None,
     };
-    let sandbox_denied =
-        sandboxed && is_likely_sandbox_denied(exit_code, &stdout.denial, &stderr.denial);
+    let sandbox_denied = exit_code != Some(0) && (stdout.denial.found() || stderr.denial.found());
 
     Ok(ExecutionOutput {
         termination,
@@ -247,6 +248,7 @@ async fn read_output(
     stream: OutputStream,
     events: Option<Sender<OutputEvent>>,
     cancellation: CancellationToken,
+    sandboxed: bool,
 ) -> std::io::Result<ReadOutput> {
     let mut captured = events
         .is_none()
@@ -263,7 +265,9 @@ async fn read_output(
             break;
         }
         let bytes = buffer.get(..read).unwrap_or(&buffer);
-        denial.push(bytes);
+        if sandboxed {
+            denial.push(bytes)?;
+        }
         if let Some(captured) = &mut captured {
             captured.push(bytes);
         }

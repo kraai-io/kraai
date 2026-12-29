@@ -40,7 +40,11 @@ fn open(display: &str, contents: &str) -> OpenText {
 }
 
 fn dropped(stdout: &str, open: &[OpenText]) -> Option<DroppedRead> {
-    drop_open_reads(&MessageId::new("read"), &result(stdout), &index(open))
+    drop_open_reads(
+        &MessageId::new("read"),
+        eligible_stdout(&result(stdout))?,
+        &index(open),
+    )
 }
 
 #[test]
@@ -85,7 +89,12 @@ fn a_drop_applies_only_to_the_stdout_it_was_made_for() {
     let stdout = format!("{a}{b}");
     let first = dropped(&stdout, &files[..1]).unwrap();
     let partly = apply(result(&stdout), &[&first]);
-    let second = drop_open_reads(&MessageId::new("read"), &partly, &index(&files[1..])).unwrap();
+    let second = drop_open_reads(
+        &MessageId::new("read"),
+        eligible_stdout(&partly).unwrap(),
+        &index(&files[1..]),
+    )
+    .unwrap();
     let both = result(
         "[a.rs lines 1-30 left out because the file was open]\n[b.rs lines 1-30 left out because the file was open]\n",
     );

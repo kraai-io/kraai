@@ -1,0 +1,316 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::time::{Duration, Instant};
+
+use super::*;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    SeparateDatabases,
+    SharedDatabase,
+    OneRuntime,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "launches up to 128 ACP processes, run alone with --ignored --nocapture"]
+async fn process_sweep() -> Result<()> {
+    for count in [1, 4, 8, 16, 32, 64, 128] {
+        measure(count, Layout::SharedDatabase).await?;
+        if count > 1 {
+            measure(count, Layout::SeparateDatabases).await?;
+            measure(count, Layout::OneRuntime).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_runtime() -> Result<()> {
+    const COUNT: usize = 128;
+    let root = fixtures::directory()?;
+    let directory = root.path();
+    let (reply, server) = model_fixture(COUNT).await?;
+    runtime::prepare(directory, &server.url)?;
+    let handle = runtime::start(directory).await?;
+    let mut sessions = Vec::with_capacity(COUNT);
+    for _ in 0..COUNT {
+        sessions.push(runtime::create_session(&handle, directory).await?);
+    }
+    let mut turns = Vec::with_capacity(COUNT * ROUNDS);
+    let mut elapsed = Duration::ZERO;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        let durations = section_async(try_join_all(sessions.iter().map(|session| async {
+            runtime::run_turn(&handle, session).await?;
+            color_eyre::eyre::Ok(start.elapsed().as_micros())
+        })))
+        .await?;
+        elapsed += start.elapsed();
+        turns.extend(durations);
+    }
+    for session in &sessions {
+        let messages = runtime::latest_messages(&handle, session).await?;
+        let completed = messages
+            .iter()
+            .filter(|message| {
+                message.status == kraai_types::MessageStatus::Complete
+                    && message.content.display_text() == reply
+            })
+            .count();
+        ensure!(
+            completed == ROUNDS,
+            "Incomplete stored replies for {session}"
+        );
+    }
+    ensure!(
+        server.prompts().await.len() == COUNT * ROUNDS,
+        "Unexpected request count"
+    );
+    runtime::shutdown(handle).await?;
+    println!(
+        "{}",
+        json!({
+            "agents":COUNT, "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
+        })
+    );
+    Ok(())
+}
+
+async fn model_fixture(count: usize) -> Result<(String, ModelServer)> {
+    let reply = "A fixed model reply.\n".repeat(768);
+    let replies = (0..count * ROUNDS)
+        .map(|_| Reply::Text(reply.clone()))
+        .collect();
+    Ok((reply, ModelServer::start(replies).await?))
+}
+
+async fn measure(count: usize, layout: Layout) -> Result<()> {
+    let shared = layout != Layout::SeparateDatabases;
+    let processes = if layout == Layout::OneRuntime {
+        1
+    } else {
+        count
+    };
+    let root = fixtures::directory()?;
+    let directory = root.path();
+    let workspace = directory.join("work");
+    fs::create_dir(&workspace)?;
+    let (reply, server) = model_fixture(count).await?;
+    let homes: Vec<_> = (0..processes)
+        .map(|index| directory.join(if shared { 0 } else { index }.to_string()))
+        .collect();
+    for home in homes.iter().take(if shared { 1 } else { count }) {
+        runtime::prepare(home, &server.url)?;
+    }
+    let logs: Vec<_> = (0..processes)
+        .map(|index| directory.join(format!("writes-{index}")))
+        .collect();
+    let started = Instant::now();
+    let mut agents = hang_guard(try_join_all(
+        homes
+            .iter()
+            .zip(&logs)
+            .map(|(home, log)| Agent::start(home, &workspace, Some(log))),
+    ))
+    .await??;
+    let mut sessions = Vec::new();
+    if layout == Layout::OneRuntime {
+        let agent = &mut agents[0];
+        sessions.push(agent.session.clone());
+        for id in 2..=count {
+            sessions.push(hang_guard(agent.new_session(id, &workspace)).await??);
+        }
+    }
+    let startup = started.elapsed();
+    let mut turns = Vec::with_capacity(count * ROUNDS);
+    let mut elapsed = Duration::ZERO;
+    let starts = logs
+        .iter()
+        .map(|path| fs::metadata(path).map(|m| m.len()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    for round in 0..ROUNDS {
+        let start = Instant::now();
+        let responses = if layout == Layout::OneRuntime {
+            hang_guard(multiplex(&mut agents[0], &sessions, round, start)).await??
+        } else {
+            hang_guard(try_join_all(agents.iter_mut().map(|agent| async move {
+                let text = agent.prompt(round).await?;
+                color_eyre::eyre::Ok((text, start.elapsed()))
+            })))
+            .await??
+        };
+        elapsed += start.elapsed();
+        for (text, took) in responses {
+            ensure!(text == reply, "Incomplete streamed reply");
+            turns.push(took.as_micros());
+        }
+    }
+    let mut waits = Vec::new();
+    let mut held = Vec::new();
+    let mut by_operation = BTreeMap::<String, (usize, u128, u128)>::new();
+    for (path, offset) in logs.iter().zip(starts) {
+        let log = fs::read_to_string(path)?;
+        for line in log[usize::try_from(offset)?..].lines() {
+            let mut fields = line.trim().splitn(3, '\t');
+            let wait = fields
+                .next()
+                .ok_or_eyre("Missing lock wait")?
+                .parse::<u128>()?;
+            let duration = fields
+                .next()
+                .ok_or_eyre("Missing transaction duration")?
+                .parse::<u128>()?;
+            let op = fields
+                .next()
+                .ok_or_eyre("Missing operation")?
+                .trim_end_matches("::{{closure}}");
+            let totals = by_operation.entry(op.to_owned()).or_default();
+            totals.0 += 1;
+            totals.1 += wait;
+            totals.2 += duration;
+            waits.push(wait);
+            held.push(duration);
+        }
+    }
+    ensure!(
+        waits.len() >= turns.len(),
+        "Missing database write measurements"
+    );
+    let idle = if shared {
+        idle(&agents).await?
+    } else {
+        Value::Null
+    };
+    let row = json!({
+        "idle":idle,
+        "agents":count, "processes":processes, "shared":shared, "startup_ms":startup.as_millis(),
+        "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
+        "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
+        "writes_count_wait_us_transaction_us":by_operation,
+    });
+    hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;
+    ensure!(
+        server.prompts().await.len() == count * ROUNDS,
+        "Unexpected model request count"
+    );
+    println!("{row}");
+    Ok(())
+}
+
+async fn multiplex(
+    agent: &mut Agent,
+    sessions: &[String],
+    round: usize,
+    start: Instant,
+) -> Result<Vec<(String, Duration)>> {
+    let mut active = BTreeMap::new();
+    let mut pending = BTreeMap::new();
+    for (index, session) in sessions.iter().enumerate() {
+        let id = (round + 1) * sessions.len() + index + 1;
+        active.insert(session.as_str(), String::new());
+        pending.insert(id, session.as_str());
+        agent.send(id, "session/prompt", json!({
+            "sessionId":session, "prompt":[{"type":"text","text":format!("Run round {round}")}]
+        })).await?;
+    }
+    let mut results = Vec::new();
+    while !pending.is_empty() {
+        let message = agent.receive().await?;
+        if let Some(id) = message["id"].as_u64() {
+            ensure!(
+                message["result"]["stopReason"] == "end_turn",
+                "ACP turn failed: {message}"
+            );
+            let session = pending
+                .remove(&usize::try_from(id)?)
+                .ok_or_eyre("Unknown request ID")?;
+            let text = active.remove(session).ok_or_eyre("Unknown session")?;
+            results.push((text, start.elapsed()));
+        } else if let Some(chunk) = message_text(&message)? {
+            let id = message["params"]["sessionId"]
+                .as_str()
+                .ok_or_eyre("Missing session ID")?;
+            active
+                .get_mut(id)
+                .ok_or_eyre("Unexpected stream")?
+                .push_str(chunk);
+        }
+    }
+    Ok(results)
+}
+
+fn distribution(mut values: Vec<u128>) -> Value {
+    values.sort_unstable();
+    let percentile = |p: usize| values[(values.len() * p).div_ceil(100) - 1];
+    json!({"n":values.len(),"p50":percentile(50),"p95":percentile(95),"p99":percentile(99),"max":values.last()})
+}
+
+#[cfg(target_os = "linux")]
+async fn idle(agents: &[Agent]) -> Result<Value> {
+    let processes: Vec<_> = agents
+        .iter()
+        .map(|agent| {
+            let pid = agent
+                .child
+                .id()
+                .ok_or_eyre("ACP exited during measurement")?;
+            color_eyre::eyre::Ok(std::path::PathBuf::from(format!("/proc/{pid}")))
+        })
+        .collect::<Result<_>>()?;
+    let mut private_kib = 0_u64;
+    let mut pss_kib = 0_u64;
+    let mut anonymous_kib = 0_u64;
+    let mut tasks = Vec::new();
+    for process in processes {
+        for line in fs::read_to_string(process.join("smaps_rollup"))?.lines() {
+            let mut fields = line.split_whitespace();
+            let target = match fields.next() {
+                Some("Private_Clean:" | "Private_Dirty:") => &mut private_kib,
+                Some("Pss:") => &mut pss_kib,
+                Some("Anonymous:") => &mut anonymous_kib,
+                _ => continue,
+            };
+            *target += fields
+                .next()
+                .ok_or_eyre("Missing memory measurement")?
+                .parse::<u64>()?;
+        }
+        for entry in fs::read_dir(process.join("task"))? {
+            tasks.push(entry?.path().join("schedstat"));
+        }
+    }
+    let cpu = || -> Result<Vec<u64>> {
+        tasks
+            .iter()
+            .map(|path| {
+                let data = match fs::read_to_string(path) {
+                    Ok(data) => data,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                    Err(e) => return Err(e.into()),
+                };
+                Ok(data
+                    .split_whitespace()
+                    .next()
+                    .ok_or_eyre("Missing CPU usage")?
+                    .parse()?)
+            })
+            .collect()
+    };
+    let before = cpu()?;
+    let started = Instant::now();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let after = cpu()?;
+    let cpu_ns: u64 = after
+        .iter()
+        .zip(before)
+        .map(|(end, start)| end.saturating_sub(start))
+        .sum();
+    Ok(
+        json!({"wall_ms":started.elapsed().as_millis(),"cpu_us":cpu_ns / 1000,"private_kib":private_kib,"pss_kib":pss_kib,"anonymous_kib":anonymous_kib,"threads":tasks.len()}),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn idle(_agents: &[Agent]) -> std::future::Ready<Result<Value>> {
+    std::future::ready(Ok(Value::Null))
+}

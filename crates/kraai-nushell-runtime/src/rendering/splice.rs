@@ -35,6 +35,7 @@ pub(crate) async fn render(
         frames_closed: false,
         ready: HashMap::new(),
         lists: BTreeMap::new(),
+        saw_list_items: false,
         stdout: Channel::new(targets.files.stdout.clone(), targets.limits),
         stderr: Channel::new(targets.files.stderr.clone(), targets.limits),
         files: targets.files,
@@ -112,6 +113,7 @@ struct Splice {
     frames_closed: bool,
     ready: HashMap<u64, Ready>,
     lists: BTreeMap<u64, Rows>,
+    saw_list_items: bool,
     stdout: Channel,
     stderr: Channel,
     files: OutputFiles,
@@ -128,6 +130,7 @@ impl Splice {
                 self.ready.insert(id, Ready::Text(toon::render(&value)));
             }
             OutputFrame::Items { list, values } => {
+                self.saw_list_items |= !values.is_empty();
                 let path = spool_path(&self.files.stdout, list);
                 let limits = self.limits;
                 let rows = self
@@ -246,7 +249,9 @@ impl Splice {
             self.emit(OutputStream::Stdout, b"\n").await;
         }
         self.ready.clear();
-        segments::remove_all(&spool_prefix(&self.files.stdout)).await;
+        if self.saw_list_items {
+            segments::remove_all(&spool_prefix(&self.files.stdout)).await;
+        }
         let mut captured = [(Vec::new(), 0), (Vec::new(), 0)];
         for (stream, captured) in [OutputStream::Stdout, OutputStream::Stderr]
             .into_iter()

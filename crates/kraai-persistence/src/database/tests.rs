@@ -70,3 +70,40 @@ fn the_records_of_a_session_are_found_through_their_index() {
         "SEARCH records USING INDEX records_session (session_id=? AND kind=?)"
     );
 }
+
+#[tokio::test]
+async fn queued_timer_does_not_seek_a_write_lock_after_losing_its_lease() {
+    use crate::SessionStore;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = crate::Persistence::open_with_turn_lease(
+        directory.path(),
+        kraai_test_support::OUTLIVES_ANY_TEST,
+    )
+    .await
+    .unwrap();
+    let sessions = owner.sessions();
+    let session = crate::tests::session("queued");
+    sessions.save(&session).await.unwrap();
+    sessions.claim_turn(&session.id).await.unwrap();
+    let db = sessions.sqlite_database();
+    db.run(|connection, _| Ok(connection.busy_timeout(Duration::ZERO)?))
+        .await
+        .unwrap();
+    let queue = db.queue.get().unwrap().lock().await;
+    let save = sessions.save_turn_timer(&session.id, "stale".into());
+    tokio::pin!(save);
+    tokio::select! {
+        biased;
+        _ = &mut save => panic!("Expected the timer to wait in the writer queue"),
+        () = std::future::ready(()) => {}
+    }
+    let mut other = Connection::open(&db.path).unwrap();
+    let lock = other
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    db.leases().remove(&session.id).unwrap();
+    drop(queue);
+    save.await.unwrap();
+    lock.rollback().unwrap();
+}

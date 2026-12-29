@@ -18,7 +18,8 @@ pub(crate) struct RuntimeEventSender {
 }
 
 struct EventState {
-    tx: broadcast::Sender<RuntimeEvent>,
+    tx: Option<broadcast::Sender<RuntimeEvent>>,
+    config_updates: broadcast::Sender<()>,
     timer_updates: broadcast::Sender<SessionId>,
     sessions: std::collections::HashMap<SessionId, broadcast::Sender<RuntimeEvent>>,
     capacity: usize,
@@ -30,10 +31,10 @@ struct EventState {
 
 impl RuntimeEventSender {
     pub(crate) fn new(capacity: usize) -> Self {
-        let (tx, _) = broadcast::channel(capacity);
         Self {
             state: Arc::new(Mutex::new(EventState {
-                tx,
+                tx: None,
+                config_updates: broadcast::channel(1).0,
                 timer_updates: broadcast::channel(capacity).0,
                 sessions: Default::default(),
                 capacity,
@@ -109,12 +110,16 @@ impl RuntimeEventSender {
             sequence: state.sequence,
             event,
         };
+        if matches!(event.event, Event::ConfigLoaded | Event::ModelsUpdated) {
+            let _ = state.config_updates.send(());
+        }
+        let global = state.tx.as_ref().filter(|tx| tx.receiver_count() != 0);
         if let Event::TurnTimingChanged { session_id, .. } = &event.event {
             let _ = state.timer_updates.send(session_id.clone());
         }
         if let Some(session_id) = event.event.session_id() {
             if let Some(sender) = state.sessions.get(session_id) {
-                if state.tx.receiver_count() == 0 {
+                if global.is_none() {
                     let _ = sender.send(event);
                     return;
                 }
@@ -127,7 +132,9 @@ impl RuntimeEventSender {
                 let _ = sender.send(event.clone());
             }
         }
-        let _ = state.tx.send(event);
+        if let Some(tx) = global {
+            let _ = tx.send(event);
+        }
     }
 
     fn record_outcome(state: &mut EventState, event: &Event) {
@@ -263,11 +270,20 @@ impl RuntimeEventSender {
             .subscribe()
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+    pub(crate) fn subscribe_config(&self) -> broadcast::Receiver<()> {
         self.state
             .lock()
             .unwrap_or_else(|error| error.into_inner())
+            .config_updates
+            .subscribe()
+    }
+
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let capacity = state.capacity;
+        state
             .tx
+            .get_or_insert_with(|| broadcast::channel(capacity).0)
             .subscribe()
     }
 
