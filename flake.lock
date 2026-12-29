@@ -26,11 +26,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1798358588,
-        "narHash": "sha256-9t4NqJ0I0v2FOewUxFApofzQoO6ZjEm7sEd3NveLjRg=",
+        "lastModified": 1798491653,
+        "narHash": "sha256-ZdK0/33y42G3LM1xpFBBSnLW7ngOTT743i0DI8jLcL4=",
         "owner": "ominit",
         "repo": "baseline",
-        "rev": "674b4415dfdf98f334c764a72adcc8c333004892",
+        "rev": "896903f08d66516789b8fa25a62348896caf65b6",
         "type": "github"
       },
       "original": {
