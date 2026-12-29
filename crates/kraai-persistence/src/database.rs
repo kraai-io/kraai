@@ -446,7 +446,22 @@ pub(crate) fn write_record(
     session: Option<&SessionId>,
     value: &impl Serialize,
 ) -> Result<()> {
-    let json = serde_json::to_string(value)?;
+    write_record_json(
+        connection,
+        kind,
+        id,
+        session,
+        &serde_json::to_string(value)?,
+    )
+}
+
+pub(crate) fn write_record_json(
+    connection: &Connection,
+    kind: &str,
+    id: &str,
+    session: Option<&SessionId>,
+    json: &str,
+) -> Result<()> {
     connection
         .prepare_cached(
             "INSERT INTO records(kind, id, session_id, data) VALUES (?1, ?2, ?3, ?4)

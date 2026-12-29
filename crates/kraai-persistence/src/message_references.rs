@@ -1,8 +1,8 @@
 use crate::database::{
-    LeaseTokens, assert_owner, bump_revision, parse_session_id, record_session, write_record,
+    LeaseTokens, assert_owner, bump_revision, parse_session_id, record_session, write_record_json,
 };
 use color_eyre::eyre::{Result, ensure};
-use kraai_types::SessionId;
+use kraai_types::{Message, SessionId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
@@ -103,6 +103,30 @@ pub(crate) fn assert_message_owners(
     }
 }
 
+pub(crate) fn message_session_for_save(
+    connection: &Connection,
+    leases: &LeaseTokens,
+    message: &Message,
+) -> Result<Option<SessionId>> {
+    let (session, exists): (Option<String>, bool) = connection
+        .prepare_cached(
+            "SELECT records.session_id, sessions.id IS NOT NULL
+             FROM records LEFT JOIN sessions ON sessions.id = records.session_id
+             WHERE records.kind = 'message' AND records.id = ?1",
+        )?
+        .query_row([message.id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?
+        .unwrap_or_default();
+    let session = session.map(parse_session_id).transpose()?;
+    if !exists && let Some(parent) = &message.parent_id {
+        assert_message_owners(connection, leases, parent.as_str(), None)?;
+        if session.is_none() {
+            return record_session(connection, "message", parent.as_str());
+        }
+    }
+    Ok(session)
+}
+
 pub(crate) fn write_message_record(
     connection: &Connection,
     leases: &LeaseTokens,
@@ -111,8 +135,26 @@ pub(crate) fn write_message_record(
     associated_session: Option<&SessionId>,
     value: &impl Serialize,
 ) -> Result<()> {
+    write_message_json(
+        connection,
+        leases,
+        kind,
+        id,
+        associated_session,
+        serde_json::to_string(value),
+    )
+}
+
+pub(crate) fn write_message_json(
+    connection: &Connection,
+    leases: &LeaseTokens,
+    kind: &str,
+    id: &str,
+    associated_session: Option<&SessionId>,
+    json: serde_json::Result<String>,
+) -> Result<()> {
     let sessions = assert_message_owners(connection, leases, id, associated_session)?;
-    write_record(connection, kind, id, associated_session, value)?;
+    write_record_json(connection, kind, id, associated_session, &json?)?;
     if kind == "message" {
         crate::stream_deltas::clear_stream_deltas(connection, id)?;
     }

@@ -100,6 +100,15 @@ pub(super) fn read_layouts(connection: &Connection, session: &SessionId) -> Resu
     Ok(read_record(connection, LAYOUTS, session.as_str())?.unwrap_or_default())
 }
 
+pub(super) fn prepare_layouts<'a>(
+    connection: &Connection,
+    session: &'a SessionId,
+) -> impl FnOnce(&Connection) -> Result<Option<SessionLayouts>> + use<'a> {
+    super::prepare_record(connection, LAYOUTS, session, |json| {
+        serde_json::from_str(json)
+    })
+}
+
 pub(super) fn write_layouts(
     connection: &Connection,
     session: &SessionId,
@@ -136,14 +145,16 @@ pub(super) fn record_reply(
     connection: &Connection,
     session: &SessionId,
     reply: &ReplyUsage,
+    read_layouts: impl FnOnce(&Connection) -> Result<Option<SessionLayouts>>,
 ) -> Result<Option<CacheObservation>> {
     let ModelLayout {
         provider_id,
         model_id,
         layout,
     } = &reply.layout;
-    let stored = read_observation(connection, provider_id, model_id)?;
-    let mut layouts = read_layouts(connection, session)?;
+    let id = observation_id(provider_id, model_id)?;
+    let stored = read_record(connection, OBSERVATIONS, &id)?;
+    let mut layouts = read_layouts(connection)?.unwrap_or_default();
     let model = layouts.for_model(provider_id, model_id);
     let Some(submitted) = model
         .submitted
@@ -159,13 +170,7 @@ pub(super) fn record_reply(
     });
     let mut observation = stored.unwrap_or_default();
     observation.record(layout, &reply.usage);
-    write_record(
-        connection,
-        OBSERVATIONS,
-        &observation_id(provider_id, model_id)?,
-        None,
-        &observation,
-    )?;
+    write_record(connection, OBSERVATIONS, &id, None, &observation)?;
     write_layouts(connection, session, &layouts)?;
     Ok(Some(observation))
 }

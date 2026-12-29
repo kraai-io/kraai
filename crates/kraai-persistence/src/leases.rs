@@ -17,6 +17,29 @@ pub struct SessionObservation {
     pub turn_timer: Option<String>,
 }
 
+fn read_observation(
+    connection: &Connection,
+    session: &SessionId,
+    now: i64,
+) -> Result<Option<SessionObservation>> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT revision, lease_active AND lease_expires_at >= ?2,
+                 lease_active AND lease_expires_at < ?2, lease_expires_at, turn_timer
+             FROM sessions WHERE id = ?1",
+        )?
+        .query_row(params![session.as_str(), now], |row| {
+            Ok(SessionObservation {
+                revision: row.get(0)?,
+                lease_active: row.get(1)?,
+                lease_expired: row.get(2)?,
+                lease_expires_at: row.get(3)?,
+                turn_timer: row.get(4)?,
+            })
+        })
+        .optional()?)
+}
+
 fn ensure_claimable(connection: &Connection, session: &SessionId) -> Result<i64> {
     let (active, expires_at): (bool, i64) = connection
         .prepare_cached("SELECT lease_active, lease_expires_at FROM sessions WHERE id = ?1")?
@@ -62,23 +85,24 @@ impl SqliteSessionStore {
     pub async fn observe(&self, session_id: &SessionId) -> Result<Option<SessionObservation>> {
         let session = session_id.clone();
         self.database
+            .read(move |connection, _| read_observation(connection, &session, now_nanos()?))
+            .await
+    }
+
+    pub async fn observe_all(
+        &self,
+        sessions: Vec<SessionId>,
+    ) -> Result<Vec<Result<Option<SessionObservation>>>> {
+        if sessions.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.database
             .read(move |connection, _| {
-                Ok(connection
-                    .prepare_cached(
-                        "SELECT revision, lease_active AND lease_expires_at >= ?2,
-                             lease_active AND lease_expires_at < ?2, lease_expires_at, turn_timer
-                         FROM sessions WHERE id = ?1",
-                    )?
-                    .query_row(params![session.as_str(), now_nanos()?], |row| {
-                        Ok(SessionObservation {
-                            revision: row.get(0)?,
-                            lease_active: row.get(1)?,
-                            lease_expired: row.get(2)?,
-                            lease_expires_at: row.get(3)?,
-                            turn_timer: row.get(4)?,
-                        })
-                    })
-                    .optional()?)
+                let now = now_nanos()?;
+                Ok(sessions
+                    .iter()
+                    .map(|session| read_observation(connection, session, now))
+                    .collect())
             })
             .await
     }
@@ -285,14 +309,19 @@ impl SqliteSessionStore {
         };
         let session = session_id.clone();
         self.database
-            .transaction(move |connection, _| {
-                connection
-                    .prepare_cached(
-                        "UPDATE sessions SET turn_timer = ?3
-                         WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
-                    )?
-                    .execute(params![session.as_str(), expected, turn_timer])?;
-                Ok(())
+            .run(move |connection, leases| {
+                if leases.get(&session) != Some(expected) {
+                    return Ok(());
+                }
+                write_transaction(connection, "save_turn_timer", |transaction| {
+                    transaction
+                        .prepare_cached(
+                            "UPDATE sessions SET turn_timer = ?3
+                             WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
+                        )?
+                        .execute(params![session.as_str(), expected, turn_timer])?;
+                    Ok(())
+                })
             })
             .await
     }
@@ -414,3 +443,6 @@ impl SqliteSessionStore {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests;

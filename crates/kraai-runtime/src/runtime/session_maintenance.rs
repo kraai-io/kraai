@@ -1,7 +1,7 @@
 use super::core::RuntimeCore;
 use super::observed_sessions::{Interest, Observed};
 use crate::Event;
-use kraai_persistence::LEASE_RENEWAL_INTERVAL;
+use kraai_persistence::{LEASE_RENEWAL_INTERVAL, SessionObservation};
 use kraai_types::SessionId;
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
@@ -137,98 +137,166 @@ impl RuntimeCore {
                 for (session, error) in runtime.agent_manager.publish_streaming_snapshots().await {
                     runtime.send_session_report_error(&session, error);
                 }
-                let watched = runtime.observed_sessions.watched();
-                expired_leases
-                    .retain(|session| watched.iter().any(|(watched, _)| watched == session));
-                for (session, observed) in watched {
-                    let previous = observed.observation;
-                    let observation = match runtime.session_store.observe(&session).await {
-                        Ok(Some(observation)) => observation,
-                        Ok(None) => {
-                            runtime.observed_sessions.remove(&session);
-                            runtime.send_event(Event::HistoryUpdated {
-                                session_id: session,
-                            });
-                            continue;
-                        }
-                        Err(error) => {
-                            runtime.send_session_error(&session, error);
-                            continue;
-                        }
-                    };
-                    if expired_leases.ready_for_takeover(
-                        &session,
-                        observation.lease_expired,
-                        Instant::now(),
-                    ) {
-                        match runtime.session_store.owns_turn(&session).await {
-                            Ok(false) => {
-                                runtime.recover_expired_session(session).await;
-                                continue;
-                            }
-                            Ok(true) => {}
-                            Err(error) => runtime.send_session_error(&session, error),
-                        }
-                    }
-                    if observation.revision == previous.revision
-                        && observation.lease_active == previous.lease_active
-                        && observation.turn_timer == previous.turn_timer
-                    {
-                        continue;
-                    }
-                    let interest = match observed.interest {
-                        Interest::Open => Interest::Open,
-                        Interest::Listed(_) => {
-                            match runtime.session_store.foreign_activity_of(&session).await {
-                                Ok(activity) => Interest::Listed(activity),
-                                Err(error) => {
-                                    runtime.send_session_error(&session, error);
-                                    continue;
-                                }
-                            }
-                        }
-                    };
-                    let interest_changed = interest != observed.interest;
-                    let shown_change = interest == Interest::Open
-                        || interest_changed
-                        || observation.lease_active != previous.lease_active;
-                    runtime.observed_sessions.update(
-                        &session,
-                        &observed.interest,
-                        Observed {
-                            interest,
-                            observation: observation.clone(),
-                        },
-                    );
-                    if !shown_change {
-                        continue;
-                    }
-                    match runtime.session_store.owns_turn(&session).await {
-                        Ok(false) => {
-                            if (observation.turn_timer != previous.turn_timer
-                                || observation.lease_active != previous.lease_active)
-                                && let Some(timer) = stored_turn_timer(&session, &observation)
-                            {
-                                runtime.send_event(Event::TurnTimingChanged {
-                                    session_id: session.clone(),
-                                    timer,
-                                });
-                            }
-                            if observation.revision != previous.revision
-                                || observation.lease_active != previous.lease_active
-                                || interest_changed
-                            {
-                                runtime.send_event(Event::HistoryUpdated {
-                                    session_id: session,
-                                });
-                            }
-                        }
-                        Ok(true) => {}
-                        Err(error) => runtime.send_session_error(&session, error),
-                    }
-                }
+                runtime
+                    .changed_sessions(&mut expired_leases)
+                    .await
+                    .report(&runtime, &mut expired_leases)
+                    .await;
             }
         })
+    }
+
+    pub(crate) async fn changed_sessions(
+        &self,
+        expired_leases: &mut ExpiredLeases,
+    ) -> ChangedSessions {
+        let watched = self.observed_sessions.watched();
+        expired_leases.retain(|session| watched.iter().any(|(watched, _)| watched == session));
+        let sessions = watched.iter().map(|(session, _)| session.clone()).collect();
+        let observations = match self.session_store.observe_all(sessions).await {
+            Ok(observations) => observations,
+            Err(error) => {
+                for (session, _) in &watched {
+                    self.send_session_error(session, &error);
+                }
+                return ChangedSessions(Vec::new());
+            }
+        };
+        let changed = watched
+            .into_iter()
+            .zip(observations)
+            .filter_map(|((session, observed), observation)| {
+                let observation = self.existing_session(&session, observation)?;
+                if !observation.lease_expired && unchanged(&observation, &observed.observation) {
+                    expired_leases.0.remove(&session);
+                    return None;
+                }
+                Some((session, observed, observation))
+            })
+            .collect();
+        ChangedSessions(changed)
+    }
+
+    fn existing_session(
+        &self,
+        session: &SessionId,
+        observation: color_eyre::Result<Option<SessionObservation>>,
+    ) -> Option<SessionObservation> {
+        match observation {
+            Ok(Some(observation)) => Some(observation),
+            Ok(None) => {
+                self.observed_sessions.remove(session);
+                self.send_event(Event::HistoryUpdated {
+                    session_id: session.clone(),
+                });
+                None
+            }
+            Err(error) => {
+                self.send_session_error(session, error);
+                None
+            }
+        }
+    }
+
+    async fn report_session(
+        &self,
+        session: SessionId,
+        observed: Observed,
+        observation: SessionObservation,
+        expired_leases: &mut ExpiredLeases,
+    ) {
+        let previous = observed.observation;
+        if expired_leases.ready_for_takeover(&session, observation.lease_expired, Instant::now()) {
+            match self.session_store.owns_turn(&session).await {
+                Ok(false) => {
+                    self.recover_expired_session(session).await;
+                    return;
+                }
+                Ok(true) => {}
+                Err(error) => self.send_session_error(&session, error),
+            }
+        }
+        if unchanged(&observation, &previous) {
+            return;
+        }
+        let interest = match observed.interest {
+            Interest::Open => Interest::Open,
+            Interest::Listed(_) => match self.session_store.foreign_activity_of(&session).await {
+                Ok(activity) => Interest::Listed(activity),
+                Err(error) => {
+                    self.send_session_error(&session, error);
+                    return;
+                }
+            },
+        };
+        let interest_changed = interest != observed.interest;
+        let shown_change = interest == Interest::Open
+            || interest_changed
+            || observation.lease_active != previous.lease_active;
+        self.observed_sessions.update(
+            &session,
+            &observed.interest,
+            Observed {
+                interest,
+                observation: observation.clone(),
+            },
+        );
+        if !shown_change {
+            return;
+        }
+        match self.session_store.owns_turn(&session).await {
+            Ok(false) => {
+                if (observation.turn_timer != previous.turn_timer
+                    || observation.lease_active != previous.lease_active)
+                    && let Some(timer) = stored_turn_timer(&session, &observation)
+                {
+                    self.send_event(Event::TurnTimingChanged {
+                        session_id: session.clone(),
+                        timer,
+                    });
+                }
+                if observation.revision != previous.revision
+                    || observation.lease_active != previous.lease_active
+                    || interest_changed
+                {
+                    self.send_event(Event::HistoryUpdated {
+                        session_id: session,
+                    });
+                }
+            }
+            Ok(true) => {}
+            Err(error) => self.send_session_error(&session, error),
+        }
+    }
+}
+
+fn unchanged(observation: &SessionObservation, previous: &SessionObservation) -> bool {
+    observation.revision == previous.revision
+        && observation.lease_active == previous.lease_active
+        && observation.turn_timer == previous.turn_timer
+}
+
+pub(crate) struct ChangedSessions(Vec<(SessionId, Observed, SessionObservation)>);
+
+impl ChangedSessions {
+    pub(crate) async fn report(self, runtime: &RuntimeCore, expired_leases: &mut ExpiredLeases) {
+        for (index, (session, observed, mut observation)) in self.0.into_iter().enumerate() {
+            if index > 0 {
+                let latest = runtime.session_store.observe(&session).await;
+                let Some(latest) = runtime.existing_session(&session, latest) else {
+                    continue;
+                };
+                observation = latest;
+            }
+            runtime
+                .report_session(session, observed, observation, expired_leases)
+                .await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sessions(&self) -> Vec<SessionId> {
+        self.0.iter().map(|(session, ..)| session.clone()).collect()
     }
 }
 
@@ -298,7 +366,7 @@ impl ExpiredLeases {
 
 pub(crate) fn stored_turn_timer(
     session_id: &SessionId,
-    observation: &kraai_persistence::SessionObservation,
+    observation: &SessionObservation,
 ) -> Option<crate::TurnTimer> {
     let timer = observation.turn_timer.as_deref()?;
     let mut timer: crate::TurnTimer = serde_json::from_str(timer)

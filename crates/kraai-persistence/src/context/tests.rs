@@ -728,6 +728,7 @@ fn reverting_messages_drops_folded_open_files_they_opened() {
 
 mod migration;
 mod ownership;
+mod prepared;
 mod texts;
 
 #[tokio::test]

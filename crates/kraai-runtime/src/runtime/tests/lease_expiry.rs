@@ -212,3 +212,238 @@ fn observers_wait_for_a_missed_renewal_before_taking_over_an_expired_lease() {
     assert!(leases.ready_for_takeover(&session, true, at(5)));
     assert!(!leases.ready_for_takeover(&session, true, at(5)));
 }
+
+async fn paused_observer(
+    count: usize,
+) -> (
+    RuntimeTestHarness,
+    kraai_persistence::Persistence,
+    Vec<kraai_types::SessionId>,
+) {
+    let observer = RuntimeTestHarness::new(Vec::new()).await;
+    for task in &observer.maintenance_tasks {
+        task.abort();
+    }
+    let owner = kraai_persistence::Persistence::open_with_turn_lease(
+        &observer.data_dir,
+        kraai_test_support::OUTLIVES_ANY_TEST,
+    )
+    .await
+    .unwrap();
+    let mut sessions = Vec::new();
+    for _ in 0..count {
+        let session = create_session_with_profile(&observer.handle, "test-profile").await;
+        let observation = owner.sessions().observe(&session).await.unwrap().unwrap();
+        observer
+            .runtime
+            .observed_sessions
+            .open(session.clone(), observation, |_| true);
+        sessions.push(session);
+    }
+    (observer, owner, sessions)
+}
+
+async fn poll(
+    observer: &RuntimeTestHarness,
+    expired_leases: &mut crate::runtime::session_maintenance::ExpiredLeases,
+) -> Vec<Event> {
+    let mut receiver = observer.runtime.event_tx.subscribe();
+    observer
+        .runtime
+        .changed_sessions(expired_leases)
+        .await
+        .report(&observer.runtime, expired_leases)
+        .await;
+    let mut events = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        events.push(event.event);
+    }
+    events
+}
+
+fn updated(events: &[Event], session: &kraai_types::SessionId) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::HistoryUpdated { session_id } if session_id == session))
+}
+
+fn failed(events: &[Event], session: &kraai_types::SessionId) -> bool {
+    events.iter().any(
+        |event| matches!(event, Event::SessionError { session_id, .. } if session_id == session),
+    )
+}
+
+#[tokio::test]
+async fn one_poll_reports_each_session_by_its_own_state() {
+    let (observer, owner, sessions) = paused_observer(5).await;
+    let [foreign, local, deleted, unreadable, idle] = sessions.as_slice() else {
+        panic!("five sessions must be created");
+    };
+    owner.sessions().claim_turn(foreign).await.unwrap();
+    observer
+        .runtime
+        .session_store
+        .claim_turn(local)
+        .await
+        .unwrap();
+    owner.sessions().delete(deleted).await.unwrap();
+    let connection = rusqlite::Connection::open(observer.data_dir.join("kraai.sqlite3")).unwrap();
+    connection
+        .busy_timeout(kraai_test_support::HANG_TIMEOUT)
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE sessions SET turn_timer = X'00' WHERE id = ?1",
+            [unreadable.as_str()],
+        )
+        .unwrap();
+
+    let mut expired_leases = Default::default();
+    let events = poll(&observer, &mut expired_leases).await;
+    assert_eq!(
+        sessions
+            .iter()
+            .map(|session| (updated(&events, session), failed(&events, session)))
+            .collect::<Vec<_>>(),
+        [
+            (true, false),
+            (false, false),
+            (true, false),
+            (false, true),
+            (false, false),
+        ]
+    );
+    let watched = observer.runtime.observed_sessions.watched();
+    assert!(!watched.iter().any(|(session, _)| session == deleted));
+    assert_eq!(watched.len(), 4);
+
+    connection
+        .execute(
+            "UPDATE sessions SET turn_timer = NULL WHERE id = ?1",
+            [unreadable.as_str()],
+        )
+        .unwrap();
+    assert!(
+        observer
+            .runtime
+            .session_store
+            .release_turn(local)
+            .await
+            .unwrap()
+    );
+    owner.sessions().claim_turn(local).await.unwrap();
+    owner.sessions().release_turn(foreign).await.unwrap();
+    observer
+        .runtime
+        .session_store
+        .claim_turn(foreign)
+        .await
+        .unwrap();
+    let events = poll(&observer, &mut expired_leases).await;
+    assert!(updated(&events, local));
+    for session in [foreign, unreadable, idle] {
+        assert!(!updated(&events, session) && !failed(&events, session));
+    }
+    assert!(
+        observer
+            .runtime
+            .changed_sessions(&mut expired_leases)
+            .await
+            .sessions()
+            .is_empty()
+    );
+    observer.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_poll_that_cannot_read_reports_every_session_and_keeps_watching() {
+    let (observer, _owner, sessions) = paused_observer(2).await;
+    observer
+        .runtime
+        .session_store
+        .sqlite_database()
+        .close()
+        .await
+        .unwrap();
+    let events = poll(&observer, &mut Default::default()).await;
+    assert!(sessions.iter().all(|session| failed(&events, session)));
+    assert_eq!(observer.runtime.observed_sessions.watched().len(), 2);
+    observer.shutdown().await;
+}
+
+#[tokio::test]
+async fn sessions_reported_after_the_first_use_their_latest_state() {
+    let (observer, owner, sessions) = paused_observer(2).await;
+    for session in &sessions {
+        owner.sessions().claim_turn(session).await.unwrap();
+    }
+    let mut expired_leases = Default::default();
+    let changed = observer.runtime.changed_sessions(&mut expired_leases).await;
+    let order = changed.sessions();
+    let [_, last] = order.as_slice() else {
+        panic!("both sessions must have changed");
+    };
+    owner.sessions().release_turn(last).await.unwrap();
+    changed.report(&observer.runtime, &mut expired_leases).await;
+
+    let latest = owner.sessions().observe(last).await.unwrap().unwrap();
+    assert!(!latest.lease_active);
+    let watched = observer.runtime.observed_sessions.watched();
+    assert!(
+        watched
+            .iter()
+            .any(|(session, observed)| session == last && observed.observation == latest)
+    );
+    assert!(
+        observer
+            .runtime
+            .changed_sessions(&mut expired_leases)
+            .await
+            .sessions()
+            .is_empty()
+    );
+    observer.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_takeover_leaves_a_lease_that_was_renewed_after_the_batch() {
+    let (observer, owner, sessions) = paused_observer(2).await;
+    for session in &sessions {
+        owner.sessions().claim_turn(session).await.unwrap();
+    }
+    let connection = rusqlite::Connection::open(observer.data_dir.join("kraai.sqlite3")).unwrap();
+    connection
+        .busy_timeout(kraai_test_support::HANG_TIMEOUT)
+        .unwrap();
+    connection
+        .execute("UPDATE sessions SET lease_expires_at = 0", [])
+        .unwrap();
+    let mut expired_leases = crate::runtime::session_maintenance::ExpiredLeases::default();
+    let expired_since = std::time::Instant::now()
+        .checked_sub(kraai_persistence::LEASE_RENEWAL_INTERVAL * 2)
+        .expect("clock too early");
+    for session in &sessions {
+        assert!(!expired_leases.ready_for_takeover(session, true, expired_since));
+    }
+    let changed = observer.runtime.changed_sessions(&mut expired_leases).await;
+    let order = changed.sessions();
+    let [first, last] = order.as_slice() else {
+        panic!("both sessions must have changed");
+    };
+    owner.sessions().renew_turn(last).await.unwrap();
+    changed.report(&observer.runtime, &mut expired_leases).await;
+
+    let recovered = owner.sessions().observe(first).await.unwrap().unwrap();
+    assert!(!recovered.lease_active && !recovered.lease_expired);
+    assert!(!owner.sessions().owns_turn(first).await.unwrap());
+    assert!(owner.sessions().owns_turn(last).await.unwrap());
+    let kept = owner.sessions().observe(last).await.unwrap().unwrap();
+    assert!(kept.lease_active);
+    let watched = observer.runtime.observed_sessions.watched();
+    assert!(
+        watched
+            .iter()
+            .any(|(session, observed)| session == last && observed.observation == kept)
+    );
+    observer.shutdown().await;
+}
