@@ -43,6 +43,15 @@ async fn high_concurrency() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "runs up to 2048 concurrent sessions over 16 ACP connections"]
+async fn pooled_sessions() -> Result<()> {
+    for count in [1024, 2048] {
+        measure(count, Layout::PooledClients, model::DELTA_BYTES).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_runtime() -> Result<()> {
     const COUNT: usize = 128;
     let root = fixtures::directory()?;
@@ -113,14 +122,20 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
             |(home, log)| Agent::start(home, &workspace, layout, Some(log)),
         )))
         .await??;
-    let mut sessions = Vec::new();
-    if layout.multiplexed() {
-        let agent = &mut agents[0];
-        sessions.push(agent.session.clone());
-        for id in 2..=count {
-            sessions.push(hang_guard(agent.new_session(id, &workspace)).await??);
-        }
-    }
+    let sessions = if layout.multiplexed() {
+        hang_guard(try_join_all(agents.iter_mut().enumerate().map(
+            |(i, agent)| {
+                super::mixed::open_sessions(
+                    agent,
+                    &workspace,
+                    count / frontends + usize::from(i < count % frontends),
+                )
+            },
+        )))
+        .await??
+    } else {
+        Vec::new()
+    };
     let startup = started.elapsed();
     let server_pid = layout.server_pid(&homes[0], &agents)?;
     let mut turns = Vec::with_capacity(count * ROUNDS);
@@ -136,7 +151,16 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
         let start = Instant::now();
         rounds.push(start);
         let responses = if layout.multiplexed() {
-            hang_guard(multiplex(&mut agents[0], &sessions, round, start)).await??
+            hang_guard(try_join_all(
+                agents
+                    .iter_mut()
+                    .zip(&sessions)
+                    .map(|(agent, ids)| multiplex(agent, ids, round, start)),
+            ))
+            .await??
+            .into_iter()
+            .flatten()
+            .collect()
         } else {
             hang_guard(try_join_all(agents.iter_mut().map(|agent| async move {
                 let text = agent.prompt(round).await?;
@@ -170,12 +194,35 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
     let mut queued = Vec::new();
     let mut waits = Vec::new();
     let mut held = Vec::new();
+    let mut job_times = BTreeMap::<String, Vec<u128>>::new();
+    let mut group_sizes = Vec::new();
     let mut by_operation = BTreeMap::<String, (usize, u128, u128)>::new();
     for (path, offset) in logs.iter().zip(starts) {
         let log = fs::read_to_string(path)?;
         for line in log[usize::try_from(offset)?..].lines() {
             if let Some(wait) = line.trim().strip_prefix("queue\t") {
-                queued.push(wait.parse::<u128>()?);
+                let mut fields = wait.splitn(4, '\t');
+                queued.push(
+                    fields
+                        .next()
+                        .ok_or_eyre("Missing queue time")?
+                        .parse::<u128>()?,
+                );
+                if let Some(duration) = fields.next() {
+                    let size = fields
+                        .next()
+                        .ok_or_eyre("Missing group size")?
+                        .parse::<u128>()?;
+                    let task = fields
+                        .next()
+                        .ok_or_eyre("Missing write operation")?
+                        .trim_end_matches("::{{closure}}");
+                    group_sizes.push(size);
+                    job_times
+                        .entry(task.to_owned())
+                        .or_default()
+                        .push(duration.parse()?);
+                }
                 continue;
             }
             let mut fields = line.trim().splitn(3, '\t');
@@ -203,6 +250,17 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
         !waits.is_empty() && queued.len() >= turns.len(),
         "Missing database write measurements"
     );
+    ensure!(!group_sizes.is_empty(), "Missing writer job timings");
+    let jobs: BTreeMap<_, _> = job_times
+        .into_iter()
+        .map(|(name, times)| {
+            let total_ns = times.iter().sum::<u128>();
+            (
+                name,
+                json!({"total_ns": total_ns, "duration_ns": distribution(times)}),
+            )
+        })
+        .collect();
     let idle = idle(&agents, server_pid).await?;
     ensure!(
         layout.server_pid(&homes[0], &agents)? == server_pid,
@@ -218,6 +276,7 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
         "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
         "writer_queue_us":distribution(queued), "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
         "writes_count_wait_us_transaction_us":by_operation,
+        "writer_operations":jobs, "group_size_per_job":distribution(group_sizes),
     });
     hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;
     println!("{row}");

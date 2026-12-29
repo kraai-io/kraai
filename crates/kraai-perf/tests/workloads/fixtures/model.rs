@@ -72,7 +72,7 @@ impl ModelServer {
     fn listen(replies: impl FnMut(&str) -> Option<Rendered> + Send + 'static) -> Result<Self> {
         let socket = tokio::net::TcpSocket::new_v4()?;
         socket.bind((std::net::Ipv4Addr::LOCALHOST, 0).into())?;
-        let mut listener = Listener::from_listener(socket.listen(1024)?, PATH);
+        let mut listener = Listener::from_listener(socket.listen(4096)?, PATH);
         let url = listener.url()?;
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));

@@ -29,22 +29,33 @@ enum Layout {
     SocketClients,
     OneRuntime,
     OneSharedClient,
+    PooledClients,
 }
 
 impl Layout {
     fn multiplexed(self) -> bool {
-        matches!(self, Self::OneRuntime | Self::OneSharedClient)
+        matches!(
+            self,
+            Self::OneRuntime | Self::OneSharedClient | Self::PooledClients
+        )
     }
 
     fn shared_server(self) -> bool {
         matches!(
             self,
-            Self::SharedServer | Self::SocketClients | Self::OneSharedClient
+            Self::SharedServer | Self::SocketClients | Self::OneSharedClient | Self::PooledClients
         )
     }
 
     fn prepare(self, directory: &Path, count: usize, model_url: &str) -> Result<Vec<PathBuf>> {
-        let frontends = if self.multiplexed() { 1 } else { count };
+        let frontends = match self {
+            Self::PooledClients => count.div_ceil(128),
+            Self::OneRuntime | Self::OneSharedClient => 1,
+            Self::SeparateDatabases
+            | Self::SharedDatabase
+            | Self::SharedServer
+            | Self::SocketClients => count,
+        };
         let mut homes = Vec::with_capacity(frontends);
         let separate = self == Self::SeparateDatabases;
         for index in 0..frontends {

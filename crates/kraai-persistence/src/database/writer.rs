@@ -99,14 +99,16 @@ impl Queue {
                     name,
                     write,
                 } => {
-                    group.push(write);
+                    group.push((name, write));
                     while group.len() < MAX_GROUP {
                         match receiver.try_recv() {
                             Ok(Job::Transaction {
                                 database: next,
+                                name,
                                 write,
-                                ..
-                            }) if Arc::ptr_eq(&database.writer, &next.writer) => group.push(write),
+                            }) if Arc::ptr_eq(&database.writer, &next.writer) => {
+                                group.push((name, write))
+                            }
                             Ok(job) => {
                                 pending = Some(job);
                                 break;
@@ -114,7 +116,7 @@ impl Queue {
                             Err(_) => break,
                         }
                     }
-                    commit_group(&database, name, &mut group);
+                    commit_group(&database, &mut group);
                 }
             }
         }
@@ -242,25 +244,41 @@ where
     }
 }
 
-fn commit_group(database: &Database, name: &'static str, group: &mut Vec<Box<dyn Write>>) {
+fn commit_group(database: &Database, group: &mut Vec<(&'static str, Box<dyn Write>)>) {
     let grouped = group.len() > 1;
-    for write in group.iter() {
-        record_wait(write.queued_at());
-    }
-    let name = if !grouped { name } else { "group_commit" };
+    let name = if grouped { "group_commit" } else { group[0].0 };
+    let dequeue = queued_at();
+    let mut timings = Vec::new();
     let commit = database.with_writer(|connection, leases| {
         write_transaction(connection, name, |transaction| {
-            for write in &mut *group {
+            for (_, write) in &mut *group {
+                let start = dequeue.map(|_| Instant::now());
                 write.execute(transaction, leases, grouped)?;
+                if let Some(start) = start {
+                    timings.push(start.elapsed());
+                }
             }
             Ok(())
         })?;
-        for write in &mut *group {
+        for (_, write) in &mut *group {
             write.committed(leases);
         }
         Ok(())
     });
-    let mut writes = group.drain(..);
+    if let Some(dequeue) = dequeue {
+        for ((operation, write), duration) in group.iter().zip(timings) {
+            if let Some(queued) = write.queued_at() {
+                tracing::trace!(
+                    target: "kraai_persistence::writes",
+                    "queue\t{}\t{}\t{}\t{operation}",
+                    dequeue.duration_since(queued).as_micros(),
+                    duration.as_nanos(),
+                    group.len(),
+                );
+            }
+        }
+    }
+    let mut writes = group.drain(..).map(|(_, write)| write);
     if let Some(last) = writes.next_back() {
         for write in writes {
             write.finish(commit.as_ref().copied().map_err(copy_error));

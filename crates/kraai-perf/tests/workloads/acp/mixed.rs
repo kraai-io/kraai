@@ -188,7 +188,11 @@ async fn run_mixed(
     Ok(())
 }
 
-async fn open_sessions(agent: &mut Agent, workspace: &Path, count: usize) -> Result<Vec<String>> {
+pub(super) async fn open_sessions(
+    agent: &mut Agent,
+    workspace: &Path,
+    count: usize,
+) -> Result<Vec<String>> {
     let mut ids = vec![agent.session.clone()];
     for id in 2..=count {
         ids.push(agent.new_session(id, workspace).await?);
