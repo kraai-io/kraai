@@ -7,19 +7,25 @@ use crate::fixtures::model::Delta;
 
 #[tokio::test]
 async fn idle_and_streaming_sessions() -> Result<()> {
-    hang_guard(run_mixed(3, 8)).await?
+    hang_guard(run_mixed(3, 8, 2, 1)).await?
 }
 
 #[tokio::test]
 #[ignore = "opens 512 sessions on one ACP client"]
 async fn many_idle_sessions() -> Result<()> {
-    hang_guard(run_mixed(1, 512)).await?
+    hang_guard(run_mixed(1, 512, 1, 1)).await?
 }
 
 #[tokio::test]
 #[ignore = "launches 256 ACP processes sharing one server"]
 async fn many_idle_clients() -> Result<()> {
-    hang_guard(run_mixed(256, 2)).await?
+    hang_guard(run_mixed(256, 2, 2, 1)).await?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "holds 256 streams open across 128 socket-backed ACP clients"]
+async fn sustained_streaming() -> Result<()> {
+    hang_guard(run_mixed(128, 2, 128, 16)).await?
 }
 
 struct Stream {
@@ -31,11 +37,16 @@ struct Stream {
     received: usize,
 }
 
-async fn run_mixed(clients: usize, per_client: usize) -> Result<()> {
+async fn run_mixed(
+    clients: usize,
+    per_client: usize,
+    active_clients: usize,
+    bursts: usize,
+) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
     let workspace = runtime::workspace(directory);
-    let active = clients.min(2) * 2;
+    let active = active_clients * 2;
     let mut senders = Vec::new();
     let mut replies = Vec::new();
     for index in 0..active {
@@ -48,7 +59,11 @@ async fn run_mixed(clients: usize, per_client: usize) -> Result<()> {
     }
     let server = ModelServer::start(replies).await?;
     runtime::prepare(directory, &server.url)?;
-    let layout = Layout::SharedServer;
+    let layout = if bursts > 1 {
+        Layout::SocketClients
+    } else {
+        Layout::SharedServer
+    };
     let mut agents =
         try_join_all((0..clients).map(|_| Agent::start(directory, &workspace, layout, None)))
             .await?;
@@ -95,7 +110,7 @@ async fn run_mixed(clients: usize, per_client: usize) -> Result<()> {
             .to_owned();
         ensure!(messages.insert(message.clone()), "Duplicate ACP message ID");
         streams.push(Stream {
-            body: (0..512).map(|n| format!("{session}:{n}\n")).collect(),
+            body: String::new(),
             session,
             request,
             message,
@@ -104,13 +119,36 @@ async fn run_mixed(clients: usize, per_client: usize) -> Result<()> {
         });
     }
 
-    section_async(try_join_all(
-        agents
-            .iter_mut()
-            .zip(streams.chunks_mut(2))
-            .map(|(agent, turns)| stream(agent, turns)),
-    ))
-    .await?;
+    #[cfg(target_os = "linux")]
+    let before = if bursts > 1 {
+        Some(resources(&agents, pid)?)
+    } else {
+        None
+    };
+    let mut elapsed = std::time::Duration::ZERO;
+    for burst in 0..bursts {
+        for turn in &mut streams {
+            turn.received = 0;
+            turn.body = (0..512)
+                .map(|n| format!("{}:{burst:02}:{n}\n", turn.session))
+                .collect();
+        }
+        let start = std::time::Instant::now();
+        section_async(try_join_all(
+            agents
+                .iter_mut()
+                .zip(streams.chunks_mut(2))
+                .map(|(agent, turns)| stream(agent, turns)),
+        ))
+        .await?;
+        elapsed += start.elapsed();
+    }
+    #[cfg(target_os = "linux")]
+    let streaming = if before.is_some() {
+        Some(resources(&agents, pid)?)
+    } else {
+        None
+    };
     for (index, turn) in streams.iter().enumerate().rev() {
         turn.deltas.try_send(Delta::finish())?;
         let response = agents[index / 2].receive().await?;
@@ -124,6 +162,19 @@ async fn run_mixed(clients: usize, per_client: usize) -> Result<()> {
         layout.server_pid(directory, &agents)? == pid,
         "Shared server changed during mixed turns"
     );
+    if bursts > 1 {
+        println!("clients={clients} streams={active} bursts={bursts} elapsed={elapsed:?}");
+        #[cfg(target_os = "linux")]
+        {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let idle = resources(&agents, pid)?;
+            println!(
+                "{}",
+                json!({"before":before, "streaming":streaming, "idle":idle,
+                "cpu_ticks_per_second":rustix::param::clock_ticks_per_second()})
+            );
+        }
+    }
     try_join_all(agents.into_iter().map(stop_quietly)).await?;
     let prompts = server.prompts().await;
     ensure!(prompts.len() == active, "Unexpected model request count");
@@ -174,4 +225,43 @@ async fn stop_quietly(mut agent: Agent) -> Result<()> {
     }
     ensure!(agent.child.wait().await?.success(), "ACP process failed");
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn resources(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
+    use std::fs;
+    let mut threads = 0_u64;
+    let mut pss = Some(0_u64);
+    let mut client_ticks = 0_u64;
+    let mut server_ticks = 0_u64;
+    for pid in agents.iter().map(|a| a.child.id()).chain([server_pid]) {
+        let pid = pid.ok_or_eyre("Missing PID")?;
+        let root = PathBuf::from(format!("/proc/{pid}"));
+        let stat = fs::read_to_string(root.join("stat"))?;
+        let mut fields = stat
+            .rsplit_once(')')
+            .ok_or_eyre("Invalid process stat")?
+            .1
+            .split_ascii_whitespace();
+        let user: u64 = fields.nth(11).ok_or_eyre("Missing user ticks")?.parse()?;
+        let system: u64 = fields.next().ok_or_eyre("Missing system ticks")?.parse()?;
+        threads += fields
+            .nth(4)
+            .ok_or_eyre("Missing thread count")?
+            .parse::<u64>()?;
+        if Some(pid) == server_pid {
+            server_ticks += user + system;
+        } else {
+            client_ticks += user + system;
+        }
+        if let Some(total) = pss {
+            pss = fs::read_to_string(root.join("smaps_rollup"))
+                .ok()
+                .and_then(|data| super::scale::proc_value(&data, "Pss:").ok())
+                .map(|kib| total + kib);
+        }
+    }
+    Ok(
+        json!({"threads":threads, "pss_kib":pss, "frontend_cpu_ticks":client_ticks, "server_cpu_ticks":server_ticks}),
+    )
 }

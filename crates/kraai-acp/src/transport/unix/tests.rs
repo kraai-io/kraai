@@ -99,3 +99,54 @@ fn regular_files_keep_the_blocking_adapter_and_flags() {
     assert!(matches!(writer, (Either::Right(_), None)));
     assert_eq!(fcntl_getfl(&file).unwrap(), flags);
 }
+
+#[tokio::test]
+async fn socketpair_stdio_streams_frames_without_a_blocking_worker() {
+    use futures::AsyncWriteExt;
+    let (client, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (mut reader, read_flags) = input(client.try_clone().unwrap()).unwrap();
+    let (mut writer, write_flags) = output(client.try_clone().unwrap()).unwrap();
+    assert!(matches!(reader, Either::Left(Either::Right(_))));
+    assert!(matches!(writer, Either::Left(Either::Right(_))));
+    assert!(fcntl_getfl(&client).unwrap().contains(OFlags::NONBLOCK));
+
+    peer.set_nonblocking(true).unwrap();
+    let mut peer = UnixStream::from_std(peer).unwrap().compat();
+    let request = vec![b'x'; 1024 * 1024];
+    let mut received = Vec::new();
+    hang_guard(async {
+        tokio::try_join!(
+            async {
+                peer.write_all(&request).await?;
+                peer.close().await?;
+                let mut reply = [0; 5];
+                peer.read_exact(&mut reply).await?;
+                assert_eq!(&reply, b"done\n");
+                io::Result::Ok(())
+            },
+            async {
+                reader.read_to_end(&mut received).await?;
+                writer.write_all(b"done\n").await
+            },
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(received, request);
+    drop((reader, writer, read_flags, write_flags));
+    assert!(!fcntl_getfl(&client).unwrap().contains(OFlags::NONBLOCK));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cleanup_preserves_other_descriptor_updates() {
+    let (reader, _writer) = io::pipe().unwrap();
+    let endpoint = input(reader.try_clone().unwrap()).unwrap();
+    let flags = fcntl_getfl(&reader).unwrap();
+    fcntl_setfl(&reader, flags | OFlags::APPEND).unwrap();
+    drop(endpoint);
+    let restored = fcntl_getfl(&reader).unwrap();
+    assert!(!restored.contains(OFlags::NONBLOCK));
+    assert!(restored.contains(OFlags::APPEND));
+}

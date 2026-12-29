@@ -7,7 +7,9 @@ use futures::future::try_join_all;
 use kraai_test_support::hang_guard;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio_util::either::Either;
 
 use crate::fixtures::model::{self, ModelServer, Reply};
 use crate::fixtures::{self, runtime};
@@ -24,6 +26,7 @@ enum Layout {
     SeparateDatabases,
     SharedDatabase,
     SharedServer,
+    SocketClients,
     OneRuntime,
     OneSharedClient,
 }
@@ -34,7 +37,10 @@ impl Layout {
     }
 
     fn shared_server(self) -> bool {
-        matches!(self, Self::SharedServer | Self::OneSharedClient)
+        matches!(
+            self,
+            Self::SharedServer | Self::SocketClients | Self::OneSharedClient
+        )
     }
 
     fn prepare(self, directory: &Path, count: usize, model_url: &str) -> Result<Vec<PathBuf>> {
@@ -78,6 +84,11 @@ async fn shared_database() -> Result<()> {
 #[tokio::test]
 async fn shared_server() -> Result<()> {
     run(4, Layout::SharedServer).await
+}
+
+#[tokio::test]
+async fn socket_clients() -> Result<()> {
+    run(4, Layout::SocketClients).await
 }
 
 #[tokio::test]
@@ -215,10 +226,19 @@ async fn run_with_catalog(count: usize, layout: Layout, extra_models: usize) -> 
     Ok(())
 }
 
+fn socket_pair() -> Result<(UnixStream, Stdio)> {
+    let (parent, child) = std::os::unix::net::UnixStream::pair()?;
+    parent.set_nonblocking(true)?;
+    Ok((
+        UnixStream::from_std(parent)?,
+        Stdio::from(std::os::fd::OwnedFd::from(child)),
+    ))
+}
+
 struct Agent {
     child: Child,
-    input: ChildStdin,
-    output: Lines<BufReader<ChildStdout>>,
+    input: Either<ChildStdin, UnixStream>,
+    output: Lines<BufReader<Either<ChildStdout, UnixStream>>>,
     session: String,
     model_count: usize,
     first_text: Option<std::time::Instant>,
@@ -240,19 +260,31 @@ impl Agent {
         if let Some(path) = measurements {
             command.env(kraai_perf::WRITES_ENV, path);
         }
-        let mut child = command
+        command
             .arg(kraai_perf::ACP_COMMAND)
             .arg(directory)
             .args([model::PROVIDER, model::MODEL])
             .env("HOME", kraai_perf::home(directory))
             .current_dir(workspace)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        let (child, input, output) = if layout == Layout::SocketClients {
+            let (input, stdin) = socket_pair()?;
+            let (output, stdout) = socket_pair()?;
+            let child = command.stdin(stdin).stdout(stdout).spawn()?;
+            (child, Either::Right(input), Either::Right(output))
+        } else {
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let input = child.stdin.take().ok_or_eyre("Missing ACP stdin")?;
+            let output = child.stdout.take().ok_or_eyre("Missing ACP stdout")?;
+            (child, Either::Left(input), Either::Left(output))
+        };
+        drop(command);
         let mut agent = Self {
-            input: child.stdin.take().ok_or_eyre("Missing ACP stdin")?,
-            output: BufReader::new(child.stdout.take().ok_or_eyre("Missing ACP stdout")?).lines(),
+            input,
+            output: BufReader::new(output).lines(),
             child,
             session: String::new(),
             model_count: 0,

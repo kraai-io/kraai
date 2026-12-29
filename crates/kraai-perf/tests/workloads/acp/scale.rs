@@ -32,6 +32,7 @@ async fn high_concurrency() -> Result<()> {
     for count in [256, 512] {
         for layout in [
             Layout::SharedServer,
+            Layout::SocketClients,
             Layout::OneSharedClient,
             Layout::SeparateDatabases,
         ] {
@@ -277,7 +278,7 @@ fn distribution(mut values: Vec<u128>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-fn proc_value(data: &str, field: &str) -> Result<u64> {
+pub(super) fn proc_value(data: &str, field: &str) -> Result<u64> {
     Ok(data
         .lines()
         .find_map(|line| line.strip_prefix(field))
