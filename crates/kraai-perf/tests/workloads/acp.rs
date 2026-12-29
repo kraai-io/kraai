@@ -24,11 +24,20 @@ enum Layout {
     SharedDatabase,
     SharedServer,
     OneRuntime,
+    OneSharedClient,
 }
 
 impl Layout {
+    fn multiplexed(self) -> bool {
+        matches!(self, Self::OneRuntime | Self::OneSharedClient)
+    }
+
+    fn shared_server(self) -> bool {
+        matches!(self, Self::SharedServer | Self::OneSharedClient)
+    }
+
     fn prepare(self, directory: &Path, count: usize, model_url: &str) -> Result<Vec<PathBuf>> {
-        let frontends = if self == Self::OneRuntime { 1 } else { count };
+        let frontends = if self.multiplexed() { 1 } else { count };
         let mut homes = Vec::with_capacity(frontends);
         let separate = self == Self::SeparateDatabases;
         for index in 0..frontends {
@@ -42,7 +51,7 @@ impl Layout {
     }
 
     fn server_pid(self, home: &Path, agents: &[Agent]) -> Result<Option<u32>> {
-        if self != Self::SharedServer {
+        if !self.shared_server() {
             return Ok(None);
         }
         let path = kraai_perf::storage(home).join("shared-runtime/pid");
@@ -77,10 +86,15 @@ async fn separate_databases() -> Result<()> {
 
 #[tokio::test]
 async fn startup_during_streams() -> Result<()> {
-    hang_guard(start_during_streams()).await?
+    hang_guard(start_during_streams(Layout::SharedDatabase)).await?
 }
 
-async fn start_during_streams() -> Result<()> {
+#[tokio::test]
+async fn attach_during_streams() -> Result<()> {
+    hang_guard(start_during_streams(Layout::SharedServer)).await?
+}
+
+async fn start_during_streams(layout: Layout) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
     let workspace = runtime::workspace(directory);
@@ -97,8 +111,9 @@ async fn start_during_streams() -> Result<()> {
     }
     let server = ModelServer::start(replies).await?;
     runtime::prepare(directory, &server.url)?;
-    let start = || Agent::start(directory, &workspace, Layout::SharedDatabase, None);
+    let start = || Agent::start(directory, &workspace, layout, None);
     let mut agents = try_join_all((0..AGENTS).map(|_| start())).await?;
+    let pid = layout.server_pid(directory, &agents)?;
     let prompts = try_join_all(agents.iter_mut().map(|agent| agent.prompt(0)));
     let startup = async {
         let permits = try_join_all(senders.iter().map(|sender| sender.reserve())).await?;
@@ -114,6 +129,10 @@ async fn start_during_streams() -> Result<()> {
         "Incomplete concurrent reply"
     );
     agents.push(newcomer);
+    ensure!(
+        layout.server_pid(directory, &agents)? == pid,
+        "Runtime changed during attach"
+    );
     try_join_all(agents.into_iter().map(Agent::stop)).await?;
     Ok(())
 }
@@ -181,7 +200,7 @@ impl Agent {
         let mut command = Command::new(runtime::PROGRAM);
         command.env_remove(kraai_perf::SHARED_SERVER_ENV);
         command.env_remove(kraai_perf::WRITES_ENV);
-        if layout == Layout::SharedServer {
+        if layout.shared_server() {
             command.env(kraai_perf::SHARED_SERVER_ENV, "1");
         }
         if let Some(path) = measurements {

@@ -157,21 +157,21 @@ impl Server {
     }
 }
 
-pub fn run_stdio(
-    connect: impl FnOnce(&tokio::runtime::Handle) -> RuntimeHandle,
+pub fn run_client(
+    client: kraai_runtime::RuntimeClient,
     options: Options,
 ) -> color_eyre::Result<()> {
-    let mut executor = tokio::runtime::Builder::new_multi_thread();
-    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
-        let workers = std::thread::available_parallelism().map_or(1, usize::from);
-        executor.worker_threads(workers.min(2));
-    }
-    let executor = executor.enable_all().build()?;
-    let runtime = connect(executor.handle());
-    executor.block_on(run(runtime, options))
+    let mut builder = if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    let executor = builder.enable_all().build()?;
+    let runtime = client.connect_shared_on(executor.handle(), std::env::current_exe()?);
+    executor.block_on(run_stdio(runtime, options))
 }
 
-async fn run(runtime: RuntimeHandle, options: Options) -> color_eyre::Result<()> {
+pub async fn run_stdio(runtime: RuntimeHandle, options: Options) -> color_eyre::Result<()> {
     use color_eyre::eyre::eyre;
     use kraai_runtime::RuntimeStartupState;
 

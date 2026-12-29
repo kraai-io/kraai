@@ -13,6 +13,7 @@ async fn process_sweep() -> Result<()> {
         if count > 1 {
             measure(count, Layout::SeparateDatabases).await?;
             measure(count, Layout::OneRuntime).await?;
+            measure(count, Layout::OneSharedClient).await?;
         }
     }
     Ok(())
@@ -79,11 +80,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
     let (reply, server) = model_fixture(count).await?;
     let homes = layout.prepare(directory, count, &server.url)?;
     let frontends = homes.len();
-    let writers = if layout == Layout::SharedServer {
-        1
-    } else {
-        frontends
-    };
+    let writers = if layout.shared_server() { 1 } else { frontends };
     let logs: Vec<_> = (0..writers)
         .map(|index| directory.join(format!("writes-{index}")))
         .collect();
@@ -94,7 +91,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         )))
         .await??;
     let mut sessions = Vec::new();
-    if layout == Layout::OneRuntime {
+    if layout.multiplexed() {
         let agent = &mut agents[0];
         sessions.push(agent.session.clone());
         for id in 2..=count {
@@ -111,7 +108,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         .collect::<std::io::Result<Vec<_>>>()?;
     for round in 0..ROUNDS {
         let start = Instant::now();
-        let responses = if layout == Layout::OneRuntime {
+        let responses = if layout.multiplexed() {
             hang_guard(multiplex(&mut agents[0], &sessions, round, start)).await??
         } else {
             hang_guard(try_join_all(agents.iter_mut().map(|agent| async move {

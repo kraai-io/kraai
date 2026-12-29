@@ -29,18 +29,19 @@ fn main() -> Result<()> {
             options: Vec::new(),
         };
         if shared {
-            let client = kraai_perf::client(directory);
-            let program = std::env::current_exe()?;
-            return kraai_acp::run_stdio(
-                |executor| client.connect_shared_on(executor, program),
-                options,
-            );
+            return kraai_acp::run_client(kraai_perf::client(directory), options);
         }
-        let builder = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(kraai_perf::runtime(directory))?;
-        return kraai_acp::run_stdio(|executor| builder.build_on(executor), options);
+        let mut executor = tokio::runtime::Builder::new_multi_thread();
+        if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+            let workers = std::thread::available_parallelism().map_or(1, usize::from);
+            executor.worker_threads(workers.min(2));
+        }
+        let executor = executor.enable_all().build()?;
+        let builder = executor.block_on(kraai_perf::runtime(directory))?;
+        return executor.block_on(kraai_acp::run_stdio(
+            builder.build_on(executor.handle()),
+            options,
+        ));
     }
     if command.as_deref() != Some(kraai_perf::TERMINAL_COMMAND.as_ref()) {
         std::process::exit(kraai_nushell_runtime::run_host_process());

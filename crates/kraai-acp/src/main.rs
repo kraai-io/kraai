@@ -41,9 +41,5 @@ fn main() -> Result<()> {
         profile: cli.agent_profile,
         options: cli.options,
     };
-    let program = std::env::current_exe()?;
-    kraai_acp::run_stdio(
-        |executor| client.connect_shared_on(executor, program),
-        options,
-    )
+    kraai_acp::run_client(client, options)
 }
