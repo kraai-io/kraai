@@ -48,7 +48,7 @@ impl Default for McpManager {
 
 impl McpManager {
     pub fn new(config: McpConfig) -> Result<Self, String> {
-        Self::build(config, None, tokio::sync::broadcast::channel(64).0, None)
+        Self::build(config, None, None, None)
     }
 
     pub fn with_auth_storage(
@@ -88,18 +88,19 @@ impl McpManager {
                 kraai_io::fs::DirectoryBootstrap::new(storage_root, root),
                 lock_timeout,
             ))),
-            tokio::sync::broadcast::channel(64).0,
             process_guard,
+            None,
         )
     }
 
     fn build(
         config: McpConfig,
         root: Option<Arc<auth::Storage>>,
-        auth_events: tokio::sync::broadcast::Sender<McpAuthStatus>,
         process_guard: Option<kraai_sandbox::ProcessGuard>,
+        environment: Option<Arc<BTreeMap<String, String>>>,
     ) -> Result<Self, String> {
         config.validate()?;
+        let auth_events = tokio::sync::broadcast::channel(64).0;
         let aliases = config.servers.keys().cloned().collect();
         let servers: BTreeMap<_, _> = config
             .servers
@@ -114,6 +115,7 @@ impl McpManager {
                         weak.clone(),
                         auth_events.clone(),
                         process_guard.clone(),
+                        environment.clone(),
                     )
                 });
                 (name, server)
@@ -129,7 +131,11 @@ impl McpManager {
         })
     }
 
-    pub fn with_session_servers(&self, config: McpConfig) -> Result<Self, String> {
+    pub fn with_session_servers(
+        &self,
+        config: McpConfig,
+        environment: Option<Arc<BTreeMap<String, String>>>,
+    ) -> Result<Self, String> {
         if let Some(alias) = config
             .servers
             .keys()
@@ -137,12 +143,7 @@ impl McpManager {
         {
             return Err(format!("MCP server alias {alias:?} is already configured"));
         }
-        let mut overlay = Self::build(
-            config,
-            None,
-            tokio::sync::broadcast::channel(64).0,
-            self.process_guard.clone(),
-        )?;
+        let mut overlay = Self::build(config, None, self.process_guard.clone(), environment)?;
         overlay.servers.extend(self.servers.clone());
         overlay.aliases.extend(self.aliases.iter().cloned());
         overlay.prompt_max_bytes = self.prompt_max_bytes;

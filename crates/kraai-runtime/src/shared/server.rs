@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::{Result, bail, ensure};
-use futures::{StreamExt, stream};
+use futures::{StreamExt, stream, stream::FuturesUnordered};
 use kraai_io::lock::{FileLock, open_private_lock_file};
-use tokio::sync::{OnceCell, mpsc, oneshot};
+use tokio::sync::{OnceCell, Semaphore, mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -20,9 +20,9 @@ use super::{
     platform::{Listener, Stream},
     read_frame, write_frame,
 };
-use crate::handle::Request;
+use crate::handle::{Request, Reservation};
 use crate::runtime::core::RuntimeCore;
-use crate::{RuntimeBuilder, RuntimeError, RuntimeHandle, RuntimeResult, RuntimeStartupState};
+use crate::{RuntimeBuilder, RuntimeError, RuntimeHandle, RuntimeStartupState};
 
 struct Server {
     root: PathBuf,
@@ -134,7 +134,7 @@ impl Server {
             result => {
                 let error = match result {
                     Ok(_) => String::from(
-                        "The running Kraai server uses different provider, MCP or script settings. Use matching settings or close the other clients.",
+                        "The running Kraai server uses different provider, profile, MCP or script settings. Use matching settings or close the other clients.",
                     ),
                     Err(error) => format!("{error:#}"),
                 };
@@ -154,20 +154,36 @@ impl Server {
             output,
             closed: closed.clone(),
         });
+        let budget = Arc::new(Semaphore::new(super::MAX_FRAME));
         let writer_loop = async {
             while let Some(message) = messages.recv().await {
                 write_frame(&mut writer, &message).await?;
+                if matches!(message, Outgoing::Response(..)) {
+                    budget.add_permits(message.size_hint());
+                }
             }
             Ok::<_, color_eyre::Report>(())
         };
         tokio::pin!(writer_loop);
-        let requests = host.requests(id, &workspace, Arc::new(environment), &mut reader, sink);
-        let result = tokio::select! {
-            result = requests => result,
-            result = &mut writer_loop => return result,
-            () = closed.cancelled() => bail!("Runtime client exceeded output capacity"),
+        let result = {
+            let requests = host.requests(
+                id,
+                &workspace,
+                Arc::new(environment),
+                &mut reader,
+                sink,
+                &budget,
+            );
+            tokio::pin!(requests);
+            tokio::select! {
+                result = &mut requests => result,
+                result = &mut writer_loop => {
+                    closed.cancel();
+                    let _ = requests.await;
+                    return result;
+                }
+            }
         };
-        host.core.event_tx.unregister(id);
         result?;
         timeout(Duration::from_secs(5), writer_loop).await??;
         Ok(())
@@ -180,6 +196,11 @@ impl Host {
         configuration: &Configuration,
         catalog: Option<&[u8]>,
     ) -> Result<Self> {
+        ensure!(
+            std::env::var_os("KRAAI_AGENT_PROFILES").map(PathBuf::from)
+                == configuration.agent_profiles,
+            "The running Kraai server uses different agent profiles"
+        );
         let (expose, core) = oneshot::channel();
         let builder = RuntimeBuilder::new(kraai_providers::DefaultProviders)
             .storage_root(root.to_owned())
@@ -219,57 +240,101 @@ impl Host {
         environment: Arc<BTreeMap<String, String>>,
         reader: &mut (impl tokio::io::AsyncRead + Unpin),
         sink: Arc<Sink>,
+        budget: &Arc<Semaphore>,
     ) -> Result<()> {
         let mut cancels = HashMap::<u64, CancellationToken>::new();
-        let mut pending = JoinSet::new();
+        let work = CancellationToken::new();
+        let mut pending = FuturesUnordered::new();
         let frames = stream::try_unfold(reader, |mut reader| async {
             let message = read_frame::<Incoming>(&mut reader).await?;
             Ok::<_, color_eyre::Report>(Some((message, reader)))
         });
         tokio::pin!(frames);
-        loop {
-            tokio::select! {
-                Some(done) = pending.join_next() => {
-                    let (serial, reply) = done?;
-                    cancels.remove(&serial);
-                    sink.output.send(Outgoing::Response(serial, reply)).await?;
-                }
-                Some(frame) = frames.next() => match frame? {
-                    Incoming::Disconnect => break,
-                    Incoming::Subscribe(interest) => self.core.event_tx.register(id, interest, sink.clone()),
-                    Incoming::Cancel(serial) => {
-                        if let Some(token) = cancels.get(&serial) {
-                            token.cancel();
-                        }
+        let respond = |message: Outgoing| -> Result<()> {
+            budget
+                .try_acquire_many(u32::try_from(message.size_hint())?)?
+                .forget();
+            sink.output
+                .try_send(message)
+                .map_err(|_full| color_eyre::eyre::eyre!("Runtime output queue full"))?;
+            Ok(())
+        };
+        let result = async {
+            loop {
+                tokio::select! {
+                    () = sink.closed.cancelled() => bail!("Runtime output closed"),
+                    Some((serial, reply)) = pending.next(), if !pending.is_empty() => {
+                        cancels.remove(&serial);
+                        respond(Outgoing::Response(serial, reply))?;
                     }
-                    Incoming::Request(serial, mut request) => {
-                        ensure!(pending.len() < 256 && !cancels.contains_key(&serial), "Invalid runtime request");
-                        let controller = match self.prepare(&mut request, id, workspace, &environment) {
-                            Ok(controller) => controller,
-                            Err(error) => {
-                                sink.output.send(Outgoing::Response(serial, Err(error))).await?;
-                                continue;
+                    Some(frame) = frames.next() => match frame? {
+                        Incoming::Disconnect => return Ok(()),
+                        Incoming::Subscribe(interest) => self.core.event_tx.register(id, interest, sink.clone()),
+                        Incoming::Cancel(serial) => {
+                            if let Some(token) = cancels.get(&serial) {
+                                token.cancel();
                             }
-                        };
-                        let cancel = CancellationToken::new();
-                        let (command, reply) = request.into_command(cancel.clone());
-                        cancels.insert(serial, cancel);
-                        self.core.dispatch_as(command, controller);
-                        pending.spawn(async move { (serial, reply.await) });
+                        }
+                        Incoming::Request(serial, mut request) => {
+                            ensure!(pending.len() < 256 && !cancels.contains_key(&serial), "Invalid runtime request");
+                            let bytes = if let Request::ReadImage { image } = &request {
+                                image.byte_length.saturating_mul(4)
+                            } else if let Request::ImportImage { bytes } = &request {
+                                u64::try_from(bytes.len())?
+                            } else {
+                                0
+                            };
+                            let Ok(permit) = budget.try_acquire_many(u32::try_from(bytes)?) else {
+                                respond(Outgoing::Response(serial, Err(RuntimeError::unavailable("Too many image requests"))))?;
+                                continue;
+                            };
+                            Self::resolve_paths(&mut request, workspace);
+                            let reservation = match self.core.event_tx.reserve(&request, id, &environment) {
+                                Ok(reservation) => reservation,
+                                Err(error) => {
+                                    respond(Outgoing::Response(serial, Err(error)))?;
+                                    continue;
+                                }
+                            };
+                            let refresh = request.session_id().filter(|_| matches!(
+                                request, Request::SetSessionModel { .. }
+                                    | Request::SetSessionProfile { .. }
+                                    | Request::SetWorkspaceDir { .. }
+                                    | Request::DeleteSession { .. }
+                            )).cloned();
+                            let cancel = work.child_token();
+                            let (command, reply) = request.into_command(cancel.clone());
+                            cancels.insert(serial, cancel);
+                            self.core.dispatch_as(command, Some(id));
+                            pending.push(async move {
+                                let reply = reply.await;
+                                if reply.is_ok() && let Some(session) = refresh {
+                                    self.core.event_tx.notify_observers(session, id);
+                                }
+                                self.settle(reservation, reply.is_ok()).await;
+                                drop(permit);
+                                (serial, reply)
+                            });
+                        }
                     }
                 }
             }
-        }
-        Ok(())
+        }.await;
+        self.core.event_tx.unregister(id);
+        work.cancel();
+        while pending.next().await.is_some() {}
+        result
     }
 
-    fn prepare(
-        &self,
-        request: &mut Request,
-        client: u64,
-        workspace: &str,
-        environment: &Arc<BTreeMap<String, String>>,
-    ) -> RuntimeResult<bool> {
+    async fn settle(&self, reservation: Option<Reservation>, accepted: bool) {
+        if let Some(reservation) = reservation
+            && let Some(session) = self.core.event_tx.settle(reservation, accepted)
+        {
+            self.core.release_closed_session(&session).await;
+        }
+    }
+
+    fn resolve_paths(request: &mut Request, workspace: &str) {
         let resolve = |path: &str| {
             std::path::Path::new(workspace)
                 .join(path)
@@ -285,47 +350,9 @@ impl Host {
         if let Request::SetWorkspaceDir { workspace_dir, .. } = request {
             *workspace_dir = resolve(workspace_dir);
         }
-        let request = &*request;
-        let Some(session) = request.session_id() else {
-            return Ok(false);
-        };
-        let mutating = matches!(
-            request,
-            Request::SendMessage { .. }
-                | Request::SetSessionMcpServers { .. }
-                | Request::ApproveScript { .. }
-                | Request::DenyScript { .. }
-                | Request::CancelStream { .. }
-                | Request::CancelTurn { .. }
-                | Request::UndoLastUserMessage { .. }
-                | Request::DeleteSession { .. }
-                | Request::SetWorkspaceDir { .. }
-                | Request::SetSessionModel { .. }
-                | Request::SetSessionProfile { .. }
-        );
-        let claim = matches!(request, Request::SendMessage { .. })
-            || matches!(request, Request::SetSessionMcpServers {config, ..} if !config.servers.is_empty());
-        let controls = self.core.event_tx.authorize(
-            session,
-            client,
-            mutating,
-            claim.then(|| environment.clone()),
-        )?;
-        if !controls
-            && matches!(
-                request,
-                Request::ApproveScript { .. } | Request::DenyScript { .. }
-            )
-        {
-            return Err(RuntimeError::conflict(
-                "Only the frontend running this turn can respond to approvals",
-            ));
-        }
-        Ok(controls)
     }
 
     async fn disconnect(&self, id: u64) {
-        self.core.event_tx.unregister(id);
         let sessions = self.core.event_tx.controlled_sessions(id);
         stream::iter(sessions)
             .for_each_concurrent(8, |session| async move {

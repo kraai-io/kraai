@@ -213,10 +213,11 @@ impl SessionActor {
                 "Cannot change MCP servers while the session has pending work"
             )));
         }
+        let environment = self.runtime.event_tx.client_environment(&self.session_id);
         let previous = self
             .runtime
             .agent_manager
-            .replace_session_mcp_servers(&self.session_id, config)
+            .replace_session_mcp_servers(&self.session_id, config, environment)
             .await?;
         if let Some(previous) = previous {
             previous.shutdown().await;

@@ -37,5 +37,8 @@ kraai-test-support = { workspace = true }
 rusqlite.workspace = true
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+nix.workspace = true
+
 [lints]
 workspace = true

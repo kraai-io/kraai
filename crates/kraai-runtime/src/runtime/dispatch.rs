@@ -72,10 +72,10 @@ impl RuntimeCore {
     }
 
     pub(crate) fn dispatch(&self, command: Command) {
-        self.dispatch_as(command, true);
+        self.dispatch_as(command, None);
     }
 
-    pub(crate) fn dispatch_as(&self, command: Command, controller: bool) {
+    pub(crate) fn dispatch_as(&self, command: Command, connection: Option<u64>) {
         let (session_id, message) = match command {
             Command::SendMessage {
                 session_id,
@@ -151,7 +151,7 @@ impl RuntimeCore {
                 session_id,
                 SessionMessage::PendingScript {
                     response,
-                    controller,
+                    connection,
                 },
             ),
             Command::GetSessionSnapshot {
@@ -161,7 +161,7 @@ impl RuntimeCore {
                 session_id,
                 SessionMessage::Snapshot {
                     response,
-                    controller,
+                    connection,
                 },
             ),
             Command::SetSessionMcpServers {
@@ -368,7 +368,11 @@ impl RuntimeCore {
                 session_id,
                 response,
             } => {
-                let observation = self.session_store.observe(&session_id).await?;
+                let observation = if self.session_store.exclusive() {
+                    None
+                } else {
+                    self.session_store.observe(&session_id).await?
+                };
                 let loaded = self.agent_manager.prepare_session(&session_id).await;
                 if matches!(loaded, Ok(true))
                     && let Some(observation) = observation
@@ -384,6 +388,10 @@ impl RuntimeCore {
                 session_id,
                 response,
             } => {
+                if self.session_store.exclusive() {
+                    let _ = response.send(Ok(()));
+                    return Ok(());
+                }
                 let closed = self
                     .session_store
                     .observe(&session_id)
@@ -416,7 +424,11 @@ impl RuntimeCore {
                             }
                         })
                         .collect();
-                    let foreign = self.session_store.foreign_session_activity().await?;
+                    let foreign = if self.session_store.exclusive() {
+                        HashMap::new()
+                    } else {
+                        self.session_store.foreign_session_activity().await?
+                    };
                     for session in &mut sessions {
                         if let Some(activity) = foreign.get(&session.id) {
                             session.profile_locked = true;

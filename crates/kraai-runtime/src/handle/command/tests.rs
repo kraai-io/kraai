@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared::Outgoing;
 use crate::{FieldValueEntry, FieldViolation, ProviderSettings, RuntimeErrorKind, SettingsValue};
 
 fn round_trip<T: Serialize + DeserializeOwned>(value: &T) -> T {
@@ -49,8 +50,48 @@ async fn model_selection_and_structured_errors_survive_transport() {
         message: "out of range".into(),
     }]);
     response.send(Err(error.clone())).unwrap();
-    (call.complete)(round_trip(&reply.await));
+    let frame = Outgoing::Response(1, reply.await);
+    let minimum = size_of::<Outgoing>() + size_of::<FieldViolation>() + error.message.len();
+    assert!(frame.size_hint() >= minimum + "budget".len() + "out of range".len());
+    let Outgoing::Response(1, reply) = round_trip(&frame) else {
+        panic!("expected error response");
+    };
+    (call.complete)(reply);
     assert_eq!(result.await.unwrap(), Err(error));
+}
+
+#[tokio::test]
+async fn image_reply_round_trips_as_a_json_array() {
+    let (response, result) = oneshot::channel();
+    let call = Command::ReadImage {
+        image: ImageAttachment {
+            id: "a".repeat(64),
+            mime_type: "image/png".into(),
+            width: 1,
+            height: 1,
+            byte_length: 4,
+        },
+        response,
+    }
+    .into_call()
+    .unwrap();
+    let (command, reply) = round_trip(&call.request).into_command(CancellationToken::new());
+    let Command::ReadImage { response, .. } = command else {
+        panic!("expected image request");
+    };
+    response.send(Ok(vec![0, 1, 127, 255])).unwrap();
+    let frame = Outgoing::Response(42, reply.await);
+    assert_eq!(
+        frame.size_hint(),
+        size_of::<Outgoing>() + "[0,1,127,255]".len()
+    );
+    let data = serde_json::to_string(&frame).unwrap();
+    assert_eq!(data, r#"{"Response":[42,{"Ok":[0,1,127,255]}]}"#);
+    let Outgoing::Response(42, reply) = serde_json::from_str(&data).unwrap() else {
+        panic!("expected image response");
+    };
+    (call.complete)(reply);
+    assert_eq!(result.await.unwrap(), Ok(vec![0, 1, 127, 255]));
 }
 
 #[tokio::test]
@@ -119,8 +160,11 @@ async fn closed_and_malformed_replies_report_distinct_errors() {
     let call = Command::ListModels { response }.into_call().unwrap();
     let (command, reply) = call.request.into_command(CancellationToken::new());
     drop(command);
-    assert_eq!(reply.await, Err(RuntimeHandle::response_channel_closed()));
-    (call.complete)(Ok(Value::Null));
+    assert_eq!(
+        reply.await.unwrap_err(),
+        RuntimeHandle::response_channel_closed()
+    );
+    (call.complete)(Ok(to_raw_value(&()).unwrap()));
     assert_eq!(
         result.await.unwrap().unwrap_err().kind,
         RuntimeErrorKind::Internal

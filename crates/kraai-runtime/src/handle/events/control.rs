@@ -1,0 +1,202 @@
+use std::collections::btree_map::Entry;
+
+use super::*;
+use crate::handle::Request;
+use crate::{RuntimeError, RuntimeResult};
+
+type Environment = Arc<BTreeMap<String, String>>;
+
+pub(super) struct Controller {
+    pub(super) connection: u64,
+    environment: Environment,
+    pending: usize,
+    established: bool,
+    closed: bool,
+}
+
+pub(crate) struct Reservation {
+    session: SessionId,
+    connection: u64,
+    establish: bool,
+}
+
+impl RuntimeEventSender {
+    pub(crate) fn reserve(
+        &self,
+        request: &Request,
+        connection: u64,
+        environment: &Environment,
+    ) -> RuntimeResult<Option<Reservation>> {
+        let Some(session) = request.session_id() else {
+            return Ok(None);
+        };
+        let establish = matches!(request, Request::SendMessage { .. })
+            || matches!(request, Request::SetSessionMcpServers { config, .. } if !config.servers.is_empty());
+        let approval = matches!(
+            request,
+            Request::ApproveScript { .. } | Request::DenyScript { .. }
+        );
+        let close = matches!(request, Request::CloseSession { .. });
+        let load = matches!(request, Request::LoadSession { .. });
+        if !approval
+            && !close
+            && !load
+            && !matches!(
+                request,
+                Request::SendMessage { .. }
+                    | Request::SetSessionMcpServers { .. }
+                    | Request::CancelStream { .. }
+                    | Request::CancelTurn { .. }
+                    | Request::UndoLastUserMessage { .. }
+                    | Request::DeleteSession { .. }
+                    | Request::SetWorkspaceDir { .. }
+                    | Request::SetSessionModel { .. }
+                    | Request::SetSessionProfile { .. }
+            )
+        {
+            return Ok(None);
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let owner = match state.controllers.entry(session.clone()) {
+            Entry::Occupied(entry) if entry.get().connection == connection => entry.into_mut(),
+            _ if close || load => return Ok(None),
+            Entry::Occupied(_) => {
+                return Err(RuntimeError::conflict(
+                    "Session is controlled by another frontend",
+                ));
+            }
+            Entry::Vacant(_) if approval => {
+                return Err(RuntimeError::conflict(
+                    "Only the frontend running this turn can respond to approvals",
+                ));
+            }
+            Entry::Vacant(entry) => entry.insert(Controller {
+                connection,
+                environment: environment.clone(),
+                pending: 0,
+                established: false,
+                closed: false,
+            }),
+        };
+        if close || load || establish {
+            owner.closed = close;
+        }
+        owner.pending += 1;
+        drop(state);
+        Ok(Some(Reservation {
+            session: session.clone(),
+            connection,
+            establish,
+        }))
+    }
+
+    pub(crate) fn settle(&self, reservation: Reservation, accepted: bool) -> Option<SessionId> {
+        let Reservation {
+            session,
+            connection,
+            establish,
+        } = reservation;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let owner = state.controllers.get_mut(&session)?;
+        if owner.connection != connection {
+            return None;
+        }
+        owner.pending -= 1;
+        owner.established |= accepted && establish;
+        if owner.pending == 0 {
+            if !owner.established {
+                state.controllers.remove(&session);
+                drop(state);
+            } else if owner.closed {
+                return Some(session);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn release_closed<T>(
+        &self,
+        session: &SessionId,
+        detach: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let owner = state.controllers.get(session)?;
+        if owner.closed && owner.pending == 0 {
+            let result = detach();
+            state.controllers.remove(session);
+            drop(state);
+            return result;
+        }
+        None
+    }
+
+    pub(crate) fn read_only(&self, session: &SessionId, connection: Option<u64>) -> bool {
+        connection.is_some_and(|id| {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .controllers
+                .get(session)
+                .is_some_and(|owner| owner.connection != id)
+        })
+    }
+
+    pub(crate) fn controlled_sessions(&self, connection: u64) -> Vec<SessionId> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .controllers
+            .iter()
+            .filter(|(_, owner)| owner.connection == connection)
+            .map(|(session, _)| session.clone())
+            .collect()
+    }
+
+    pub(crate) fn release_control(&self, session: &SessionId, connection: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state
+            .controllers
+            .get(session)
+            .is_some_and(|owner| owner.connection == connection)
+        {
+            state.controllers.remove(session);
+        }
+        drop(state);
+    }
+
+    pub(crate) fn client_environment(&self, session: &SessionId) -> Option<Environment> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .controllers
+            .get(session)
+            .map(|owner| owner.environment.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_test_environment(
+        &self,
+        session: &SessionId,
+        environment: Option<Environment>,
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(environment) = environment {
+            state.controllers.insert(
+                session.clone(),
+                Controller {
+                    connection: 0,
+                    environment,
+                    pending: 0,
+                    established: true,
+                    closed: false,
+                },
+            );
+        } else {
+            state.controllers.remove(session);
+        }
+        drop(state);
+    }
+}
+
+#[cfg(test)]
+mod tests;

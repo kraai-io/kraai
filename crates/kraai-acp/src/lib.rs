@@ -108,7 +108,10 @@ impl Server {
             .await
             .map_err(error::runtime)?;
         let messages = history::read(&self.runtime, &mut snapshot, &Default::default()).await?;
-        if !snapshot.session.is_running && !session.ready.load(Ordering::Acquire) {
+        if !snapshot.read_only
+            && !snapshot.session.is_running
+            && !session.ready.load(Ordering::Acquire)
+        {
             let saved = self
                 .runtime
                 .get_session_model(id.clone())
@@ -121,7 +124,7 @@ impl Server {
                 .map_err(error::runtime)?;
         }
         let config = config::options(&self.runtime, &id).await?;
-        if snapshot.session.is_running || snapshot.queued_messages > 0 {
+        if snapshot.read_only || snapshot.session.is_running || snapshot.queued_messages > 0 {
             session.defer_mcp(Some(mcp));
         } else {
             self.runtime

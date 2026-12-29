@@ -126,12 +126,17 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
             turns.push(took.as_micros());
         }
     }
+    let mut queued = Vec::new();
     let mut waits = Vec::new();
     let mut held = Vec::new();
     let mut by_operation = BTreeMap::<String, (usize, u128, u128)>::new();
     for (path, offset) in logs.iter().zip(starts) {
         let log = fs::read_to_string(path)?;
         for line in log[usize::try_from(offset)?..].lines() {
+            if let Some(wait) = line.trim().strip_prefix("queue\t") {
+                queued.push(wait.parse::<u128>()?);
+                continue;
+            }
             let mut fields = line.trim().splitn(3, '\t');
             let wait = fields
                 .next()
@@ -154,7 +159,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         }
     }
     ensure!(
-        waits.len() >= turns.len(),
+        !waits.is_empty() && queued.len() >= turns.len(),
         "Missing database write measurements"
     );
     let idle = if shared {
@@ -172,7 +177,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         "processes":frontends + usize::from(server_pid.is_some()),
         "shared":shared, "startup_ms":startup.as_millis(),
         "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
-        "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
+        "writer_queue_us":distribution(queued), "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
         "writes_count_wait_us_transaction_us":by_operation,
     });
     hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;

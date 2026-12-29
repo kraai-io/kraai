@@ -11,9 +11,7 @@ impl RuntimeHandle {
         session_id: &SessionId,
         environment: Option<Arc<BTreeMap<String, String>>>,
     ) {
-        self.event_tx.release_control(session_id, 0);
         self.event_tx
-            .authorize(session_id, 0, true, environment)
-            .unwrap();
+            .install_test_environment(session_id, environment);
     }
 }

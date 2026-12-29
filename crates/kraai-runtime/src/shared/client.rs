@@ -6,8 +6,9 @@ use std::time::Duration;
 use color_eyre::eyre::{Context, Result, bail, ensure, eyre};
 use futures::{StreamExt, stream};
 use kraai_io::lock::open_private_lock_file;
-use tokio::sync::{mpsc, watch};
-use tokio::time::timeout;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{Instant, sleep, timeout};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::{
@@ -18,16 +19,26 @@ use super::{
 use crate::handle::{Call, Command, RuntimeEventSender};
 use crate::{Event, RuntimeError, RuntimeStartupState};
 
+const MAX_PENDING: usize = 256;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(crate) async fn run(
     options: ClientOptions,
     commands: mpsc::Receiver<Command>,
     events: RuntimeEventSender,
     mut shutdown: watch::Receiver<bool>,
+    disconnect: oneshot::Receiver<oneshot::Sender<()>>,
     startup: watch::Sender<RuntimeStartupState>,
 ) {
     let result = tokio::select! {
         _ = shutdown.changed() => return,
-        result = session(options, commands, &events, &startup) => result,
+        result = async {
+            let stream = timeout(CONNECT_TIMEOUT, connect(options))
+                .await
+                .context("Timed out connecting to Kraai")??;
+            session(stream, commands, &events, disconnect, &startup).await
+        } => result,
     };
     if let Err(error) = result {
         let message = format!("Shared runtime: {error:#}");
@@ -38,18 +49,21 @@ pub(crate) async fn run(
     }
 }
 
+async fn send(writer: &mut (impl AsyncWrite + Unpin + Send), frame: Incoming) -> Result<()> {
+    timeout(WRITE_TIMEOUT, write_frame(writer, &frame))
+        .await
+        .context("Timed out writing to Kraai")?
+}
+
 async fn session(
-    options: ClientOptions,
+    mut stream: impl AsyncRead + AsyncWrite + Unpin + Send,
     mut commands: mpsc::Receiver<Command>,
     events: &RuntimeEventSender,
+    mut disconnect: oneshot::Receiver<oneshot::Sender<()>>,
     startup: &watch::Sender<RuntimeStartupState>,
 ) -> Result<()> {
-    let changed = events.watch_interest();
-    let mut stream = timeout(CONNECT_TIMEOUT, connect(options))
-        .await
-        .context("Timed out connecting to Kraai")??;
-    let mut interest = events.interest();
-    write_frame(&mut stream, &Incoming::Subscribe(interest.clone())).await?;
+    let (mut interest, mut changed) = events.interest();
+    send(&mut stream, Incoming::Subscribe(interest.clone())).await?;
     let (reader, mut writer) = tokio::io::split(stream);
     let frames = stream::try_unfold(reader, |mut reader| async {
         let message = read_frame::<Outgoing>(&mut reader).await?;
@@ -60,61 +74,62 @@ async fn session(
     let mut serial = 0_u64;
     let (cancel, mut cancelled) = mpsc::channel(100);
     let mut closing = None;
+    let mut deadline = std::pin::pin!(sleep(DISCONNECT_TIMEOUT));
     startup.send_replace(RuntimeStartupState::ready());
     loop {
         tokio::select! {
             biased;
-            () = changed.notified(), if closing.is_none() => {
-                let next = events.interest();
+            response = &mut disconnect, if closing.is_none() => {
+                let Ok(response) = response else { return Ok(()) };
+                commands.close();
+                send(&mut writer, Incoming::Disconnect).await?;
+                closing = Some(response);
+                deadline.as_mut().reset(Instant::now() + DISCONNECT_TIMEOUT);
+            }
+            () = &mut deadline, if closing.is_some() => bail!("Timed out disconnecting from Kraai"),
+            Some(()) = changed.next(), if closing.is_none() => {
+                let (next, changes) = events.interest();
+                changed = changes;
                 if next != interest {
-                    write_frame(&mut writer, &Incoming::Subscribe(next.clone())).await?;
+                    send(&mut writer, Incoming::Subscribe(next.clone())).await?;
                     interest = next;
                 }
             }
             Some(id) = cancelled.recv(), if closing.is_none() => {
                 if pending.contains_key(&id) {
-                    write_frame(&mut writer, &Incoming::Cancel(id)).await?;
+                    send(&mut writer, Incoming::Cancel(id)).await?;
                 }
             }
-            command = commands.recv(), if closing.is_none() && pending.len() < 256 => {
-                match command {
-                    Some(Command::Shutdown {response}) => {
-                        closing = Some(response);
-                        write_frame(&mut writer, &Incoming::Disconnect).await?;
-                    }
-                    None => return Ok(()),
-                    Some(command) => {
-                        let Some(Call {request, complete, cancel: token}) = command.into_call() else {
-                            bail!("Unsupported runtime command");
-                        };
-                        if token.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
-                            complete(Err(RuntimeError::conflict("Message was cancelled before its turn started")));
-                            continue;
-                        }
-                        serial += 1;
-                        let id = serial;
-                        let cancellation = token.map(|token| {
-                            let cancel = cancel.clone();
-                            AbortOnDropHandle::new(tokio::spawn(async move {
-                                token.cancelled().await;
-                                let _ = cancel.send(id).await;
-                            }))
-                        });
-                        pending.insert(id, (complete, cancellation));
-                        write_frame(&mut writer, &Incoming::Request(id, request)).await?;
-                    }
+            command = commands.recv(), if closing.is_none() && pending.len() < MAX_PENDING => {
+                let Some(command) = command else { return Ok(()) };
+                let Some(Call {request, complete, cancel: token}) = command.into_call() else {
+                    bail!("Unsupported runtime command");
+                };
+                if token.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+                    complete(Err(RuntimeError::conflict("Message was cancelled before its turn started")));
+                    continue;
                 }
+                serial += 1;
+                let id = serial;
+                let cancellation = token.map(|token| {
+                    let cancel = cancel.clone();
+                    AbortOnDropHandle::new(tokio::spawn(async move {
+                        token.cancelled().await;
+                        let _ = cancel.send(id).await;
+                    }))
+                });
+                pending.insert(id, (complete, cancellation));
+                send(&mut writer, Incoming::Request(id, request)).await?;
             }
             Some(frame) = frames.next() => match frame? {
-                Outgoing::Event(event) => events.forward(*event),
+                Outgoing::Event(event) => events.forward(std::sync::Arc::unwrap_or_clone(event)),
                 Outgoing::Response(id, result) => {
                     let (complete, _) = pending.remove(&id).ok_or_else(|| eyre!("Unknown runtime response"))?;
                     complete(result);
                 }
                 Outgoing::Disconnected => {
-                    if let Some(Some(done)) = closing {
-                        let _ = done.send(Ok(()));
-                    }
+                    let done = closing.ok_or_else(|| eyre!("Unexpected runtime disconnect"))?;
+                    let _ = done.send(());
                     return Ok(());
                 }
                 Outgoing::Started(_) => bail!("Unexpected runtime startup"),
@@ -139,6 +154,9 @@ fn prepare(options: ClientOptions) -> Result<(PathBuf, Hello)> {
         .or_else(|| std::env::var_os("KRAAI_MCP_CONFIG").map(PathBuf::from))
         .unwrap_or_else(|| root.join("mcp.toml"));
     let configuration = Configuration {
+        agent_profiles: std::env::var_os("KRAAI_AGENT_PROFILES")
+            .map(std::path::absolute)
+            .transpose()?,
         provider_config: std::path::absolute(provider_config)?,
         mcp_config: std::path::absolute(mcp_config)?,
         nushell_host: options.nushell_host,
@@ -244,3 +262,6 @@ fn retryable(error: &std::io::Error) -> bool {
             | ErrorKind::WouldBlock
     )
 }
+
+#[cfg(test)]
+mod tests;

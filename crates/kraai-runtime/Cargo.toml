@@ -28,8 +28,8 @@ async-trait.workspace = true
 color-eyre.workspace = true
 futures.workspace = true
 notify.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 toml.workspace = true

@@ -45,6 +45,10 @@ pub struct Harness {
 
 impl Harness {
     pub async fn new(replies: Vec<Reply>) -> Self {
+        Self::new_with_env(replies, &[]).await
+    }
+
+    pub async fn new_with_env(replies: Vec<Reply>, env: &[(&str, &str)]) -> Self {
         let root = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -136,7 +140,8 @@ supports_images = true
         )
         .await
         .unwrap();
-        let (child, input, output) = Self::spawn(root.path());
+        let (child, input, output) =
+            Self::spawn(root.path(), Some("mock"), Some("mock-model"), &[], env);
         Self {
             root,
             child,
@@ -148,23 +153,12 @@ supports_images = true
         }
     }
 
-    fn spawn(root: &std::path::Path) -> (Child, ChildStdin, BufReader<ChildStdout>) {
-        Self::spawn_with_selection(root, Some("mock"), Some("mock-model"))
-    }
-
-    fn spawn_with_selection(
-        root: &std::path::Path,
-        provider: Option<&str>,
-        model: Option<&str>,
-    ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
-        Self::spawn_with_options(root, provider, model, &[])
-    }
-
-    fn spawn_with_options(
+    fn spawn(
         root: &std::path::Path,
         provider: Option<&str>,
         model: Option<&str>,
         options: &[&str],
+        env: &[(&str, &str)],
     ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kraai-acp"));
         if let Some(provider) = provider {
@@ -181,6 +175,7 @@ supports_images = true
             .arg(root.join("state"))
             .arg("--provider-config")
             .arg(root.join("providers.toml"))
+            .envs(env.iter().copied())
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -300,8 +295,7 @@ supports_images = true
         options: &[&str],
     ) {
         self.stop().await;
-        let (child, input, output) =
-            Self::spawn_with_options(self.root.path(), provider, model, options);
+        let (child, input, output) = Self::spawn(self.root.path(), provider, model, options, &[]);
         self.child = child;
         self.input = Some(input);
         self.output = output;

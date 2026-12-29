@@ -48,6 +48,7 @@ async fn restart_after_pending_approval_waits_for_the_next_prompt() {
                 == Some(&json!("After restart")))
     );
     assert_eq!(harness.model_requests.load(Ordering::SeqCst), 2);
+    harness.stop().await;
     let persistence = kraai_persistence::Persistence::open(&harness.root.path().join("state/data"))
         .await
         .unwrap();
@@ -61,5 +62,4 @@ async fn restart_after_pending_approval_waits_for_the_next_prompt() {
         executions.first().and_then(|execution| execution.status),
         Some(kraai_execution_types::ScriptExecutionStatus::Cancelled)
     );
-    harness.stop().await
 }

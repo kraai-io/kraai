@@ -188,6 +188,7 @@ impl AgentManager {
                 },
                 message: Arc::new(message),
                 text_item_ids: HashMap::new(),
+                publish_deltas: !self.persistence.sessions().exclusive(),
                 pending_deltas: Vec::new(),
                 first_pending_sequence: 0,
                 sealed_deltas: 0,
@@ -215,7 +216,7 @@ impl AgentManager {
     }
 
     pub async fn discard_streaming_state(&self, session_id: &SessionId) {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         self.streaming_messages
             .write()
             .await
@@ -318,7 +319,7 @@ impl AgentManager {
     }
 
     pub async fn complete_message(&self, message_id: &MessageId) -> AgentResult<Option<SessionId>> {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         let state = self.streaming_messages.write().await.remove(message_id);
         let Some(mut state) = state else {
             return Ok(None);
@@ -341,7 +342,7 @@ impl AgentManager {
         &self,
         message_id: &MessageId,
     ) -> AgentResult<Option<SessionId>> {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         let state = self.streaming_messages.write().await.remove(message_id);
         let Some(state) = state else {
             return Ok(None);
@@ -387,7 +388,7 @@ impl AgentManager {
         message_id: &MessageId,
         status: MessageStatus,
     ) -> AgentResult<Option<CancelledStreamResult>> {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         let state = self.streaming_messages.write().await.remove(message_id);
         let Some(mut state) = state else {
             return Ok(None);
@@ -543,8 +544,16 @@ impl AgentManager {
 }
 
 impl AgentManager {
+    async fn publication_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if self.persistence.sessions().exclusive() {
+            None
+        } else {
+            Some(self.streaming_persistence.lock().await)
+        }
+    }
+
     pub async fn publish_streaming_snapshots(&self) -> Vec<(SessionId, AgentError)> {
-        let _persistence = self.streaming_persistence.lock().await;
+        let _persistence = self.publication_guard().await;
         let batches: Vec<_> = self
             .streaming_messages
             .write()

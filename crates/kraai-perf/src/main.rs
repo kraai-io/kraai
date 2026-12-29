@@ -29,12 +29,7 @@ fn main() -> Result<()> {
             options: Vec::new(),
         };
         if shared {
-            let client = kraai_runtime::RuntimeClient {
-                storage_root: Some(kraai_perf::storage(directory)),
-                provider_config_path: Some(kraai_perf::provider_config(directory)),
-                script_runtime_roots: Some(kraai_perf::script_runtime_roots()),
-                ..Default::default()
-            };
+            let client = kraai_perf::client(directory);
             let program = std::env::current_exe()?;
             return kraai_acp::run_stdio(
                 |executor| client.connect_shared_on(executor, program),
@@ -89,12 +84,8 @@ fn run_terminal(directory: &Path, message: Option<String>) -> Result<()> {
         rustix::process::setsid()?;
         rustix::process::ioctl_tiocsctty(std::io::stdin())?;
     }
-    let builder = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(kraai_perf::runtime(directory))?;
     kraai_tui::run(
-        builder.use_current_executable_as_nushell_host().build(),
+        kraai_perf::client(directory).connect_shared(std::env::current_exe()?),
         StartupOptions {
             agent_profile_id: Some(kraai_perf::PROFILE.into()),
             message,

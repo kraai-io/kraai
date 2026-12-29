@@ -22,10 +22,9 @@ pub(crate) struct RuntimeEventSender {
     state: Arc<Mutex<EventState>>,
 }
 
-struct Controller {
-    connection: u64,
-    environment: Arc<BTreeMap<String, String>>,
-}
+mod control;
+use control::Controller;
+pub(crate) use control::Reservation;
 
 struct EventState {
     routes: Routes,
@@ -122,14 +121,38 @@ impl RuntimeEventSender {
             sequence: state.sequence,
             event,
         };
+        if state.routes.is_empty() {
+            Self::deliver(state, event);
+            return;
+        }
+        let event = Arc::new(event);
         if let Event::ScriptApprovalRequested { session_id, .. } = &event.event {
             if let Some(owner) = state.controllers.get(session_id) {
                 state.routes.approval(owner.connection, &event);
             }
         } else {
-            state.routes.publish(&event);
+            state.routes.publish(&event, None);
         }
-        Self::deliver(state, event);
+        if state.tx.is_some()
+            || !state.sessions.is_empty()
+            || matches!(
+                event.event,
+                Event::TurnTimingChanged { .. } | Event::ConfigLoaded | Event::ModelsUpdated
+            )
+        {
+            Self::deliver(state, Arc::unwrap_or_clone(event));
+        }
+    }
+
+    pub(crate) fn notify_observers(&self, session_id: SessionId, origin: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sequence += 1;
+        let event = Arc::new(RuntimeEvent {
+            sequence: state.sequence,
+            event: Event::HistoryUpdated { session_id },
+        });
+        state.routes.publish(&event, Some(origin));
+        drop(state);
     }
 
     pub(crate) fn forward(&self, event: RuntimeEvent) {
@@ -241,74 +264,6 @@ impl RuntimeEventSender {
         }
     }
 
-    pub(crate) fn authorize(
-        &self,
-        session: &SessionId,
-        connection: u64,
-        exclusive: bool,
-        claim: Option<Arc<BTreeMap<String, String>>>,
-    ) -> crate::RuntimeResult<bool> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(owner) = state.controllers.get(session) {
-            if owner.connection == connection {
-                return Ok(true);
-            }
-            if exclusive {
-                return Err(crate::RuntimeError::conflict(
-                    "Session is controlled by another frontend",
-                ));
-            }
-            return Ok(false);
-        }
-        let Some(environment) = claim else {
-            return Ok(false);
-        };
-        state.controllers.insert(
-            session.clone(),
-            Controller {
-                connection,
-                environment,
-            },
-        );
-        drop(state);
-        Ok(true)
-    }
-
-    pub(crate) fn controlled_sessions(&self, connection: u64) -> Vec<SessionId> {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .controllers
-            .iter()
-            .filter(|(_, owner)| owner.connection == connection)
-            .map(|(session, _)| session.clone())
-            .collect()
-    }
-
-    pub(crate) fn release_control(&self, session: &SessionId, connection: u64) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state
-            .controllers
-            .get(session)
-            .is_some_and(|owner| owner.connection == connection)
-        {
-            state.controllers.remove(session);
-        }
-        drop(state);
-    }
-
-    pub(crate) fn client_environment(
-        &self,
-        session: &SessionId,
-    ) -> Option<Arc<BTreeMap<String, String>>> {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .controllers
-            .get(session)
-            .map(|owner| owner.environment.clone())
-    }
-
     pub(crate) fn clear_outcome(&self, session_id: &SessionId) {
         self.state
             .lock()
@@ -389,26 +344,40 @@ impl RuntimeEventSender {
             .remove(id);
     }
 
-    pub(crate) fn watch_interest(&self) -> Arc<tokio::sync::Notify> {
+    pub(crate) fn interest(&self) -> (Interest, impl futures::Stream<Item = ()> + Send + Unpin) {
+        use futures::{FutureExt, future::BoxFuture, stream::FuturesUnordered};
+
+        fn watch<T: Send + 'static>(
+            sender: &broadcast::Sender<T>,
+            changes: &FuturesUnordered<BoxFuture<'static, ()>>,
+        ) -> bool {
+            if sender.receiver_count() == 0 {
+                return false;
+            }
+            let sender = sender.clone();
+            changes.push(async move { sender.closed().await }.boxed());
+            true
+        }
+
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state
+        let changed = state
             .interest_changed
             .get_or_insert_with(Arc::default)
-            .clone()
-    }
-
-    pub(crate) fn interest(&self) -> Interest {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        Interest {
-            global: state.tx.as_ref().is_some_and(|tx| tx.receiver_count() != 0),
-            config: state.config_updates.receiver_count() != 0,
+            .clone();
+        let changes = FuturesUnordered::new();
+        changes.push(changed.notified_owned().boxed());
+        let interest = Interest {
+            global: state.tx.as_ref().is_some_and(|tx| watch(tx, &changes)),
+            config: watch(&state.config_updates, &changes),
             sessions: state
                 .sessions
                 .iter()
-                .filter(|(_, sender)| sender.receiver_count() > 0)
+                .filter(|(_, sender)| watch(sender, &changes))
                 .map(|(id, _)| id.clone())
                 .collect(),
-        }
+        };
+        drop(state);
+        (interest, changes)
     }
 
     pub(crate) fn subscribe_config(&self) -> broadcast::Receiver<()> {

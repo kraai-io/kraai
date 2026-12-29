@@ -10,7 +10,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::support::{Harness, prompt};
 
-struct Client {
+pub(crate) struct Client {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
@@ -18,12 +18,17 @@ struct Client {
 
 impl Client {
     fn spawn(root: &Path) -> Self {
+        Self::spawn_with_env(root, &[])
+    }
+
+    pub(crate) fn spawn_with_env(root: &Path, env: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kraai-acp"))
             .args(["--provider", "mock", "--model", "mock-model"])
             .arg("--storage-root")
             .arg(root.join("state"))
             .arg("--provider-config")
             .arg(root.join("providers.toml"))
+            .envs(env.iter().copied())
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -37,7 +42,7 @@ impl Client {
         }
     }
 
-    fn activate(mut self, harness: &mut Harness) -> Self {
+    pub(crate) fn activate(mut self, harness: &mut Harness) -> Self {
         std::mem::swap(&mut self.child, &mut harness.child);
         std::mem::swap(&mut self.input, &mut harness.input);
         std::mem::swap(&mut self.output, &mut harness.output);
@@ -195,5 +200,175 @@ async fn observer_cannot_answer_another_clients_approval_and_can_resume_after_di
             .load(std::sync::atomic::Ordering::SeqCst),
         2
     );
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn idle_observer_can_reload_and_follow_the_owners_next_turn() {
+    let mut harness = Harness::new(vec!["First".into(), "Second".into()]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    assert_reply(&mut harness, &session, "First").await;
+    let owner = Client::spawn(harness.root.path()).activate(&mut harness);
+    harness.initialize().await;
+    for id in [1, 2] {
+        let loaded = harness.load_session(&session, id).await;
+        assert!(loaded.last().unwrap().get("result").is_some(), "{loaded:?}");
+    }
+    let observer = owner.activate(&mut harness);
+    assert_reply(&mut harness, &session, "Second").await;
+    let owner = observer.activate(&mut harness);
+    harness
+        .until(|value| value.pointer("/params/update/content/text") == Some(&json!("Second")))
+        .await;
+    harness.stop().await;
+    owner.activate(&mut harness);
+    harness.stop().await;
+}
+
+fn runtime(harness: &Harness) -> kraai_runtime::RuntimeHandle {
+    kraai_runtime::RuntimeClient {
+        storage_root: Some(harness.root.path().join("state")),
+        provider_config_path: Some(harness.root.path().join("providers.toml")),
+        ..Default::default()
+    }
+    .connect_shared_on(
+        &tokio::runtime::Handle::current(),
+        env!("CARGO_BIN_EXE_kraai-acp").into(),
+    )
+}
+
+#[tokio::test]
+async fn rejected_prompt_and_explicit_close_allow_handoff_without_disconnect() {
+    let mut harness = Harness::new(vec!["Valid".into(), "Resumed".into()]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    let id = kraai_types::SessionId::new(session.as_str());
+    let first = runtime(&harness);
+    let second = runtime(&harness);
+    assert!(
+        first
+            .send_message(
+                id.clone(),
+                "invalid".into(),
+                "mock-model".into(),
+                "missing".into(),
+                Default::default()
+            )
+            .await
+            .is_err()
+    );
+    let mut events = second.subscribe_session(&id);
+    second
+        .send_message(
+            id.clone(),
+            "valid".into(),
+            "mock-model".into(),
+            "mock".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    hang_guard(async {
+        while !matches!(
+            events.recv().await.unwrap().event,
+            kraai_runtime::Event::TurnCompleted { .. }
+        ) {}
+    })
+    .await
+    .unwrap();
+    assert!(
+        first
+            .get_session_snapshot(id.clone())
+            .await
+            .unwrap()
+            .read_only
+    );
+    second.close_session(id.clone()).await.unwrap();
+    assert!(
+        !first
+            .get_session_snapshot(id.clone())
+            .await
+            .unwrap()
+            .read_only
+    );
+    assert_reply(&mut harness, &session, "Resumed").await;
+    assert!(second.get_session_snapshot(id).await.unwrap().read_only);
+    first.shutdown().await.unwrap();
+    second.shutdown().await.unwrap();
+    harness.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+mod crash;
+
+#[tokio::test]
+async fn relative_global_profiles_are_resolved_at_the_launcher_and_checked_on_attach() {
+    let mut harness =
+        Harness::new_with_env(vec![], &[("KRAAI_AGENT_PROFILES", "first.toml")]).await;
+    harness.install_profile().await;
+    let root = harness.root.path();
+    std::fs::rename(root.join(".kraai/agents.toml"), root.join("first.toml")).unwrap();
+    std::fs::write(
+        root.join("second.toml"),
+        std::fs::read_to_string(root.join("first.toml"))
+            .unwrap()
+            .replace("Workspace Test", "Other profile"),
+    )
+    .unwrap();
+    harness.initialize().await;
+    let created = harness
+        .request(
+            1,
+            "session/new",
+            json!({"cwd":harness.root.path(),"mcpServers":[]}),
+        )
+        .await;
+    assert!(
+        created.last().unwrap()["result"]
+            .to_string()
+            .contains("Workspace Test"),
+        "{created:?}"
+    );
+    let mut rejected = Client::spawn_with_env(
+        harness.root.path(),
+        &[("KRAAI_AGENT_PROFILES", "second.toml")],
+    );
+    let status = hang_guard(rejected.child.wait()).await.unwrap().unwrap();
+    assert!(!status.success());
+    harness.session().await;
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn observers_see_metadata_commits_without_polling() {
+    let mut harness = Harness::new(Vec::new()).await;
+    harness.initialize().await;
+    let session = kraai_types::SessionId::new(harness.session().await);
+    let first = runtime(&harness);
+    let second = runtime(&harness);
+    let mut observed = second.subscribe_session(&session);
+    assert!(second.load_session(session.clone()).await.unwrap());
+    let workspace = harness.root.path().join("somewhere");
+    std::fs::create_dir(&workspace).unwrap();
+    first
+        .set_workspace_dir(session.clone(), workspace.display().to_string())
+        .await
+        .unwrap();
+    hang_guard(async {
+        while !matches!(
+            observed.recv().await.unwrap().event,
+            kraai_runtime::Event::HistoryUpdated { .. }
+        ) {}
+    })
+    .await
+    .unwrap();
+    let after = second.get_workspace_state(session).await.unwrap().unwrap();
+    assert_eq!(
+        Path::new(&after.workspace_dir).canonicalize().unwrap(),
+        workspace.canonicalize().unwrap()
+    );
+    first.shutdown().await.unwrap();
+    second.shutdown().await.unwrap();
     harness.stop().await;
 }

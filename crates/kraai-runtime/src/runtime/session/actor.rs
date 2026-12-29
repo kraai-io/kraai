@@ -42,11 +42,11 @@ pub(crate) enum SessionMessage {
         response: Responder<()>,
     },
     PendingScript {
-        controller: bool,
+        connection: Option<u64>,
         response: Responder<Option<PendingScriptInfo>>,
     },
     Snapshot {
-        controller: bool,
+        connection: Option<u64>,
         response: Responder<SessionSnapshot>,
     },
     SetMcpServers {
@@ -282,7 +282,11 @@ impl SessionActor {
                 exit = self.handle(message).await;
             }
             // After the message's events, so clients that stop at idle already saw how a turn ended.
+            let was_running = self.published.1;
             self.publish_state();
+            if was_running && !self.published.1 && !self.stopping {
+                self.runtime.release_closed_session(&self.session_id).await;
+            }
             if exit || (self.stopping && !self.has_child()) {
                 break;
             }
@@ -333,18 +337,24 @@ impl SessionActor {
             }
             SessionMessage::PendingScript {
                 response,
-                controller,
+                connection,
             } => {
-                let _ = response.send(Ok(if controller {
-                    self.pending_script_info()
-                } else {
-                    None
-                }));
+                let _ = response.send(Ok(
+                    if !self
+                        .runtime
+                        .event_tx
+                        .read_only(&self.session_id, connection)
+                    {
+                        self.pending_script_info()
+                    } else {
+                        None
+                    },
+                ));
             }
             SessionMessage::Snapshot {
                 response,
-                controller,
-            } => self.snapshot(response, controller).await,
+                connection,
+            } => self.snapshot(response, connection).await,
             SessionMessage::SetMcpServers { config, response } => {
                 let result = self.set_mcp_servers(config).await;
                 let _ = response.send(result.map_err(RuntimeError::from));

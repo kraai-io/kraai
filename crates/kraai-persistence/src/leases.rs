@@ -107,7 +107,36 @@ impl SqliteSessionStore {
             .await
     }
 
+    pub fn exclusive(&self) -> bool {
+        self.database.leases().exclusive
+    }
+
+    pub async fn resume_unfinished_turns(&self) -> Result<Vec<SessionId>> {
+        ensure!(self.exclusive(), "Recovery requires exclusive access");
+        self.database
+            .read(|connection, leases| {
+                let mut statement = connection.prepare(
+                    "SELECT id, lease_token FROM sessions WHERE lease_active = 1 ORDER BY id",
+                )?;
+                let rows = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                let mut sessions = Vec::new();
+                for row in rows {
+                    let (id, token) = row?;
+                    let session = crate::database::parse_session_id(id)?;
+                    leases.insert(session.clone(), token);
+                    sessions.push(session);
+                }
+                Ok(sessions)
+            })
+            .await
+    }
+
     pub async fn ensure_writable(&self, session_id: &SessionId) -> Result<()> {
+        if self.exclusive() {
+            return Ok(());
+        }
         let session = session_id.clone();
         self.database
             .read(move |connection, leases| {
@@ -120,6 +149,9 @@ impl SqliteSessionStore {
         let Some(expected) = self.database.leases().get(session_id) else {
             return Ok(false);
         };
+        if self.exclusive() {
+            return Ok(true);
+        }
         let session = session_id.clone();
         self.database
             .read(move |connection, _| {
@@ -135,11 +167,35 @@ impl SqliteSessionStore {
     }
 
     pub async fn claim_turn(&self, session_id: &SessionId) -> Result<()> {
+        if self.exclusive() {
+            let session = session_id.clone();
+            let token = self
+                .database
+                .transaction(move |connection, _| {
+                    connection
+                        .prepare_cached(
+                            "UPDATE sessions SET lease_active = 1, lease_expires_at = 0,
+                     lease_token = lease_token + 1, revision = revision + 1
+                     WHERE id = ?1 AND NOT lease_active RETURNING lease_token",
+                        )?
+                        .query_row([session.as_str()], |row| row.get::<_, i64>(0))
+                        .optional()?
+                        .ok_or_else(|| {
+                            eyre!(kraai_execution_types::DomainError::conflict(format!(
+                                "Session {session} is missing or already active"
+                            )))
+                        })
+                })
+                .await?;
+            self.database.leases().insert(session_id.clone(), token);
+            return Ok(());
+        }
         self.claim_turn_for(session_id, self.turn_lease_duration)
             .await
     }
 
     pub async fn claim_turn_for(&self, session_id: &SessionId, duration: Duration) -> Result<()> {
+        ensure!(!self.exclusive(), "Timed leases require a shared database");
         ensure!(!duration.is_zero(), "Lease duration must be positive");
         let session = session_id.clone();
         self.database
@@ -284,6 +340,26 @@ impl SqliteSessionStore {
 
     async fn release(&self, session_id: &SessionId, turn_timer: Option<String>) -> Result<bool> {
         let session = session_id.clone();
+        if self.exclusive() {
+            let Some(token) = self.database.leases().get(&session) else {
+                return Ok(false);
+            };
+            let released = self
+                .database
+                .transaction(move |connection, _| {
+                    let updated = connection
+                        .prepare_cached(
+                            "UPDATE sessions SET lease_active = 0, revision = revision + 1,
+                     turn_timer = COALESCE(?3, turn_timer)
+                     WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
+                        )?
+                        .execute(params![session.as_str(), token, turn_timer])?;
+                    Ok(updated == 1)
+                })
+                .await?;
+            self.database.leases().remove(session_id);
+            return Ok(released);
+        }
         self.database
             .run(move |connection, leases| {
                 let Some(expected) = leases.remove(&session) else {
@@ -308,22 +384,30 @@ impl SqliteSessionStore {
             return Ok(());
         };
         let session = session_id.clone();
-        self.database
-            .run(move |connection, leases| {
-                if leases.get(&session) != Some(expected) {
-                    return Ok(());
-                }
-                write_transaction(connection, "save_turn_timer", |transaction| {
-                    transaction
-                        .prepare_cached(
-                            "UPDATE sessions SET turn_timer = ?3
-                             WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
-                        )?
-                        .execute(params![session.as_str(), expected, turn_timer])?;
+        let save = move |transaction: &rusqlite::Transaction<'_>| {
+            transaction
+                .prepare_cached(
+                    "UPDATE sessions SET turn_timer = ?3
+                 WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
+                )?
+                .execute(params![session.as_str(), expected, turn_timer])?;
+            Ok(())
+        };
+        if self.exclusive() {
+            self.database
+                .transaction(move |transaction, _| save(transaction))
+                .await
+        } else {
+            let session = session_id.clone();
+            self.database
+                .run(move |connection, leases| {
+                    if leases.get(&session) == Some(expected) {
+                        write_transaction(connection, "save_turn_timer", save)?;
+                    }
                     Ok(())
                 })
-            })
-            .await
+                .await
+        }
     }
 
     pub fn owned_sessions(&self) -> Vec<SessionId> {

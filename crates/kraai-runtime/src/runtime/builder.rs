@@ -112,8 +112,14 @@ impl RuntimeClient {
             nushell_host: self.nushell_host_path,
         };
         let report = startup_tx.clone();
-        let client =
-            crate::shared::client::run(options, command_rx, event_tx, shutdown_rx, startup_tx);
+        let client = crate::shared::client::run(
+            options,
+            command_rx,
+            event_tx,
+            shutdown_rx,
+            lifecycle.client_disconnect(),
+            startup_tx,
+        );
         match executor {
             Some(executor) => lifecycle.set_task(executor.spawn(client)),
             None => lifecycle.set_thread(std::thread::spawn(move || {
@@ -341,7 +347,13 @@ impl RuntimeBuilder {
         }
         let data_dir = storage_root.join("data");
         let (persistence, setup) = tokio::join!(
-            kraai_persistence::Persistence::open(&data_dir),
+            async {
+                if host_options.expose.is_some() {
+                    kraai_persistence::Persistence::open_exclusive(&data_dir).await
+                } else {
+                    kraai_persistence::Persistence::open(&data_dir).await
+                }
+            },
             host_options.providers.load(&storage_root),
         );
         let persistence = persistence.wrap_err("Failed to initialize persistence layer")?;

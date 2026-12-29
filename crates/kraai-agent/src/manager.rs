@@ -192,6 +192,7 @@ struct StreamingMessageState {
     previous_title: Option<String>,
     message: Arc<Message>,
     text_item_ids: HashMap<String, usize>,
+    publish_deltas: bool,
     pending_deltas: Vec<kraai_persistence::StreamDelta>,
     first_pending_sequence: u64,
     sealed_deltas: usize,
@@ -206,7 +207,9 @@ struct StreamingMessageState {
 impl StreamingMessageState {
     fn record(&mut self, delta: kraai_persistence::StreamDelta) -> Result<()> {
         delta.apply(Arc::make_mut(&mut self.message))?;
-        self.queue_delta(delta);
+        if self.publish_deltas {
+            self.queue_delta(delta);
+        }
         Ok(())
     }
 

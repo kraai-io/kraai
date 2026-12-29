@@ -32,7 +32,7 @@ impl SessionActor {
     pub(super) async fn snapshot(
         &mut self,
         response: Responder<SessionSnapshot>,
-        controller: bool,
+        connection: Option<u64>,
     ) {
         let captured = match self.capture_snapshot().await {
             Ok(captured) => captured,
@@ -41,13 +41,18 @@ impl SessionActor {
                 return;
             }
         };
+        let read_only = self
+            .runtime
+            .event_tx
+            .read_only(&self.session_id, connection);
         let execution_store = self.runtime.execution_store.clone();
         let session_id = self.session_id.clone();
         tokio::spawn(async move {
             let result = finish_snapshot(captured, execution_store, &session_id)
                 .await
                 .map(|mut snapshot| {
-                    if !controller {
+                    if read_only {
+                        snapshot.read_only = true;
                         snapshot.pending_script = None;
                     }
                     snapshot
@@ -61,13 +66,19 @@ impl SessionActor {
         let guard = barrier.write().await;
         let turn = self.runtime.event_tx.turn_snapshot(&self.session_id);
         let store = &self.runtime.session_store;
-        let observation = store.observe(&self.session_id).await?;
-        if let Some(observation) = &observation {
+        let owns_turn = store.owns_turn(&self.session_id).await?;
+        let observation = if store.exclusive() && owns_turn {
+            None
+        } else {
+            store.observe(&self.session_id).await?
+        };
+        if !store.exclusive()
+            && let Some(observation) = &observation
+        {
             self.runtime
                 .observed_sessions
                 .snapshot(&self.session_id, observation.clone());
         }
-        let owns_turn = store.owns_turn(&self.session_id).await?;
         let foreign_owner = observation
             .as_ref()
             .is_some_and(|observation| observation.lease_active)
@@ -176,6 +187,7 @@ async fn finish_snapshot(
     let tip = session.tip_id.clone().map(MessageId::new);
     let (history, older_history) = latest_history(data.history, tip.as_ref());
     Ok(SessionSnapshot {
+        read_only: foreign_owner,
         requests: data.requests,
         turn_timer,
         event_sequence,

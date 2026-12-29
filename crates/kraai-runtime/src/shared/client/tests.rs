@@ -1,0 +1,148 @@
+use std::sync::Arc;
+
+use kraai_test_support::hang_guard;
+use kraai_types::SessionId;
+use tokio::io::{AsyncReadExt, DuplexStream};
+
+use super::*;
+use crate::RuntimeHandle;
+use crate::handle::RuntimeLifecycle;
+use crate::shared::Interest;
+
+async fn next(server: &mut DuplexStream) -> Incoming {
+    hang_guard(read_frame(server)).await.unwrap().unwrap()
+}
+
+async fn subscription(server: &mut DuplexStream) -> Interest {
+    let Incoming::Subscribe(interest) = next(server).await else {
+        panic!("expected subscription");
+    };
+    interest
+}
+
+async fn client() -> (RuntimeHandle, DuplexStream) {
+    let (stream, mut server) = tokio::io::duplex(256);
+    let (command_tx, commands) = mpsc::channel(1);
+    let (startup, startup_rx) = watch::channel(RuntimeStartupState::Starting);
+    let (shutdown, _) = watch::channel(false);
+    let lifecycle = Arc::new(RuntimeLifecycle::new(shutdown));
+    let disconnect = lifecycle.client_disconnect();
+    let events = RuntimeEventSender::new(1);
+    let handle = RuntimeHandle {
+        command_tx,
+        event_tx: events.clone(),
+        lifecycle: Some(lifecycle.clone()),
+        startup_rx,
+    };
+    lifecycle.set_task(tokio::spawn(async move {
+        if let Err(error) = session(stream, commands, &events, disconnect, &startup).await {
+            startup.send_replace(RuntimeStartupState::Failed(error.to_string()));
+        }
+    }));
+    assert!(subscription(&mut server).await == Interest::default());
+    assert_eq!(
+        handle.wait_for_startup().await.unwrap(),
+        RuntimeStartupState::ready()
+    );
+    (handle, server)
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnect_bypasses_full_queues_and_waits_for_acknowledgement() {
+    let (handle, mut server) = client().await;
+    let mut replies = Vec::new();
+    for _ in 0..=MAX_PENDING {
+        let (response, reply) = oneshot::channel();
+        handle
+            .command_tx
+            .try_send(Command::ListSessions { response })
+            .unwrap();
+        replies.push(reply);
+        if replies.len() <= MAX_PENDING {
+            assert!(matches!(next(&mut server).await, Incoming::Request(..)));
+        }
+    }
+    assert_eq!(handle.command_tx.capacity(), 0);
+    let mut shutdown = std::pin::pin!(handle.shutdown());
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    assert!(matches!(next(&mut server).await, Incoming::Disconnect));
+
+    let empty_list = serde_json::from_str("[]").unwrap();
+    write_frame(&mut server, &Outgoing::Response(1, Ok(empty_list)))
+        .await
+        .unwrap();
+    let mut replies = replies.into_iter();
+    assert!(
+        hang_guard(replies.next().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    write_frame(&mut server, &Outgoing::Disconnected)
+        .await
+        .unwrap();
+    hang_guard(shutdown).await.unwrap().unwrap();
+    for reply in replies {
+        assert!(reply.await.is_err());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_request_write_cannot_block_shutdown() {
+    let (handle, mut server) = client().await;
+    let (response, reply) = oneshot::channel();
+    handle
+        .command_tx
+        .try_send(Command::ImportImage {
+            bytes: vec![0; 1024],
+            response,
+        })
+        .unwrap();
+    assert!(hang_guard(server.read_u32()).await.unwrap().unwrap() > 256);
+    assert!(hang_guard(handle.shutdown()).await.unwrap().is_err());
+    assert!(reply.await.is_err());
+    assert!(
+        matches!(handle.startup_status(), RuntimeStartupState::Failed(error) if error.contains("Timed out writing"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_disconnect_acknowledgement_fails_shutdown() {
+    let (handle, mut server) = client().await;
+    let mut shutdown = std::pin::pin!(handle.shutdown());
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    assert!(matches!(next(&mut server).await, Incoming::Disconnect));
+    assert!(hang_guard(shutdown).await.unwrap().is_err());
+    assert!(
+        matches!(handle.startup_status(), RuntimeStartupState::Failed(error) if error.contains("Timed out disconnecting"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_last_receivers_updates_idle_subscriptions() {
+    let (handle, mut server) = client().await;
+    let id = SessionId::new("session");
+    let global = handle.subscribe();
+    let other = global.resubscribe();
+    let config = handle.subscribe_config();
+    let session = handle.subscribe_session(&id);
+    let mut expected = Interest {
+        global: true,
+        config: true,
+        sessions: [id].into(),
+    };
+    assert!(subscription(&mut server).await == expected);
+
+    drop(global);
+    drop(session);
+    expected.sessions.clear();
+    assert!(subscription(&mut server).await == expected);
+    drop(other);
+    expected.global = false;
+    assert!(subscription(&mut server).await == expected);
+    drop(config);
+    assert!(subscription(&mut server).await == Interest::default());
+}

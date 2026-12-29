@@ -505,6 +505,7 @@ path = \"inherit\"\n",
         let runtime_for_task = runtime.clone();
         let runtime_task = tokio::spawn(async move {
             let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
+            runtime_for_task.prepare_history().await.unwrap();
             runtime_for_task.serve(command_rx, shutdown_rx).await;
         });
 

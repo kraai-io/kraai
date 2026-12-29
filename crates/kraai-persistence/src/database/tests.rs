@@ -90,20 +90,182 @@ async fn queued_timer_does_not_seek_a_write_lock_after_losing_its_lease() {
     db.run(|connection, _| Ok(connection.busy_timeout(Duration::ZERO)?))
         .await
         .unwrap();
-    let queue = db.queue.get().unwrap().lock().await;
-    let save = sessions.save_turn_timer(&session.id, "stale".into());
-    tokio::pin!(save);
-    tokio::select! {
-        biased;
-        _ = &mut save => panic!("Expected the timer to wait in the writer queue"),
-        () = std::future::ready(()) => {}
-    }
+    let release = pause_writer(&db).await;
+    let save = pending(sessions.save_turn_timer(&session.id, "stale".into()));
     let mut other = Connection::open(&db.path).unwrap();
     let lock = other
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
     db.leases().remove(&session.id).unwrap();
-    drop(queue);
+    release.send(()).unwrap();
     save.await.unwrap();
     lock.rollback().unwrap();
+}
+
+fn pending<F: Future>(future: F) -> std::pin::Pin<Box<F>> {
+    let mut future = Box::pin(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(future.as_mut().poll(&mut context).is_pending());
+    future
+}
+
+async fn pause_writer(database: &Database) -> std::sync::mpsc::Sender<()> {
+    let (started, waiting) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let paused = pending(database.run(move |_, _| {
+        let _ = started.send(());
+        resume.recv()?;
+        Ok(())
+    }));
+    waiting.await.unwrap();
+    drop(paused);
+    release
+}
+
+#[tokio::test]
+async fn grouped_writes_share_a_commit_but_roll_back_independently() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::new(directory.path());
+    let release = pause_writer(&db).await;
+    let observer = Connection::open(&db.path).unwrap();
+    let first = pending(db.transaction(|transaction, _| {
+        write_record(transaction, "test", "value", None, &1)?;
+        Ok("first")
+    }));
+    let failed = pending(db.transaction(|transaction, _| {
+        write_record(transaction, "test", "value", None, &2)?;
+        Err::<(), _>(eyre!("rejected write"))
+    }));
+    let (started, waiting) = tokio::sync::oneshot::channel();
+    let (finish, resume) = std::sync::mpsc::channel();
+    let last = pending(db.transaction(move |transaction, _| {
+        let visible = read_record::<i32>(&observer, "test", "value")?;
+        let previous = read_record::<i32>(transaction, "test", "value")?;
+        write_record(transaction, "test", "value", None, &3)?;
+        let _ = started.send(());
+        resume.recv()?;
+        Ok((visible, previous))
+    }));
+
+    release.send(()).unwrap();
+    waiting.await.unwrap();
+    let first = pending(first);
+    finish.send(()).unwrap();
+    assert_eq!(first.await.unwrap(), "first");
+    assert_eq!(failed.await.unwrap_err().to_string(), "rejected write");
+    assert_eq!(last.await.unwrap(), (None, Some(1)));
+    assert_eq!(
+        db.read(|connection, _| read_record::<i32>(connection, "test", "value"))
+            .await
+            .unwrap(),
+        Some(3)
+    );
+}
+
+#[tokio::test]
+async fn failed_outer_commit_rejects_every_write_and_releases_the_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::new(directory.path());
+    db.run(|connection, _| {
+        connection.execute_batch(
+            "CREATE TABLE parent(id INTEGER PRIMARY KEY);
+             CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let release = pause_writer(&db).await;
+    let first = pending(db.transaction(|transaction, _| {
+        Ok(transaction.execute("INSERT INTO parent VALUES (1)", [])?)
+    }));
+    let second = pending(db.transaction(|transaction, _| {
+        Ok(transaction.execute("INSERT INTO child VALUES (2)", [])?)
+    }));
+    release.send(()).unwrap();
+
+    for result in [first.await, second.await] {
+        let error = result.unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(rusqlite::Error::sqlite_error_code),
+            Some(ErrorCode::ConstraintViolation)
+        );
+    }
+    db.transaction(|transaction, _| {
+        transaction.execute("INSERT INTO parent VALUES (1)", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dropped_callers_and_other_connections_keep_their_places_around_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::new(directory.path());
+    let other = Database::new(directory.path());
+    let release = pause_writer(&db).await;
+    drop(pending(db.transaction(|transaction, _| {
+        write_record(transaction, "test", "value", None, &1)
+    })));
+    let barrier = pending(db.run(|connection, leases| {
+        ensure!(connection.is_autocommit());
+        let previous = read_record::<i32>(connection, "test", "value")?;
+        leases.insert(SessionId::new("session"), 2);
+        Ok(previous)
+    }));
+    let separate = pending(other.transaction(|transaction, leases| {
+        ensure!(leases.get(&SessionId::new("session")).is_none());
+        write_record(transaction, "test", "value", None, &3)
+    }));
+    let last = pending(db.transaction(|transaction, leases| {
+        Ok((
+            leases.get(&SessionId::new("session")),
+            read_record::<i32>(transaction, "test", "value")?,
+        ))
+    }));
+    release.send(()).unwrap();
+    assert_eq!(barrier.await.unwrap(), Some(1));
+    separate.await.unwrap();
+    assert_eq!(last.await.unwrap(), (Some(2), Some(3)));
+}
+
+#[tokio::test]
+async fn close_waits_for_abandoned_work_and_rejects_queued_operations() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::new(directory.path());
+    let release = pause_writer(&db).await;
+    let queued = pending(
+        db.transaction(|transaction, _| write_record(transaction, "test", "value", None, &1)),
+    );
+    let closing = pending(db.close());
+    assert!(db.run(|_, _| Ok(())).await.is_err());
+    release.send(()).unwrap();
+    closing.await.unwrap();
+    assert!(queued.await.is_err());
+    assert!(!directory.path().join("kraai.sqlite3-wal").exists());
+    directory.close().unwrap();
+}
+
+#[tokio::test]
+async fn a_full_group_commits_before_the_next_waiting_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::new(directory.path());
+    let release = pause_writer(&db).await;
+    let observer = Connection::open(&db.path).unwrap();
+    let mut writes = Vec::new();
+    for index in 1..=writer::MAX_GROUP {
+        writes.push(pending(db.transaction(move |transaction, _| {
+            write_record(transaction, "test", "value", None, &index)
+        })));
+    }
+    let next =
+        pending(db.transaction(move |_, _| read_record::<usize>(&observer, "test", "value")));
+    release.send(()).unwrap();
+    for write in writes {
+        write.await.unwrap();
+    }
+    assert_eq!(next.await.unwrap(), Some(writer::MAX_GROUP));
 }

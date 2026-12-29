@@ -25,6 +25,7 @@ impl AgentManager {
         &self,
         session_id: &SessionId,
         config: kraai_mcp::McpConfig,
+        environment: Option<Arc<BTreeMap<String, String>>>,
     ) -> AgentResult<Option<Arc<kraai_mcp::McpManager>>> {
         self.require_session(session_id).await?;
         self.persistence
@@ -39,7 +40,7 @@ impl AgentManager {
         let empty = config.servers.is_empty();
         let mcp = self
             .mcp()
-            .with_session_servers(config)
+            .with_session_servers(config, environment)
             .map_err(AgentError::invalid_argument)?;
         Ok(if empty {
             lock(&self.session_mcp).remove(session_id)

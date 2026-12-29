@@ -8,11 +8,12 @@ use kraai_types::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::to_raw_value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::RuntimeHandle;
+use crate::shared::WireResponse;
 use crate::{
     AgentProfileCatalog, AgentProfilesState, CreateSessionRequest, HistoryPage, LoginMethod,
     McpAuthStatus, McpConfig, Model, PendingScriptInfo, ProviderAuthStatus, RuntimeError,
@@ -22,7 +23,7 @@ use crate::{
 
 pub(crate) struct Call {
     pub(crate) request: Request,
-    pub(crate) complete: Box<dyn FnOnce(RuntimeResult<Value>) + Send>,
+    pub(crate) complete: Box<dyn FnOnce(WireResponse) + Send>,
     pub(crate) cancel: Option<CancellationToken>,
 }
 
@@ -36,7 +37,7 @@ impl Call {
             request,
             complete: Box::new(move |result| {
                 let result = result.and_then(|value| {
-                    serde_json::from_value(value).map_err(RuntimeError::internal)
+                    serde_json::from_str(value.get()).map_err(RuntimeError::internal)
                 });
                 let _ = response.send(result);
             }),
@@ -45,7 +46,7 @@ impl Call {
     }
 }
 
-type Reply = BoxFuture<'static, RuntimeResult<Value>>;
+type Reply = BoxFuture<'static, WireResponse>;
 
 fn response_channel<T: Serialize + Send + 'static>() -> (oneshot::Sender<RuntimeResult<T>>, Reply) {
     let (response, result) = oneshot::channel::<RuntimeResult<T>>();
@@ -53,7 +54,7 @@ fn response_channel<T: Serialize + Send + 'static>() -> (oneshot::Sender<Runtime
         let value = result
             .await
             .map_err(|_error| RuntimeHandle::response_channel_closed())??;
-        serde_json::to_value(value).map_err(RuntimeError::internal)
+        to_raw_value(&value).map_err(RuntimeError::internal)
     });
     (response, reply)
 }

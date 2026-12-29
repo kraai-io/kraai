@@ -455,7 +455,7 @@ async fn mcp_command_is_offered_only_with_configured_servers() {
                 ..Default::default()
             };
             manager
-                .replace_session_mcp_servers(&session_id, config)
+                .replace_session_mcp_servers(&session_id, config, None)
                 .await
                 .unwrap();
         }

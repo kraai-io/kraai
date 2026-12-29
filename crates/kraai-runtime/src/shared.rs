@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::{OptionExt, Result, ensure};
 use kraai_types::SessionId;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::handle::Request;
@@ -19,7 +21,7 @@ mod server;
 pub(crate) const ARGUMENT: &str = "--internal-kraai-server";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FRAME: usize = 256 * 1024 * 1024;
-const PROTOCOL: u32 = 1;
+const PROTOCOL: u32 = 2;
 
 pub(crate) struct ClientOptions {
     pub(crate) program: PathBuf,
@@ -32,6 +34,7 @@ pub(crate) struct ClientOptions {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Configuration {
+    agent_profiles: Option<PathBuf>,
     provider_config: PathBuf,
     mcp_config: PathBuf,
     script_roots: Vec<PathBuf>,
@@ -60,12 +63,33 @@ enum Incoming {
     Disconnect,
 }
 
+pub(crate) type WireResponse = RuntimeResult<Box<RawValue>>;
+
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Outgoing {
     Started(RuntimeStartupState),
-    Response(u64, RuntimeResult<serde_json::Value>),
-    Event(Box<RuntimeEvent>),
+    Response(u64, WireResponse),
+    Event(Arc<RuntimeEvent>),
     Disconnected,
+}
+
+impl Outgoing {
+    pub(crate) fn size_hint(&self) -> usize {
+        size_of::<Self>()
+            + match self {
+                Self::Response(_, Ok(value)) => value.get().len(),
+                Self::Response(_, Err(error)) => {
+                    error.message.capacity()
+                        + error.violations.capacity() * size_of::<crate::FieldViolation>()
+                        + error
+                            .violations
+                            .iter()
+                            .map(|v| v.field.capacity() + v.message.capacity())
+                            .sum::<usize>()
+                }
+                Self::Started(_) | Self::Event(_) | Self::Disconnected => 0,
+            }
+    }
 }
 
 async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &impl Serialize) -> Result<()> {
@@ -105,6 +129,8 @@ pub(crate) fn run(catalog: Option<&'static [u8]>) -> i32 {
             .map(PathBuf::from)
             .ok_or_eyre("Missing runtime directory")?;
         ensure!(root.is_absolute(), "Runtime directory must be absolute");
+        #[cfg(unix)]
+        nix::unistd::setsid()?;
         let mut builder = tokio::runtime::Builder::new_multi_thread();
         if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
             let workers = std::thread::available_parallelism().map_or(1, usize::from);

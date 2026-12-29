@@ -62,6 +62,9 @@ async fn checked_directory(root: &Path) -> io::Result<PathBuf> {
 
 pub(super) fn spawn(program: &Path, argument: &str, root: &Path) -> io::Result<Child> {
     let mut command = Command::new(program);
+    if let Some(path) = std::env::var_os("KRAAI_AGENT_PROFILES") {
+        command.env("KRAAI_AGENT_PROFILES", std::path::absolute(path)?);
+    }
     command
         .current_dir(root)
         .arg(argument)
@@ -69,12 +72,6 @@ pub(super) fn spawn(program: &Path, argument: &str, root: &Path) -> io::Result<C
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-
-        command.process_group(0);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

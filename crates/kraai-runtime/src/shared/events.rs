@@ -14,9 +14,9 @@ pub(crate) struct Sink {
 }
 
 impl Sink {
-    fn send(&self, event: &RuntimeEvent) {
+    fn send(&self, event: &Arc<RuntimeEvent>) {
         if let Ok(permit) = self.output.try_reserve() {
-            permit.send(Outgoing::Event(Box::new(event.clone())));
+            permit.send(Outgoing::Event(Arc::clone(event)));
         } else {
             self.closed.cancel();
         }
@@ -34,6 +34,10 @@ pub(crate) struct Routes {
 }
 
 impl Routes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.clients.is_empty()
+    }
+
     pub(crate) fn remove(&mut self, id: u64) {
         if let Some((previous, _)) = self.clients.remove(&id) {
             self.global.remove(&id);
@@ -71,7 +75,7 @@ impl Routes {
         self.scoped.contains_key(session)
     }
 
-    pub(crate) fn approval(&self, owner: u64, event: &RuntimeEvent) {
+    pub(crate) fn approval(&self, owner: u64, event: &Arc<RuntimeEvent>) {
         if let Some((interest, sink)) = self.clients.get(&owner)
             && (interest.global
                 || event
@@ -83,7 +87,7 @@ impl Routes {
         }
     }
 
-    pub(crate) fn publish(&self, event: &RuntimeEvent) {
+    pub(crate) fn publish(&self, event: &Arc<RuntimeEvent>, except: Option<u64>) {
         if self.clients.is_empty() {
             return;
         }
@@ -93,8 +97,10 @@ impl Routes {
             }
             return;
         }
-        for sink in self.global.values() {
-            sink.send(event);
+        for (id, sink) in &self.global {
+            if Some(*id) != except {
+                sink.send(event);
+            }
         }
         let targets = if matches!(event.event, Event::ConfigLoaded | Event::ModelsUpdated) {
             Some(&self.config)
@@ -102,8 +108,10 @@ impl Routes {
             event.event.session_id().and_then(|id| self.scoped.get(id))
         };
         if let Some(targets) = targets {
-            for sink in targets.values() {
-                sink.send(event);
+            for (id, sink) in targets {
+                if Some(*id) != except {
+                    sink.send(event);
+                }
             }
         }
     }

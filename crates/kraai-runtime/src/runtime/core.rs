@@ -89,22 +89,29 @@ impl RuntimeCore {
     ) {
         tracing::info!("Starting event loop");
 
-        let background_tasks = [
+        let mut background_tasks = vec![
             self.spawn_config_watcher(),
             self.spawn_provider_auth_forwarder(),
             self.spawn_model_catalog_forwarder(),
             self.spawn_mcp_auth_forwarder(),
-            self.spawn_lease_heartbeat(),
-            self.spawn_session_observers(),
             self.spawn_turn_timer_persistence(),
             self.spawn_model_list_sync(),
         ];
-        match self.load_providers_config_and_emit().await {
+        if !self.session_store.exclusive() {
+            background_tasks.push(self.spawn_lease_heartbeat());
+            background_tasks.push(self.spawn_session_observers());
+        }
+        let startup = async {
+            self.load_providers_config_and_emit().await?;
+            self.prepare_history().await
+        }
+        .await;
+        match startup {
             Ok(()) => {
                 self.startup_tx.send_replace(RuntimeStartupState::ready());
             }
             Err(error) => {
-                let error = format!("Failed to load config: {error}");
+                let error = format!("Failed to start runtime: {error:#}");
                 self.startup_tx
                     .send_replace(RuntimeStartupState::Failed(error.clone()));
                 self.send_service_error(error);
@@ -119,6 +126,22 @@ impl RuntimeCore {
             tracing::warn!(error = %format!("{error:#}"), "Failed to close the database");
         }
         tracing::info!("Event loop terminated");
+    }
+
+    pub(crate) async fn prepare_history(&self) -> color_eyre::Result<()> {
+        self.observe_history();
+        if !self.session_store.exclusive() {
+            self.sweep_expired_leases().await;
+            return Ok(());
+        }
+        for session in self.session_store.resume_unfinished_turns().await? {
+            self.recover_session_executions(&session).await?;
+            self.agent_manager
+                .recover_interrupted_session(&session)
+                .await?;
+            self.session_store.release_turn(&session).await?;
+        }
+        Ok(())
     }
 
     fn observe_history(&self) {
@@ -150,8 +173,6 @@ impl RuntimeCore {
         mut command_rx: mpsc::Receiver<Command>,
         mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
     ) {
-        self.observe_history();
-        self.sweep_expired_leases().await;
         let mut shutdown_response = None;
         loop {
             let command = tokio::select! {
@@ -175,12 +196,25 @@ impl RuntimeCore {
         }
 
         self.stop_active_work().await;
-        for session in self.session_store.owned_sessions() {
-            self.release_turn(&session).await;
+        if !matches!(*self.startup_tx.borrow(), RuntimeStartupState::Failed(_)) {
+            for session in self.session_store.owned_sessions() {
+                self.release_turn(&session).await;
+            }
         }
         self.shutdown_mcp().await;
         if let Some(response) = shutdown_response {
             let _ = response.send(Ok(()));
+        }
+    }
+
+    pub(crate) async fn release_closed_session(&self, session: &SessionId) {
+        if self.sessions.activity(session) == super::session::ActivityKind::Idle
+            && !self.agent_manager.is_turn_active(session)
+            && let Some(manager) = self
+                .event_tx
+                .release_closed(session, || self.agent_manager.take_session_mcp(session))
+        {
+            manager.shutdown().await;
         }
     }
 

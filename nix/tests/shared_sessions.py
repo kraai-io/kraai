@@ -1,14 +1,14 @@
-import contextlib
 import json
 import os
 import signal
-import sqlite3
 import sys
 import tempfile
 import time
 from pathlib import Path
 
 from shared_sessions_support import HANG_TIMEOUT, Fixture, wait_for
+
+CONTROL_CONFLICT = "Session is controlled by another frontend"
 
 
 def completed(client, request):
@@ -20,18 +20,11 @@ def rejected(fixture, client, session, marker):
     before = fixture.records(session)
     calls = len(fixture.provider.requests)
     response = client.response(client.prompt(session, marker))
-    assert "error" in response, response
-    assert "another instance" in json.dumps(response), response
+    assert response.get("error", {}).get("message") == CONTROL_CONFLICT, response
     after = fixture.records(session)
     assert marker not in json.dumps(after), after
     assert before.keys() == after.keys(), (before, after)
     assert len(fixture.provider.requests) == calls, fixture.provider.requests
-
-
-def started(reply):
-    assert reply.started.wait(timeout=HANG_TIMEOUT), (
-        "Provider did not receive the prompt"
-    )
 
 
 def running(fixture, session):
@@ -59,6 +52,7 @@ def script_output(fixture, execution_id):
 
 
 def integrity(fixture):
+    fixture.assert_server()
     assert fixture.query("PRAGMA integrity_check") == [("ok",)]
     assert fixture.query("PRAGMA foreign_key_check") == []
     messages = {
@@ -71,10 +65,10 @@ def integrity(fixture):
         parent = message["parent_id"]
         assert parent is None or parent in messages, message
         assert not isinstance(message["status"], dict), message
-    for session, tip, active in fixture.query(
-        "SELECT id, tip_id, lease_active FROM sessions"
+    for session, tip, active, expires_at in fixture.query(
+        "SELECT id, tip_id, lease_active, lease_expires_at FROM sessions"
     ):
-        assert not active, session
+        assert not active and expires_at == 0, session
         seen = set()
         while tip is not None:
             assert tip in messages and tip not in seen, (session, tip)
@@ -89,29 +83,28 @@ def concurrent_clients(fixture):
     second = fixture.client("second")
     shared = first.session()
     second.load(shared)
-    assert fixture.lease(shared)[0] == 0, "Loading a session claimed it"
+    assert not fixture.unfinished(shared)
     other = second.session()
     first_reply = fixture.provider.add(text="first-process-partial", held=True)
     first_prompt = first.prompt(shared, "first-process-input")
-    started(first_reply)
-    wait_for(
-        "stream persisted",
-        lambda: fixture.streaming_message(shared, "first-process-partial"),
-    )
+    first.streamed(shared, first_reply.text)
+    second.streamed(shared, first_reply.text)
     rejected(fixture, second, shared, "rejected-shared-input")
     second_reply = fixture.provider.add(text="second-process-partial", held=True)
     second_prompt = second.prompt(other, "second-process-input")
-    started(second_reply)
-    assert fixture.lease(shared)[0] and fixture.lease(other)[0]
+    second.streamed(other, second_reply.text)
+    assert fixture.unfinished(shared) and fixture.unfinished(other)
     second_reply.release.set()
     completed(second, second_prompt)
     fixture.idle(other)
-    assert fixture.lease(shared)[0], (
-        "Finishing another session released the shared lease"
-    )
+    assert fixture.unfinished(shared)
     first_reply.release.set()
     completed(first, first_prompt)
     fixture.idle(shared)
+    rejected(fixture, second, shared, "rejected-while-idle")
+    first.close()
+    assert first.process.returncode == 0, first.process.returncode
+    fixture.assert_server()
     fixture.provider.add(text="second-owner-finished")
     completed(second, second.prompt(shared, "second-owner-input"))
     fixture.idle(shared)
@@ -120,16 +113,16 @@ def concurrent_clients(fixture):
     integrity(fixture)
 
 
-def script_heartbeat(fixture):
+def script_ownership(fixture):
     first = fixture.client("owner")
     second = fixture.client("observer")
     session = first.session()
     second.load(session)
-    release_file = fixture.root / "heartbeat-release"
+    release_file = fixture.root / "script-release"
     fixture.provider.add(
-        script="# timeout=10min permissions=no-sandbox\nprint 'heartbeat-started'; "
+        script="# timeout=10min permissions=no-sandbox\nprint 'script-started'; "
         f"while not ({json.dumps(str(release_file))} | path exists) {{ sleep 100ms }}; "
-        "print 'heartbeat-script'"
+        "print 'script-completed'"
     )
     fixture.provider.add(text="script-finished")
     prompt = first.prompt(session, "long-script-input")
@@ -137,20 +130,9 @@ def script_heartbeat(fixture):
     execution = running(fixture, session)
     wait_for(
         "script started executing",
-        lambda: b"heartbeat-started" in script_output(fixture, execution["id"]),
+        lambda: b"script-started" in script_output(fixture, execution["id"]),
     )
-    initial_expiry = fixture.lease(session)[1]
-    print("  Script running; waiting beyond its initial 30-second lease", flush=True)
-    wait_for(
-        "initial lease deadline", lambda: time.time_ns() > initial_expiry, timeout=40
-    )
-    current_active, current_expiry = fixture.lease(session)
-    assert (
-        current_active
-        and current_expiry > initial_expiry
-        and current_expiry > time.time_ns()
-    )
-    assert fixture.records(session, "execution")[execution["id"]]["phase"] == "running"
+    assert fixture.unfinished(session)
     rejected(fixture, second, session, "rejected-during-script")
     release_file.touch()
     completed(first, prompt)
@@ -158,7 +140,7 @@ def script_heartbeat(fixture):
     record = fixture.records(session, "execution")[execution["id"]]
     assert record["phase"] == "finished" and record["status"] == "completed", record
     output = script_output(fixture, execution["id"])
-    assert b"heartbeat-script" in output, output
+    assert b"script-completed" in output, output
     integrity(fixture)
 
 
@@ -167,95 +149,71 @@ def killed_owner(fixture):
     second = fixture.client("replacement")
     session = first.session()
     second.load(session)
+    runs = fixture.root / "runs.txt"
     fixture.provider.add(
-        script="# timeout=20min permissions=no-sandbox\nprint 'orphan-started'; sleep 10min; print 'orphan-script'"
+        script="# timeout=20min permissions=no-sandbox\n"
+        "'started' | save --append runs.txt; sleep 10min"
     )
     first.prompt(session, "crashed-script-input")
     first.approve()
     execution = running(fixture, session)
-    wait_for(
-        "script started executing",
-        lambda: b"orphan-started" in script_output(fixture, execution["id"]),
-    )
-    first.track_descendants()
+    wait_for("script side effect", lambda: runs.exists() and runs.read_text())
+    assert fixture.unfinished(session)
     first.process.kill()
     first.process.wait(timeout=HANG_TIMEOUT)
-    active, expiry = fixture.lease(session)
-    assert active and expiry > time.time_ns()
-    rejected(fixture, second, session, "rejected-before-crash-expiry")
-    print("  Owner killed; waiting for its lease to expire", flush=True)
-    wait_for("crashed owner expiry", lambda: time.time_ns() > expiry, timeout=40)
-    assert fixture.records(session, "execution")[execution["id"]]["phase"] == "running"
-    fixture.provider.add(text="crash-recovered")
-    completed(second, second.prompt(session, "crash-takeover-input"))
     fixture.idle(session)
+    fixture.assert_server()
+    assert len(fixture.provider.requests) == 1, fixture.provider.requests
     record = fixture.records(session, "execution")[execution["id"]]
     assert record["phase"] == "finished" and record["status"] == "interrupted", record
     assert record["result_message_id"] in fixture.records(session), record
+    fixture.provider.add(text="crash-recovered")
+
+    def take_over():
+        request = second.prompt(session, "crash-takeover-input")
+        response = second.response(request)
+        if response.get("error", {}).get("message") == CONTROL_CONFLICT:
+            return False
+        assert response.get("result", {}).get("stopReason") == "end_turn", response
+        return True
+
+    wait_for("disconnected owner's session", take_over)
+    fixture.idle(session)
     fixture.provider.add(text="recovery-remains-usable")
     completed(second, second.prompt(session, "after-crash-recovery-input"))
     fixture.idle(session)
     recovered = fixture.records(session, "execution")
     assert len(recovered) == 1 and recovered[execution["id"]] == record, recovered
+    assert runs.read_text().splitlines() == ["started"]
+    assert len(fixture.provider.requests) == 3, fixture.provider.requests
     integrity(fixture)
 
 
 def paused_owner(fixture):
     first = fixture.client("paused-owner")
-    second = fixture.client("new-owner")
+    second = fixture.client("observer")
     session = first.session()
     second.load(session)
-    old_reply = fixture.provider.add(text="old-owner-partial", held=True)
-    old_prompt = first.prompt(session, "paused-owner-input")
-    started(old_reply)
-    old_id = wait_for(
-        "old streaming placeholder",
-        lambda: fixture.streaming_message(session, "old-owner-partial"),
-    )
-    with contextlib.closing(
-        sqlite3.connect(fixture.database, timeout=HANG_TIMEOUT)
-    ) as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        first.process.send_signal(signal.SIGSTOP)
-        wait_for(
-            "owner stopped",
-            lambda: (
-                "\nState:\tT" in Path(f"/proc/{first.process.pid}/status").read_text()
-            ),
-        )
-        connection.rollback()
-    active, expiry = fixture.lease(session)
-    assert active
-    print("  Owner paused; waiting for its lease to expire", flush=True)
-    wait_for("paused owner expiry", lambda: time.time_ns() > expiry, timeout=40)
-    new_reply = fixture.provider.add(text="new-owner-partial", held=True)
-    new_prompt = second.prompt(session, "paused-owner-takeover-input")
-    started(new_reply)
+    reply = fixture.provider.add(text="paused-owner-partial", held=True)
+    prompt = first.prompt(session, "paused-owner-input")
+    first.streamed(session, reply.text)
+    first.process.send_signal(signal.SIGSTOP)
     wait_for(
-        "new owner placeholder",
-        lambda: fixture.streaming_message(session, "new-owner-partial"),
+        "owner stopped",
+        lambda: "\nState:\tT" in Path(f"/proc/{first.process.pid}/status").read_text(),
     )
-    assert old_id not in fixture.records(session)
-    first.process.send_signal(signal.SIGCONT)
-    old_reply.release.set()
-    response = first.response(old_prompt)
-    assert (
-        "error" in response
-        or response.get("result", {}).get("stopReason") == "cancelled"
-    ), response
-    assert fixture.lease(session)[0], "Resumed owner released the replacement's lease"
-    rejected(fixture, first, session, "rejected-resumed-owner-input")
-    assert old_id not in fixture.records(session)
-    new_reply.release.set()
-    completed(second, new_prompt)
+    assert fixture.unfinished(session)
+    rejected(fixture, second, session, "rejected-during-pause")
+    reply.release.set()
     fixture.idle(session)
+    rejected(fixture, second, session, "rejected-after-paused-turn")
+    first.process.send_signal(signal.SIGCONT)
+    completed(first, prompt)
     fixture.provider.add(text="resumed-owner-next-turn")
     completed(first, first.prompt(session, "resumed-owner-next-input"))
     fixture.idle(session)
-    assert old_id not in fixture.records(session), (
-        "Old owner resurrected its placeholder"
-    )
-    assert "new-owner-partial" in json.dumps(fixture.records(session))
+    history = json.dumps(fixture.records(session))
+    assert reply.text in history and "resumed-owner-next-turn" in history, history
     integrity(fixture)
 
 
@@ -263,7 +221,7 @@ def main():
     binary = os.path.abspath(sys.argv[1])
     root = Path(tempfile.mkdtemp(prefix="kraai-sessions-"))
     print(f"Testing {binary}; logs in {root}", flush=True)
-    for test in (concurrent_clients, script_heartbeat, killed_owner, paused_owner):
+    for test in (concurrent_clients, script_ownership, killed_owner, paused_owner):
         started_at = time.monotonic()
         print(f"Running {test.__name__}", flush=True)
         fixture = Fixture(binary, root / test.__name__)
