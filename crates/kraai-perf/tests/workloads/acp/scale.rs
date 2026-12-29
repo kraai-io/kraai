@@ -24,6 +24,66 @@ async fn process_sweep() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_runtime() -> Result<()> {
+    const COUNT: usize = 128;
+    let root = fixtures::directory()?;
+    let directory = root.path();
+    let (reply, server) = model_fixture(COUNT).await?;
+    runtime::prepare(directory, &server.url)?;
+    let handle = runtime::start(directory).await?;
+    let mut sessions = Vec::with_capacity(COUNT);
+    for _ in 0..COUNT {
+        sessions.push(runtime::create_session(&handle, directory).await?);
+    }
+    let mut turns = Vec::with_capacity(COUNT * ROUNDS);
+    let mut elapsed = Duration::ZERO;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        let durations = section_async(try_join_all(sessions.iter().map(|session| async {
+            runtime::run_turn(&handle, session).await?;
+            color_eyre::eyre::Ok(start.elapsed().as_micros())
+        })))
+        .await?;
+        elapsed += start.elapsed();
+        turns.extend(durations);
+    }
+    for session in &sessions {
+        let messages = runtime::latest_messages(&handle, session).await?;
+        let completed = messages
+            .iter()
+            .filter(|message| {
+                message.status == kraai_types::MessageStatus::Complete
+                    && message.content.display_text() == reply
+            })
+            .count();
+        ensure!(
+            completed == ROUNDS,
+            "Incomplete stored replies for {session}"
+        );
+    }
+    ensure!(
+        server.prompts().await.len() == COUNT * ROUNDS,
+        "Unexpected request count"
+    );
+    runtime::shutdown(handle).await?;
+    println!(
+        "{}",
+        json!({
+            "agents":COUNT, "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
+        })
+    );
+    Ok(())
+}
+
+async fn model_fixture(count: usize) -> Result<(String, ModelServer)> {
+    let reply = "A fixed model reply.\n".repeat(768);
+    let replies = (0..count * ROUNDS)
+        .map(|_| Reply::Text(reply.clone()))
+        .collect();
+    Ok((reply, ModelServer::start(replies).await?))
+}
+
 async fn measure(count: usize, layout: Layout) -> Result<()> {
     let shared = layout != Layout::SeparateDatabases;
     let processes = if layout == Layout::OneRuntime {
@@ -35,11 +95,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
     let directory = root.path();
     let workspace = directory.join("work");
     fs::create_dir(&workspace)?;
-    let reply = "A fixed model reply.\n".repeat(768);
-    let replies = (0..count * ROUNDS)
-        .map(|_| Reply::Text(reply.clone()))
-        .collect();
-    let server = ModelServer::start(replies).await?;
+    let (reply, server) = model_fixture(count).await?;
     let homes: Vec<_> = (0..processes)
         .map(|index| directory.join(if shared { 0 } else { index }.to_string()))
         .collect();
