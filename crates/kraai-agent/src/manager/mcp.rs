@@ -48,6 +48,10 @@ impl AgentManager {
         })
     }
 
+    pub fn take_session_mcp(&self, session: &SessionId) -> Option<Arc<kraai_mcp::McpManager>> {
+        lock(&self.session_mcp).remove(session)
+    }
+
     pub fn take_mcp_managers(&self) -> Vec<Arc<kraai_mcp::McpManager>> {
         let sessions = std::mem::take(&mut *lock(&self.session_mcp));
         sessions

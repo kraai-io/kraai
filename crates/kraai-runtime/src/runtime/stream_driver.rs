@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,9 +27,23 @@ const OVERFLOW_AFTER_COMPACTION: &str =
 const EMPTY_RESPONSE_NOTICE: &str = "Your previous response was empty. Continue.";
 pub(super) const POST_BOUNDARY_DRAIN_YIELD_INTERVAL: usize = 256;
 
+pub(super) struct ScriptInvocation {
+    pub(super) block: ScriptBlock,
+    pub(super) client_environment: Option<Arc<BTreeMap<String, String>>>,
+}
+
+impl std::fmt::Debug for ScriptInvocation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ScriptInvocation")
+            .field("block", &self.block)
+            .finish_non_exhaustive()
+    }
+}
+
 struct CompletedProtocolBoundary {
     call: ScriptCall,
-    script: Option<ScriptBlock>,
+    script: Option<ScriptInvocation>,
     invalid_script: Option<InvalidScriptBlock>,
     protocol_error: Option<ProtocolError>,
     rewrites: ScriptRewrites,
@@ -45,7 +60,7 @@ pub(super) enum StreamDriveResult {
 #[derive(Debug)]
 pub(super) struct CompletedStreamOutput {
     pub(super) call: Option<ScriptCall>,
-    pub(super) script: Option<ScriptBlock>,
+    pub(super) script: Option<ScriptInvocation>,
     pub(super) invalid_script: Option<InvalidScriptBlock>,
     pub(super) protocol_error: Option<ProtocolError>,
     pub(super) rewrites: ScriptRewrites,
@@ -539,8 +554,10 @@ impl StreamReader {
             .script_turn_context(&self.session_id)
             .ok()
             .map(|turn| turn.profile);
-        let call = super::bash_habits::rewrite_script_call(call, profile).await;
-        response.boundary = Some(protocol_boundary(call, rewrites));
+        let environment = self.event_tx.client_environment(&self.session_id);
+        let call =
+            super::bash_habits::rewrite_script_call(call, profile, environment.as_deref()).await;
+        response.boundary = Some(protocol_boundary(call, rewrites, environment));
     }
 
     /// A runtime that lost the session to another instance must not issue model requests for it.
@@ -755,7 +772,11 @@ fn output_limit_notice(limit: Option<usize>) -> String {
     )
 }
 
-fn protocol_boundary(call: ScriptCall, mut rewrites: ScriptRewrites) -> CompletedProtocolBoundary {
+fn protocol_boundary(
+    call: ScriptCall,
+    mut rewrites: ScriptRewrites,
+    client_environment: Option<Arc<BTreeMap<String, String>>>,
+) -> CompletedProtocolBoundary {
     if let Some(rewrite) = &call.rewrite {
         rewrites.bash.clone_from(&rewrite.changes);
     }
@@ -766,7 +787,10 @@ fn protocol_boundary(call: ScriptCall, mut rewrites: ScriptRewrites) -> Complete
     match parsed {
         Ok(script) => CompletedProtocolBoundary {
             call,
-            script: Some(script),
+            script: Some(ScriptInvocation {
+                block: script,
+                client_environment,
+            }),
             invalid_script: None,
             protocol_error: None,
             rewrites,

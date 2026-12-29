@@ -35,6 +35,7 @@ pub struct ScriptExecutionPlan {
     pub source: Vec<u8>,
     pub workspace_root: PathBuf,
     pub environment: BTreeMap<String, String>,
+    pub isolated_environment: bool,
     pub runtime_roots: Vec<PathBuf>,
     pub denied_paths: Vec<PathBuf>,
     pub capabilities: SandboxCapabilities,
@@ -70,6 +71,7 @@ impl ScriptExecutionPlan {
             source,
             workspace_root,
             environment: BTreeMap::new(),
+            isolated_environment: false,
             runtime_roots: Vec::new(),
             denied_paths: Vec::new(),
             capabilities,
@@ -113,8 +115,12 @@ pub async fn execute(
     let startup_timeout = plan.startup_timeout;
     let secret = rand::random::<[u8; 32]>();
     let output_marker = Marker::random();
-    let startup_files = crate::startup_files(plan.nushell_startup, &plan.environment)
-        .map_err(RuntimeError::Startup)?;
+    let startup_files = crate::startup_files(
+        plan.nushell_startup,
+        &plan.environment,
+        plan.isolated_environment,
+    )
+    .map_err(RuntimeError::Startup)?;
     let startup_restriction =
         crate::request::StartupRestriction::for_capabilities(&plan.capabilities);
     let hints = (!plan.capabilities.is_unsandboxed()).then(|| HintContext {
@@ -122,12 +128,19 @@ pub async fn execute(
         #[cfg(unix)]
         agent_socket: plan.environment.get("SSH_AUTH_SOCK").map(PathBuf::from),
     });
+    let mut environment = plan.environment;
+    let deferred_environment =
+        if cfg!(unix) && plan.isolated_environment && !plan.capabilities.is_unsandboxed() {
+            defer_client_variables(&mut environment)
+        } else {
+            BTreeMap::new()
+        };
     let host_request = HostRequest {
         protocol_version: HOST_PROTOCOL_VERSION,
         execution_id: execution_id.clone(),
         source: plan.source,
         workspace_root: workspace_root.clone(),
-        environment: plan.environment.clone(),
+        deferred_environment,
         active_commands: plan.active_commands,
         nushell_startup: plan.nushell_startup,
         startup_files,
@@ -154,8 +167,7 @@ pub async fn execute(
         plan.capabilities,
         plan.timeout,
     );
-    launch.environment = plan
-        .environment
+    launch.environment = environment
         .into_iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
         .collect();
@@ -341,6 +353,30 @@ pub async fn execute(
     }
 }
 
+fn defer_client_variables(launcher: &mut BTreeMap<String, String>) -> BTreeMap<String, String> {
+    launcher
+        .extract_if(.., |name, _| !launcher_variable(name))
+        .collect()
+}
+
+fn launcher_variable(name: &str) -> bool {
+    name.eq_ignore_ascii_case("PATH")
+        || matches!(
+            name,
+            "HOME"
+                | "XDG_CONFIG_HOME"
+                | "XDG_CACHE_HOME"
+                | "XDG_DATA_HOME"
+                | "XDG_DATA_DIRS"
+                | "TMPDIR"
+                | "TMP"
+                | "TEMP"
+                | "PWD"
+                | "config"
+                | "ENV_CONVERSIONS"
+        )
+}
+
 async fn drain_output(
     channel_task: &mut AbortOnDropHandle<Result<(), ChannelError>>,
     stop: &CancellationToken,
@@ -396,3 +432,6 @@ impl std::fmt::Display for RuntimeError {
 }
 
 impl std::error::Error for RuntimeError {}
+
+#[cfg(test)]
+mod tests;

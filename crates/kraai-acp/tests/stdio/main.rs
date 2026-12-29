@@ -12,6 +12,7 @@ mod notices;
 mod profiles;
 mod recovery;
 mod replay;
+mod shared_runtime;
 #[path = "../support/mod.rs"]
 mod support;
 mod undo;

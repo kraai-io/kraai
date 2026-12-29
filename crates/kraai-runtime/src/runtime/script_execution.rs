@@ -42,6 +42,7 @@ pub(crate) struct EffectiveScriptRequest {
     pub(crate) effective_capabilities: SandboxCapabilities,
     pub(crate) timeout: Duration,
     pub(crate) environment: BTreeMap<String, String>,
+    pub(crate) isolated_environment: bool,
     pub(crate) runtime_roots: Vec<PathBuf>,
 }
 
@@ -205,10 +206,18 @@ impl RuntimeCore {
         cancellation: CancellationToken,
     ) -> Result<CompletedScriptExecution> {
         let execution_id = request.id.clone();
-        let host = match resolve_nushell_host(
+        let host = resolve_nushell_host(
             self.config.nushell_host_path.as_deref(),
             self.config.use_current_executable_as_nushell_host,
-        ) {
+        );
+        #[cfg(target_os = "linux")]
+        let host = match host {
+            Ok(host) if !request.effective_capabilities.is_unsandboxed() => {
+                host.for_sandbox().await
+            }
+            host => host,
+        };
+        let host = match host {
             Ok(host) => host,
             Err(error) => {
                 let record = self
@@ -220,7 +229,7 @@ impl RuntimeCore {
                             exit_code: None,
                             sandbox_denied: false,
                             sandbox_hint: None,
-                            error: Some(error.to_string()),
+                            error: Some(format!("{error:#}")),
                             stdout: Vec::new(),
                             stderr: Vec::new(),
                             output_bytes: Default::default(),
@@ -268,6 +277,7 @@ impl RuntimeCore {
         );
         plan.host_arguments = host.arguments;
         plan.environment = request.environment;
+        plan.isolated_environment = request.isolated_environment;
         plan.runtime_roots = request.runtime_roots;
         plan.denied_paths = self.config.script_denied_paths.clone();
         if !plan

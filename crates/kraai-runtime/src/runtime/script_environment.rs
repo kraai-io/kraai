@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use color_eyre::eyre::{Context, Result, eyre};
-use kraai_execution_types::{EnvironmentPolicy, PathPolicy, ScriptProfileSnapshot};
+use kraai_execution_types::{EnvironmentPolicy, PathPolicy};
 
-pub(super) fn configured_runtime_roots() -> Vec<PathBuf> {
+pub(crate) fn configured_runtime_roots() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = std::env::var_os("KRAAI_SCRIPT_RUNTIME_ROOTS")
         .map(|value| std::env::split_paths(&value).collect())
         .unwrap_or_default();
@@ -21,7 +22,9 @@ pub(super) fn configured_runtime_roots() -> Vec<PathBuf> {
 }
 
 pub(super) fn script_environment(
-    profile: &ScriptProfileSnapshot,
+    policy: EnvironmentPolicy,
+    path_policy: PathPolicy,
+    client: Option<&BTreeMap<String, String>>,
 ) -> Result<BTreeMap<String, String>> {
     const MINIMAL: &[&str] = &["LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TERM", "TZ"];
     const ALLOWED: &[&str] = &[
@@ -38,24 +41,33 @@ pub(super) fn script_environment(
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",
     ];
-    let mut environment = BTreeMap::new();
-    match profile.environment {
-        EnvironmentPolicy::Minimal => copy_environment(MINIMAL, &mut environment),
-        EnvironmentPolicy::AllowList => {
-            copy_environment(MINIMAL, &mut environment);
-            copy_environment(ALLOWED, &mut environment);
+    let mut environment = match policy {
+        EnvironmentPolicy::Inherit => match client {
+            Some(client) => client.clone(),
+            None => std::env::vars_os()
+                .filter_map(|(name, value)| {
+                    Some((name.into_string().ok()?, value.into_string().ok()?))
+                })
+                .collect(),
+        },
+        EnvironmentPolicy::Minimal | EnvironmentPolicy::AllowList => {
+            let extra = if policy == EnvironmentPolicy::AllowList {
+                ALLOWED
+            } else {
+                &[]
+            };
+            MINIMAL
+                .iter()
+                .chain(extra)
+                .filter_map(|name| {
+                    let value = variable(client, name)?.into_string().ok()?;
+                    Some(((*name).to_string(), value))
+                })
+                .collect()
         }
-        EnvironmentPolicy::Inherit => {
-            for (name, value) in std::env::vars_os() {
-                let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
-                    continue;
-                };
-                environment.insert(name.to_string(), value.to_string());
-            }
-        }
-    }
-    let inherited_path = std::env::var_os("PATH").unwrap_or_default();
-    let path = match profile.path {
+    };
+    let inherited_path = variable(client, "PATH").unwrap_or_default();
+    let path = match path_policy {
         PathPolicy::Inherit => inherited_path,
         PathPolicy::Packaged => {
             let mut entries = Vec::new();
@@ -73,6 +85,13 @@ pub(super) fn script_environment(
         .into_string()
         .map_err(|_error| eyre!("Script PATH contains non-UTF-8 data"))?;
     set_path(&mut environment, path);
+    if client.is_some()
+        && environment.iter().any(|(name, value)| {
+            name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
+        })
+    {
+        return Err(eyre!("Invalid script environment variable"));
+    }
     Ok(environment)
 }
 
@@ -83,11 +102,17 @@ fn set_path(environment: &mut BTreeMap<String, String>, path: String) {
     environment.insert(String::from("PATH"), path);
 }
 
-fn copy_environment(names: &[&str], target: &mut BTreeMap<String, String>) {
-    for name in names {
-        if let Ok(value) = std::env::var(name) {
-            target.insert((*name).to_string(), value);
-        }
+fn variable(client: Option<&BTreeMap<String, String>>, name: &str) -> Option<OsString> {
+    let Some(client) = client else {
+        return std::env::var_os(name);
+    };
+    if cfg!(windows) {
+        client
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| OsString::from(value))
+    } else {
+        client.get(name).map(OsString::from)
     }
 }
 

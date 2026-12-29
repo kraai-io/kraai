@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use color_eyre::eyre::Result;
-use kraai_runtime::RuntimeBuilder;
+use kraai_runtime::RuntimeClient;
 use kraai_tui::StartupOptions;
 
 #[derive(Debug, Parser)]
@@ -25,13 +25,12 @@ fn main() -> Result<()> {
     color_eyre::install()?;
 
     let cli = Cli::parse();
-    let runtime = RuntimeBuilder::new(kraai_providers::DefaultProviders);
-    let runtime = match cli.provider_config {
-        Some(path) => runtime.provider_config_path(path),
-        None => runtime,
+    let runtime = RuntimeClient {
+        provider_config_path: cli.provider_config,
+        ..Default::default()
     };
     kraai_tui::run(
-        runtime,
+        runtime.connect_shared(std::env::current_exe()?),
         StartupOptions {
             agent_profile_id: cli.agent_profile,
             message: cli.message,

@@ -43,6 +43,7 @@ struct RuntimeHostOptions {
     provider_config_path_override: Option<PathBuf>,
     use_current_executable_as_nushell_host: bool,
     initialize_tracing: bool,
+    expose: Option<tokio::sync::oneshot::Sender<RuntimeCore>>,
 }
 
 impl RuntimeParts {
@@ -67,6 +68,67 @@ impl RuntimeParts {
             shutdown_rx,
             startup_tx,
         }
+    }
+}
+
+#[derive(Default)]
+pub struct RuntimeClient {
+    pub storage_root: Option<PathBuf>,
+    pub provider_config_path: Option<PathBuf>,
+    pub mcp_config_path: Option<PathBuf>,
+    pub script_runtime_roots: Option<Vec<PathBuf>>,
+    pub nushell_host_path: Option<PathBuf>,
+}
+
+impl RuntimeClient {
+    pub fn connect_shared(self, program: PathBuf) -> RuntimeHandle {
+        self.client(None, program)
+    }
+
+    pub fn connect_shared_on(
+        self,
+        executor: &tokio::runtime::Handle,
+        program: PathBuf,
+    ) -> RuntimeHandle {
+        self.client(Some(executor), program)
+    }
+
+    fn client(self, executor: Option<&tokio::runtime::Handle>, program: PathBuf) -> RuntimeHandle {
+        let RuntimeParts {
+            handle,
+            lifecycle,
+            event_tx,
+            command_rx,
+            shutdown_rx,
+            startup_tx,
+            ..
+        } = RuntimeParts::new();
+        let options = crate::shared::ClientOptions {
+            program,
+            storage_root: self.storage_root,
+            provider_config: self.provider_config_path,
+            mcp_config: self.mcp_config_path,
+            script_roots: self.script_runtime_roots,
+            nushell_host: self.nushell_host_path,
+        };
+        let report = startup_tx.clone();
+        let client =
+            crate::shared::client::run(options, command_rx, event_tx, shutdown_rx, startup_tx);
+        match executor {
+            Some(executor) => lifecycle.set_task(executor.spawn(client)),
+            None => lifecycle.set_thread(std::thread::spawn(move || {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt.block_on(client),
+                    Err(error) => {
+                        report.send_replace(RuntimeStartupState::Failed(error.to_string()));
+                    }
+                }
+            })),
+        }
+        handle
     }
 }
 
@@ -141,6 +203,7 @@ impl RuntimeBuilder {
             provider_config_path_override: self.provider_config_path,
             use_current_executable_as_nushell_host: self.use_current_executable_as_nushell_host,
             initialize_tracing: true,
+            expose: None,
         };
         let thread_startup_tx = startup_tx;
 
@@ -178,6 +241,15 @@ impl RuntimeBuilder {
     }
 
     pub fn build_on(self, runtime: &tokio::runtime::Handle) -> RuntimeHandle {
+        self.build_host(runtime, None, false)
+    }
+
+    pub(crate) fn build_host(
+        self,
+        runtime: &tokio::runtime::Handle,
+        expose: Option<tokio::sync::oneshot::Sender<RuntimeCore>>,
+        initialize_tracing: bool,
+    ) -> RuntimeHandle {
         let RuntimeParts {
             handle,
             lifecycle,
@@ -196,7 +268,8 @@ impl RuntimeBuilder {
             storage_root: self.storage_root,
             provider_config_path_override: self.provider_config_path,
             use_current_executable_as_nushell_host: self.use_current_executable_as_nushell_host,
-            initialize_tracing: false,
+            initialize_tracing,
+            expose,
         };
         let task_startup_tx = startup_tx;
         let task = runtime.spawn(async move {
@@ -361,6 +434,9 @@ impl RuntimeBuilder {
             model_lists,
         };
 
+        if let Some(tx) = host_options.expose {
+            let _ = tx.send(runtime.clone());
+        }
         runtime.run(command_rx, shutdown_rx).await;
         Ok(())
     }

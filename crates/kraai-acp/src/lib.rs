@@ -108,7 +108,7 @@ impl Server {
             .await
             .map_err(error::runtime)?;
         let messages = history::read(&self.runtime, &mut snapshot, &Default::default()).await?;
-        if !session.ready.load(Ordering::Acquire) {
+        if !snapshot.session.is_running && !session.ready.load(Ordering::Acquire) {
             let saved = self
                 .runtime
                 .get_session_model(id.clone())
@@ -155,7 +155,7 @@ impl Server {
 }
 
 pub fn run_stdio(
-    builder: kraai_runtime::RuntimeBuilder,
+    connect: impl FnOnce(&tokio::runtime::Handle) -> RuntimeHandle,
     options: Options,
 ) -> color_eyre::Result<()> {
     let mut executor = tokio::runtime::Builder::new_multi_thread();
@@ -163,17 +163,15 @@ pub fn run_stdio(
         let workers = std::thread::available_parallelism().map_or(1, usize::from);
         executor.worker_threads(workers.min(2));
     }
-    executor
-        .enable_all()
-        .build()?
-        .block_on(run(builder, options))
+    let executor = executor.enable_all().build()?;
+    let runtime = connect(executor.handle());
+    executor.block_on(run(runtime, options))
 }
 
-async fn run(builder: kraai_runtime::RuntimeBuilder, options: Options) -> color_eyre::Result<()> {
+async fn run(runtime: RuntimeHandle, options: Options) -> color_eyre::Result<()> {
     use color_eyre::eyre::eyre;
     use kraai_runtime::RuntimeStartupState;
 
-    let runtime = builder.build_on(&tokio::runtime::Handle::current());
     let result = async {
         if let RuntimeStartupState::Failed(error) = runtime.wait_for_startup().await? {
             return Err(eyre!(error));

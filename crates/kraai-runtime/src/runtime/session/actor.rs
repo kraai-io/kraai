@@ -42,9 +42,11 @@ pub(crate) enum SessionMessage {
         response: Responder<()>,
     },
     PendingScript {
+        controller: bool,
         response: Responder<Option<PendingScriptInfo>>,
     },
     Snapshot {
+        controller: bool,
         response: Responder<SessionSnapshot>,
     },
     SetMcpServers {
@@ -98,8 +100,8 @@ impl SessionMessage {
             Self::Approve { response, .. } | Self::Deny { response, .. } => {
                 drop(response.send(Err(error())));
             }
-            Self::PendingScript { response } => drop(response.send(Err(error()))),
-            Self::Snapshot { response } => drop(response.send(Err(error()))),
+            Self::PendingScript { response, .. } => drop(response.send(Err(error()))),
+            Self::Snapshot { response, .. } => drop(response.send(Err(error()))),
             Self::SetMcpServers { response, .. } => drop(response.send(Err(error()))),
             Self::Undo { response } => drop(response.send(Err(error()))),
             Self::Delete { response } => drop(response.send(Err(error()))),
@@ -288,14 +290,14 @@ impl SessionActor {
         if let Some(wait) = self.catalog_wait.take() {
             wait.reject(RuntimeError::unavailable("Session actor stopped"));
         }
-        for stopped in self.stopped.drain(..) {
-            let _ = stopped.send(());
-        }
         for message in self.deferred.drain(..) {
             message.reject();
         }
         self.runtime.sessions.remove(&self.session_id, &self.sender);
         receiver.close();
+        for stopped in self.stopped.drain(..) {
+            let _ = stopped.send(());
+        }
         while let Ok(message) = receiver.try_recv() {
             message.reject();
         }
@@ -329,10 +331,20 @@ impl SessionActor {
                 let result = self.deny(&execution_id).await;
                 let _ = response.send(result.map_err(RuntimeError::from));
             }
-            SessionMessage::PendingScript { response } => {
-                let _ = response.send(Ok(self.pending_script_info()));
+            SessionMessage::PendingScript {
+                response,
+                controller,
+            } => {
+                let _ = response.send(Ok(if controller {
+                    self.pending_script_info()
+                } else {
+                    None
+                }));
             }
-            SessionMessage::Snapshot { response } => self.snapshot(response).await,
+            SessionMessage::Snapshot {
+                response,
+                controller,
+            } => self.snapshot(response, controller).await,
             SessionMessage::SetMcpServers { config, response } => {
                 let result = self.set_mcp_servers(config).await;
                 let _ = response.send(result.map_err(RuntimeError::from));

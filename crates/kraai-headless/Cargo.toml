@@ -17,7 +17,6 @@ serde.workspace = true
 
 clap = { workspace = true, optional = true }
 color-eyre = { workspace = true, optional = true }
-kraai-providers = { workspace = true, optional = true }
 kraai-runtime = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
@@ -28,7 +27,6 @@ default = ["runner"]
 runner = [
   "dep:clap",
   "dep:color-eyre",
-  "dep:kraai-providers",
   "dep:kraai-runtime",
   "dep:serde_json",
   "dep:tokio",
@@ -38,6 +36,7 @@ runner = [
 [dev-dependencies]
 axum.workspace = true
 futures.workspace = true
+kraai-providers.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio-util.workspace = true

@@ -4,18 +4,12 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Layout {
-    SeparateDatabases,
-    SharedDatabase,
-    OneRuntime,
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "launches up to 128 ACP processes, run alone with --ignored --nocapture"]
 async fn process_sweep() -> Result<()> {
     for count in [1, 4, 8, 16, 32, 64, 128] {
         measure(count, Layout::SharedDatabase).await?;
+        measure(count, Layout::SharedServer).await?;
         if count > 1 {
             measure(count, Layout::SeparateDatabases).await?;
             measure(count, Layout::OneRuntime).await?;
@@ -76,43 +70,29 @@ async fn direct_runtime() -> Result<()> {
     Ok(())
 }
 
-async fn model_fixture(count: usize) -> Result<(String, ModelServer)> {
-    let reply = "A fixed model reply.\n".repeat(768);
-    let replies = (0..count * ROUNDS)
-        .map(|_| Reply::Text(reply.clone()))
-        .collect();
-    Ok((reply, ModelServer::start(replies).await?))
-}
-
 async fn measure(count: usize, layout: Layout) -> Result<()> {
     let shared = layout != Layout::SeparateDatabases;
-    let processes = if layout == Layout::OneRuntime {
-        1
-    } else {
-        count
-    };
     let root = fixtures::directory()?;
     let directory = root.path();
     let workspace = directory.join("work");
     fs::create_dir(&workspace)?;
     let (reply, server) = model_fixture(count).await?;
-    let homes: Vec<_> = (0..processes)
-        .map(|index| directory.join(if shared { 0 } else { index }.to_string()))
-        .collect();
-    for home in homes.iter().take(if shared { 1 } else { count }) {
-        runtime::prepare(home, &server.url)?;
-    }
-    let logs: Vec<_> = (0..processes)
+    let homes = layout.prepare(directory, count, &server.url)?;
+    let frontends = homes.len();
+    let writers = if layout == Layout::SharedServer {
+        1
+    } else {
+        frontends
+    };
+    let logs: Vec<_> = (0..writers)
         .map(|index| directory.join(format!("writes-{index}")))
         .collect();
     let started = Instant::now();
-    let mut agents = hang_guard(try_join_all(
-        homes
-            .iter()
-            .zip(&logs)
-            .map(|(home, log)| Agent::start(home, &workspace, Some(log))),
-    ))
-    .await??;
+    let mut agents =
+        hang_guard(try_join_all(homes.iter().zip(logs.iter().cycle()).map(
+            |(home, log)| Agent::start(home, &workspace, layout, Some(log)),
+        )))
+        .await??;
     let mut sessions = Vec::new();
     if layout == Layout::OneRuntime {
         let agent = &mut agents[0];
@@ -122,6 +102,7 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         }
     }
     let startup = started.elapsed();
+    let server_pid = layout.server_pid(&homes[0], &agents)?;
     let mut turns = Vec::with_capacity(count * ROUNDS);
     let mut elapsed = Duration::ZERO;
     let starts = logs
@@ -177,13 +158,19 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         "Missing database write measurements"
     );
     let idle = if shared {
-        idle(&agents).await?
+        idle(&agents, server_pid).await?
     } else {
         Value::Null
     };
+    ensure!(
+        layout.server_pid(&homes[0], &agents)? == server_pid,
+        "Shared server changed during measurement"
+    );
     let row = json!({
-        "idle":idle,
-        "agents":count, "processes":processes, "shared":shared, "startup_ms":startup.as_millis(),
+        "layout":layout, "idle":idle,
+        "agents":count, "frontends":frontends, "server_pid":server_pid,
+        "processes":frontends + usize::from(server_pid.is_some()),
+        "shared":shared, "startup_ms":startup.as_millis(),
         "turn_wall_ms":elapsed.as_millis(), "turn_us":distribution(turns),
         "sqlite_wait_us":distribution(waits), "transaction_us":distribution(held),
         "writes_count_wait_us_transaction_us":by_operation,
@@ -246,34 +233,51 @@ fn distribution(mut values: Vec<u128>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-async fn idle(agents: &[Agent]) -> Result<Value> {
-    let processes: Vec<_> = agents
+fn memory_kib(data: &str, field: &str) -> Result<u64> {
+    Ok(data
+        .lines()
+        .find_map(|line| line.strip_prefix(field))
+        .and_then(|value| value.split_whitespace().next())
+        .ok_or_eyre("Missing memory measurement")?
+        .parse()?)
+}
+
+#[cfg(target_os = "linux")]
+async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
+    let frontends = agents
         .iter()
-        .map(|agent| {
-            let pid = agent
-                .child
-                .id()
-                .ok_or_eyre("ACP exited during measurement")?;
-            color_eyre::eyre::Ok(std::path::PathBuf::from(format!("/proc/{pid}")))
-        })
-        .collect::<Result<_>>()?;
+        .map(|agent| agent.child.id().ok_or_eyre("ACP exited during measurement"));
+    let mut rss_kib = 0_u64;
+    let mut rss_anon_kib = 0_u64;
     let mut private_kib = 0_u64;
     let mut pss_kib = 0_u64;
     let mut anonymous_kib = 0_u64;
+    let mut rollup_error = None;
     let mut tasks = Vec::new();
-    for process in processes {
-        for line in fs::read_to_string(process.join("smaps_rollup"))?.lines() {
-            let mut fields = line.split_whitespace();
-            let target = match fields.next() {
-                Some("Private_Clean:" | "Private_Dirty:") => &mut private_kib,
-                Some("Pss:") => &mut pss_kib,
-                Some("Anonymous:") => &mut anonymous_kib,
-                _ => continue,
-            };
-            *target += fields
-                .next()
-                .ok_or_eyre("Missing memory measurement")?
-                .parse::<u64>()?;
+    for pid in frontends.chain(server_pid.map(Ok)) {
+        let process = PathBuf::from(format!("/proc/{}", pid?));
+        let status = fs::read_to_string(process.join("status"))?;
+        rss_kib += memory_kib(&status, "VmRSS:")?;
+        rss_anon_kib += memory_kib(&status, "RssAnon:")?;
+        if rollup_error.is_none() {
+            let path = process.join("smaps_rollup");
+            match fs::read_to_string(&path) {
+                Ok(data) => {
+                    private_kib +=
+                        memory_kib(&data, "Private_Clean:")? + memory_kib(&data, "Private_Dirty:")?;
+                    pss_kib += memory_kib(&data, "Pss:")?;
+                    anonymous_kib += memory_kib(&data, "Anonymous:")?;
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                    ) =>
+                {
+                    rollup_error = Some(format!("{}: {error}", path.display()));
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
         for entry in fs::read_dir(process.join("task"))? {
             tasks.push(entry?.path().join("schedstat"));
@@ -305,12 +309,17 @@ async fn idle(agents: &[Agent]) -> Result<Value> {
         .zip(before)
         .map(|(end, start)| end.saturating_sub(start))
         .sum();
-    Ok(
-        json!({"wall_ms":started.elapsed().as_millis(),"cpu_us":cpu_ns / 1000,"private_kib":private_kib,"pss_kib":pss_kib,"anonymous_kib":anonymous_kib,"threads":tasks.len()}),
-    )
+    Ok(json!({
+        "wall_ms":started.elapsed().as_millis(), "cpu_us":cpu_ns / 1000, "threads":tasks.len(),
+        "rss_kib":rss_kib, "rss_anon_kib":rss_anon_kib,
+        "private_kib":rollup_error.is_none().then_some(private_kib),
+        "pss_kib":rollup_error.is_none().then_some(pss_kib),
+        "anonymous_kib":rollup_error.is_none().then_some(anonymous_kib),
+        "smaps_rollup_error":rollup_error,
+    }))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn idle(_agents: &[Agent]) -> std::future::Ready<Result<Value>> {
+fn idle(_agents: &[Agent], _server_pid: Option<u32>) -> std::future::Ready<Result<Value>> {
     std::future::ready(Ok(Value::Null))
 }

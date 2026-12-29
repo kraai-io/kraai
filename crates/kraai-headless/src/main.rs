@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
 use kraai_headless::{RunOptions, RunOutcome};
-use kraai_runtime::RuntimeBuilder;
+use kraai_runtime::RuntimeClient;
 
 /// Runs one prompt to completion without a user interface. Writes the assistant's output to
 /// stdout and, when `KRAAI_EVAL_METRICS_PATH` or `KRAAI_EVAL_TRANSCRIPT_PATH` is set, the run's
@@ -37,13 +37,14 @@ fn main() -> Result<()> {
     }
     color_eyre::install()?;
     let cli = Cli::parse();
-    let mut builder = RuntimeBuilder::new(kraai_providers::DefaultProviders)
-        .use_current_executable_as_nushell_host();
-    if let Some(path) = cli.provider_config {
-        builder = builder.provider_config_path(path);
-    }
-    let runtime = builder.build();
-    let executor = tokio::runtime::Runtime::new()?;
+    let client = RuntimeClient {
+        provider_config_path: cli.provider_config,
+        ..Default::default()
+    };
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let runtime = client.connect_shared_on(executor.handle(), std::env::current_exe()?);
     let outcome = executor.block_on(kraai_headless::run(
         &runtime,
         RunOptions {

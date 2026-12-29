@@ -6,7 +6,7 @@ use kraai_execution_types::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const HOST_PROTOCOL_VERSION: u32 = 10;
+pub const HOST_PROTOCOL_VERSION: u32 = 11;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostRequest {
@@ -14,7 +14,7 @@ pub struct HostRequest {
     pub execution_id: ScriptExecutionId,
     pub source: Vec<u8>,
     pub workspace_root: PathBuf,
-    pub environment: BTreeMap<String, String>,
+    pub deferred_environment: BTreeMap<String, String>,
     pub active_commands: Vec<String>,
     pub nushell_startup: NushellStartup,
     pub startup_files: Vec<crate::StartupFile>,

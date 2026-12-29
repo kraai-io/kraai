@@ -4,7 +4,7 @@ use kraai_execution_types::{
     ScriptExecutionStatus, ScriptRewrites,
 };
 use kraai_persistence::{NewScriptExecution, ScriptExecutionCompletion};
-use kraai_script_protocol::{InvalidScriptBlock, ProtocolError, ScriptBlock};
+use kraai_script_protocol::{InvalidScriptBlock, ProtocolError};
 use kraai_types::{MessageId, ToolCallId};
 use tokio_util::sync::CancellationToken;
 
@@ -12,6 +12,7 @@ use super::super::script_environment::{configured_runtime_roots, script_environm
 use super::super::script_execution::{
     CompletedScriptExecution, EffectiveScriptRequest, PendingScriptApproval,
 };
+use super::super::stream_driver::ScriptInvocation;
 use super::actor::{Responder, ScriptJob, SessionActor, SessionMessage, TurnState};
 use crate::api::{Event, PendingScriptInfo};
 
@@ -39,7 +40,7 @@ impl SessionActor {
         &mut self,
         source_message_id: MessageId,
         call_id: Option<ToolCallId>,
-        script: Option<ScriptBlock>,
+        script: Option<ScriptInvocation>,
         invalid_script: Option<InvalidScriptBlock>,
         protocol_error: Option<ProtocolError>,
         rewrites: ScriptRewrites,
@@ -88,13 +89,17 @@ impl SessionActor {
         &mut self,
         source_message_id: MessageId,
         call_id: ToolCallId,
-        script: ScriptBlock,
+        invocation: ScriptInvocation,
         rewrites: ScriptRewrites,
     ) -> Result<()> {
         let turn = self
             .runtime
             .agent_manager
             .script_turn_context(&self.session_id)?;
+        let ScriptInvocation {
+            block: script,
+            client_environment,
+        } = invocation;
         let resolution = turn.profile.permissions.resolve(
             &script.requested_capabilities,
             &turn.profile.permission_rules,
@@ -142,7 +147,12 @@ impl SessionActor {
             requested_capabilities: script.requested_capabilities,
             effective_capabilities,
             timeout: script.timeout,
-            environment: script_environment(&turn.profile)?,
+            environment: script_environment(
+                turn.profile.environment,
+                turn.profile.path,
+                client_environment.as_deref(),
+            )?,
+            isolated_environment: client_environment.is_some(),
             runtime_roots,
             profile: turn.profile,
         };

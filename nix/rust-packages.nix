@@ -141,7 +141,7 @@
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           KRAAI_RUNTIME_ARTIFACTS = builtins.toJSON {
             addon = "${lib.getLib runtimeNode}/lib/libkraai_runtime_node.so";
-            host = "${baseline.crates.kraai-nushell-runtime}/bin/kraai-nushell-host";
+            acp = "${baseline.crates.kraai-acp}/bin/kraai-acp";
             exporter = "${runtimeNode}/bin/export-types";
           };
         };

@@ -29,7 +29,11 @@ struct CapturedSnapshot {
 }
 
 impl SessionActor {
-    pub(super) async fn snapshot(&mut self, response: Responder<SessionSnapshot>) {
+    pub(super) async fn snapshot(
+        &mut self,
+        response: Responder<SessionSnapshot>,
+        controller: bool,
+    ) {
         let captured = match self.capture_snapshot().await {
             Ok(captured) => captured,
             Err(error) => {
@@ -40,7 +44,14 @@ impl SessionActor {
         let execution_store = self.runtime.execution_store.clone();
         let session_id = self.session_id.clone();
         tokio::spawn(async move {
-            let result = finish_snapshot(captured, execution_store, &session_id).await;
+            let result = finish_snapshot(captured, execution_store, &session_id)
+                .await
+                .map(|mut snapshot| {
+                    if !controller {
+                        snapshot.pending_script = None;
+                    }
+                    snapshot
+                });
             let _ = response.send(result.map_err(RuntimeError::from));
         });
     }

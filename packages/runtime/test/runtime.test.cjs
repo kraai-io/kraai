@@ -8,14 +8,16 @@ const { createRuntime } = require('..');
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'kraai-node-test-'));
+  const runtimes = [];
+  t.after(async () => {
+    for (const runtime of runtimes) await runtime.shutdown();
+    rmSync(directory, { recursive: true, force: true });
+  });
   return {
     directory,
     create(options = {}) {
       const runtime = createRuntime({ storage_root: directory, ...options });
-      t.after(async () => {
-        await runtime.shutdown();
-        rmSync(directory, { recursive: true, force: true });
-      });
+      runtimes.push(runtime);
       return runtime;
     },
   };
@@ -111,14 +113,16 @@ transport = { type = "http", url = "https://example.test/mcp" }
   assert.equal((await runtime.logoutMcp('oauth')).Err.kind, 'internal');
 });
 
-test('streams a reply from a local provider and persists the conversation', { timeout: HANG_TIMEOUT }, async (t) => {
+test('clients share a live reply and its history survives sender shutdown', { timeout: HANG_TIMEOUT }, async (t) => {
   const { directory, create } = fixture(t);
   const provider = await localProvider(t, ['Hello from Rust']);
   const runtime = create();
   assert.deepEqual(unwrap(await runtime.waitForStartup()), { Ready: { protocol_version: 1 } });
   unwrap(await runtime.saveSettings(provider.settings));
   const session = unwrap(await runtime.createSessionWith({ workspace_dir: directory, profile_id: null }));
-  const events = runtime.subscribe();
+  const observer = create();
+  assert.deepEqual(unwrap(await observer.waitForStartup()), { Ready: { protocol_version: 1 } });
+  const events = observer.subscribeSession(session);
   const outcome = unwrap(await runtime.sendMessage(session, 'Hello', 'test-model', 'local', {}));
   assert.equal(outcome.disposition, 'started');
   let chunks = '';
@@ -136,13 +140,14 @@ test('streams a reply from a local provider and persists the conversation', { ti
     if ('StreamComplete' in event) break;
   }
   assert.equal(chunks, 'Hello from Rust');
-  const history = unwrap(await runtime.getHistoryPage(session, null, 200)).messages;
-  assert.ok(Object.values(history).some(message => message.content.type === 'assistant'));
-  const snapshot = unwrap(await runtime.getSessionSnapshot(session));
-  const request = Object.values(snapshot.requests).find(value => value.model_id === 'test-model');
-  assert.ok(request);
   events.close();
   unwrap(await runtime.shutdown());
+  const history = unwrap(await observer.getHistoryPage(session, null, 200)).messages;
+  assert.ok(Object.values(history).some(message => message.content.type === 'assistant'));
+  const snapshot = unwrap(await observer.getSessionSnapshot(session));
+  const request = Object.values(snapshot.requests).find(value => value.model_id === 'test-model');
+  assert.ok(request);
+  unwrap(await observer.shutdown());
   const receipt = readRecord(directory, 'usage', request.message_id);
   assert.equal(receipt.model_id, 'test-model');
 });
@@ -229,7 +234,15 @@ test('session model options persist before a prompt and survive restart', { time
   assert.equal(provider.requests.length, 0);
 });
 
-test('storage roots must be absolute and may be created at startup', { timeout: HANG_TIMEOUT }, async t => {
+test('host paths must name files by absolute path', () => {
+  for (const option of ['runtime_host_path', 'nushell_host_path']) {
+    for (const path of ['relative', __dirname, join(__dirname, 'missing-host')]) {
+      assert.throws(() => createRuntime({ [option]: path }), new RegExp(`${option} must be an existing absolute path`));
+    }
+  }
+});
+
+test('storage roots must be absolute and isolate sessions even when created at startup', { timeout: HANG_TIMEOUT }, async t => {
   for (const storage_root of ['', '.', 'relative', '../relative']) {
     assert.throws(() => createRuntime({ storage_root }), /storage_root must be a non-empty absolute path/);
   }
@@ -238,6 +251,10 @@ test('storage roots must be absolute and may be created at startup', { timeout: 
   const runtime = create({ storage_root });
   assert.deepEqual(unwrap(await runtime.waitForStartup()), { Ready: { protocol_version: 1 } });
   assert.deepEqual(unwrap(await runtime.listSessions()), []);
+  const session = unwrap(await runtime.createSession());
+  const isolated = create({ storage_root: join(directory, 'other-storage') });
+  assert.deepEqual(unwrap(await isolated.waitForStartup()), { Ready: { protocol_version: 1 } });
+  assert.equal((await isolated.getSessionSnapshot(session)).Err.kind, 'not_found');
 });
 
 test('images cross the binding as raw bytes', async (t) => {

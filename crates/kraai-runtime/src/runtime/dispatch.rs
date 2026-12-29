@@ -72,6 +72,10 @@ impl RuntimeCore {
     }
 
     pub(crate) fn dispatch(&self, command: Command) {
+        self.dispatch_as(command, true);
+    }
+
+    pub(crate) fn dispatch_as(&self, command: Command, controller: bool) {
         let (session_id, message) = match command {
             Command::SendMessage {
                 session_id,
@@ -143,11 +147,23 @@ impl RuntimeCore {
             Command::GetPendingScript {
                 session_id,
                 response,
-            } => (session_id, SessionMessage::PendingScript { response }),
+            } => (
+                session_id,
+                SessionMessage::PendingScript {
+                    response,
+                    controller,
+                },
+            ),
             Command::GetSessionSnapshot {
                 session_id,
                 response,
-            } => (session_id, SessionMessage::Snapshot { response }),
+            } => (
+                session_id,
+                SessionMessage::Snapshot {
+                    response,
+                    controller,
+                },
+            ),
             Command::SetSessionMcpServers {
                 session_id,
                 config,

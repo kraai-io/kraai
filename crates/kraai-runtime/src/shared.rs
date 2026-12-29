@@ -1,0 +1,123 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use color_eyre::eyre::{OptionExt, Result, ensure};
+use kraai_types::SessionId;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use crate::handle::Request;
+use crate::{RuntimeEvent, RuntimeResult, RuntimeStartupState};
+
+mod auth;
+pub(crate) mod client;
+pub(crate) mod events;
+mod platform;
+mod server;
+
+pub(crate) const ARGUMENT: &str = "--internal-kraai-server";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_FRAME: usize = 256 * 1024 * 1024;
+const PROTOCOL: u32 = 1;
+
+pub(crate) struct ClientOptions {
+    pub(crate) program: PathBuf,
+    pub(crate) storage_root: Option<PathBuf>,
+    pub(crate) provider_config: Option<PathBuf>,
+    pub(crate) mcp_config: Option<PathBuf>,
+    pub(crate) script_roots: Option<Vec<PathBuf>>,
+    pub(crate) nushell_host: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Configuration {
+    provider_config: PathBuf,
+    mcp_config: PathBuf,
+    script_roots: Vec<PathBuf>,
+    nushell_host: Option<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Hello {
+    configuration: Configuration,
+    workspace: String,
+    environment: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Interest {
+    pub(crate) global: bool,
+    pub(crate) config: bool,
+    pub(crate) sessions: BTreeSet<SessionId>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Incoming {
+    Subscribe(Interest),
+    Request(u64, Request),
+    Cancel(u64),
+    Disconnect,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Outgoing {
+    Started(RuntimeStartupState),
+    Response(u64, RuntimeResult<serde_json::Value>),
+    Event(Box<RuntimeEvent>),
+    Disconnected,
+}
+
+async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &impl Serialize) -> Result<()> {
+    let data = serde_json::to_vec(frame)?;
+    ensure!(data.len() <= MAX_FRAME, "Runtime frame too large");
+    writer.write_u32(u32::try_from(data.len())?).await?;
+    writer.write_all(&data).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+async fn read_frame<T: DeserializeOwned>(reader: &mut (impl AsyncRead + Unpin)) -> Result<T> {
+    let length = usize::try_from(reader.read_u32().await?)?;
+    ensure!(
+        (1..=MAX_FRAME).contains(&length),
+        "Invalid runtime frame length"
+    );
+    let mut data = Vec::with_capacity(length.min(64 * 1024));
+    let mut limited = reader.take(u64::try_from(length)?);
+    limited.read_to_end(&mut data).await?;
+    ensure!(data.len() == length, "Incomplete runtime frame");
+    Ok(serde_json::from_slice(&data)?)
+}
+
+fn directory(root: &Path) -> PathBuf {
+    root.join("shared-runtime")
+}
+
+pub(crate) fn invoked() -> bool {
+    std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(ARGUMENT))
+}
+
+pub(crate) fn run(catalog: Option<&'static [u8]>) -> i32 {
+    let result = || -> Result<()> {
+        let root = std::env::args_os()
+            .nth(2)
+            .map(PathBuf::from)
+            .ok_or_eyre("Missing runtime directory")?;
+        ensure!(root.is_absolute(), "Runtime directory must be absolute");
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+            let workers = std::thread::available_parallelism().map_or(1, usize::from);
+            builder.worker_threads(workers.min(8));
+        }
+        let executor = builder.enable_all().build()?;
+        executor.block_on(server::serve(root, catalog))
+    };
+    match result() {
+        Ok(()) => 0,
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "Shared runtime failed");
+            1
+        }
+    }
+}

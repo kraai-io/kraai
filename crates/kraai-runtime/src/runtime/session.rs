@@ -108,6 +108,16 @@ impl SessionActors {
         lock(&self.activity).remove(session_id);
     }
 
+    pub(crate) async fn stop_one(&self, session: &SessionId) {
+        let sender = lock(&self.actors).senders.get(session).cloned();
+        if let Some(sender) = sender {
+            let (response, done) = oneshot::channel();
+            if sender.send(SessionMessage::Stop { response }).is_ok() {
+                let _ = done.await;
+            }
+        }
+    }
+
     pub(crate) async fn stop(&self) {
         let actors: Vec<_> = {
             let mut actors = lock(&self.actors);

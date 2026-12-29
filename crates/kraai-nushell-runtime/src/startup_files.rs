@@ -17,17 +17,26 @@ pub struct StartupFile {
 pub fn startup_files(
     startup: NushellStartup,
     environment: &BTreeMap<String, String>,
+    isolated: bool,
 ) -> Result<Vec<StartupFile>, String> {
     if startup != NushellStartup::Inherit {
         return Ok(Vec::new());
     }
-    let (dirs, _warnings) = nu_config::resolve_paths(
-        &ScriptEnvironment(environment),
-        &nu_config::CliOverrides::default(),
-    )
-    .map_err(|error| format!("unable to resolve startup paths: {error}"))?;
+    let config_home = if isolated {
+        let Some(base) = client_config_dir(environment) else {
+            return Ok(Vec::new());
+        };
+        base.join("nushell")
+    } else {
+        let (dirs, _warnings) = nu_config::resolve_paths(
+            &ScriptEnvironment(environment),
+            &nu_config::CliOverrides::default(),
+        )
+        .map_err(|error| format!("unable to resolve startup paths: {error}"))?;
+        dirs.config_home
+    };
     let mut files = Vec::new();
-    for path in [dirs.env_file.to_path_buf(), dirs.config_file.to_path_buf()] {
+    for path in [config_home.join("env.nu"), config_home.join("config.nu")] {
         let contents = kraai_io::fs::read_optional(&path).map_err(|error| {
             format!("unable to read startup file '{}': {error}", path.display())
         })?;
@@ -36,6 +45,29 @@ pub fn startup_files(
         }
     }
     Ok(files)
+}
+
+fn client_config_dir(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        environment
+            .iter()
+            .find(|(key, _)| *key == name || cfg!(windows) && key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| PathBuf::from(value))
+            .filter(|path| path.is_absolute())
+    };
+    if let Some(config) = absolute("XDG_CONFIG_HOME") {
+        return Some(config);
+    }
+    if cfg!(windows) {
+        return absolute("APPDATA")
+            .or_else(|| absolute("USERPROFILE").map(|home| home.join("AppData/Roaming")));
+    }
+    let home = absolute("HOME")?;
+    Some(home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    }))
 }
 
 struct ScriptEnvironment<'a>(&'a BTreeMap<String, String>);

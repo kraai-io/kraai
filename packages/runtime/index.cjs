@@ -9,7 +9,8 @@ function createRuntime(options = {}) {
   return Runtime.create({
     provider_config_path: null,
     storage_root: null,
-    nushell_host_path: join(__dirname, 'dist', host.executable),
+    runtime_host_path: join(__dirname, 'dist', host.runtime_executable),
+    nushell_host_path: null,
     script_runtime_roots: definedOptions.nushell_host_path === undefined ? host.runtime_roots : [],
     ...definedOptions,
   });

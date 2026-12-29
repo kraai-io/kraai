@@ -1,5 +1,5 @@
 use color_eyre::eyre::Result;
-use kraai_runtime::RuntimeBuilder;
+use kraai_runtime::RuntimeHandle;
 
 use crate::app::App;
 pub use crate::app::StartupOptions;
@@ -75,12 +75,7 @@ pub fn run_internal_process() -> Option<i32> {
     clipboard_image::run_internal().or_else(kraai_runtime::run_internal_process)
 }
 
-pub fn run(runtime: RuntimeBuilder, startup_options: StartupOptions) -> Result<()> {
-    if let Ok(storage_root) = kraai_persistence::agent_state_root() {
-        kraai_persistence::move_legacy_state(&storage_root)?;
-    }
-    let runtime = runtime.use_current_executable_as_nushell_host().build();
-
+pub fn run(runtime: RuntimeHandle, startup_options: StartupOptions) -> Result<()> {
     let mut app = App::new(runtime, startup_options);
     app.set_sandbox_check(kraai_sandbox::availability_warning);
 

@@ -18,26 +18,25 @@ const artifacts = process.env.KRAAI_RUNTIME_ARTIFACTS
   ? JSON.parse(process.env.KRAAI_RUNTIME_ARTIFACTS)
   : runtimeArtifacts(cargo([
     'build', '--locked', '--message-format=json-render-diagnostics',
-    '-p', 'kraai-runtime-node', '-p', 'kraai-nushell-runtime', ...profile,
+    '-p', 'kraai-runtime-node', '-p', 'kraai-acp', ...profile,
   ], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }));
-const hostExecutable = basename(artifacts.host);
 let runtimeRoots = [];
 if (process.platform === 'linux') {
-  const headers = execFileSync('readelf', ['--program-headers', artifacts.host], {
+  const headers = execFileSync('readelf', ['--program-headers', artifacts.acp], {
     encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' },
   });
   runtimeRoots = hostRuntimeRoots(headers);
 } else if (process.platform === 'darwin') {
-  const libraries = execFileSync('otool', ['-L', artifacts.host], { encoding: 'utf8' });
+  const libraries = execFileSync('otool', ['-L', artifacts.acp], { encoding: 'utf8' });
   runtimeRoots = darwinRuntimeRoots(libraries);
 }
 const host = {
-  executable: hostExecutable,
+  runtime_executable: basename(artifacts.acp),
   runtime_roots: runtimeRoots,
 };
 mkdirSync(output, { recursive: true });
 copyFileSync(artifacts.addon, join(output, 'kraai-runtime.node'), constants.COPYFILE_FICLONE);
-copyFileSync(artifacts.host, join(output, hostExecutable), constants.COPYFILE_FICLONE);
+copyFileSync(artifacts.acp, join(output, host.runtime_executable), constants.COPYFILE_FICLONE);
 writeFileSync(join(output, 'host.json'), JSON.stringify(host) + '\n');
 const generated = mkdtempSync(join(tmpdir(), 'kraai-types-'));
 try {

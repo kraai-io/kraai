@@ -15,11 +15,13 @@ use crate::{
 };
 
 mod command;
+#[cfg(test)]
+mod environment;
 mod events;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
-pub(crate) use command::Command;
+pub(crate) use command::{Call, Command, Request};
 pub(crate) use events::RuntimeEventSender;
 pub(crate) use lifecycle::RuntimeLifecycle;
 

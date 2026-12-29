@@ -20,7 +20,7 @@ pub(crate) fn emit_event(event_tx: &RuntimeEventSender, event: Event) {
 pub(crate) struct RuntimeCore {
     pub(crate) event_tx: RuntimeEventSender,
     pub(crate) command_tx: mpsc::Sender<Command>,
-    pub(crate) sessions: Arc<super::session::SessionActors>,
+    pub(super) sessions: Arc<super::session::SessionActors>,
     pub(crate) agent_manager: Arc<AgentManager>,
     pub(crate) observed_sessions: Arc<super::observed_sessions::ObservedSessions>,
     pub(crate) session_store: Arc<kraai_persistence::SqliteSessionStore>,
@@ -28,7 +28,7 @@ pub(crate) struct RuntimeCore {
     pub(crate) execution_store: Arc<dyn ScriptExecutionStore>,
     pub(crate) context_state_store: Arc<dyn ContextStateStore>,
     pub(crate) provider_registry: ProviderRegistry,
-    pub(crate) stream_tasks: Arc<super::stream_tasks::StreamTasks>,
+    pub(super) stream_tasks: Arc<super::stream_tasks::StreamTasks>,
     pub(crate) config_reload: Arc<Mutex<()>>,
     pub(crate) stopping: Arc<AtomicBool>,
     pub(crate) provider_auth: Arc<Vec<Arc<dyn kraai_provider_core::ProviderAuth>>>,
@@ -181,6 +181,32 @@ impl RuntimeCore {
         self.shutdown_mcp().await;
         if let Some(response) = shutdown_response {
             let _ = response.send(Ok(()));
+        }
+    }
+
+    pub(crate) async fn disconnect_session(&self, session: &SessionId) {
+        self.sessions.stop_one(session).await;
+        self.stream_tasks.wait_session(session).await;
+        match self.session_store.owns_turn(session).await {
+            Ok(true) => {
+                self.agent_manager.discard_streaming_state(session).await;
+                if let Err(error) = self
+                    .agent_manager
+                    .recover_interrupted_session(session)
+                    .await
+                {
+                    self.send_session_report_error(session, error);
+                }
+                self.finish_turn(session).await;
+                self.send_event(Event::HistoryUpdated {
+                    session_id: session.clone(),
+                });
+            }
+            Err(error) => self.send_session_error(session, error),
+            Ok(false) => {}
+        }
+        if let Some(manager) = self.agent_manager.take_session_mcp(session) {
+            manager.shutdown().await;
         }
     }
 

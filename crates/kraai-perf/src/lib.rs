@@ -7,9 +7,12 @@ use kraai_runtime::{ModelCatalog, RuntimeBuilder};
 pub const PROFILE: &str = "coding";
 pub const ACP_COMMAND: &str = "acp";
 pub const TERMINAL_COMMAND: &str = "terminal";
+pub const SHARED_SERVER_ENV: &str = "KRAAI_PERF_SHARED_SERVER";
+pub const WRITES_ENV: &str = "KRAAI_PERF_WRITES";
+pub const MODEL_CATALOG: &[u8] = br#"{"openai":{"models":{}}}"#;
 
 pub async fn runtime(directory: &Path) -> Result<RuntimeBuilder> {
-    let catalog = ModelCatalog::from_snapshot(br#"{"openai":{"models":{}}}"#.to_vec()).await?;
+    let catalog = ModelCatalog::from_snapshot(MODEL_CATALOG.to_vec()).await?;
     Ok(RuntimeBuilder::new(kraai_providers::DefaultProviders)
         .model_catalog(Arc::new(catalog))
         .storage_root(storage(directory))

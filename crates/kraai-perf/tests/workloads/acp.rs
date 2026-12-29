@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use baseline_perf::section_async;
@@ -17,19 +17,62 @@ mod scale;
 const AGENTS: usize = 16;
 const ROUNDS: usize = 3;
 
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Layout {
+    SeparateDatabases,
+    SharedDatabase,
+    SharedServer,
+    OneRuntime,
+}
+
+impl Layout {
+    fn prepare(self, directory: &Path, count: usize, model_url: &str) -> Result<Vec<PathBuf>> {
+        let frontends = if self == Self::OneRuntime { 1 } else { count };
+        let mut homes = Vec::with_capacity(frontends);
+        let separate = self == Self::SeparateDatabases;
+        for index in 0..frontends {
+            let home = directory.join(if separate { index } else { 0 }.to_string());
+            if separate || index == 0 {
+                runtime::prepare(&home, model_url)?;
+            }
+            homes.push(home);
+        }
+        Ok(homes)
+    }
+
+    fn server_pid(self, home: &Path, agents: &[Agent]) -> Result<Option<u32>> {
+        if self != Self::SharedServer {
+            return Ok(None);
+        }
+        let path = kraai_perf::storage(home).join("shared-runtime/pid");
+        let pid = std::fs::read_to_string(path)?.trim().parse::<u32>()?;
+        ensure!(
+            pid != 0 && agents.iter().all(|agent| agent.child.id() != Some(pid)),
+            "Invalid shared server PID: {pid}"
+        );
+        Ok(Some(pid))
+    }
+}
+
 #[tokio::test]
 async fn single_agent() -> Result<()> {
-    run(1, true).await
+    run(1, Layout::SharedDatabase).await
 }
 
 #[tokio::test]
 async fn shared_database() -> Result<()> {
-    run(AGENTS, true).await
+    run(AGENTS, Layout::SharedDatabase).await
+}
+
+#[tokio::test]
+async fn shared_server() -> Result<()> {
+    run(4, Layout::SharedServer).await
 }
 
 #[tokio::test]
 async fn separate_databases() -> Result<()> {
-    run(AGENTS, false).await
+    run(AGENTS, Layout::SeparateDatabases).await
 }
 
 #[tokio::test]
@@ -54,12 +97,12 @@ async fn start_during_streams() -> Result<()> {
     }
     let server = ModelServer::start(replies).await?;
     runtime::prepare(directory, &server.url)?;
-    let mut agents =
-        try_join_all((0..AGENTS).map(|_| Agent::start(directory, &workspace, None))).await?;
+    let start = || Agent::start(directory, &workspace, Layout::SharedDatabase, None);
+    let mut agents = try_join_all((0..AGENTS).map(|_| start())).await?;
     let prompts = try_join_all(agents.iter_mut().map(|agent| agent.prompt(0)));
     let startup = async {
         let permits = try_join_all(senders.iter().map(|sender| sender.reserve())).await?;
-        let newcomer = section_async(Agent::start(directory, &workspace, None)).await?;
+        let newcomer = section_async(start()).await?;
         for permit in permits {
             permit.send(model::Delta::finish());
         }
@@ -75,30 +118,28 @@ async fn start_during_streams() -> Result<()> {
     Ok(())
 }
 
-async fn run(count: usize, shared: bool) -> Result<()> {
-    let root = fixtures::directory()?;
-    let directory = root.path();
+async fn model_fixture(count: usize) -> Result<(String, ModelServer)> {
     let reply = "A fixed model reply.\n".repeat(768);
     let replies = (0..count * ROUNDS)
         .map(|_| Reply::Text(reply.clone()))
         .collect();
-    let server = ModelServer::start(replies).await?;
-    let mut homes = Vec::new();
-    for index in 0..count {
-        let home = directory.join(if shared { 0 } else { index }.to_string());
-        if !shared || index == 0 {
-            runtime::prepare(&home, &server.url)?;
-        }
-        homes.push(home);
-    }
+    Ok((reply, ModelServer::start(replies).await?))
+}
+
+async fn run(count: usize, layout: Layout) -> Result<()> {
+    let root = fixtures::directory()?;
+    let directory = root.path();
+    let (reply, server) = model_fixture(count).await?;
+    let homes = layout.prepare(directory, count, &server.url)?;
     let workspace = directory.join("work");
     std::fs::create_dir(&workspace)?;
     let mut agents = hang_guard(try_join_all(
         homes
             .iter()
-            .map(|home| Agent::start(home, &workspace, None)),
+            .map(|home| Agent::start(home, &workspace, layout, None)),
     ))
     .await??;
+    let pid = layout.server_pid(&homes[0], &agents)?;
     for round in 0..ROUNDS {
         let responses = section_async(hang_guard(try_join_all(
             agents.iter_mut().map(|agent| agent.prompt(round)),
@@ -111,6 +152,10 @@ async fn run(count: usize, shared: bool) -> Result<()> {
             );
         }
     }
+    ensure!(
+        layout.server_pid(&homes[0], &agents)? == pid,
+        "Shared server changed during turns"
+    );
     hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;
     ensure!(
         server.prompts().await.len() == count * ROUNDS,
@@ -130,13 +175,22 @@ impl Agent {
     async fn start(
         directory: &Path,
         workspace: &Path,
+        layout: Layout,
         measurements: Option<&Path>,
     ) -> Result<Self> {
-        let mut child = Command::new(runtime::PROGRAM)
+        let mut command = Command::new(runtime::PROGRAM);
+        command.env_remove(kraai_perf::SHARED_SERVER_ENV);
+        command.env_remove(kraai_perf::WRITES_ENV);
+        if layout == Layout::SharedServer {
+            command.env(kraai_perf::SHARED_SERVER_ENV, "1");
+        }
+        if let Some(path) = measurements {
+            command.env(kraai_perf::WRITES_ENV, path);
+        }
+        let mut child = command
             .arg(kraai_perf::ACP_COMMAND)
             .arg(directory)
             .args([model::PROVIDER, model::MODEL])
-            .args(measurements)
             .env("HOME", kraai_perf::home(directory))
             .current_dir(workspace)
             .stdin(Stdio::piped())
@@ -212,6 +266,10 @@ impl Agent {
                 return Ok((message["result"].take(), text));
             }
             if let Some(chunk) = message_text(&message)? {
+                ensure!(
+                    message["params"]["sessionId"] == self.session,
+                    "ACP reply for an unexpected session"
+                );
                 text.push_str(chunk);
             }
         }
