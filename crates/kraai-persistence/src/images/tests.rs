@@ -8,6 +8,33 @@ fn fixture(format: ImageFormat) -> Vec<u8> {
     bytes.into_inner()
 }
 
+#[test]
+fn reads_wait_for_a_decoder_without_occupying_a_blocking_worker() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = FileImageStore::new(directory.path());
+    let bytes = fixture(ImageFormat::Png);
+    let attachment = inspect(&bytes).unwrap();
+    std::fs::create_dir(&store.directory).unwrap();
+    std::fs::write(store.directory.join(&attachment.id), bytes).unwrap();
+
+    let (started, workers) = std::sync::mpsc::channel();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .on_thread_start(move || started.send(()).unwrap())
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let _permits = IMAGE_DECODERS
+            .acquire_many(IMAGE_DECODER_LIMIT)
+            .await
+            .unwrap();
+        let mut read = std::pin::pin!(store.read(&attachment));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(read.as_mut().poll(&mut context).is_pending());
+    });
+    drop(runtime);
+    assert!(workers.try_recv().is_err());
+}
+
 #[tokio::test]
 async fn images_survive_store_recreation() {
     let directory = tempfile::tempdir().unwrap();

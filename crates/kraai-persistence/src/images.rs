@@ -7,10 +7,10 @@ use image::{ImageDecoder, ImageFormat, ImageReader, Limits};
 use kraai_execution_types::image::{ImageAttachment, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
 use kraai_io::fs::{FinalSymlinkPolicy, open_regular_file};
 use sha2::{Digest, Sha256};
-use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 
-static IMAGE_DECODERS: Semaphore = Semaphore::const_new(2);
+const IMAGE_DECODER_LIMIT: u32 = 2;
+static IMAGE_DECODERS: Semaphore = Semaphore::const_new(IMAGE_DECODER_LIMIT as usize);
 
 #[derive(Debug, Clone)]
 pub struct FileImageStore {
@@ -51,11 +51,15 @@ impl FileImageStore {
 
     pub async fn read(&self, attachment: &ImageAttachment) -> Result<Vec<u8>> {
         attachment.validate().map_err(|error| eyre!(error))?;
+        let permit = IMAGE_DECODERS.acquire().await?;
         let path = self.directory.join(&attachment.id);
         let attachment = attachment.clone();
-        tokio::task::spawn_blocking(move || read_verified(&path, &attachment))
-            .await
-            .context("Stored image validation task failed")?
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            read_verified(&path, &attachment)
+        })
+        .await
+        .context("Stored image validation task failed")?
     }
 }
 
@@ -73,7 +77,6 @@ fn read_verified(path: &Path, attachment: &ImageAttachment) -> Result<Vec<u8>> {
         bytes.len() as u64 == attachment.byte_length && digest(&bytes)? == attachment.id,
         "Stored image does not match attachment"
     );
-    let _permit = Handle::current().block_on(IMAGE_DECODERS.acquire())?;
     let (mime_type, decoder) = open_decoder(&bytes)?;
     ensure!(
         mime_type == attachment.mime_type
