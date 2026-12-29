@@ -203,7 +203,7 @@ fn prepare(options: ClientOptions) -> Result<(PathBuf, Hello)> {
             .transpose()?,
         provider_config: std::path::absolute(provider_config)?,
         mcp_config: std::path::absolute(mcp_config)?,
-        nushell_host: options.nushell_host,
+        nushell_host: options.nushell_host.map(std::path::absolute).transpose()?,
         script_roots: options
             .script_roots
             .unwrap_or_else(crate::runtime::script_environment::configured_runtime_roots),
@@ -226,7 +226,11 @@ fn prepare(options: ClientOptions) -> Result<(PathBuf, Hello)> {
 }
 
 async fn connect(options: ClientOptions) -> Result<Stream> {
-    let program = options.program.clone();
+    let program = if options.program.components().count() > 1 {
+        std::path::absolute(&options.program)?
+    } else {
+        options.program.clone()
+    };
     let (root, hello) = tokio::task::spawn_blocking(move || prepare(options)).await??;
     let mut delay = Duration::from_millis(2);
     let launch = open_private_lock_file(&directory(&root).join("launch.lock"))?;

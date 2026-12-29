@@ -98,3 +98,20 @@ async fn batched_output_preserves_frames_and_returns_exact_response_credit() {
         assert!(reader.get_ref().is_empty());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn listener_recovers_after_a_failed_accept_without_spinning() {
+    let start = tokio::time::Instant::now();
+    let mut attempts = 0;
+    let accepted = accept_client(async || {
+        attempts += 1;
+        match attempts {
+            1 => Err(std::io::ErrorKind::ConnectionAborted.into()),
+            2 => Err(std::io::ErrorKind::OutOfMemory.into()),
+            _ => Ok(attempts),
+        }
+    })
+    .await;
+    assert_eq!(accepted, 3);
+    assert!(start.elapsed() >= Duration::from_millis(200));
+}

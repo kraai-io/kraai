@@ -61,8 +61,7 @@ pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Resu
     let mut serial = 0_u64;
     let last = loop {
         tokio::select! {
-            accepted = listener.accept() => {
-                let stream = accepted?;
+            stream = accept_client(async || listener.accept().await) => {
                 let shared = server.clone();
                 serial += 1;
                 let id = serial;
@@ -105,6 +104,18 @@ pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Resu
         acknowledge(&mut stream).await;
     }
     Ok(())
+}
+
+async fn accept_client<T>(mut accept: impl AsyncFnMut() -> std::io::Result<T>) -> T {
+    loop {
+        match accept().await {
+            Ok(client) => return client,
+            Err(error) => {
+                tracing::warn!(%error, "Could not accept a runtime client");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
 }
 
 fn response_charge(message: &Outgoing) -> usize {

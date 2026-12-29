@@ -166,3 +166,21 @@ async fn dropping_last_receivers_updates_idle_subscriptions() {
     drop(config);
     assert!(subscription(&mut server).await == Interest::default());
 }
+
+#[test]
+fn relative_host_is_resolved_in_the_client_directory() {
+    let storage = tempfile::tempdir().unwrap();
+    let (_, hello) = prepare(ClientOptions {
+        program: "kraai".into(),
+        storage_root: Some(storage.path().into()),
+        provider_config: None,
+        mcp_config: None,
+        script_roots: None,
+        nushell_host: Some("bin/host".into()),
+    })
+    .unwrap();
+    assert_eq!(
+        hello.configuration.nushell_host.unwrap(),
+        std::env::current_dir().unwrap().join("bin/host")
+    );
+}
