@@ -2,7 +2,8 @@ use crate::SessionMeta;
 use crate::database::{Database, assert_owner};
 use crate::history::HistoryChain;
 use crate::message_references::{
-    delete_message_record, message_session_for_save, write_message_json,
+    delete_message_record, insert_fresh_message, message_session_for_save, update_local_tip,
+    write_message_json,
 };
 use crate::outline::MessageOutline;
 use crate::settled_history::SettledHistories;
@@ -227,6 +228,12 @@ impl MessageStore for SqliteMessageStore {
         let json = serialize_message(message);
         self.database
             .transaction(move |transaction, leases| {
+                if leases.exclusive
+                    && let Ok(data) = &json
+                    && update_local_tip(transaction, id.as_str(), data)?
+                {
+                    return Ok(());
+                }
                 let session = message_session_for_save(transaction, leases, &id, parent.as_ref())?;
                 write_message_json(
                     transaction,
@@ -260,7 +267,20 @@ impl MessageStore for SqliteMessageStore {
                     return Ok(false);
                 }
                 crate::sessions::assert_session_revision(current.as_ref(), &session)?;
+                let mut fresh = 0;
                 for (message, json) in messages {
+                    if leases.exclusive
+                        && let Ok(data) = &json
+                        && insert_fresh_message(
+                            transaction,
+                            message.id.as_str(),
+                            &session.id,
+                            data,
+                        )?
+                    {
+                        fresh += 1;
+                        continue;
+                    }
                     if let Some(existing) = read_message(transaction, message.id.as_str(), None)? {
                         ensure!(
                             serde_json::to_value(&existing)? == serde_json::to_value(&message)?,
@@ -276,7 +296,7 @@ impl MessageStore for SqliteMessageStore {
                         json,
                     )?;
                 }
-                crate::sessions::save_session(transaction, &session)?;
+                crate::sessions::save_session(transaction, &session, fresh)?;
                 if let Some(through) = consumed_queue_through {
                     crate::queue::consume_queued_messages(transaction, &session.id, through)?;
                 }
