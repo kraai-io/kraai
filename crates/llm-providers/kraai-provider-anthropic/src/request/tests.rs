@@ -218,23 +218,17 @@ fn thinking_body(system: &str) -> Value {
 }
 
 #[test]
-fn stale_thinking_leaves_out_only_blocks_with_the_same_content_before_them() {
+fn thinking_drops_record_only_prefix_mismatches_at_sent_paths() {
     let stale = StaleThinking::default();
     let mut body = thinking_body("A");
-    let blocks = thinking_blocks(&body);
-    assert_eq!(
-        blocks
-            .iter()
-            .map(|(index, position, block)| (*index, *position, block.signature.as_str()))
-            .collect::<Vec<_>>(),
-        [(1, 0, "sig"), (2, 0, "x"), (2, 1, "kept")]
-    );
-    assert!(
-        blocks
-            .iter()
-            .all(|(.., block)| block.prefix == blocks[0].2.prefix)
-    );
-    stale.extend(blocks.into_iter().take(2).map(|(.., block)| block));
+    let kept = thinking_blocks(&body).pop().unwrap().2;
+    let drops = ThinkingDrops::new(&body, stale.clone());
+    drops.record(Some(&json!([
+        {"type":"thinking_dropped","path":"messages.1.content.0","reason":"prefix_binding_mismatch"},
+        {"type":"thinking_dropped","path":"messages.2.content.0","reason":"prefix_binding_mismatch"},
+        {"type":"thinking_dropped","path":"messages.2.content.1","reason":"model_binding_mismatch"},
+        {"type":"thinking_dropped","path":"messages.9.content.0","reason":"prefix_binding_mismatch"}
+    ])));
     stale.remove_from(&mut body);
     assert_eq!(
         body,
@@ -248,15 +242,49 @@ fn stale_thinking_leaves_out_only_blocks_with_the_same_content_before_them() {
         ]})
     );
 
+    assert_eq!(thinking_blocks(&body), [(1, 0, kept)]);
     let mut changed = thinking_body("B");
     stale.remove_from(&mut changed);
     assert_eq!(changed, thinking_body("B"));
+}
 
-    assert!(stale.reject_all(&mut changed));
-    assert!(!stale.reject_all(&mut changed));
-    let mut again = thinking_body("B");
+#[test]
+fn reject_all_strips_the_retry_and_suppresses_replays_with_the_same_prefix() {
+    let stale = StaleThinking::default();
+    let mut retry = thinking_body("A");
+    assert!(stale.reject_all(&mut retry));
+    assert!(thinking_blocks(&retry).is_empty());
+    assert!(!stale.reject_all(&mut retry));
+    let mut again = thinking_body("A");
     stale.remove_from(&mut again);
-    assert_eq!(again, changed);
+    assert_eq!(again, retry);
+    let mut changed = thinking_body("B");
+    stale.remove_from(&mut changed);
+    assert_eq!(changed, thinking_body("B"));
+}
+
+#[test]
+fn reject_all_strips_oversized_batches_but_remembers_only_the_latest_distinct_blocks() {
+    fn body(ids: impl IntoIterator<Item = usize>) -> Value {
+        let content = ids
+            .into_iter()
+            .map(|id| json!({"type":"redacted_thinking","data":id.to_string()}))
+            .collect::<Vec<_>>();
+        json!({"messages":[{"role":"assistant","content":content}]})
+    }
+
+    let stale = StaleThinking::default();
+    let mut retry = body((0..STALE_THINKING_CAPACITY).chain([0, STALE_THINKING_CAPACITY]));
+    assert!(stale.reject_all(&mut retry));
+    assert_eq!(retry, json!({"messages":[]}));
+    {
+        let cache = stale.0.read().unwrap();
+        assert_eq!(cache.blocks.len(), STALE_THINKING_CAPACITY);
+        assert_eq!(cache.order.len(), STALE_THINKING_CAPACITY);
+    }
+    let mut replay = body([0, 1, STALE_THINKING_CAPACITY, STALE_THINKING_CAPACITY + 1]);
+    stale.remove_from(&mut replay);
+    assert_eq!(replay, body([0, STALE_THINKING_CAPACITY + 1]));
 }
 
 #[test]

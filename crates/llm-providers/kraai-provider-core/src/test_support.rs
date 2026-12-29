@@ -40,6 +40,10 @@ impl Provider for MockProvider {
         MockFactory::TYPE_ID
     }
 
+    fn model_list_source(&self) -> Option<String> {
+        Some(self.id.to_string())
+    }
+
     async fn list_models(&self) -> Vec<Model> {
         self.models.clone()
     }

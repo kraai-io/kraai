@@ -67,6 +67,29 @@ impl ApiKeyAuth {
         ]
     }
 
+    pub fn model_list_source(
+        &self,
+        provider_type: &str,
+        base_url: &str,
+        workspace: Option<&HeaderValue>,
+    ) -> String {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use sha2::{Digest, Sha256};
+
+        let mut digest = Sha256::new();
+        digest.update(b"kraai-model-list-v1");
+        for field in [
+            provider_type.as_bytes(),
+            base_url.as_bytes(),
+            workspace.map_or(&[][..], HeaderValue::as_bytes),
+            self.api_key.as_deref().unwrap_or_default().as_bytes(),
+        ] {
+            digest.update((field.len() as u64).to_be_bytes());
+            digest.update(field);
+        }
+        URL_SAFE_NO_PAD.encode(digest.finalize())
+    }
+
     pub fn apply(&self, request: RequestBuilder) -> RequestBuilder {
         match (&self.api_key, self.header) {
             (Some(api_key), ApiKeyHeader::Bearer) => request.bearer_auth(api_key),

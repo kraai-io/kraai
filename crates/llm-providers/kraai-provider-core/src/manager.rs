@@ -13,11 +13,16 @@ use crate::registry::ProviderRegistry;
 use crate::request_context::ProviderRequestContext;
 use crate::stream::ProviderStreamEvent;
 
+#[derive(Clone)]
+struct RegisteredProvider {
+    client: Arc<dyn Provider>,
+    cooldown: Arc<crate::http_retry::ProviderCooldown>,
+}
+
 #[derive(Default, Clone)]
 pub struct ProviderManager {
-    providers: Arc<BTreeMap<ProviderId, Arc<dyn Provider>>>,
+    providers: Arc<BTreeMap<ProviderId, RegisteredProvider>>,
     pricing: crate::pricing::Pricing,
-    cooldowns: Arc<std::sync::Mutex<HashMap<ProviderId, Arc<crate::http_retry::ProviderCooldown>>>>,
     no_native_compaction: Arc<std::sync::Mutex<HashSet<(ProviderId, ModelId)>>>,
 }
 
@@ -61,16 +66,24 @@ impl ProviderManager {
 
     pub fn register_provider(&mut self, id: ProviderId, mut provider: Box<dyn Provider>) {
         provider.set_model_catalog(self.pricing.catalog.clone());
-        Arc::make_mut(&mut self.providers).insert(id, Arc::from(provider));
+        let registration = self.registration(&id, provider);
+        Arc::make_mut(&mut self.providers).insert(id, registration);
     }
 
-    fn cooldown(&self, id: &ProviderId) -> Arc<crate::http_retry::ProviderCooldown> {
-        self.cooldowns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(id.clone())
-            .or_default()
-            .clone()
+    fn registration(&self, id: &ProviderId, provider: Box<dyn Provider>) -> RegisteredProvider {
+        let cooldown = self
+            .providers
+            .get(id)
+            .filter(|previous| {
+                previous.client.provider_type() == provider.provider_type()
+                    && previous.client.model_list_source() == provider.model_list_source()
+            })
+            .map(|previous| previous.cooldown.clone())
+            .unwrap_or_default();
+        RegisteredProvider {
+            client: Arc::from(provider),
+            cooldown,
+        }
     }
 
     pub fn has_provider(&self, id: &ProviderId) -> bool {
@@ -78,13 +91,13 @@ impl ProviderManager {
     }
 
     pub fn get_provider(&self, id: &ProviderId) -> Option<Arc<dyn Provider>> {
-        self.providers.get(id).cloned()
+        self.providers.get(id).map(|entry| entry.client.clone())
     }
 
     pub fn provider_type(&self, id: &ProviderId) -> Result<&'static str, ProviderError> {
         self.providers
             .get(id)
-            .map(|provider| provider.provider_type())
+            .map(|entry| entry.client.provider_type())
             .ok_or_else(|| ProviderError::ProviderNotFound(id.clone()))
     }
 
@@ -93,7 +106,7 @@ impl ProviderManager {
     }
 
     pub fn providers(&self) -> impl Iterator<Item = (&ProviderId, &Arc<dyn Provider>)> {
-        self.providers.iter()
+        self.providers.iter().map(|(id, entry)| (id, &entry.client))
     }
 
     pub async fn load_config(
@@ -190,9 +203,12 @@ impl ProviderManager {
             return Err(ProviderError::ConfigValidationError(failures.join("\n")).into());
         }
 
-        let providers: BTreeMap<ProviderId, Arc<dyn Provider>> = providers
+        let providers = providers
             .into_iter()
-            .map(|(id, provider)| (id, Arc::from(provider)))
+            .map(|(id, provider)| {
+                let registration = self.registration(&id, provider);
+                (id, registration)
+            })
             .collect();
         let providers = Arc::new(providers);
 
@@ -205,8 +221,7 @@ impl ProviderManager {
 
     pub async fn list_all_models(&self) -> HashMap<ProviderId, Vec<Model>> {
         join_all(
-            self.providers
-                .iter()
+            self.providers()
                 .map(|(id, provider)| async { (id.clone(), provider.list_models().await) }),
         )
         .await
@@ -236,7 +251,7 @@ impl ProviderManager {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&(provider_id.clone(), model_id.clone()));
-        Ok(!disabled && provider.supports_native_compaction(model_id))
+        Ok(!disabled && provider.client.supports_native_compaction(model_id))
     }
 
     pub fn reasoning_is_opaque(
@@ -246,7 +261,7 @@ impl ProviderManager {
     ) -> bool {
         self.providers
             .get(provider_id)
-            .is_some_and(|provider| provider.reasoning_is_opaque(payload))
+            .is_some_and(|provider| provider.client.reasoning_is_opaque(payload))
     }
 
     /// Makes compaction for this model use the built-in summarizer for the rest of the run.
@@ -268,8 +283,11 @@ impl ProviderManager {
             .providers
             .get(provider_id)
             .ok_or_else(|| ProviderError::ProviderNotFound(provider_id.clone()))?;
-        let context = context.with_cooldown(self.cooldown(provider_id));
-        let stream = provider.compact_stream(model_id, request, &context).await?;
+        let context = context.with_cooldown(provider.cooldown.clone());
+        let stream = provider
+            .client
+            .compact_stream(model_id, request, &context)
+            .await?;
         Ok(self.pricing.apply(provider_id, model_id, stream).await)
     }
 
@@ -284,8 +302,9 @@ impl ProviderManager {
             .providers
             .get(&provider_id)
             .ok_or_else(|| ProviderError::ProviderNotFound(provider_id.clone()))?;
-        let request_context = request_context.with_cooldown(self.cooldown(&provider_id));
+        let request_context = request_context.with_cooldown(provider.cooldown.clone());
         let stream = provider
+            .client
             .generate_reply_stream(model_id, request, &request_context)
             .await?;
         Ok(self.pricing.apply(&provider_id, model_id, stream).await)
