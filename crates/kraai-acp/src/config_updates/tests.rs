@@ -1,4 +1,3 @@
-use std::sync::atomic::AtomicBool;
 use std::task::{Context, Wake, Waker};
 
 use super::*;

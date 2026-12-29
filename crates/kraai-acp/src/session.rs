@@ -38,7 +38,7 @@ pub(crate) struct Session {
     pub(crate) cancellation: std::sync::Mutex<Option<CancellationToken>>,
     pub(crate) configuration: Arc<Mutex<crate::config_updates::PublishedConfig>>,
     pub(crate) config_generation: Arc<AtomicU64>,
-    pub(crate) config_updated: Arc<crate::config_updates::ConfigUpdates>,
+    pub(crate) config_refresh: Arc<crate::config_updates::SessionRefresh>,
     pub(crate) follower: std::sync::Mutex<Option<crate::follow::Handle>>,
     pub(crate) mcp: std::sync::Mutex<Option<McpConfig>>,
 }
@@ -51,7 +51,7 @@ impl Session {
             cancellation: Default::default(),
             configuration: Arc::default(),
             config_generation: Arc::default(),
-            config_updated,
+            config_refresh: Arc::new(crate::config_updates::SessionRefresh::new(config_updated)),
             follower: Default::default(),
             mcp: Default::default(),
         }

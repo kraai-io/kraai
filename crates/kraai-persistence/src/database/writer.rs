@@ -143,6 +143,14 @@ impl Database {
         &self,
         operation: impl FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.transaction_with_commit(operation, |_, _| {}).await
+    }
+
+    pub(crate) async fn transaction_with_commit<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send + 'static,
+        on_commit: impl FnOnce(&LeaseTokens, &T) + Send + 'static,
+    ) -> Result<T> {
         ensure!(!self.closed.load(Ordering::Acquire), "Database is closed");
         let (reply, result) = oneshot::channel();
         self.queue
@@ -152,6 +160,7 @@ impl Database {
                 write: Box::new(PendingWrite {
                     queued: queued_at(),
                     operation: Some(operation),
+                    on_commit: Some(on_commit),
                     result: None,
                     reply,
                 }),
@@ -169,20 +178,23 @@ trait Write: Send {
         grouped: bool,
     ) -> Result<()>;
     fn queued_at(&self) -> Option<Instant>;
+    fn committed(&mut self, leases: &LeaseTokens);
     fn finish(self: Box<Self>, commit: Result<()>);
 }
 
-struct PendingWrite<F, T> {
+struct PendingWrite<F, T, C> {
     queued: Option<Instant>,
     operation: Option<F>,
+    on_commit: Option<C>,
     result: Option<Result<T>>,
     reply: oneshot::Sender<Result<T>>,
 }
 
-impl<F, T> Write for PendingWrite<F, T>
+impl<F, T, C> Write for PendingWrite<F, T, C>
 where
     F: FnOnce(&Transaction<'_>, &LeaseTokens) -> Result<T> + Send,
     T: Send,
+    C: FnOnce(&LeaseTokens, &T) + Send,
 {
     fn execute(
         &mut self,
@@ -216,6 +228,12 @@ where
         self.queued
     }
 
+    fn committed(&mut self, leases: &LeaseTokens) {
+        if let (Some(Ok(result)), Some(on_commit)) = (&self.result, self.on_commit.take()) {
+            on_commit(leases, result);
+        }
+    }
+
     fn finish(self: Box<Self>, commit: Result<()>) {
         let Self { result, reply, .. } = *self;
         let result =
@@ -236,7 +254,11 @@ fn commit_group(database: &Database, name: &'static str, group: &mut Vec<Box<dyn
                 write.execute(transaction, leases, grouped)?;
             }
             Ok(())
-        })
+        })?;
+        for write in &mut *group {
+            write.committed(leases);
+        }
+        Ok(())
     });
     let mut writes = group.drain(..);
     if let Some(last) = writes.next_back() {

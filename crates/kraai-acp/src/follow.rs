@@ -1,4 +1,5 @@
 use std::pin::Pin;
+use std::sync::Arc;
 
 use agent_client_protocol::{Error, Result, v1::schema as acp};
 use kraai_runtime::{
@@ -8,6 +9,7 @@ use kraai_types::{ConversationItem, Message, MessageContent};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::config_updates::SessionRefresh;
 use crate::render::Renderer;
 use crate::session::Model;
 use crate::{content, error};
@@ -75,6 +77,7 @@ pub(crate) struct Follower {
     runtime: RuntimeHandle,
     events: broadcast::Receiver<RuntimeEvent>,
     render: Renderer,
+    config_refresh: Arc<SessionRefresh>,
     pending: Option<PendingScriptInfo>,
     own: Option<Own>,
     own_user: bool,
@@ -87,12 +90,14 @@ impl Follower {
         runtime: RuntimeHandle,
         events: broadcast::Receiver<RuntimeEvent>,
         render: Renderer,
+        config_refresh: Arc<SessionRefresh>,
         pending: Option<PendingScriptInfo>,
     ) -> Self {
         Self {
             runtime,
             events,
             render,
+            config_refresh,
             pending,
             own: None,
             own_user: false,
@@ -379,6 +384,7 @@ impl Follower {
             .get_session_snapshot(self.render.session_id.clone())
             .await
             .map_err(error::runtime)?;
+        self.config_refresh.request();
         let own_stream = self.own.as_ref().map(|own| own.stream.as_str());
         self.render
             .sync(&self.runtime, &mut snapshot, own_stream)

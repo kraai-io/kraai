@@ -7,7 +7,6 @@ use tokio::io::{AsyncReadExt, DuplexStream};
 use super::*;
 use crate::RuntimeHandle;
 use crate::handle::RuntimeLifecycle;
-use crate::shared::Interest;
 
 async fn next(server: &mut DuplexStream) -> Incoming {
     hang_guard(read_frame(server)).await.unwrap().unwrap()
@@ -119,6 +118,27 @@ async fn missing_disconnect_acknowledgement_fails_shutdown() {
     assert!(
         matches!(handle.startup_status(), RuntimeStartupState::Failed(error) if error.contains("Timed out disconnecting"))
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn subscription_after_pending_poll_precedes_request() {
+    let (mut writer, mut server) = tokio::io::duplex(256);
+    let events = RuntimeEventSender::new(1);
+    let mut subscriptions = Subscriptions::new(&events);
+    {
+        let mut added = std::pin::pin!(subscriptions.added.changed());
+        assert!(futures::poll!(&mut added).is_pending());
+    }
+
+    let id = SessionId::new("session");
+    let _receiver = events.subscribe_session(&id);
+    subscriptions
+        .send_request(&mut writer, 1, Request::ListSessions {})
+        .await
+        .unwrap();
+
+    assert_eq!(subscription(&mut server).await.sessions, [id].into());
+    assert!(matches!(next(&mut server).await, Incoming::Request(1, _)));
 }
 
 #[tokio::test(start_paused = true)]

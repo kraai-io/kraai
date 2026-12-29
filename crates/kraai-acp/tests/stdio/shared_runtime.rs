@@ -372,3 +372,5 @@ async fn observers_see_metadata_commits_without_polling() {
     second.shutdown().await.unwrap();
     harness.stop().await;
 }
+
+mod metadata;

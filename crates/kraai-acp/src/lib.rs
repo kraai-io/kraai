@@ -142,6 +142,7 @@ impl Server {
                 self.runtime.clone(),
                 events,
                 render,
+                session.config_refresh.clone(),
                 snapshot.pending_script,
             )
             .spawn(released)?,
@@ -270,6 +271,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                                 server.runtime.clone(),
                                 events,
                                 render::Renderer::new(id.clone(), connection.clone(), 0),
+                                session.config_refresh.clone(),
                                 None,
                             )
                             .spawn(released)?,

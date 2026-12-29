@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use color_eyre::eyre::{Context, Result, bail, ensure, eyre};
-use futures::{StreamExt, stream};
+use futures::{StreamExt, future::BoxFuture, stream, stream::FuturesUnordered};
 use kraai_io::lock::open_private_lock_file;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -12,11 +12,12 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::{
-    CONNECT_TIMEOUT, ClientOptions, Configuration, Hello, Incoming, Outgoing, auth, directory,
+    CONNECT_TIMEOUT, ClientOptions, Configuration, Hello, Incoming, Interest, Outgoing, auth,
+    directory,
     platform::{self, Stream},
     read_frame, write_frame,
 };
-use crate::handle::{Call, Command, RuntimeEventSender};
+use crate::handle::{Call, Command, Request, RuntimeEventSender};
 use crate::{Event, RuntimeError, RuntimeStartupState};
 
 const MAX_PENDING: usize = 256;
@@ -55,6 +56,46 @@ async fn send(writer: &mut (impl AsyncWrite + Unpin + Send), frame: Incoming) ->
         .context("Timed out writing to Kraai")?
 }
 
+struct Subscriptions<'a> {
+    events: &'a RuntimeEventSender,
+    current: Interest,
+    added: watch::Receiver<()>,
+    dropped: FuturesUnordered<BoxFuture<'static, ()>>,
+}
+
+impl<'a> Subscriptions<'a> {
+    fn new(events: &'a RuntimeEventSender) -> Self {
+        let (current, added, dropped) = events.interest();
+        Self {
+            events,
+            current,
+            added,
+            dropped,
+        }
+    }
+
+    async fn refresh(&mut self, writer: &mut (impl AsyncWrite + Unpin + Send)) -> Result<()> {
+        let next = Self::new(self.events);
+        if next.current != self.current {
+            send(writer, Incoming::Subscribe(next.current.clone())).await?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    async fn send_request(
+        &mut self,
+        writer: &mut (impl AsyncWrite + Unpin + Send),
+        id: u64,
+        request: Request,
+    ) -> Result<()> {
+        if self.added.has_changed()? {
+            self.refresh(writer).await?;
+        }
+        send(writer, Incoming::Request(id, request)).await
+    }
+}
+
 async fn session(
     mut stream: impl AsyncRead + AsyncWrite + Unpin + Send,
     mut commands: mpsc::Receiver<Command>,
@@ -62,8 +103,12 @@ async fn session(
     mut disconnect: oneshot::Receiver<oneshot::Sender<()>>,
     startup: &watch::Sender<RuntimeStartupState>,
 ) -> Result<()> {
-    let (mut interest, mut changed) = events.interest();
-    send(&mut stream, Incoming::Subscribe(interest.clone())).await?;
+    let mut subscriptions = Subscriptions::new(events);
+    send(
+        &mut stream,
+        Incoming::Subscribe(subscriptions.current.clone()),
+    )
+    .await?;
     let (reader, mut writer) = tokio::io::split(stream);
     let frames = stream::try_unfold(reader, |mut reader| async {
         let message = read_frame::<Outgoing>(&mut reader).await?;
@@ -87,13 +132,11 @@ async fn session(
                 deadline.as_mut().reset(Instant::now() + DISCONNECT_TIMEOUT);
             }
             () = &mut deadline, if closing.is_some() => bail!("Timed out disconnecting from Kraai"),
-            Some(()) = changed.next(), if closing.is_none() => {
-                let (next, changes) = events.interest();
-                changed = changes;
-                if next != interest {
-                    send(&mut writer, Incoming::Subscribe(next.clone())).await?;
-                    interest = next;
-                }
+            _ = subscriptions.added.changed(), if closing.is_none() => {
+                subscriptions.refresh(&mut writer).await?;
+            }
+            Some(()) = subscriptions.dropped.next(), if closing.is_none() => {
+                subscriptions.refresh(&mut writer).await?;
             }
             Some(id) = cancelled.recv(), if closing.is_none() => {
                 if pending.contains_key(&id) {
@@ -119,7 +162,7 @@ async fn session(
                     }))
                 });
                 pending.insert(id, (complete, cancellation));
-                send(&mut writer, Incoming::Request(id, request)).await?;
+                subscriptions.send_request(&mut writer, id, request).await?;
             }
             Some(frame) = frames.next() => match frame? {
                 Outgoing::Event(event) => events.forward(std::sync::Arc::unwrap_or_clone(event)),

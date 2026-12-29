@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::{FutureExt, future::BoxFuture, stream::FuturesUnordered};
 use kraai_types::SessionId;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::shared::{
     Interest,
@@ -26,9 +27,11 @@ mod control;
 use control::Controller;
 pub(crate) use control::Reservation;
 
+type ReceiverDrops = FuturesUnordered<BoxFuture<'static, ()>>;
+
 struct EventState {
     routes: Routes,
-    interest_changed: Option<Arc<tokio::sync::Notify>>,
+    interest_changed: Option<watch::Sender<()>>,
     tx: Option<broadcast::Sender<RuntimeEvent>>,
     config_updates: broadcast::Sender<()>,
     timer_updates: broadcast::Sender<SessionId>,
@@ -344,46 +347,40 @@ impl RuntimeEventSender {
             .remove(id);
     }
 
-    pub(crate) fn interest(&self) -> (Interest, impl futures::Stream<Item = ()> + Send + Unpin) {
-        use futures::{FutureExt, future::BoxFuture, stream::FuturesUnordered};
-
-        fn watch<T: Send + 'static>(
-            sender: &broadcast::Sender<T>,
-            changes: &FuturesUnordered<BoxFuture<'static, ()>>,
-        ) -> bool {
+    pub(crate) fn interest(&self) -> (Interest, watch::Receiver<()>, ReceiverDrops) {
+        fn watch<T: Send + 'static>(sender: &broadcast::Sender<T>, drops: &ReceiverDrops) -> bool {
             if sender.receiver_count() == 0 {
                 return false;
             }
             let sender = sender.clone();
-            changes.push(async move { sender.closed().await }.boxed());
+            drops.push(async move { sender.closed().await }.boxed());
             true
         }
 
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = state
             .interest_changed
-            .get_or_insert_with(Arc::default)
-            .clone();
-        let changes = FuturesUnordered::new();
-        changes.push(changed.notified_owned().boxed());
+            .get_or_insert_with(|| watch::channel(()).0)
+            .subscribe();
+        let drops = FuturesUnordered::new();
         let interest = Interest {
-            global: state.tx.as_ref().is_some_and(|tx| watch(tx, &changes)),
-            config: watch(&state.config_updates, &changes),
+            global: state.tx.as_ref().is_some_and(|tx| watch(tx, &drops)),
+            config: watch(&state.config_updates, &drops),
             sessions: state
                 .sessions
                 .iter()
-                .filter(|(_, sender)| watch(sender, &changes))
+                .filter(|(_, sender)| watch(sender, &drops))
                 .map(|(id, _)| id.clone())
                 .collect(),
         };
         drop(state);
-        (interest, changes)
+        (interest, changed, drops)
     }
 
     pub(crate) fn subscribe_config(&self) -> broadcast::Receiver<()> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(changed) = &state.interest_changed {
-            changed.notify_one();
+            changed.send_replace(());
         }
         state.config_updates.subscribe()
     }
@@ -391,7 +388,7 @@ impl RuntimeEventSender {
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(changed) = &state.interest_changed {
-            changed.notify_one();
+            changed.send_replace(());
         }
         let capacity = state.capacity;
         state
@@ -415,7 +412,7 @@ impl RuntimeEventSender {
     ) -> broadcast::Receiver<RuntimeEvent> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(changed) = &state.interest_changed {
-            changed.notify_one();
+            changed.send_replace(());
         }
         state
             .sessions

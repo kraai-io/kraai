@@ -169,26 +169,29 @@ impl SqliteSessionStore {
     pub async fn claim_turn(&self, session_id: &SessionId) -> Result<()> {
         if self.exclusive() {
             let session = session_id.clone();
-            let token = self
+            let claimed = session.clone();
+            return self
                 .database
-                .transaction(move |connection, _| {
-                    connection
-                        .prepare_cached(
-                            "UPDATE sessions SET lease_active = 1, lease_expires_at = 0,
-                     lease_token = lease_token + 1, revision = revision + 1
-                     WHERE id = ?1 AND NOT lease_active RETURNING lease_token",
-                        )?
-                        .query_row([session.as_str()], |row| row.get::<_, i64>(0))
-                        .optional()?
-                        .ok_or_else(|| {
-                            eyre!(kraai_execution_types::DomainError::conflict(format!(
-                                "Session {session} is missing or already active"
-                            )))
-                        })
-                })
-                .await?;
-            self.database.leases().insert(session_id.clone(), token);
-            return Ok(());
+                .transaction_with_commit(
+                    move |connection, _| {
+                        connection
+                            .prepare_cached(
+                                "UPDATE sessions SET lease_active = 1, lease_expires_at = 0,
+                                 lease_token = lease_token + 1, revision = revision + 1
+                                 WHERE id = ?1 AND NOT lease_active RETURNING lease_token",
+                            )?
+                            .query_row([session.as_str()], |row| row.get::<_, i64>(0))
+                            .optional()?
+                            .ok_or_else(|| {
+                                eyre!(kraai_execution_types::DomainError::conflict(format!(
+                                    "Session {session} is missing or already active"
+                                )))
+                            })
+                    },
+                    move |leases, token| leases.insert(claimed, *token),
+                )
+                .await
+                .map(drop);
         }
         self.claim_turn_for(session_id, self.turn_lease_duration)
             .await
@@ -344,21 +347,27 @@ impl SqliteSessionStore {
             let Some(token) = self.database.leases().get(&session) else {
                 return Ok(false);
             };
-            let released = self
+            let released = session.clone();
+            return self
                 .database
-                .transaction(move |connection, _| {
-                    let updated = connection
-                        .prepare_cached(
-                            "UPDATE sessions SET lease_active = 0, revision = revision + 1,
-                     turn_timer = COALESCE(?3, turn_timer)
-                     WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
-                        )?
-                        .execute(params![session.as_str(), token, turn_timer])?;
-                    Ok(updated == 1)
-                })
-                .await?;
-            self.database.leases().remove(session_id);
-            return Ok(released);
+                .transaction_with_commit(
+                    move |connection, _| {
+                        let updated = connection
+                            .prepare_cached(
+                                "UPDATE sessions SET lease_active = 0, revision = revision + 1,
+                                 turn_timer = COALESCE(?3, turn_timer)
+                                 WHERE id = ?1 AND lease_active = 1 AND lease_token = ?2",
+                            )?
+                            .execute(params![session.as_str(), token, turn_timer])?;
+                        Ok(updated == 1)
+                    },
+                    move |leases, _| {
+                        if leases.get(&released) == Some(token) {
+                            leases.remove(&released);
+                        }
+                    },
+                )
+                .await;
         }
         self.database
             .run(move |connection, leases| {

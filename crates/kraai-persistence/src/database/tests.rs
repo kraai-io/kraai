@@ -123,37 +123,83 @@ async fn pause_writer(database: &Database) -> std::sync::mpsc::Sender<()> {
 }
 
 #[tokio::test]
+async fn dropped_exclusive_claims_and_releases_update_tokens_in_commit_order() {
+    use crate::SessionStore;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = crate::Persistence::open_exclusive(directory.path())
+        .await
+        .unwrap();
+    let sessions = owner.sessions();
+    let session = crate::tests::session("queued");
+    sessions.save(&session).await.unwrap();
+    let db = sessions.sqlite_database();
+
+    let resume = pause_writer(&db).await;
+    drop(pending(sessions.claim_turn(&session.id)));
+    resume.send(()).unwrap();
+    db.run(|_, _| Ok(())).await.unwrap();
+    assert!(sessions.lease_token_matches(&session.id, 1));
+
+    let resume = pause_writer(&db).await;
+    drop(pending(sessions.release_turn(&session.id)));
+    drop(pending(sessions.claim_turn(&session.id)));
+    let stale = pending(sessions.release_turn(&session.id));
+    resume.send(()).unwrap();
+    assert!(!stale.await.unwrap());
+    assert!(sessions.lease_token_matches(&session.id, 2));
+
+    let resume = pause_writer(&db).await;
+    drop(pending(sessions.release_turn(&session.id)));
+    resume.send(()).unwrap();
+    db.run(|_, _| Ok(())).await.unwrap();
+    assert!(!sessions.owns_turn(&session.id).await.unwrap());
+    sessions.claim_turn(&session.id).await.unwrap();
+}
+
+#[tokio::test]
 async fn grouped_writes_share_a_commit_but_roll_back_independently() {
     let directory = tempfile::tempdir().unwrap();
     let db = Database::new(directory.path());
     let release = pause_writer(&db).await;
     let observer = Connection::open(&db.path).unwrap();
-    let first = pending(db.transaction(|transaction, _| {
-        write_record(transaction, "test", "value", None, &1)?;
-        Ok("first")
-    }));
-    let failed = pending(db.transaction(|transaction, _| {
-        write_record(transaction, "test", "value", None, &2)?;
-        Err::<(), _>(eyre!("rejected write"))
-    }));
+    let first = pending(db.transaction_with_commit(
+        |transaction, _| {
+            write_record(transaction, "test", "value", None, &1)?;
+            Ok("first")
+        },
+        |leases, _| leases.insert(SessionId::new("session"), 1),
+    ));
+    let failed = pending(db.transaction_with_commit(
+        |transaction, _| {
+            write_record(transaction, "test", "value", None, &2)?;
+            Err::<(), _>(eyre!("rejected write"))
+        },
+        |leases, _| leases.insert(SessionId::new("rejected"), 1),
+    ));
     let (started, waiting) = tokio::sync::oneshot::channel();
     let (finish, resume) = std::sync::mpsc::channel();
-    let last = pending(db.transaction(move |transaction, _| {
-        let visible = read_record::<i32>(&observer, "test", "value")?;
-        let previous = read_record::<i32>(transaction, "test", "value")?;
-        write_record(transaction, "test", "value", None, &3)?;
-        let _ = started.send(());
-        resume.recv()?;
-        Ok((visible, previous))
-    }));
+    let last = pending(db.transaction_with_commit(
+        move |transaction, _| {
+            let visible = read_record::<i32>(&observer, "test", "value")?;
+            let previous = read_record::<i32>(transaction, "test", "value")?;
+            write_record(transaction, "test", "value", None, &3)?;
+            let _ = started.send(());
+            resume.recv()?;
+            Ok((visible, previous))
+        },
+        |leases, _| leases.insert(SessionId::new("session"), 3),
+    ));
 
     release.send(()).unwrap();
     waiting.await.unwrap();
     let first = pending(first);
+    assert!(db.leases().snapshot().is_empty());
     finish.send(()).unwrap();
     assert_eq!(first.await.unwrap(), "first");
     assert_eq!(failed.await.unwrap_err().to_string(), "rejected write");
     assert_eq!(last.await.unwrap(), (None, Some(1)));
+    assert_eq!(db.leases().snapshot(), [(SessionId::new("session"), 3)]);
     assert_eq!(
         db.read(|connection, _| read_record::<i32>(connection, "test", "value"))
             .await
@@ -176,9 +222,10 @@ async fn failed_outer_commit_rejects_every_write_and_releases_the_writer() {
     .await
     .unwrap();
     let release = pause_writer(&db).await;
-    let first = pending(db.transaction(|transaction, _| {
-        Ok(transaction.execute("INSERT INTO parent VALUES (1)", [])?)
-    }));
+    let first = pending(db.transaction_with_commit(
+        |transaction, _| Ok(transaction.execute("INSERT INTO parent VALUES (1)", [])?),
+        |leases, _| leases.insert(SessionId::new("rejected"), 1),
+    ));
     let second = pending(db.transaction(|transaction, _| {
         Ok(transaction.execute("INSERT INTO child VALUES (2)", [])?)
     }));
@@ -193,6 +240,7 @@ async fn failed_outer_commit_rejects_every_write_and_releases_the_writer() {
             Some(ErrorCode::ConstraintViolation)
         );
     }
+    assert!(db.leases().snapshot().is_empty());
     db.transaction(|transaction, _| {
         transaction.execute("INSERT INTO parent VALUES (1)", [])?;
         Ok(())

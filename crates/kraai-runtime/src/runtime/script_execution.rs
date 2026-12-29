@@ -46,6 +46,23 @@ pub(crate) struct EffectiveScriptRequest {
     pub(crate) runtime_roots: Vec<PathBuf>,
 }
 
+impl EffectiveScriptRequest {
+    pub(crate) fn execution(&self) -> NewScriptExecution {
+        NewScriptExecution {
+            id: self.id.clone(),
+            session_id: self.session_id.clone(),
+            source_message_id: self.source_message_id.clone(),
+            call_id: self.call_id.clone(),
+            profile: self.profile.clone(),
+            source: self.source.clone(),
+            rewrites: self.rewrites.clone(),
+            requested_capabilities: self.requested_capabilities.clone(),
+            effective_capabilities: self.effective_capabilities.clone(),
+            timeout: Some(self.timeout),
+        }
+    }
+}
+
 pub(crate) struct CompletedScriptExecution {
     pub(crate) record: ScriptExecutionRecord,
     pub(crate) output: PersistedScriptOutput,
@@ -177,27 +194,6 @@ impl RuntimeCore {
                 stdout,
             )
             .await?)
-    }
-
-    pub(crate) async fn prepare_script_execution(
-        &self,
-        request: &EffectiveScriptRequest,
-    ) -> Result<ScriptExecutionRecord> {
-        self.execution_store
-            .create(NewScriptExecution {
-                id: request.id.clone(),
-                session_id: request.session_id.clone(),
-                source_message_id: request.source_message_id.clone(),
-                call_id: request.call_id.clone(),
-                profile: request.profile.clone(),
-                source: request.source.clone(),
-                rewrites: request.rewrites.clone(),
-                requested_capabilities: request.requested_capabilities.clone(),
-                effective_capabilities: request.effective_capabilities.clone(),
-                timeout: Some(request.timeout),
-            })
-            .await
-            .with_context(|| format!("Failed to create execution record {}", request.id))
     }
 
     pub(crate) async fn execute_prepared_script(
