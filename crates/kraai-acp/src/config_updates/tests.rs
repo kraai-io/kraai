@@ -80,14 +80,14 @@ async fn session_becomes_ready_only_after_its_response_is_sent() {
         response: "response",
         session: session.clone(),
         release,
-        _turn: session.turn.clone().lock_owned().await,
+        _turn: session.turn.clone().write_owned().await,
         _publication: lock(&session).await,
     }
     .respond(|response| {
         assert_eq!(response, "response");
         assert!(!session.ready.load(Ordering::Acquire));
         assert!(session.configuration.try_lock().is_err());
-        assert!(session.turn.try_lock().is_err());
+        assert!(session.turn.try_write().is_err());
         assert!(released.try_recv().is_err());
         sent.store(true, Ordering::Release);
         Ok(())
@@ -97,7 +97,7 @@ async fn session_becomes_ready_only_after_its_response_is_sent() {
     assert!(released.try_recv().is_ok());
     assert!(session.ready.load(Ordering::Acquire));
     assert!(session.configuration.try_lock().is_ok());
-    assert!(session.turn.try_lock().is_ok());
+    assert!(session.turn.try_write().is_ok());
     assert!(futures::poll!(Box::pin(updated.wake.notified())).is_ready());
 }
 
@@ -110,7 +110,7 @@ async fn failed_session_response_keeps_the_session_hidden_and_releases_publicati
         response: (),
         session: session.clone(),
         release,
-        _turn: session.turn.clone().lock_owned().await,
+        _turn: session.turn.clone().write_owned().await,
         _publication: lock(&session).await,
     }
     .respond(|()| Err(crate::error::internal("response failed")));
@@ -152,7 +152,7 @@ async fn an_active_turn_does_not_block_configuration_publication() {
     assert!(active.is_ok());
     let mut publication = std::pin::pin!(lock(&session));
     assert!(futures::poll!(publication.as_mut()).is_ready());
-    assert!(session.turn.try_lock().is_err());
+    assert!(session.turn.try_write().is_err());
     drop(active);
 }
 

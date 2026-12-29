@@ -19,6 +19,7 @@ fn checkpoint(
     CompactionCheckpoint {
         covered_through: boundary,
         superseded_usage: Vec::new(),
+        context_tokens: None,
         previous_boundary: previous,
         replacement: vec![ConversationItem::Assistant {
             items: vec![AssistantItem::Text {
@@ -102,11 +103,17 @@ async fn compaction_restart_selects_latest_ancestor_and_refreshes_system_context
     let original = manager.get_chat_history(&session).await.unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
     store
-        .save(&checkpoint(first.clone(), None, "obsolete summary"))
+        .save(
+            &session,
+            &checkpoint(first.clone(), None, "obsolete summary"),
+        )
         .await
         .unwrap();
     store
-        .save(&checkpoint(second, Some(first), "selected summary"))
+        .save(
+            &session,
+            &checkpoint(second, Some(first), "selected summary"),
+        )
         .await
         .unwrap();
     let providers = manager.cloned_provider_manager();
@@ -190,15 +197,17 @@ async fn compaction_undo_past_boundary_excludes_abandoned_branch_checkpoint() {
         .unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
     store
-        .save(&checkpoint(shared.clone(), None, "shared summary"))
+        .save(
+            &session,
+            &checkpoint(shared.clone(), None, "shared summary"),
+        )
         .await
         .unwrap();
     store
-        .save(&checkpoint(
-            abandoned.clone(),
-            Some(shared),
-            "abandoned summary",
-        ))
+        .save(
+            &session,
+            &checkpoint(abandoned.clone(), Some(shared), "abandoned summary"),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -232,7 +241,7 @@ async fn compaction_undo_past_boundary_excludes_abandoned_branch_checkpoint() {
     assert!(serialized.contains("shared summary"));
     assert!(serialized.contains("replacement request"));
     assert!(!serialized.contains("abandoned"));
-    assert!(store.get(&abandoned).await.unwrap().is_none());
+    assert!(store.get(&session, &abandoned).await.unwrap().is_none());
     cleanup_dir(data_dir).await;
 }
 
@@ -251,7 +260,7 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
         .unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
     store
-        .save(&checkpoint(first.clone(), None, "first summary"))
+        .save(&session, &checkpoint(first.clone(), None, "first summary"))
         .await
         .unwrap();
     for iteration in 0..2 {
@@ -301,7 +310,10 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
                 .await
                 .unwrap();
             store
-                .save(&checkpoint(second, Some(first.clone()), "second summary"))
+                .save(
+                    &session,
+                    &checkpoint(second, Some(first.clone()), "second summary"),
+                )
                 .await
                 .unwrap();
         }
@@ -547,7 +559,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
         .await
         .unwrap();
     saved.superseded_usage = vec![assistant, abandoned];
-    store.save(&saved).await.unwrap();
+    store.save(&session, &saved).await.unwrap();
     assert_eq!(
         manager.undo_last_user_message(&session).await.unwrap(),
         Some("abandoned request".into())
@@ -648,7 +660,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
         },
     ];
     SqliteCompactionStore::new(&data_dir)
-        .save(&saved)
+        .save(&session, &saved)
         .await
         .unwrap();
     manager

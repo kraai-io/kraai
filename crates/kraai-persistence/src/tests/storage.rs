@@ -821,7 +821,7 @@ fn a_schema_change_comes_with_a_new_version() {
             crate::preferences::hex_bytes(&hash).as_str()
         ),
         (
-            11,
+            12,
             "796476626eeb798624fa9d4121edfb5b8f17c6282d7b9891c24d9ec43f25540f"
         ),
         "A database at the current version never runs schema.sql again, so raise SCHEMA_VERSION"

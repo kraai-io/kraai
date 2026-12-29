@@ -12,10 +12,12 @@ mod notices;
 mod profiles;
 mod recovery;
 mod replay;
+mod sessions;
 mod shared_runtime;
 #[path = "../support/mod.rs"]
 mod support;
 mod undo;
+mod usage;
 mod workspace;
 
 use serde_json::{Value, json};
@@ -285,13 +287,23 @@ async fn cancellation_and_concurrent_prompt_do_not_block_dispatch() {
     harness
         .until(|value| value.pointer("/params/update/content/text") == Some(&json!("partial")))
         .await;
-    let values = harness.request(3, "session/prompt", prompt(&session)).await;
-    assert!(values.last().and_then(|value| value.get("error")).is_some());
+    harness
+        .send(json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":prompt(&session)}))
+        .await;
+    let values = harness
+        .until(|value| value.get("id") == Some(&json!(2)))
+        .await;
+    assert_eq!(
+        values
+            .last()
+            .and_then(|value| value.pointer("/result/stopReason")),
+        Some(&json!("end_turn"))
+    );
     harness
         .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}))
         .await;
     let values = harness
-        .until(|value| value.get("id") == Some(&json!(2)))
+        .until(|value| value.get("id") == Some(&json!(3)))
         .await;
     assert_eq!(
         values

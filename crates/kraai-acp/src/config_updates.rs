@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use agent_client_protocol::{Result, v1::schema as acp};
-use tokio::sync::{Notify, OwnedMutexGuard, broadcast, oneshot};
+use tokio::sync::{Notify, OwnedMutexGuard, OwnedRwLockWriteGuard, broadcast, oneshot};
 
 use crate::{Server, config, session::Session, transport::Connection};
 
@@ -66,7 +66,7 @@ pub(crate) struct PreparedSession<T> {
     pub response: T,
     pub session: Arc<Session>,
     pub release: oneshot::Sender<()>,
-    pub _turn: OwnedMutexGuard<()>,
+    pub _turn: OwnedRwLockWriteGuard<()>,
     pub _publication: Publication,
 }
 

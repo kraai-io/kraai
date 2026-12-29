@@ -1,4 +1,4 @@
-use crate::{McpAuthState, ProviderLoginState};
+use crate::{ContextCompactionState, McpAuthState, ProviderLoginState};
 use kraai_types::{
     AssistantItem, ContentPart, ConversationItem, Message, MessageContent, ModelOptionValue,
 };
@@ -67,6 +67,17 @@ pub(super) fn event_cost(event: &RuntimeEvent) -> usize {
         Event::StreamError {
             message_id, error, ..
         } => message_id.capacity() + error.capacity(),
+        Event::ContextCompactionChanged {
+            compaction_id,
+            state,
+            ..
+        } => {
+            compaction_id.capacity()
+                + match state {
+                    ContextCompactionState::Failed { error } => error.capacity(),
+                    ContextCompactionState::Running | ContextCompactionState::Completed { .. } => 0,
+                }
+        }
         Event::ContinuationFailed { error, .. } => error.capacity(),
         Event::SessionError { error, .. } | Event::ServiceError { error } => {
             error.message.capacity()

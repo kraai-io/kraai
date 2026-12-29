@@ -176,6 +176,17 @@ impl RuntimeCore {
                 session_id,
                 response,
             } => (session_id, SessionMessage::Undo { response }),
+            Command::CompactSession {
+                session_id,
+                selection,
+                response,
+            } => (
+                session_id,
+                SessionMessage::Compact {
+                    selection,
+                    response,
+                },
+            ),
             Command::DeleteSession {
                 session_id,
                 response,
@@ -195,6 +206,7 @@ impl RuntimeCore {
             | Command::SetSessionProfile { .. }
             | Command::SaveSettings { .. }
             | Command::CreateSession { .. }
+            | Command::ForkSession { .. }
             | Command::ImportImage { .. }
             | Command::ReadImage { .. }
             | Command::LoadConfig
@@ -348,6 +360,29 @@ impl RuntimeCore {
                         .transpose()?;
                     self.agent_manager
                         .create_session_with(workspace_dir, request.profile_id)
+                        .await
+                }
+                .await;
+                respond(response, result);
+            }
+            Command::ForkSession {
+                session_id,
+                workspace_dir,
+                response,
+            } => {
+                let result = async {
+                    let workspace_dir = canonicalize_workspace_dir(&workspace_dir)?;
+                    if !self.session_store.exclusive()
+                        && self
+                            .session_store
+                            .observe(&session_id)
+                            .await?
+                            .is_some_and(|observation| observation.lease_expired)
+                    {
+                        self.recover_expired_session(session_id.clone()).await;
+                    }
+                    self.agent_manager
+                        .fork_session(&session_id, workspace_dir)
                         .await
                 }
                 .await;
@@ -603,6 +638,7 @@ impl RuntimeCore {
             | Command::GetSessionSnapshot { .. }
             | Command::SetSessionMcpServers { .. }
             | Command::UndoLastUserMessage { .. }
+            | Command::CompactSession { .. }
             | Command::DeleteSession { .. } => {
                 return Err(eyre!("Session command reached global dispatch"));
             }

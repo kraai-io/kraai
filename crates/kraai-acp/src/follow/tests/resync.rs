@@ -82,7 +82,7 @@ impl<'a> Resync<'a> {
         };
         message.status = status;
         self.render
-            .sync(&self.fixture.runtime, &mut snapshot, None)
+            .sync(&self.fixture.runtime, &mut snapshot, &mut Vec::new())
             .await
             .unwrap();
     }
@@ -330,10 +330,12 @@ async fn resync_reads_past_the_snapshot_without_echoing_our_prompt() {
     snapshot.history.retain(|id, _| id == &tip);
 
     let mut render = Renderer::new(fixture.id.clone(), fixture.connection(), 0);
+    let mut own = vec!["own prompt".into()];
     render
-        .sync(&fixture.runtime, &mut snapshot, Some(&stream))
+        .sync(&fixture.runtime, &mut snapshot, &mut own)
         .await
         .unwrap();
+    assert!(own.is_empty());
     fixture
         .until_update("agent_message_chunk", "last reply")
         .await;

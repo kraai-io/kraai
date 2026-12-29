@@ -7,12 +7,16 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
-agent-client-protocol.workspace = true
+agent-client-protocol = { workspace = true, features = [
+  "unstable_end_turn_token_usage",
+  "unstable_session_fork",
+] }
 base64.workspace = true
 blocking.workspace = true
 clap.workspace = true
 color-eyre.workspace = true
 futures.workspace = true
+jiff.workspace = true
 kraai-execution-types.workspace = true
 kraai-mcp.workspace = true
 kraai-runtime.workspace = true

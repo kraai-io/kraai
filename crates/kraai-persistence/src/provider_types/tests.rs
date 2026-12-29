@@ -172,7 +172,7 @@ async fn version_6_items_are_tagged_with_the_api_that_wrote_them() {
 
     for (id, expected) in [("codex", "unknown"), ("subscribed", "openai-codex")] {
         let checkpoint: CompactionCheckpoint =
-            serde_json::from_str(&record("compaction", id)).unwrap();
+            serde_json::from_str(&record("compaction", &format!("session:{id}"))).unwrap();
         let Some(ConversationItem::Compaction { provider_type, .. }) =
             checkpoint.replacement.last()
         else {
@@ -182,7 +182,7 @@ async fn version_6_items_are_tagged_with_the_api_that_wrote_them() {
     }
 
     let checkpoint: CompactionCheckpoint =
-        serde_json::from_str(&record("compaction", "reasoning")).unwrap();
+        serde_json::from_str(&record("compaction", "session:reasoning")).unwrap();
     let Some(ConversationItem::Assistant { items }) = checkpoint.replacement.first() else {
         panic!("expected an assistant item");
     };

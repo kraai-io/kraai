@@ -1,5 +1,7 @@
 use color_eyre::eyre::{Result, eyre};
 use kraai_execution_types::{DomainError, ScriptExecutionStatus};
+use kraai_persistence::SessionStore;
+use kraai_types::SessionId;
 
 use super::actor::{
     CancelRequest, Responder, SessionActor, SessionMessage, StreamJob, TurnState,
@@ -53,6 +55,11 @@ impl SessionActor {
                     None => preparation.cancel = Some(CancelRequest::new(discarded, response)),
                 }
                 self.state = TurnState::Preparing(preparation);
+            }
+            TurnState::Compacting(mut job) => {
+                job.cancel.cancel();
+                job.cancel_waiters.extend(response);
+                self.state = TurnState::Compacting(job);
             }
             TurnState::Streaming(job) => {
                 self.cancel_stream_job(job, CancelRequest::new(discarded, response))
@@ -164,6 +171,11 @@ impl SessionActor {
                     .push_back(super::actor::SessionMessage::Delete { response });
                 return false;
             }
+            TurnState::Compacting(job) => {
+                job.cancel.cancel();
+                let _ = job.task.await;
+                let _ = job.response.send(Err(super::compact::cancelled()));
+            }
             TurnState::Streaming(job) => {
                 job.cancel.cancel();
                 let _ = job.task.await;
@@ -174,6 +186,14 @@ impl SessionActor {
             .stream_tasks
             .wait_session(&self.session_id)
             .await;
+        let mut output_sessions = match self.runtime.session_store.get(&self.session_id).await {
+            Ok(session) => session.map_or_else(Vec::new, |session| session.forked_from),
+            Err(error) => {
+                let _ = response.send(Err(RuntimeError::from(error)));
+                return false;
+            }
+        };
+        output_sessions.push(self.session_id.clone());
         let result = self
             .runtime
             .agent_manager
@@ -184,16 +204,26 @@ impl SessionActor {
             self.runtime.release_turn(&self.session_id).await;
             self.runtime.observed_sessions.remove(&self.session_id);
             self.runtime.event_tx.forget_session(&self.session_id);
-            let output_dir = self.runtime.config.script_output_dir(&self.session_id);
-            if let Err(error) = kraai_io::fs::remove_dir_all_durable_async(&output_dir).await {
-                tracing::warn!(
-                    "Failed to remove script output of session {}: {error}",
-                    self.session_id
-                );
-            }
+            self.remove_script_output(output_sessions).await;
         }
         let _ = response.send(result.map_err(RuntimeError::from));
         deleted
+    }
+
+    async fn remove_script_output(&self, sessions: Vec<SessionId>) {
+        let abandoned = match self.runtime.session_store.abandoned(sessions).await {
+            Ok(abandoned) => abandoned,
+            Err(error) => {
+                tracing::warn!(session_id = %self.session_id, %error, "Failed to find unused script output");
+                return;
+            }
+        };
+        for session in abandoned {
+            let output_dir = self.runtime.config.script_output_dir(&session);
+            if let Err(error) = kraai_io::fs::remove_dir_all_durable_async(&output_dir).await {
+                tracing::warn!("Failed to remove script output of session {session}: {error}");
+            }
+        }
     }
 
     pub(super) async fn set_mcp_servers(&mut self, config: kraai_mcp::McpConfig) -> Result<()> {

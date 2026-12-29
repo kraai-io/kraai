@@ -53,3 +53,12 @@ pub(super) fn delete_session(connection: &Connection, session: &SessionId) -> Re
     )?;
     Ok(())
 }
+
+pub(super) fn fork(connection: &Connection, source: &SessionId, fork: &SessionId) -> Result<()> {
+    connection.execute(
+        "INSERT INTO context_texts(session_id, id, text)
+         SELECT ?2, id, text FROM context_texts WHERE session_id = ?1",
+        [source.as_str(), fork.as_str()],
+    )?;
+    Ok(())
+}

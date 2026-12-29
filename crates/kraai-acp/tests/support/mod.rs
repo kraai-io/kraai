@@ -20,6 +20,7 @@ use tokio_util::task::AbortOnDropHandle;
 
 pub enum Reply {
     Text(String),
+    Measured(String, Value),
     Script(String),
     Streaming,
     Truncated(String),
@@ -87,8 +88,12 @@ impl Harness {
                             });
                             return ([(header::CONTENT_TYPE, "text/event-stream")], Body::from_stream(paced)).into_response();
                         }
+                        let usage = match &reply {
+                            Some(Reply::Measured(_, usage)) => usage.clone(),
+                            _ => Value::Null,
+                        };
                         let (delta, finish_reason) = match reply {
-                            Some(Reply::Text(text)) => (json!({"content":text}), Some("stop")),
+                            Some(Reply::Text(text) | Reply::Measured(text, _)) => (json!({"content":text}), Some("stop")),
                             Some(Reply::Script(input)) => (
                                 json!({"tool_calls":[{"index":0,"id":format!("call-{index}"),"type":"function","function":{"name":"kraai_nushell","arguments":json!({"input":input}).to_string()}}]}),
                                 Some("tool_calls"),
@@ -99,7 +104,7 @@ impl Harness {
                             None => (json!({"content":"Unexpected extra model request"}), Some("stop")),
                         };
                         let chunk =
-                            json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish_reason}]});
+                            json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish_reason}],"usage":usage});
                         let first = format!("data: {chunk}\n\n");
                         let tail = if finish_reason.is_none() {
                             stream::pending::<std::result::Result<Bytes, std::io::Error>>().boxed()
@@ -233,13 +238,28 @@ supports_images = true
     }
 
     pub async fn initialize(&mut self) -> Value {
-        let values = self
-            .request(
-                0,
-                "initialize",
-                json!({"protocolVersion":2,"info":{"name":"kraai-acp-tests","version":"0.0.0"},"capabilities":{}}),
-            )
-            .await;
+        self.initialize_with(json!({"protocolVersion":2,"info":{"name":"kraai-acp-tests","version":"0.0.0"},"capabilities":{}}))
+        .await
+    }
+
+    pub async fn initialize_like_t3_code(&mut self) -> Value {
+        self.initialize_with(json!({
+            "protocolVersion":2,
+            "info":{"name":"t3-code","version":"0.0.0"},
+            "capabilities":{"elicitation":{"form":{}}},
+            "clientInfo":{"name":"t3-code","version":"0.0.0"},
+            "clientCapabilities":{
+                "fs":{"readTextFile":false,"writeTextFile":false},
+                "terminal":false,
+                "session":{"notices":{},"compaction":{}},
+                "elicitation":{"form":{}}
+            }
+        }))
+        .await
+    }
+
+    async fn initialize_with(&mut self, params: Value) -> Value {
+        let values = self.request(0, "initialize", params).await;
         values.last().cloned().expect("missing initialize response")
     }
 
@@ -301,6 +321,16 @@ supports_images = true
         self.output = output;
     }
 
+    pub async fn configure_model(&self, settings: &str) {
+        let config = self.root.path().join("providers.toml");
+        let providers = tokio::fs::read_to_string(&config).await.unwrap().replacen(
+            "id = \"mock-model\"\n",
+            &format!("id = \"mock-model\"\n{settings}\n"),
+            1,
+        );
+        tokio::fs::write(&config, providers).await.unwrap();
+    }
+
     pub async fn install_profile(&self) {
         let directory = self.root.path().join(".kraai");
         tokio::fs::create_dir_all(&directory).await.unwrap();
@@ -339,4 +369,11 @@ pub fn text_prompt(session: &str, text: &str) -> Value {
 
 pub fn client_prompt(session: &str, text: &str) -> Value {
     json!({"sessionId":session,"prompt":[{"type":"text","text":text},{"type":"text","text":"<runtime_info>Client context</runtime_info>"}]})
+}
+
+pub fn updates<'a>(response: &'a [Value], kind: &'a str) -> impl Iterator<Item = &'a Value> {
+    response
+        .iter()
+        .filter_map(|value| value.pointer("/params/update"))
+        .filter(move |update| update.get("sessionUpdate") == Some(&json!(kind)))
 }

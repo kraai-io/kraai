@@ -561,6 +561,7 @@ async fn compaction_moves_current_snapshots_before_the_conversation_once() {
     let checkpoint = CompactionCheckpoint {
         covered_through: boundary.clone(),
         superseded_usage: vec![],
+        context_tokens: None,
         previous_boundary: None,
         replacement: vec![
             ConversationItem::User {
@@ -578,7 +579,7 @@ async fn compaction_moves_current_snapshots_before_the_conversation_once() {
         usage: None,
     };
     SqliteCompactionStore::new(&root)
-        .save(&checkpoint)
+        .save(&session, &checkpoint)
         .await
         .unwrap();
     let compacted = request(&manager, &session).await;
@@ -823,20 +824,24 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
         .unwrap();
     open_from_script(&manager, &session, &reply, &path).await;
     SqliteCompactionStore::new(&root)
-        .save(&CompactionCheckpoint {
-            covered_through: reply.clone(),
-            superseded_usage: vec![],
-            previous_boundary: None,
-            replacement: vec![ConversationItem::Compaction {
+        .save(
+            &session,
+            &CompactionCheckpoint {
+                covered_through: reply.clone(),
+                superseded_usage: vec![],
+                context_tokens: None,
+                previous_boundary: None,
+                replacement: vec![ConversationItem::Compaction {
+                    provider_id: ProviderId::new("mock"),
+                    provider_type: "mock".into(),
+                    payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
+                }],
                 provider_id: ProviderId::new("mock"),
-                provider_type: "mock".into(),
-                payload: serde_json::json!({"type":"compaction", "encrypted_content":"opaque"}),
-            }],
-            provider_id: ProviderId::new("mock"),
-            model_id: ModelId::new("mock-model"),
-            prompt_version: 1,
-            usage: None,
-        })
+                model_id: ModelId::new("mock-model"),
+                prompt_version: 1,
+                usage: None,
+            },
+        )
         .await
         .unwrap();
     manager

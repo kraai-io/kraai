@@ -871,6 +871,24 @@ impl ContextStateStore for SqliteContextStateStore {
     }
 }
 
+pub(crate) fn fork(connection: &Connection, source: &SessionId, fork: &SessionId) -> Result<()> {
+    if read_existing(connection, source)?.is_none() {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT INTO records(kind, id, session_id, data)
+         SELECT kind, ?2, ?2, data FROM records WHERE kind IN (?3, ?4, ?5) AND id = ?1",
+        [
+            source.as_str(),
+            fork.as_str(),
+            DOCUMENT,
+            layout::LAYOUTS,
+            drops::DROPS,
+        ],
+    )?;
+    texts::fork(connection, source, fork)
+}
+
 /// The generation of the stored document, or 0 when there is none or it cannot be read, as
 /// nothing could have loaded it then.
 fn stored_generation(connection: &Connection, session: &SessionId) -> Result<u64> {

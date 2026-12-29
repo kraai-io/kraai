@@ -1,7 +1,9 @@
-use crate::database::{Database, read_record, record_session};
-use crate::message_references::{delete_message_record, write_message_record};
+use crate::database::{Database, assert_owner, read_record, write_record};
 use color_eyre::eyre::{Result, ensure, eyre};
-use kraai_types::{AssistantItem, ConversationItem, MessageId, ModelId, ProviderId, TokenUsage};
+use kraai_types::{
+    AssistantItem, ConversationItem, MessageId, ModelId, ProviderId, SessionId, TokenUsage,
+};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -11,6 +13,8 @@ pub struct CompactionCheckpoint {
     pub covered_through: MessageId,
     #[serde(default)]
     pub superseded_usage: Vec<MessageId>,
+    #[serde(default)]
+    pub context_tokens: Option<usize>,
     pub previous_boundary: Option<MessageId>,
     pub replacement: Vec<ConversationItem>,
     pub model_id: ModelId,
@@ -85,12 +89,16 @@ impl SqliteCompactionStore {
     pub(crate) fn with_database(database: Database) -> Self {
         Self { database }
     }
-    pub async fn get(&self, boundary: &MessageId) -> Result<Option<CompactionCheckpoint>> {
-        let boundary = boundary.to_string();
+    pub async fn get(
+        &self,
+        session: &SessionId,
+        boundary: &MessageId,
+    ) -> Result<Option<CompactionCheckpoint>> {
+        let id = record_id(session, boundary.as_str());
         self.database
             .read(move |connection, _| {
                 let checkpoint =
-                    read_record::<CompactionCheckpoint>(connection, "compaction", &boundary)?;
+                    read_record::<CompactionCheckpoint>(connection, "compaction", &id)?;
                 if let Some(checkpoint) = &checkpoint {
                     checkpoint.validate()?;
                 }
@@ -100,6 +108,7 @@ impl SqliteCompactionStore {
     }
     pub async fn compatible_checkpoints(
         &self,
+        session: &SessionId,
         boundaries: impl IntoIterator<Item = &MessageId>,
         provider_id: &ProviderId,
         provider_type: Option<&str>,
@@ -109,11 +118,15 @@ impl SqliteCompactionStore {
         let (Some(first), Some(last)) = (boundaries.iter().min(), boundaries.iter().max()) else {
             return Ok(HashMap::new());
         };
+        let prefix = record_id(session, "");
         let saved: Vec<_> = self
-            .saved_between(first, last)
+            .saved_between(session, first, last)
             .await?
             .into_iter()
-            .filter(|boundary| boundaries.contains(boundary.as_str()))
+            .filter(|id| {
+                id.strip_prefix(&prefix)
+                    .is_some_and(|boundary| boundaries.contains(boundary))
+            })
             .collect();
         if saved.is_empty() {
             return Ok(HashMap::new());
@@ -123,9 +136,9 @@ impl SqliteCompactionStore {
         self.database
             .read(move |connection, _| {
                 let mut checkpoints = HashMap::new();
-                for boundary in saved {
+                for id in saved {
                     let Some(checkpoint) =
-                        read_record::<CompactionCheckpoint>(connection, "compaction", &boundary)?
+                        read_record::<CompactionCheckpoint>(connection, "compaction", &id)?
                     else {
                         continue;
                     };
@@ -140,9 +153,13 @@ impl SqliteCompactionStore {
             .await
     }
 
-    /// Message ids sort by time, so the range holds few checkpoints of other sessions.
-    async fn saved_between(&self, first: &str, last: &str) -> Result<Vec<String>> {
-        let range = [first.to_owned(), last.to_owned()];
+    async fn saved_between(
+        &self,
+        session: &SessionId,
+        first: &str,
+        last: &str,
+    ) -> Result<Vec<String>> {
+        let range = [record_id(session, first), record_id(session, last)];
         self.database
             .read(move |connection, _| {
                 let mut statement = connection.prepare_cached(
@@ -154,19 +171,45 @@ impl SqliteCompactionStore {
             .await
     }
 
-    pub async fn save(&self, checkpoint: &CompactionCheckpoint) -> Result<()> {
+    /// The estimated context size after the latest compaction, when it replaced the context that
+    /// `reply` reported usage for.
+    pub async fn context_tokens_since(
+        &self,
+        session: &SessionId,
+        reply: &MessageId,
+    ) -> Result<Option<usize>> {
+        let (session, reply) = (session.clone(), reply.clone());
+        self.database
+            .read(move |connection, _| {
+                let latest: Option<String> = connection
+                    .prepare_cached(
+                        "SELECT data FROM records WHERE session_id = ?1 AND kind = 'compaction'
+                         ORDER BY id DESC LIMIT 1",
+                    )?
+                    .query_row([session.as_str()], |row| row.get(0))
+                    .optional()?;
+                let Some(latest) = latest else {
+                    return Ok(None);
+                };
+                let checkpoint: CompactionCheckpoint = serde_json::from_str(&latest)?;
+                Ok(checkpoint
+                    .context_tokens
+                    .filter(|_| checkpoint.superseded_usage.contains(&reply)))
+            })
+            .await
+    }
+
+    pub async fn save(&self, session: &SessionId, checkpoint: &CompactionCheckpoint) -> Result<()> {
         checkpoint.validate()?;
-        let checkpoint = checkpoint.clone();
+        let (session, checkpoint) = (session.clone(), checkpoint.clone());
         self.database
             .transaction(move |transaction, leases| {
-                let boundary = checkpoint.covered_through.as_str();
-                let session = record_session(transaction, "message", boundary)?;
-                write_message_record(
+                assert_owner(transaction, leases, &session)?;
+                write_record(
                     transaction,
-                    leases,
                     "compaction",
-                    boundary,
-                    session.as_ref(),
+                    &record_id(&session, checkpoint.covered_through.as_str()),
+                    Some(&session),
                     &checkpoint,
                 )
             })
@@ -174,22 +217,47 @@ impl SqliteCompactionStore {
     }
     pub async fn save_with_barrier(
         &self,
+        session: &SessionId,
         checkpoint: &CompactionCheckpoint,
         barrier: Arc<tokio::sync::RwLock<()>>,
     ) -> Result<()> {
         let guard = barrier.read_owned().await;
-        let result = self.save(checkpoint).await;
+        let result = self.save(session, checkpoint).await;
         drop(guard);
         result
     }
-    pub async fn delete(&self, boundary: &MessageId) -> Result<()> {
-        let boundary = boundary.to_string();
-        self.database
-            .transaction(move |transaction, leases| {
-                delete_message_record(transaction, leases, "compaction", &boundary)
-            })
-            .await
-    }
+}
+
+/// Sessions that share a message compact it separately.
+fn record_id(session: &SessionId, boundary: &str) -> String {
+    format!("{session}:{boundary}")
+}
+
+pub(crate) fn migrate_to_v12(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "UPDATE records SET id = session_id || ':' || id
+         WHERE kind = 'compaction' AND session_id IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn fork(connection: &Connection, source: &SessionId, fork: &SessionId) -> Result<()> {
+    connection.execute(
+        "INSERT INTO records(kind, id, session_id, data)
+         SELECT kind, ?2 || substr(id, length(?1) + 1), ?2, data FROM records
+         WHERE session_id = ?1 AND kind = 'compaction'",
+        params![source.as_str(), fork.as_str()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn delete(connection: &Connection, session: &SessionId, boundary: &str) -> Result<()> {
+    connection.execute(
+        "DELETE FROM records WHERE kind = 'compaction' AND id = ?1",
+        [record_id(session, boundary)],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use kraai_types::{AssistantPhase, ConversationItem, ModelId, ProviderId};
 use tokio_util::sync::CancellationToken;
 
 use super::harness::{RuntimeTestHarness, create_session_with_profile};
-use crate::Event;
+use crate::{ContextCompactionState, Event};
 
 struct TestSummarizer {
     fail: bool,
@@ -315,7 +315,7 @@ async fn summary_usage_cannot_cross_a_snapshot_barrier() {
         request,
     ));
     harness.events.wait_for("compaction preparation", |events| {
-        events.iter().any(|event| matches!(event, Event::ContextStateChanged { session_id: id, .. } if id == &session_id))
+        events.iter().any(|event| matches!(event, Event::ContextCompactionChanged { session_id: id, state: ContextCompactionState::Running, .. } if id == &session_id))
     }).await;
     assert!(
         tokio::time::timeout(Duration::from_millis(100), entered.cancelled())

@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use agent_client_protocol::{Result, v1::schema as acp};
 use kraai_mcp::McpConfig;
-use kraai_runtime::{CreateSessionRequest, RuntimeHandle};
+use kraai_runtime::RuntimeHandle;
 use kraai_types::SessionId;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
 use crate::error;
@@ -34,8 +34,9 @@ impl Model {
 
 pub(crate) struct Session {
     pub(crate) ready: AtomicBool,
-    pub(crate) turn: Arc<Mutex<()>>,
-    pub(crate) cancellation: std::sync::Mutex<Option<CancellationToken>>,
+    /// Prompts share it, because one sent during a turn steers that turn.
+    pub(crate) turn: Arc<RwLock<()>>,
+    prompts: std::sync::Mutex<Prompts>,
     pub(crate) configuration: Arc<Mutex<crate::config_updates::PublishedConfig>>,
     pub(crate) config_generation: Arc<AtomicU64>,
     pub(crate) config_refresh: Arc<crate::config_updates::SessionRefresh>,
@@ -48,7 +49,7 @@ impl Session {
         Self {
             ready: AtomicBool::new(false),
             turn: Arc::default(),
-            cancellation: Default::default(),
+            prompts: Default::default(),
             configuration: Arc::default(),
             config_generation: Arc::default(),
             config_refresh: Arc::new(crate::config_updates::SessionRefresh::new(config_updated)),
@@ -110,44 +111,55 @@ impl Session {
         let permit = self
             .turn
             .clone()
-            .try_lock_owned()
-            .map_err(|_busy| error::invalid("A prompt is already active in this session"))?;
-        let token = CancellationToken::new();
-        *self
-            .cancellation
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(token.clone());
+            .try_read_owned()
+            .map_err(|_busy| error::invalid("The session is being opened or changed"))?;
+        let mut prompts = self.prompts();
+        if prompts.token.is_cancelled() {
+            return Err(error::invalid("The active prompt is being cancelled"));
+        }
+        prompts.active += 1;
+        let token = prompts.token.clone();
+        drop(prompts);
         Ok(ActiveTurn {
             session: self.clone(),
             token,
             _permit: permit,
         })
     }
+
     pub(crate) fn cancel(&self) {
-        if let Some(token) = self
-            .cancellation
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .as_ref()
-        {
-            token.cancel();
+        let prompts = self.prompts();
+        if prompts.active > 0 {
+            prompts.token.cancel();
         }
     }
+
+    fn prompts(&self) -> std::sync::MutexGuard<'_, Prompts> {
+        self.prompts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+#[derive(Default)]
+struct Prompts {
+    active: usize,
+    token: CancellationToken,
 }
 
 pub(crate) struct ActiveTurn {
     pub(crate) session: Arc<Session>,
     pub(crate) token: CancellationToken,
-    _permit: tokio::sync::OwnedMutexGuard<()>,
+    _permit: tokio::sync::OwnedRwLockReadGuard<()>,
 }
 
 impl Drop for ActiveTurn {
     fn drop(&mut self) {
-        self.session
-            .cancellation
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
+        let mut prompts = self.session.prompts();
+        prompts.active -= 1;
+        if prompts.active == 0 {
+            prompts.token = CancellationToken::new();
+        }
     }
 }
 
@@ -288,49 +300,4 @@ pub(crate) async fn select_model(
     Err(error::invalid(
         "No matching configured model. Configure Kraai providers and select --provider and --model.",
     ))
-}
-
-pub(crate) async fn create(
-    runtime: &RuntimeHandle,
-    options: &Options,
-    request: acp::NewSessionRequest,
-    config_updated: Arc<crate::config_updates::ConfigUpdates>,
-) -> Result<(SessionId, Arc<Session>)> {
-    if !request.cwd.is_absolute() {
-        return Err(error::invalid("Session cwd must be absolute"));
-    }
-    let cwd = tokio::fs::canonicalize(request.cwd)
-        .await
-        .map_err(|error| error::invalid(error.to_string()))?;
-    let mcp = crate::mcp::config(request.mcp_servers, &cwd)?;
-    let model = select_model(runtime, options, None).await?;
-    let id = runtime
-        .create_session_with(CreateSessionRequest {
-            workspace_dir: Some(cwd.to_string_lossy().into_owned()),
-            profile_id: options.profile.clone(),
-        })
-        .await
-        .map_err(error::runtime)?;
-    let configured = async {
-        runtime
-            .set_session_model(id.clone(), model.selection()?)
-            .await
-            .map_err(error::runtime)?;
-        if !mcp.servers.is_empty() {
-            runtime
-                .set_session_mcp_servers(id.clone(), mcp)
-                .await
-                .map_err(error::runtime)?;
-        }
-        Ok(())
-    }
-    .await;
-    if let Err(error) = configured {
-        runtime
-            .delete_session(id.clone())
-            .await
-            .map_err(error::runtime)?;
-        return Err(error);
-    }
-    Ok((id, Arc::new(Session::new(config_updated))))
 }

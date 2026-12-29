@@ -106,6 +106,7 @@ async fn startup_recovers_sessions_whose_owner_stopped_mid_stream() {
                 title: None,
                 selected_profile_id: Some("test-profile".into()),
                 selected_model: None,
+                forked_from: Vec::new(),
             })
             .await
             .unwrap();

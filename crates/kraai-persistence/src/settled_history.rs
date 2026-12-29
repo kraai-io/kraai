@@ -9,7 +9,7 @@ use crate::database::read_record;
 use crate::history::HistoryChain;
 use crate::outline::MessageOutline;
 
-const USAGE_AFTER: &str = "SELECT rowid, data FROM records
+const USAGE_AFTER: &str = "SELECT rowid, id, data FROM records
     WHERE session_id = ?1 AND kind = 'usage' AND rowid > ?2 ORDER BY rowid";
 
 /// `through` and the messages before it, none of which is streaming. Nothing rewrites a message
@@ -29,7 +29,7 @@ struct SettledHistory {
 #[derive(Clone)]
 struct UsageRow {
     number: i64,
-    id: MessageId,
+    id: String,
 }
 
 #[derive(Default)]
@@ -67,10 +67,10 @@ impl SettledHistories {
         let mut statement = connection.prepare_cached(USAGE_AFTER)?;
         let mut rows = statement.query(params![session.as_str(), after])?;
         while let Some(row) = rows.next()? {
-            let request: RequestUsage = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let request: RequestUsage = serde_json::from_str(&row.get::<_, String>(2)?)?;
             last_usage = Some(UsageRow {
                 number: row.get(0)?,
-                id: request.message_id.clone(),
+                id: row.get(1)?,
             });
             requests.insert(request.message_id.clone(), request);
         }
@@ -142,7 +142,7 @@ impl UsageRow {
             .prepare_cached("SELECT id FROM records WHERE rowid = ?1 AND kind = 'usage'")?
             .query_row([self.number], |row| row.get(0))
             .optional()?;
-        Ok(id.as_deref() == Some(self.id.as_str()))
+        Ok(id.as_ref() == Some(&self.id))
     }
 }
 

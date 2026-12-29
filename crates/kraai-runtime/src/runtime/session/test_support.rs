@@ -13,6 +13,7 @@ impl SessionActor {
             TurnState::AwaitingApproval(pending) => Some(*pending),
             state @ (TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::RunningScript(_)) => {
                 self.state = state;

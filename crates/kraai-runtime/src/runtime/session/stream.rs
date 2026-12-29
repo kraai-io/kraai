@@ -122,6 +122,7 @@ impl SessionActor {
             TurnState::Streaming(job) if job.generation == generation => job,
             state @ (TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::AwaitingApproval(_)
             | TurnState::RunningScript(_)) => {

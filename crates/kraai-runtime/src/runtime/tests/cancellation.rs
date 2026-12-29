@@ -99,7 +99,7 @@ async fn cancellation_after_execution_finishes_waits_for_result_and_prevents_con
         &session,
         crate::runtime::session::SessionMessage::ScriptEnded {
             generation,
-            result: Ok(completed),
+            result: Ok(Box::new(completed)),
         },
     );
     assert!(hang_guard(cancel).await.unwrap().unwrap().unwrap());

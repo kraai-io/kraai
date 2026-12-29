@@ -2,9 +2,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
-use kraai_persistence::{HistoryCursor, MessageOutline, MessageStore, SessionMeta};
+use kraai_persistence::{
+    HistoryCursor, MessageOutline, MessageStore, SessionMeta, SqliteCompactionStore,
+};
 use kraai_types::{
     AgentProfilesState, ChatRole, Message, MessageGeneration, MessageId, MessageStatus, SessionId,
+    TokenUsage,
 };
 
 use super::{AgentManager, AgentResult, SessionContextUsage};
@@ -17,6 +20,7 @@ pub struct SessionSnapshotReader {
     profile_locked: bool,
     streaming: bool,
     messages: Arc<dyn MessageStore>,
+    compactions: SqliteCompactionStore,
     storage_root: std::path::PathBuf,
     in_flight: HashMap<MessageId, Arc<Message>>,
     requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
@@ -71,6 +75,7 @@ impl AgentManager {
             profile_locked: self.is_profile_locked(session_id),
             streaming: !in_flight.is_empty(),
             messages: self.message_store.clone(),
+            compactions: self.persistence.compactions().clone(),
             storage_root: self.storage_root.clone(),
             in_flight,
             requests,
@@ -141,8 +146,14 @@ impl AgentManager {
         let mut history =
             HistoryCursor::new(self.message_store.as_ref(), Some(tip_id)).with_overlay(&in_flight);
         while let Some(page) = history.next_page().await? {
-            if let Some(usage) = page.iter().find_map(message_context_usage) {
-                return Ok(Some(usage));
+            if let Some((reply, usage)) = page
+                .iter()
+                .find_map(|message| Some((&message.id, message_context_usage(message)?)))
+            {
+                let compactions = self.persistence.compactions();
+                return Ok(Some(
+                    since_compaction(compactions, session_id, reply, usage).await?,
+                ));
             }
         }
         Ok(None)
@@ -169,14 +180,23 @@ impl SessionSnapshotReader {
         let mut cursor = self.session.tip_id.clone();
         while let Some(message) = cursor.as_ref().and_then(|id| history.get(id)) {
             if let Some(usage) = message_context_usage(message) {
-                context_usage = Some(usage);
+                context_usage = Some((message.id.clone(), usage));
                 break;
             }
             cursor = message.parent_id.clone();
         }
 
-        let context_usage =
-            context_usage.or_else(|| self.older.iter().find_map(outline_context_usage));
+        let context_usage = context_usage.or_else(|| {
+            self.older
+                .iter()
+                .find_map(|message| Some((message.id.clone(), outline_context_usage(message)?)))
+        });
+        let context_usage = match context_usage {
+            Some((reply, usage)) => {
+                Some(since_compaction(&self.compactions, &self.session.id, &reply, usage).await?)
+            }
+            None => None,
+        };
 
         let mut requests = self.requests;
         let generations = history
@@ -239,6 +259,26 @@ impl SessionSnapshotReader {
             profiles,
         })
     }
+}
+
+/// Usage reported before a compaction says nothing about the context that is left.
+async fn since_compaction(
+    compactions: &SqliteCompactionStore,
+    session_id: &SessionId,
+    reply: &MessageId,
+    usage: SessionContextUsage,
+) -> Result<SessionContextUsage> {
+    let compacted = compactions.context_tokens_since(session_id, reply).await?;
+    Ok(match compacted {
+        Some(input_tokens) => SessionContextUsage {
+            usage: TokenUsage {
+                input_tokens,
+                ..Default::default()
+            },
+            ..usage
+        },
+        None => usage,
+    })
 }
 
 pub(super) fn message_context_usage(message: &Message) -> Option<SessionContextUsage> {

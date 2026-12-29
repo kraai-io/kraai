@@ -89,10 +89,19 @@ pub struct PendingStreamRequest {
     pub provider_id: ProviderId,
     pub model_id: ModelId,
     pub provider_request: ProviderRequest,
+    pub prompt_cache_key: String,
     pub context_notifications: Vec<String>,
     pub context_compaction: Option<crate::ContextCompaction>,
     pub compact_first: bool,
     pub saved_context: crate::SavedContext,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingCompaction {
+    pub providers: ProviderManager,
+    pub selection: kraai_types::ModelSelection,
+    pub request: ProviderRequest,
+    pub compaction: crate::ContextCompaction,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

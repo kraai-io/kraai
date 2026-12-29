@@ -287,6 +287,7 @@ fn prepare(
             usage_store: Arc::new(kraai_persistence::SqliteRequestUsageStore::new(root)),
             context_store: Arc::new(SqliteContextStateStore::new(root)),
             session_id: SessionId::new("session"),
+            prompt_cache_key: "session".into(),
             prefix: "instructions".into(),
             entries: files("open files"),
             dropped: Vec::new(),
@@ -386,7 +387,7 @@ async fn native_compaction_preserves_encrypted_input_and_persists_replayable_out
     }
     assert!(outcome.requests.len() == 1 && outcome.requests.iter().all(|r| r.usage.is_some()));
     let saved = SqliteCompactionStore::new(&root)
-        .get(&MessageId::new("result"))
+        .get(&SessionId::new("session"), &MessageId::new("result"))
         .await
         .unwrap()
         .expect("missing checkpoint");
@@ -520,7 +521,7 @@ async fn failed_or_malformed_native_compaction_never_replaces_history_or_uses_te
         assert!(
             context
                 .store
-                .get(&MessageId::new("result"))
+                .get(&SessionId::new("session"), &MessageId::new("result"))
                 .await
                 .unwrap()
                 .is_none()
@@ -638,7 +639,7 @@ async fn compaction_keeps_the_last_response_and_its_results_after_the_summary() 
     assert!(!text(&outcome.request).contains("first output"));
     let saved = context
         .store
-        .get(&MessageId::new("first-result"))
+        .get(&SessionId::new("session"), &MessageId::new("first-result"))
         .await
         .unwrap()
         .expect("missing checkpoint");
@@ -684,7 +685,7 @@ async fn an_overflowing_compaction_summarizes_the_older_part_first() {
         assert!(!kept.contains(&output("a")) && !kept.contains(&output("b")));
         let first = context
             .store
-            .get(&MessageId::new("a-result"))
+            .get(&SessionId::new("session"), &MessageId::new("a-result"))
             .await
             .unwrap()
             .expect("missing first checkpoint");
@@ -695,7 +696,7 @@ async fn an_overflowing_compaction_summarizes_the_older_part_first() {
         );
         let second = context
             .store
-            .get(&MessageId::new("b-result"))
+            .get(&SessionId::new("session"), &MessageId::new("b-result"))
             .await
             .unwrap()
             .expect("missing second checkpoint");
@@ -708,7 +709,7 @@ async fn an_overflowing_compaction_summarizes_the_older_part_first() {
 async fn checkpointed(context: &Prepared, id: &str) -> bool {
     context
         .store
-        .get(&MessageId::new(id))
+        .get(&SessionId::new("session"), &MessageId::new(id))
         .await
         .unwrap()
         .is_some()
@@ -848,7 +849,7 @@ async fn native_stream_retries_are_bounded_and_each_attempt_is_accounted() {
     assert!(
         context
             .store
-            .get(&MessageId::new("result"))
+            .get(&SessionId::new("session"), &MessageId::new("result"))
             .await
             .unwrap()
             .is_none()
@@ -878,7 +879,7 @@ async fn invalid_fallback_response_preserves_existing_context() {
         assert!(
             context
                 .store
-                .get(&MessageId::new("result"))
+                .get(&SessionId::new("session"), &MessageId::new("result"))
                 .await
                 .unwrap()
                 .is_none()
@@ -973,7 +974,7 @@ async fn native_compaction_recovers_after_interruption_without_duplicate_checkpo
     }
     let saved = context
         .store
-        .get(&MessageId::new("result"))
+        .get(&SessionId::new("session"), &MessageId::new("result"))
         .await
         .unwrap()
         .expect("missing checkpoint");
@@ -1180,7 +1181,7 @@ async fn compaction_reads_images_but_retains_only_reopenable_references() {
             );
         }
         let saved = SqliteCompactionStore::new(&root)
-            .get(&MessageId::new("result"))
+            .get(&SessionId::new("session"), &MessageId::new("result"))
             .await
             .unwrap()
             .expect("missing checkpoint");
@@ -1343,7 +1344,7 @@ async fn file_removal_notifications_survive_compaction_without_becoming_retained
     assert_eq!(file_contexts(&outcome.request), ["open files", unseen]);
     let checkpoint = context
         .store
-        .get(&MessageId::new("result"))
+        .get(&SessionId::new("session"), &MessageId::new("result"))
         .await
         .unwrap()
         .expect("missing checkpoint");

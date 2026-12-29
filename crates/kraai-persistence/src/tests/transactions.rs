@@ -587,9 +587,11 @@ async fn compaction_validation_preserves_the_saved_checkpoint() {
         .append_message(request("session", "original"))
         .await
         .unwrap();
+    let id = SessionId::new("session");
     let checkpoint = CompactionCheckpoint {
         covered_through: message.message.id.clone(),
         superseded_usage: Vec::new(),
+        context_tokens: None,
         previous_boundary: None,
         replacement: vec![ConversationItem::User {
             content: "summary".into(),
@@ -599,7 +601,11 @@ async fn compaction_validation_preserves_the_saved_checkpoint() {
         prompt_version: 1,
         usage: None,
     };
-    persistence.compactions().save(&checkpoint).await.unwrap();
+    persistence
+        .compactions()
+        .save(&id, &checkpoint)
+        .await
+        .unwrap();
     for invalid in [
         CompactionCheckpoint {
             replacement: Vec::new(),
@@ -614,13 +620,13 @@ async fn compaction_validation_preserves_the_saved_checkpoint() {
             ..checkpoint.clone()
         },
     ] {
-        assert!(persistence.compactions().save(&invalid).await.is_err());
+        assert!(persistence.compactions().save(&id, &invalid).await.is_err());
     }
     let reopened = open_persistence(directory.path()).await.unwrap();
     assert!(
         reopened
             .compactions()
-            .get(&checkpoint.covered_through)
+            .get(&id, &checkpoint.covered_through)
             .await
             .unwrap()
             .as_ref()
@@ -634,44 +640,13 @@ async fn compaction_validation_preserves_the_saved_checkpoint() {
             .unwrap()
             .is_some_and(|message| message.content.text() == Some("original"))
     );
-    persistence
-        .sessions()
-        .claim_turn(&SessionId::new("session"))
-        .await
-        .unwrap();
-    let before = reopened
-        .sessions()
-        .observe(&SessionId::new("session"))
-        .await
-        .unwrap()
-        .expect("Missing session");
-    assert!(
-        reopened
-            .compactions()
-            .delete(&checkpoint.covered_through)
-            .await
-            .is_err()
-    );
+    persistence.sessions().claim_turn(&id).await.unwrap();
+    assert!(reopened.compactions().save(&id, &checkpoint).await.is_err());
     persistence
         .compactions()
-        .delete(&checkpoint.covered_through)
+        .save(&id, &checkpoint)
         .await
         .unwrap();
-    let after = reopened
-        .sessions()
-        .observe(&SessionId::new("session"))
-        .await
-        .unwrap()
-        .expect("Missing session");
-    assert!(after.revision == before.revision + 1);
-    assert!(
-        reopened
-            .compactions()
-            .get(&checkpoint.covered_through)
-            .await
-            .unwrap()
-            .is_none()
-    );
 }
 
 #[tokio::test]

@@ -469,6 +469,36 @@ impl RuntimeHandle {
         .await
     }
 
+    /// Returns `false` when there is nothing to compact.
+    pub async fn compact_session(
+        &self,
+        session_id: SessionId,
+        model_id: String,
+        provider_id: String,
+        options: ModelOptionValues,
+    ) -> RuntimeResult<bool> {
+        let selection = model_selection(model_id, provider_id, options)?;
+        self.request(|response| Command::CompactSession {
+            session_id,
+            selection,
+            response,
+        })
+        .await
+    }
+
+    pub async fn fork_session(
+        &self,
+        session_id: SessionId,
+        workspace_dir: String,
+    ) -> RuntimeResult<SessionId> {
+        self.request(|response| Command::ForkSession {
+            session_id,
+            workspace_dir,
+            response,
+        })
+        .await
+    }
+
     pub async fn get_pending_script(
         &self,
         session_id: SessionId,
@@ -624,6 +654,8 @@ macro_rules! runtime_methods {
                 set_workspace_dir(session_id: $crate::__types::SessionId, workspace_dir: String) -> ();
                 get_tip(session_id: $crate::__types::SessionId) -> Option<String>;
                 undo_last_user_message(session_id: $crate::__types::SessionId) -> Option<$crate::__types::MessageContent>;
+                compact_session(session_id: $crate::__types::SessionId, model_id: String, provider_id: String, options: $crate::__types::ModelOptionValues) -> bool;
+                fork_session(session_id: $crate::__types::SessionId, workspace_dir: String) -> $crate::__types::SessionId;
                 get_pending_script(session_id: $crate::__types::SessionId) -> Option<$crate::PendingScriptInfo>;
                 approve_script(session_id: $crate::__types::SessionId, execution_id: String) -> ();
                 deny_script(session_id: $crate::__types::SessionId, execution_id: String) -> ();

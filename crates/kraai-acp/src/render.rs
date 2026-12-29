@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use agent_client_protocol::{Result, v1::schema as acp};
-use kraai_runtime::{Event, RuntimeEvent, RuntimeHandle, SessionSnapshot};
-use kraai_types::{AssistantItem, ConversationItem, Message, MessageId, MessageStatus, ScriptCall};
+use kraai_runtime::{ContextCompactionState, Event, RuntimeEvent, RuntimeHandle, SessionSnapshot};
+use kraai_types::{
+    AssistantItem, ConversationItem, Message, MessageContent, MessageId, MessageStatus, ScriptCall,
+};
 
 use crate::content;
 use crate::transport::Connection;
+use crate::usage::Usage;
 
 const DISCARDED: &str = "The partial response was discarded";
 
@@ -51,6 +54,8 @@ pub(crate) struct Renderer {
     settled: HashSet<MessageId>,
     covered: u64,
     retry: Option<String>,
+    compaction: Option<String>,
+    pub(crate) usage: Usage,
 }
 
 impl Renderer {
@@ -71,6 +76,8 @@ impl Renderer {
             settled: HashSet::new(),
             covered,
             retry: None,
+            compaction: None,
+            usage: Usage::default(),
         }
     }
 
@@ -145,20 +152,28 @@ impl Renderer {
             self.streamed.texts.clear();
         }
         if self.shown.remove(message_id) {
-            self.notice(format!("{reason}; retrying the response."))?;
+            self.notice(
+                acp::NoticeSeverity::Warning,
+                format!("{reason}; retrying the response."),
+            )?;
         }
         Ok(())
     }
 
-    pub(crate) fn skip_user(&mut self, message: &Message) {
-        self.settled.insert(message.id.clone());
-    }
-
-    pub(crate) async fn user(&mut self, runtime: &RuntimeHandle, message: &Message) -> Result<()> {
+    pub(crate) async fn user(
+        &mut self,
+        runtime: &RuntimeHandle,
+        message: &Message,
+        own: &mut Vec<MessageContent>,
+    ) -> Result<()> {
         let ConversationItem::User { content } = &message.content else {
             return Ok(());
         };
         if !self.settled.insert(message.id.clone()) {
+            return Ok(());
+        }
+        if let Some(index) = own.iter().position(|sent| sent == content) {
+            own.remove(index);
             return Ok(());
         }
         for block in content::blocks(runtime, content).await? {
@@ -185,6 +200,12 @@ impl Renderer {
         ))
     }
 
+    pub(crate) fn reply(&mut self, text: &str) -> Result<()> {
+        self.update(acp::SessionUpdate::AgentMessageChunk(
+            acp::ContentChunk::new(content::text(text)),
+        ))
+    }
+
     fn item_text(&mut self, message_id: &str, index: usize, text: &str) -> Result<()> {
         let paragraph = self.streamed.text(message_id, index).is_empty()
             && !text.is_empty()
@@ -201,9 +222,63 @@ impl Renderer {
         self.text(message_id, text)
     }
 
-    fn notice(&mut self, notice: String) -> Result<()> {
+    pub(crate) fn notice(
+        &mut self,
+        severity: acp::NoticeSeverity,
+        notice: impl Into<String>,
+    ) -> Result<()> {
         self.settle_retry(acp::ToolCallStatus::Completed)?;
-        self.update(acp::SessionUpdate::ToolCall(content::notice(notice)))
+        self.update(if self.connection.client.notices {
+            acp::SessionUpdate::Notice(acp::Notice::new(severity, notice))
+        } else {
+            acp::SessionUpdate::ToolCall(content::notice(notice.into()))
+        })
+    }
+
+    fn compaction(&mut self, id: String, state: ContextCompactionState) -> Result<()> {
+        if !self.connection.client.compaction {
+            return match state {
+                ContextCompactionState::Running => self.notice(
+                    acp::NoticeSeverity::Info,
+                    "Compacting conversation context.",
+                ),
+                ContextCompactionState::Completed { .. } => {
+                    self.notice(acp::NoticeSeverity::Info, "Conversation context compacted.")
+                }
+                ContextCompactionState::Failed { .. } => self.notice(
+                    acp::NoticeSeverity::Error,
+                    "Conversation context compaction failed.",
+                ),
+            };
+        }
+        self.compaction = matches!(state, ContextCompactionState::Running).then(|| id.clone());
+        self.update(acp::SessionUpdate::CompactionUpdate(match state {
+            ContextCompactionState::Running => {
+                acp::CompactionUpdate::new(id, acp::CompactionStatus::InProgress)
+            }
+            ContextCompactionState::Completed { .. } => {
+                acp::CompactionUpdate::new(id, acp::CompactionStatus::Completed)
+            }
+            ContextCompactionState::Failed { error } => {
+                acp::CompactionUpdate::new(id, acp::CompactionStatus::Failed).error(error)
+            }
+        }))
+    }
+
+    pub(crate) fn settle_compaction(&mut self, status: acp::CompactionStatus) -> Result<()> {
+        let Some(id) = self.compaction.take() else {
+            return Ok(());
+        };
+        self.update(acp::SessionUpdate::CompactionUpdate(
+            acp::CompactionUpdate::new(id, status),
+        ))
+    }
+
+    pub(crate) fn send_usage(&mut self, usage: Option<acp::UsageUpdate>) -> Result<()> {
+        match usage {
+            Some(usage) => self.update(acp::SessionUpdate::UsageUpdate(usage)),
+            None => Ok(()),
+        }
     }
 
     fn retry(&mut self, title: String) -> Result<()> {
@@ -289,7 +364,41 @@ impl Renderer {
             } => self.restart(&message_id, &reason)?,
             Event::ContextStateChanged { notifications, .. } => {
                 for notification in notifications {
-                    self.notice(notification)?;
+                    self.notice(acp::NoticeSeverity::Info, notification)?;
+                }
+            }
+            Event::ContextCompactionChanged {
+                compaction_id,
+                state,
+                ..
+            } => {
+                let context_tokens = match state {
+                    ContextCompactionState::Completed { context_tokens } => Some(context_tokens),
+                    ContextCompactionState::Running | ContextCompactionState::Failed { .. } => None,
+                };
+                self.compaction(compaction_id, state)?;
+                if let Some(context_tokens) = context_tokens {
+                    let usage = self.usage.compacted(context_tokens);
+                    self.send_usage(usage)?;
+                }
+            }
+            Event::RequestUsageUpdated { request, .. } => self.usage.record(*request),
+            Event::MessageUpserted { message, .. } => {
+                let usage = self.usage.message(&message);
+                self.send_usage(usage)?;
+            }
+            Event::MessagesRemoved { .. } => {
+                match runtime
+                    .get_session_context_usage(self.session_id.clone())
+                    .await
+                {
+                    Ok(context) => {
+                        let usage = self.usage.context(context);
+                        self.send_usage(usage)?;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, session_id = %self.session_id, "Could not refresh ACP context usage");
+                    }
                 }
             }
             Event::ProviderRetryScheduled {
@@ -341,7 +450,6 @@ impl Renderer {
                 }
             }
             Event::TurnCompleted { .. }
-            | Event::RequestUsageUpdated { .. }
             | Event::TurnTimingChanged { .. }
             | Event::ConfigLoaded
             | Event::ModelsUpdated
@@ -354,8 +462,6 @@ impl Renderer {
             | Event::ScriptApprovalRequested { .. }
             | Event::ContinuationFailed { .. }
             | Event::SessionStateChanged { .. }
-            | Event::MessageUpserted { .. }
-            | Event::MessagesRemoved { .. }
             | Event::HistoryUpdated { .. }
             | Event::ProviderAuthUpdated { .. }
             | Event::McpAuthUpdated { .. } => {}
@@ -367,17 +473,10 @@ impl Renderer {
         &mut self,
         runtime: &RuntimeHandle,
         snapshot: &mut SessionSnapshot,
-        own_stream: Option<&str>,
+        own: &mut Vec<MessageContent>,
     ) -> Result<()> {
         let messages = crate::history::read(runtime, snapshot, &self.settled).await?;
         self.covered = self.covered.max(snapshot.event_sequence);
-        let own_user = own_stream.and_then(|stream| {
-            let mut earlier = messages.iter().rev();
-            earlier.find(|message| message.id.as_str() == stream)?;
-            earlier
-                .find(|message| matches!(message.content, ConversationItem::User { .. }))
-                .map(|message| &message.id)
-        });
         for message in &messages {
             let id = message.id.to_string();
             match &message.content {
@@ -411,16 +510,14 @@ impl Renderer {
                     self.result(runtime, call_id.to_string(), output, *outcome)
                         .await?;
                 }
-                ConversationItem::User { .. } if own_user == Some(&message.id) => {}
-                ConversationItem::User { .. } => {
-                    self.user(runtime, message).await?;
-                }
+                ConversationItem::User { .. } => self.user(runtime, message, own).await?,
                 ConversationItem::FileContext { .. }
                 | ConversationItem::Compaction { .. }
                 | ConversationItem::System { .. } => {}
             }
             self.settle(message);
         }
-        Ok(())
+        let usage = self.usage.restore(snapshot);
+        self.send_usage(usage)
     }
 }

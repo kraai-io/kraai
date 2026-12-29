@@ -277,7 +277,7 @@ impl App {
                     self.state.turn.profile_lock_stale_after_terminal_event = false;
                 }
             }
-            Event::ContextStateChanged { .. } => {}
+            Event::ContextStateChanged { .. } | Event::ContextCompactionChanged { .. } => {}
             Event::ContinuationFailed { session_id, error } => {
                 if self.state.current_session_id.as_ref() == Some(&session_id) {
                     if apply_state {

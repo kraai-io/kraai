@@ -91,6 +91,7 @@ async fn tui_first_reply_with_many_sessions() -> Result<()> {
                 title: Some(title.clone()),
                 selected_profile_id: Some(kraai_perf::PROFILE.into()),
                 selected_model: None,
+                forked_from: Vec::new(),
             })
             .await?;
         let user = ConversationItem::User {

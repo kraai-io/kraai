@@ -1,0 +1,55 @@
+use kraai_types::{ModelId, ProviderId, RequestCost, Usd};
+
+use super::*;
+
+fn request(id: &str, cost: Option<u64>) -> RequestUsage {
+    RequestUsage {
+        message_id: MessageId::new(id),
+        provider_id: ProviderId::new("mock"),
+        model_id: ModelId::new("mock-model"),
+        started_at: 0,
+        subscription: false,
+        unpriced_attempts: 0,
+        usage: Some(TokenUsage {
+            input_tokens: 10,
+            cost: cost.map(|nanos| RequestCost {
+                amount: Usd(nanos),
+                source: "test".into(),
+                rates: None,
+                priced_at: 0,
+                upstream: None,
+            }),
+            ..Default::default()
+        }),
+    }
+}
+
+#[test]
+fn cost_is_reported_only_while_every_request_was_billed_at_a_known_price() {
+    let mut usage = Usage::default();
+    assert!(usage.cost().is_none());
+    usage.record(request("first", Some(250_000_000)));
+    usage.record(request("second", Some(500_000_000)));
+    assert_eq!(usage.cost(), Some(acp::Cost::new(0.75, "USD")));
+
+    let subscription = RequestUsage {
+        subscription: true,
+        ..request("third", Some(1))
+    };
+    for inexact in [request("third", None), subscription] {
+        usage.record(inexact);
+        assert!(usage.cost().is_none());
+    }
+}
+
+#[test]
+fn a_turn_counts_each_of_its_requests_once() {
+    let mut usage = Usage::default();
+    usage.record(request("earlier", None));
+    usage.begin_turn();
+    assert!(usage.turn().is_none());
+    usage.record(request("reply", None));
+    usage.record(request("reply", None));
+    usage.record(request("follow-up", None));
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(20));
+}

@@ -17,6 +17,7 @@ pub use skills::discover_skill_read_roots;
 
 pub use manager::{
     AbridgedStdout, AgentManager, CancelledStreamResult, HistoryChange, HistoryObserver,
-    PendingStreamRequest, SNAPSHOT_HISTORY_LIMIT, ScriptResultOutput, ScriptTurnContext,
-    SessionContextUsage, SessionSnapshotData, SessionSnapshotReader, StreamedItem,
+    PendingCompaction, PendingStreamRequest, SNAPSHOT_HISTORY_LIMIT, ScriptResultOutput,
+    ScriptTurnContext, SessionContextUsage, SessionSnapshotData, SessionSnapshotReader,
+    StreamedItem,
 };

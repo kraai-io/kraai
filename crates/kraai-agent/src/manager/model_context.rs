@@ -103,6 +103,7 @@ impl AgentManager {
             } else {
                 store
                     .compatible_checkpoints(
+                        session_id,
                         page.iter().map(|message| &message.id),
                         identity.0,
                         provider_type,
@@ -488,6 +489,7 @@ impl AgentManager {
             usage_store: self.usage_store.clone(),
             context_store: self.context_state_store.clone(),
             session_id: session_id.clone(),
+            prompt_cache_key: session_id.to_string(),
             prefix: prompt.prefix.clone(),
             entries: context_plan::compacted(
                 saved.entries,

@@ -2,8 +2,10 @@ use agent_client_protocol::{Result, v1::schema as acp};
 use kraai_runtime::RuntimeHandle;
 use tokio::sync::oneshot;
 
+use crate::commands::Command;
+use crate::follow::{self, Task};
 use crate::transport::Connection;
-use crate::{commands, content, error, follow, session::ActiveTurn};
+use crate::{commands, content, error, session::ActiveTurn};
 
 pub(crate) async fn run(
     runtime: &RuntimeHandle,
@@ -17,25 +19,27 @@ pub(crate) async fn run(
     }
     let id = crate::session::runtime_id(&request.session_id)?;
     let model = crate::session::selected_model(runtime, &id).await?;
-    if commands::is_undo(&request.prompt)? {
-        commands::undo(runtime, &id, &connection).await?;
-        return Ok(acp::PromptResponse::new(if cancelled.is_cancelled() {
-            acp::StopReason::Cancelled
-        } else {
-            acp::StopReason::EndTurn
-        }));
-    }
-    let message = content::prompt(runtime, request.prompt).await?;
+    let task = match commands::parse(&request.prompt)? {
+        Some(Command::Undo) => {
+            commands::undo(runtime, &id, &connection).await?;
+            return Ok(acp::PromptResponse::new(if cancelled.is_cancelled() {
+                acp::StopReason::Cancelled
+            } else {
+                acp::StopReason::EndTurn
+            }));
+        }
+        Some(Command::Compact) => Task::Compact,
+        None => Task::Message(content::prompt(runtime, request.prompt).await?),
+    };
     turn.session.apply_mcp(runtime, &id).await?;
     let (done, finished) = oneshot::channel();
     turn.session.follow(follow::Start {
-        message,
+        task,
         model,
         token: cancelled.clone(),
         done,
     })?;
-    let reason = finished
+    finished
         .await
-        .map_err(|_closed| error::internal("Session stopped following runtime events"))??;
-    Ok(acp::PromptResponse::new(reason))
+        .map_err(|_closed| error::internal("Session stopped following runtime events"))?
 }

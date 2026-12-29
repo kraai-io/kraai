@@ -467,3 +467,5 @@ async fn disconnected_queue_is_preserved_until_explicit_cancellation() {
     observer.shutdown().await.unwrap();
     harness.stop().await;
 }
+
+mod sessions;

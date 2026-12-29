@@ -211,8 +211,6 @@ async fn cancellation_is_isolated_between_concurrent_sessions() {
             .iter()
             .any(|value| value.get("id") == Some(&json!(3)))
     );
-    let busy = harness.request(4, "session/prompt", prompt(&second)).await;
-    assert!(busy.last().and_then(|value| value.get("error")).is_some());
     harness
         .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":second}}))
         .await;
