@@ -122,25 +122,28 @@ async fn wait_for_agents(
 ) -> Result<()> {
     for (session, events) in agents {
         loop {
-            match events.recv().await?.event {
+            let event = events.recv().await?.event;
+            if matches!(
+                &event,
                 Event::ItemStarted {
                     item: AssistantItem::Text { text, .. },
                     ..
                 }
                 | Event::ItemDelta { delta: text, .. }
-                    if text.contains(marker) =>
-                {
-                    break;
-                }
-                event @ (Event::StreamError { .. }
-                | Event::StreamCancelled { .. }
-                | Event::StreamComplete { .. }
-                | Event::SessionError { .. }
-                | Event::ServiceError { .. }
-                | Event::ProviderRetryScheduled { .. }) => {
-                    bail!("Background session {session} stopped streaming: {event:?}");
-                }
-                _ => {}
+                    if text.contains(marker)
+            ) {
+                break;
+            }
+            if matches!(
+                event,
+                Event::StreamError { .. }
+                    | Event::StreamCancelled { .. }
+                    | Event::StreamComplete { .. }
+                    | Event::SessionError { .. }
+                    | Event::ServiceError { .. }
+                    | Event::ProviderRetryScheduled { .. }
+            ) {
+                bail!("Background session {session} stopped streaming: {event:?}");
             }
         }
     }
