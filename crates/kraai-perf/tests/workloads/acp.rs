@@ -12,6 +12,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use crate::fixtures::model::{self, ModelServer, Reply};
 use crate::fixtures::{self, runtime};
 
+mod mixed;
 mod scale;
 
 const AGENTS: usize = 16;

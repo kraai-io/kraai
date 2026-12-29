@@ -11,7 +11,7 @@ use kraai_types::{
 use crate::fixtures::model::{ModelServer, Reply};
 use crate::fixtures::{self, conversation, history, runtime};
 
-async fn open_files(
+pub(crate) async fn open_files(
     store: &Persistence,
     session: &SessionId,
     workspace: &Path,

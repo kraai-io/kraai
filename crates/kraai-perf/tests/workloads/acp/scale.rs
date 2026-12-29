@@ -27,7 +27,11 @@ async fn process_sweep() -> Result<()> {
 #[ignore = "launches up to 512 ACP processes and needs at least 2048 file descriptors"]
 async fn high_concurrency() -> Result<()> {
     for count in [256, 512] {
-        for layout in [Layout::SharedServer, Layout::OneSharedClient, Layout::SeparateDatabases] {
+        for layout in [
+            Layout::SharedServer,
+            Layout::OneSharedClient,
+            Layout::SeparateDatabases,
+        ] {
             measure(count, layout, model::DELTA_BYTES).await?;
         }
     }
@@ -336,11 +340,17 @@ async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.into()),
             };
-            let threads = if is_server { &mut server_threads } else { &mut client_threads };
+            let threads = if is_server {
+                &mut server_threads
+            } else {
+                &mut client_threads
+            };
             let key = if task.file_name().is_some_and(|id| id == pid.as_str()) {
                 "main"
             } else {
-                name.trim().trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('-')
+                name.trim()
+                    .trim_end_matches(|c: char| c.is_ascii_digit())
+                    .trim_end_matches('-')
             };
             *threads.entry(key.to_owned()).or_default() += 1;
             tasks.push(task.join("schedstat"));

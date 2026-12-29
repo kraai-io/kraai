@@ -56,12 +56,22 @@ impl ModelServer {
             chunk_size >= 4,
             "Chunks must fit a complete UTF-8 character"
         );
-        let mut listener = Listener::bind(PATH).await?;
-        let url = listener.url()?;
-        let replies: VecDeque<_> = replies
+        let mut replies: VecDeque<_> = replies
             .into_iter()
             .map(|reply| Rendered::new(reply, chunk_size))
             .collect();
+        Self::listen(move |_| replies.pop_front()).await
+    }
+
+    pub(crate) async fn responding(reply: fn(&str) -> Reply) -> Result<Self> {
+        Self::listen(move |request| Some(Rendered::new(reply(request), DELTA_BYTES))).await
+    }
+
+    async fn listen(
+        replies: impl FnMut(&str) -> Option<Rendered> + Send + 'static,
+    ) -> Result<Self> {
+        let mut listener = Listener::bind(PATH).await?;
+        let url = listener.url()?;
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let received = prompts.clone();
@@ -136,7 +146,7 @@ impl Rendered {
 
 async fn serve(
     mut stream: TcpStream,
-    replies: Arc<Mutex<VecDeque<Rendered>>>,
+    replies: Arc<Mutex<impl FnMut(&str) -> Option<Rendered> + Send>>,
     prompts: Arc<Mutex<Vec<(Instant, String)>>>,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
@@ -147,8 +157,9 @@ async fn serve(
             .await?;
         return Ok(stream.shutdown().await?);
     }
-    prompts.lock().await.push((Instant::now(), request));
-    let reply = replies.lock().await.pop_front();
+    let arrived = Instant::now();
+    let reply = replies.lock().await(&request);
+    prompts.lock().await.push((arrived, request));
     let Some(Rendered { events, deltas }) = reply else {
         stream
             .write_all(headers("400 Bad Request", "text/plain").as_bytes())
