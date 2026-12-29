@@ -144,3 +144,70 @@ async fn attachments_reject_preparing_and_queued_sessions_without_waiting() {
     assert_eq!(servers(&harness, &session).await, vec![json!("attached")]);
     harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn closing_on_a_queued_reply_keeps_the_controller_and_mcp_until_the_turn_ends() {
+    let harness =
+        RuntimeTestHarness::new(vec![vec![super::harness::ScriptedChunk::plain("done")]]).await;
+    let session =
+        super::harness::create_session_with_profile(&harness.handle, "test-profile").await;
+    let runtime = &harness.runtime;
+    runtime
+        .event_tx
+        .install_test_environment(&session, Some(Default::default()));
+    harness
+        .handle
+        .set_session_mcp_servers(session.clone(), config("attached"))
+        .await
+        .unwrap();
+    let first = super::harness::queued(
+        "earlier".into(),
+        kraai_types::ModelId::new("mock-model"),
+        kraai_types::ProviderId::new("mock"),
+    );
+    let selection = first.selection.clone();
+    super::harness::enqueue(runtime, &session, [first]).await;
+
+    let mailbox = runtime
+        .with_session_actor(&session, move |actor| {
+            Box::pin(async move {
+                let runtime = actor.runtime.clone();
+                let session = actor.session_id.clone();
+                let manager = runtime.agent_manager.session_mcp(&session);
+                let (response, reply) = tokio::sync::oneshot::channel();
+                let send = actor.send("next".into(), selection, true, Default::default(), response);
+                let close = async {
+                    assert_eq!(
+                        reply.await.unwrap().unwrap(),
+                        crate::SubmitMessageOutcome::Queued { position: 2 }
+                    );
+                    let request = crate::handle::Request::CloseSession {
+                        session_id: session.clone(),
+                    };
+                    let events = &runtime.event_tx;
+                    let reservation = events
+                        .reserve(&request, 0, &Default::default())
+                        .unwrap()
+                        .unwrap();
+                    let closed = events.settle(reservation, true).unwrap();
+                    assert_eq!(
+                        runtime.sessions.activity(&closed),
+                        super::super::session::ActivityKind::Preparing
+                    );
+                    runtime.release_closed_session(&closed).await;
+                    assert!(events.read_only(&session, Some(1)));
+                    assert!(std::sync::Arc::ptr_eq(
+                        &manager,
+                        &runtime.agent_manager.session_mcp(&session)
+                    ));
+                };
+                tokio::join!(biased; send, close);
+                actor.test_mailbox()
+            })
+        })
+        .await;
+    hang_guard(mailbox.closed()).await.unwrap();
+    assert!(!runtime.event_tx.read_only(&session, Some(1)));
+    assert!(servers(&harness, &session).await.is_empty());
+    harness.shutdown().await;
+}

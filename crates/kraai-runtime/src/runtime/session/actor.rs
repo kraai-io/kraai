@@ -79,6 +79,7 @@ pub(crate) enum SessionMessage {
         result: color_eyre::Result<CompletedScriptExecution>,
     },
     CatalogReady,
+    RefreshActivity,
     #[cfg(test)]
     Hook(ActorHook),
 }
@@ -111,7 +112,8 @@ impl SessionMessage {
             | Self::Stream { .. }
             | Self::StreamEnded { .. }
             | Self::ScriptEnded { .. }
-            | Self::CatalogReady => {}
+            | Self::CatalogReady
+            | Self::RefreshActivity => {}
             #[cfg(test)]
             Self::Hook(_) => {}
         }
@@ -398,13 +400,14 @@ impl SessionActor {
                 self.script_ended(generation, result).await;
             }
             SessionMessage::CatalogReady => self.catalog_ready().await,
+            SessionMessage::RefreshActivity => {}
             #[cfg(test)]
             SessionMessage::Hook(hook) => hook(self).await,
         }
         false
     }
 
-    fn publish_state(&mut self) {
+    pub(super) fn publish_state(&mut self) {
         let activity = self.state.kind();
         let (previous, was_running) = self.published;
         if activity != previous {

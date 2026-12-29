@@ -333,3 +333,48 @@ async fn disconnect_blocks_queue_drain_while_other_replies_are_pending() {
     assert!(runtime.agent_manager.get_tip(&id).await.unwrap().is_none());
     harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_snapshot_during_disconnect_retires_after_turn_recovery() {
+    let harness = RuntimeTestHarness::new(Vec::new()).await;
+    let id = create_session_with_profile(&harness.handle, "test-profile").await;
+    let runtime = &harness.runtime;
+    let events = &runtime.event_tx;
+    events.install_test_environment(&id, Some(Default::default()));
+    runtime.session_store.claim_turn(&id).await.unwrap();
+    runtime
+        .agent_manager
+        .prepare_start_stream(
+            &id,
+            "interrupted".into(),
+            kraai_types::ModelId::new("mock-model"),
+            kraai_types::ProviderId::new("mock"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let original = runtime
+        .with_session_actor(&id, |actor| Box::pin(async { actor.test_mailbox() }))
+        .await;
+    let sessions = events.begin_disconnect(0);
+    runtime.stop_sessions(&sessions).await;
+    assert!(original.is_closed());
+
+    let snapshot = harness
+        .handle
+        .get_session_snapshot(id.clone())
+        .await
+        .unwrap();
+    assert!(snapshot.session.is_running);
+    let replacement = runtime
+        .with_session_actor(&id, |actor| Box::pin(async { actor.test_mailbox() }))
+        .await;
+    assert!(!replacement.is_closed());
+    runtime.disconnect_session(&id).await;
+    events.release_control(&id, 0);
+    kraai_test_support::hang_guard(replacement.closed())
+        .await
+        .unwrap();
+    assert!(!runtime.agent_manager.is_turn_active(&id));
+    harness.shutdown().await;
+}
