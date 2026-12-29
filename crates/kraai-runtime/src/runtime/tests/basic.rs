@@ -186,7 +186,7 @@ async fn runtime_broadcasts_events_to_multiple_subscribers() {
         .unwrap();
 
     async fn collect_events(
-        receiver: &mut broadcast::Receiver<RuntimeEvent>,
+        receiver: &mut crate::RuntimeEventReceiver,
         session_id: &SessionId,
     ) -> Vec<RuntimeEvent> {
         let mut events = Vec::new();

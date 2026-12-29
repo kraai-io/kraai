@@ -205,7 +205,7 @@ async fn session(
                 subscriptions.send_request(&mut writer, id, request).await?;
             }
             Some(frame) = frames.next() => match frame? {
-                Outgoing::Event(event) => events.forward(std::sync::Arc::unwrap_or_clone(event)),
+                Outgoing::Event(event) => events.forward(event),
                 Outgoing::Response(id, result) => {
                     let (complete, _) = pending.remove(&id).ok_or_else(|| eyre!("Unknown runtime response"))?;
                     complete(result);

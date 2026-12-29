@@ -11,6 +11,36 @@ use crate::shared::{
 };
 use crate::{Event, RuntimeEvent};
 
+pub struct RuntimeEventReceiver(broadcast::Receiver<Arc<RuntimeEvent>>);
+
+impl From<broadcast::Receiver<Arc<RuntimeEvent>>> for RuntimeEventReceiver {
+    fn from(receiver: broadcast::Receiver<Arc<RuntimeEvent>>) -> Self {
+        Self(receiver)
+    }
+}
+
+impl RuntimeEventReceiver {
+    pub async fn recv(&mut self) -> Result<RuntimeEvent, broadcast::error::RecvError> {
+        self.0.recv().await.map(Arc::unwrap_or_clone)
+    }
+
+    pub fn try_recv(&mut self) -> Result<RuntimeEvent, broadcast::error::TryRecvError> {
+        self.0.try_recv().map(Arc::unwrap_or_clone)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn resubscribe(&self) -> Self {
+        self.0.resubscribe().into()
+    }
+}
+
 pub(crate) struct TurnSnapshot {
     pub(crate) sequence: u64,
     pub(crate) timer: crate::TurnTimer,
@@ -32,10 +62,10 @@ type ReceiverDrops = FuturesUnordered<BoxFuture<'static, ()>>;
 struct EventState {
     routes: Routes,
     interest_changed: Option<watch::Sender<()>>,
-    tx: Option<broadcast::Sender<RuntimeEvent>>,
+    tx: Option<broadcast::Sender<Arc<RuntimeEvent>>>,
     config_updates: broadcast::Sender<()>,
-    timer_updates: broadcast::Sender<SessionId>,
-    sessions: std::collections::HashMap<SessionId, broadcast::Sender<RuntimeEvent>>,
+    timer_updates: Option<broadcast::Sender<SessionId>>,
+    sessions: std::collections::HashMap<SessionId, broadcast::Sender<Arc<RuntimeEvent>>>,
     capacity: usize,
     sequence: u64,
     timers: std::collections::HashMap<SessionId, crate::TurnTimer>,
@@ -52,7 +82,7 @@ impl RuntimeEventSender {
                 interest_changed: None,
                 tx: None,
                 config_updates: broadcast::channel(1).0,
-                timer_updates: broadcast::channel(capacity).0,
+                timer_updates: None,
                 sessions: Default::default(),
                 capacity,
                 sequence: 0,
@@ -120,15 +150,14 @@ impl RuntimeEventSender {
 
     fn publish(state: &mut EventState, event: Event) {
         state.sequence += 1;
-        let event = RuntimeEvent {
+        let event = Arc::new(RuntimeEvent {
             sequence: state.sequence,
             event,
-        };
+        });
         if state.routes.is_empty() {
             Self::deliver(state, event);
             return;
         }
-        let event = Arc::new(event);
         if let Event::ScriptApprovalRequested { session_id, .. } = &event.event {
             if let Some(owner) = state.controllers.get(session_id) {
                 state.routes.approval(owner.connection, &event);
@@ -143,7 +172,7 @@ impl RuntimeEventSender {
                 Event::TurnTimingChanged { .. } | Event::ConfigLoaded | Event::ModelsUpdated
             )
         {
-            Self::deliver(state, Arc::unwrap_or_clone(event));
+            Self::deliver(state, event);
         }
     }
 
@@ -167,7 +196,7 @@ impl RuntimeEventSender {
         drop(state);
     }
 
-    pub(crate) fn forward(&self, event: RuntimeEvent) {
+    pub(crate) fn forward(&self, event: Arc<RuntimeEvent>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sequence = event.sequence;
         if matches!(event.event, Event::ServiceError { .. }) {
@@ -184,13 +213,15 @@ impl RuntimeEventSender {
         clippy::iter_over_hash_type,
         reason = "service failures reach independent subscribers"
     )]
-    fn deliver(state: &EventState, event: RuntimeEvent) {
+    fn deliver(state: &EventState, event: Arc<RuntimeEvent>) {
         if matches!(event.event, Event::ConfigLoaded | Event::ModelsUpdated) {
             let _ = state.config_updates.send(());
         }
         let global = state.tx.as_ref().filter(|tx| tx.receiver_count() != 0);
-        if let Event::TurnTimingChanged { session_id, .. } = &event.event {
-            let _ = state.timer_updates.send(session_id.clone());
+        if let Event::TurnTimingChanged { session_id, .. } = &event.event
+            && let Some(updates) = &state.timer_updates
+        {
+            let _ = updates.send(session_id.clone());
         }
         if let Some(session_id) = event.event.session_id() {
             if let Some(sender) = state.sessions.get(session_id) {
@@ -339,10 +370,11 @@ impl RuntimeEventSender {
     }
 
     pub(crate) fn subscribe_timers(&self) -> broadcast::Receiver<SessionId> {
-        self.state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let capacity = state.capacity;
+        state
             .timer_updates
+            .get_or_insert_with(|| broadcast::channel(capacity).0)
             .subscribe()
     }
 
@@ -392,7 +424,7 @@ impl RuntimeEventSender {
         state.config_updates.subscribe()
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+    pub(crate) fn subscribe(&self) -> RuntimeEventReceiver {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(changed) = &state.interest_changed {
             changed.send_replace(());
@@ -402,6 +434,7 @@ impl RuntimeEventSender {
             .tx
             .get_or_insert_with(|| broadcast::channel(capacity).0)
             .subscribe()
+            .into()
     }
 
     pub(crate) fn has_session_subscribers(&self, session_id: &SessionId) -> bool {
@@ -413,10 +446,7 @@ impl RuntimeEventSender {
                 .is_some_and(|sender| sender.receiver_count() > 0)
     }
 
-    pub(crate) fn subscribe_session(
-        &self,
-        session_id: &SessionId,
-    ) -> broadcast::Receiver<RuntimeEvent> {
+    pub(crate) fn subscribe_session(&self, session_id: &SessionId) -> RuntimeEventReceiver {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(changed) = &state.interest_changed {
             changed.send_replace(());
@@ -430,6 +460,7 @@ impl RuntimeEventSender {
             .entry(session_id.clone())
             .or_insert_with(|| broadcast::channel(capacity).0)
             .subscribe()
+            .into()
     }
 
     #[cfg(test)]

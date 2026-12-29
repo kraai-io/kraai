@@ -14,6 +14,9 @@ use futures::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, Stream, StreamExt, io:
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
+mod unix;
+
 const OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 const ENVELOPE_BYTES: usize = 128;
 const CLOSED_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -241,14 +244,24 @@ fn cancel_when_finished<T>(
     )
 }
 
+fn unblock<T>(stream: T) -> blocking::Unblock<T> {
+    blocking::Unblock::with_capacity(64 * 1024, stream)
+}
+
 impl<R: Role> ConnectTo<R> for Stdio {
     async fn connect_to(
         self,
         client: impl ConnectTo<R::Counterpart>,
     ) -> agent_client_protocol::Result<()> {
         let _closed = self.budget.failed.clone().drop_guard();
-        let stdin = blocking::Unblock::with_capacity(64 * 1024, io::stdin());
-        let stdout = blocking::Unblock::with_capacity(64 * 1024, io::stdout());
+        #[cfg(unix)]
+        let (stdin, _stdin_flags) =
+            unix::input(io::stdin()).map_err(agent_client_protocol::Error::into_internal_error)?;
+        #[cfg(unix)]
+        let (stdout, _stdout_flags) = unix::output(io::stdout())
+            .map_err(agent_client_protocol::Error::into_internal_error)?;
+        #[cfg(not(unix))]
+        let (stdin, stdout) = (unblock(io::stdin()), unblock(io::stdout()));
         let closed = CancellationToken::new();
         let sink = futures::sink::unfold(
             (stdout, self.budget.clone(), closed.clone()),

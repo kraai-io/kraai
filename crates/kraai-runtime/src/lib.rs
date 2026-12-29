@@ -13,7 +13,7 @@ pub use api::{
     RuntimeEvent, RuntimeResult, RuntimeStartupState, ScriptOutputLine, Session, SessionActivity,
     SessionContextUsage, SessionSnapshot, SubmitMessageOutcome, TurnOutcome, WorkspaceState,
 };
-pub use handle::RuntimeHandle;
+pub use handle::{RuntimeEventReceiver, RuntimeHandle};
 pub use kraai_mcp::{McpAuthState, McpAuthStatus, McpConfig};
 pub use kraai_provider_core::{
     DynamicValue as SettingsValue, FieldDefinition, FieldValueKind, ModelCatalog,

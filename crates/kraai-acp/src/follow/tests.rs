@@ -205,7 +205,7 @@ provider_id = "mock"
         Connection::new(self.inner.clone(), crate::Stdio::new().budget)
     }
 
-    fn follow_with(&self, events: broadcast::Receiver<RuntimeEvent>) {
+    fn follow_with(&self, events: kraai_runtime::RuntimeEventReceiver) {
         let (release, released) = oneshot::channel();
         self.session.install_follower(
             Follower::new(
@@ -631,18 +631,18 @@ async fn lag_resyncs_missed_output_once_without_ending_the_turn() {
     };
     let (sender, lagged) = broadcast::channel(2);
     sender
-        .send(RuntimeEvent {
+        .send(Arc::new(RuntimeEvent {
             sequence: 1,
             event: Event::HistoryUpdated {
                 session_id: fixture.id.clone(),
             },
-        })
+        }))
         .unwrap();
-    sender.send(missed).unwrap();
-    sender.send(delta(2, "stale")).unwrap();
-    fixture.follow_with(lagged);
+    sender.send(Arc::new(missed)).unwrap();
+    sender.send(Arc::new(delta(2, "stale"))).unwrap();
+    fixture.follow_with(lagged.into());
     fixture.until_update("agent_message_chunk", "partial").await;
-    sender.send(delta(u64::MAX, "fresh")).unwrap();
+    sender.send(Arc::new(delta(u64::MAX, "fresh"))).unwrap();
     fixture.until_update("agent_message_chunk", "fresh").await;
     assert!(
         fixture

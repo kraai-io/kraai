@@ -308,10 +308,13 @@ pub(crate) async fn create(
             .set_session_model(id.clone(), model.selection()?)
             .await
             .map_err(error::runtime)?;
-        runtime
-            .set_session_mcp_servers(id.clone(), mcp)
-            .await
-            .map_err(error::runtime)
+        if !mcp.servers.is_empty() {
+            runtime
+                .set_session_mcp_servers(id.clone(), mcp)
+                .await
+                .map_err(error::runtime)?;
+        }
+        Ok(())
     }
     .await;
     if let Err(error) = configured {

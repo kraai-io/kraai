@@ -167,7 +167,10 @@ pub fn run_client(
     } else {
         tokio::runtime::Builder::new_multi_thread()
     };
-    let executor = builder.enable_all().build()?;
+    let executor = builder
+        .thread_keep_alive(std::time::Duration::from_millis(100))
+        .enable_all()
+        .build()?;
     let runtime = client.connect_shared_on(executor.handle(), std::env::current_exe()?);
     executor.block_on(run_stdio(runtime, options))
 }

@@ -261,15 +261,15 @@ async fn history_updates_render_a_reissued_response_separately() {
     .await;
     let mut actual = fixture.runtime.subscribe_session(&fixture.id);
     let (updates, events) = broadcast::channel(8);
-    fixture.follow_with(events);
+    fixture.follow_with(events.into());
     let refresh = || {
         updates
-            .send(RuntimeEvent {
+            .send(Arc::new(RuntimeEvent {
                 sequence: u64::MAX,
                 event: Event::HistoryUpdated {
                     session_id: fixture.id.clone(),
                 },
-            })
+            }))
             .unwrap()
     };
     let mut item = async |expected: &str| {

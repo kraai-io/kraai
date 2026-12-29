@@ -37,16 +37,15 @@ impl AgentManager {
                 "Cannot change MCP servers while the current turn is active",
             ));
         }
-        let empty = config.servers.is_empty();
+        if config.servers.is_empty() {
+            config.validate().map_err(AgentError::invalid_argument)?;
+            return Ok(self.take_session_mcp(session_id));
+        }
         let mcp = self
             .mcp()
             .with_session_servers(config, environment)
             .map_err(AgentError::invalid_argument)?;
-        Ok(if empty {
-            lock(&self.session_mcp).remove(session_id)
-        } else {
-            lock(&self.session_mcp).insert(session_id.clone(), Arc::new(mcp))
-        })
+        Ok(lock(&self.session_mcp).insert(session_id.clone(), Arc::new(mcp)))
     }
 
     pub fn take_session_mcp(&self, session: &SessionId) -> Option<Arc<kraai_mcp::McpManager>> {
