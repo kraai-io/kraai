@@ -109,19 +109,20 @@ fn old_snapshots_cannot_reuse_or_replace_a_newer_prefix() {
         .unwrap();
     start_without_deltas(&writer, "stream");
     let cache = StreamCache::default();
-    let mut reader = Connection::open(path).unwrap();
-    {
-        let unstamped = reader.transaction().unwrap();
-        check(&unstamped, "stream", &cache, 0);
-        write(&writer, "stream", 0, text("first"));
-        check(&writer, "stream", &cache, 1);
-        check(&unstamped, "stream", &cache, 0);
-        check(&writer, "stream", &cache, 0);
-    }
-    let old = reader.transaction().unwrap();
-    check(&old, "stream", &cache, 0);
+    let mut first_reader = Connection::open(&path).unwrap();
+    let unstamped = first_reader.transaction().unwrap();
+    check(&unstamped, "stream", &cache, 0);
+
+    write(&writer, "stream", 0, text("first"));
+    let mut second_reader = Connection::open(path).unwrap();
+    let old = second_reader.transaction().unwrap();
+    check(&old, "stream", &cache, 1);
+    check(&unstamped, "stream", &cache, 0);
+
     write(&writer, "stream", 1, text("second"));
     check(&writer, "stream", &cache, 1);
+    check(&unstamped, "stream", &cache, 0);
+    check(&writer, "stream", &cache, 0);
     check(&old, "stream", &cache, 1);
     check(&writer, "stream", &cache, 0);
 
