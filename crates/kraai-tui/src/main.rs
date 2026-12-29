@@ -26,6 +26,7 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let runtime = RuntimeClient {
+        open_sessions_only: true,
         provider_config_path: cli.provider_config,
         ..Default::default()
     };

@@ -171,6 +171,7 @@ async fn dropping_last_receivers_updates_idle_subscriptions() {
 fn relative_host_is_resolved_in_the_client_directory() {
     let storage = tempfile::tempdir().unwrap();
     let (_, hello) = prepare(ClientOptions {
+        open_sessions_only: false,
         program: "kraai".into(),
         storage_root: Some(storage.path().into()),
         provider_config: None,

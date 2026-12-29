@@ -73,6 +73,7 @@ impl RuntimeParts {
 
 #[derive(Default)]
 pub struct RuntimeClient {
+    pub open_sessions_only: bool,
     pub storage_root: Option<PathBuf>,
     pub provider_config_path: Option<PathBuf>,
     pub mcp_config_path: Option<PathBuf>,
@@ -104,6 +105,7 @@ impl RuntimeClient {
             ..
         } = RuntimeParts::new();
         let options = crate::shared::ClientOptions {
+            open_sessions_only: self.open_sessions_only,
             program,
             storage_root: self.storage_root,
             provider_config: self.provider_config_path,

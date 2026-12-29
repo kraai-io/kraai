@@ -418,3 +418,35 @@ fn a_failed_snapshot_replays_its_buffer_and_a_repeated_request_follows_it() {
     );
     assert_eq!(snapshot_requests(&harness.drain_requests()), 1);
 }
+
+#[test]
+fn external_metadata_changes_do_not_load_unrelated_histories() {
+    let mut harness = test_harness();
+    harness
+        .app
+        .reset_chat_session(Some(SessionId::new("foreground")));
+    harness
+        .app
+        .mark_session_model_active(&SessionId::new("background"));
+    harness.drain_requests();
+    for session in ["external", "background", "foreground"] {
+        harness.app.handle_runtime_event(Event::HistoryUpdated {
+            session_id: SessionId::new(session),
+        });
+    }
+    let requested: Vec<_> = harness
+        .drain_requests()
+        .into_iter()
+        .filter_map(|request| {
+            if let RuntimeRequest::GetSessionSnapshot { session_id } = request {
+                Some(session_id)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        requested,
+        [SessionId::new("background"), SessionId::new("foreground")]
+    );
+}

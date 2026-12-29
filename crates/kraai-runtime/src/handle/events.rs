@@ -134,7 +134,7 @@ impl RuntimeEventSender {
                 state.routes.approval(owner.connection, &event);
             }
         } else {
-            state.routes.publish(&event, None);
+            Self::publish_to_clients(state, &event, None);
         }
         if state.tx.is_some()
             || !state.sessions.is_empty()
@@ -147,6 +147,15 @@ impl RuntimeEventSender {
         }
     }
 
+    fn publish_to_clients(state: &EventState, event: &Arc<RuntimeEvent>, except: Option<u64>) {
+        state.routes.publish(event, except, |id, session| {
+            state
+                .controllers
+                .get(session)
+                .is_some_and(|owner| owner.connection == id)
+        });
+    }
+
     pub(crate) fn notify_observers(&self, session_id: SessionId, origin: u64) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sequence += 1;
@@ -154,7 +163,7 @@ impl RuntimeEventSender {
             sequence: state.sequence,
             event: Event::HistoryUpdated { session_id },
         });
-        state.routes.publish(&event, Some(origin));
+        Self::publish_to_clients(&state, &event, Some(origin));
         drop(state);
     }
 

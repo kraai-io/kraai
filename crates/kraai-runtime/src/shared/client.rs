@@ -218,6 +218,7 @@ fn prepare(options: ClientOptions) -> Result<(PathBuf, Hello)> {
     Ok((
         root,
         Hello {
+            open_sessions_only: options.open_sessions_only,
             configuration,
             workspace,
             environment,

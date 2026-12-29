@@ -21,9 +21,10 @@ mod server;
 pub(crate) const ARGUMENT: &str = "--internal-kraai-server";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FRAME: usize = 256 * 1024 * 1024;
-const PROTOCOL: u32 = 2;
+const PROTOCOL: u32 = 3;
 
 pub(crate) struct ClientOptions {
+    pub(crate) open_sessions_only: bool,
     pub(crate) program: PathBuf,
     pub(crate) storage_root: Option<PathBuf>,
     pub(crate) provider_config: Option<PathBuf>,
@@ -43,6 +44,7 @@ struct Configuration {
 
 #[derive(Serialize, Deserialize)]
 struct Hello {
+    open_sessions_only: bool,
     configuration: Configuration,
     workspace: String,
     environment: BTreeMap<String, String>,

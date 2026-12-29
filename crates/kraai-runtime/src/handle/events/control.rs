@@ -64,6 +64,9 @@ impl RuntimeEventSender {
             return Ok(None);
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if close || load || establish {
+            state.routes.set_open(connection, session, !close);
+        }
         let owner = match state.controllers.entry(session.clone()) {
             Entry::Occupied(entry) if entry.get().connection == connection => entry.into_mut(),
             _ if close || load => return Ok(None),

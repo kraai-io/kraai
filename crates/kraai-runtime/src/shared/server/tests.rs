@@ -18,6 +18,7 @@ async fn image_pressure_and_disconnect_preserve_accepted_writes() {
         .unwrap();
     let (output, mut replies) = mpsc::channel(8);
     let sink = Arc::new(Sink {
+        open_sessions_only: false,
         output,
         closed: CancellationToken::new(),
     });
@@ -114,4 +115,82 @@ async fn listener_recovers_after_a_failed_accept_without_spinning() {
     .await;
     assert_eq!(accepted, 3);
     assert!(start.elapsed() >= Duration::from_millis(200));
+}
+
+#[test]
+fn open_session_routes_include_observers_and_closed_but_active_turns() {
+    use crate::handle::RuntimeEventSender;
+    use kraai_types::{ModelId, ProviderId, SessionId};
+
+    let events = RuntimeEventSender::new(1);
+    let attach = |id, open_sessions_only| {
+        let (output, rx) = mpsc::channel(8);
+        events.register(
+            id,
+            super::super::Interest {
+                global: true,
+                ..Default::default()
+            },
+            Arc::new(Sink {
+                open_sessions_only,
+                output,
+                closed: CancellationToken::new(),
+            }),
+        );
+        rx
+    };
+    let mut ui = attach(1, true);
+    let mut global = attach(2, false);
+    let session_id = SessionId::new("test");
+    let emit = || {
+        events.send(crate::Event::ItemDelta {
+            session_id: session_id.clone(),
+            message_id: "answer".into(),
+            item_index: 0,
+            delta: "text".into(),
+        })
+    };
+    let env = Arc::default();
+    let close = Request::CloseSession {
+        session_id: session_id.clone(),
+    };
+    emit();
+    assert!(ui.try_recv().is_err());
+    assert!(matches!(global.try_recv(), Ok(Outgoing::Event(_))));
+    events
+        .reserve(
+            &Request::LoadSession {
+                session_id: session_id.clone(),
+            },
+            1,
+            &env,
+        )
+        .unwrap();
+    emit();
+    assert!(matches!(ui.try_recv(), Ok(Outgoing::Event(_))));
+    events.reserve(&close, 1, &env).unwrap();
+    emit();
+    assert!(ui.try_recv().is_err());
+
+    let send = Request::SendMessage {
+        session_id: session_id.clone(),
+        message: "test".into(),
+        model_id: ModelId::new("model"),
+        provider_id: ProviderId::new("provider"),
+        options: Default::default(),
+        queue: true,
+    };
+    let reservation = events.reserve(&send, 1, &env).unwrap().unwrap();
+    events.settle(reservation, true);
+    let reservation = events.reserve(&close, 1, &env).unwrap().unwrap();
+    events.settle(reservation, true);
+    emit();
+    assert!(matches!(ui.try_recv(), Ok(Outgoing::Event(_))));
+    events.release_closed(&session_id, || Some(()));
+    emit();
+    assert!(ui.try_recv().is_err());
+    events.notify_observers(session_id.clone(), 2);
+    assert!(
+        matches!(ui.try_recv(), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
+    );
 }

@@ -165,6 +165,7 @@ async fn acknowledge(stream: &mut Stream) {
 impl Server {
     async fn client(&self, stream: &mut Stream, id: u64) -> Result<()> {
         let Hello {
+            open_sessions_only,
             configuration,
             workspace,
             environment,
@@ -199,6 +200,7 @@ impl Server {
         let (output, mut messages) = mpsc::channel(1024);
         let closed = CancellationToken::new();
         let sink = Arc::new(Sink {
+            open_sessions_only,
             output,
             closed: closed.clone(),
         });

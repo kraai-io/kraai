@@ -85,8 +85,10 @@ fn run_terminal(directory: &Path, message: Option<String>) -> Result<()> {
         rustix::process::setsid()?;
         rustix::process::ioctl_tiocsctty(std::io::stdin())?;
     }
+    let mut client = kraai_perf::client(directory);
+    client.open_sessions_only = true;
     kraai_tui::run(
-        kraai_perf::client(directory).connect_shared(std::env::current_exe()?),
+        client.connect_shared(std::env::current_exe()?),
         StartupOptions {
             agent_profile_id: Some(kraai_perf::PROFILE.into()),
             message,
