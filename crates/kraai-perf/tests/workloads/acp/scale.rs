@@ -4,6 +4,9 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+mod after_idle;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "launches up to 128 ACP processes, run alone with --ignored --nocapture"]
 async fn process_sweep() -> Result<()> {
@@ -274,12 +277,12 @@ fn distribution(mut values: Vec<u128>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-fn memory_kib(data: &str, field: &str) -> Result<u64> {
+fn proc_value(data: &str, field: &str) -> Result<u64> {
     Ok(data
         .lines()
         .find_map(|line| line.strip_prefix(field))
         .and_then(|value| value.split_whitespace().next())
-        .ok_or_eyre("Missing memory measurement")?
+        .ok_or_eyre("Missing process measurement")?
         .parse()?)
 }
 
@@ -287,7 +290,8 @@ fn memory_kib(data: &str, field: &str) -> Result<u64> {
 async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
     let frontends = agents
         .iter()
-        .map(|agent| agent.child.id().ok_or_eyre("ACP exited during measurement"));
+        .map(|agent| agent.child.id().ok_or_eyre("ACP exited during measurement"))
+        .collect::<Result<Vec<_>>>()?;
     let mut rss_kib = 0_u64;
     let mut rss_anon_kib = 0_u64;
     let mut private_kib = 0_u64;
@@ -299,22 +303,21 @@ async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
     let mut server_threads = BTreeMap::<String, usize>::new();
     let mut server_pss = 0;
     let mut server_anon = 0;
-    for pid in frontends.chain(server_pid.map(Ok)) {
-        let pid = pid?;
+    for pid in frontends.iter().copied().chain(server_pid) {
         let is_server = Some(pid) == server_pid;
         let pid = pid.to_string();
         let process = PathBuf::from(format!("/proc/{pid}"));
         let status = fs::read_to_string(process.join("status"))?;
-        rss_kib += memory_kib(&status, "VmRSS:")?;
-        rss_anon_kib += memory_kib(&status, "RssAnon:")?;
+        rss_kib += proc_value(&status, "VmRSS:")?;
+        rss_anon_kib += proc_value(&status, "RssAnon:")?;
         if rollup_error.is_none() {
             let path = process.join("smaps_rollup");
             match fs::read_to_string(&path) {
                 Ok(data) => {
                     private_kib +=
-                        memory_kib(&data, "Private_Clean:")? + memory_kib(&data, "Private_Dirty:")?;
-                    let pss = memory_kib(&data, "Pss:")?;
-                    let anonymous = memory_kib(&data, "Anonymous:")?;
+                        proc_value(&data, "Private_Clean:")? + proc_value(&data, "Private_Dirty:")?;
+                    let pss = proc_value(&data, "Pss:")?;
+                    let anonymous = proc_value(&data, "Anonymous:")?;
                     pss_kib += pss;
                     anonymous_kib += anonymous;
                     if is_server {
@@ -382,8 +385,11 @@ async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
         .zip(before)
         .map(|(end, start)| end.saturating_sub(start))
         .sum();
+    let wall_ms = started.elapsed().as_millis();
+    let after_idle = after_idle::snapshot(&frontends, server_pid);
     Ok(json!({
-        "wall_ms":started.elapsed().as_millis(), "cpu_us":cpu_ns / 1000, "threads":tasks.len(),
+        "wall_ms":wall_ms, "cpu_us":cpu_ns / 1000, "threads":tasks.len(),
+        "after_idle":after_idle,
         "rss_kib":rss_kib, "rss_anon_kib":rss_anon_kib,
         "private_kib":rollup_error.is_none().then_some(private_kib),
         "pss_kib":rollup_error.is_none().then_some(pss_kib),
