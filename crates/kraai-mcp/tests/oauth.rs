@@ -25,6 +25,8 @@ struct Fixture {
     refreshes: AtomicUsize,
     exchanges: AtomicUsize,
     calls: AtomicUsize,
+    stateful: AtomicBool,
+    deletions: AtomicUsize,
     slow_metadata: AtomicBool,
     pause_refresh: AtomicBool,
     empty_secret: AtomicBool,
@@ -84,7 +86,17 @@ async fn token(State(state): State<Arc<Fixture>>, body: Bytes) -> Json<Value> {
     )
 }
 
-async fn challenge(State(state): State<Arc<Fixture>>) -> Response {
+async fn delete_session(State(state): State<Arc<Fixture>>, headers: HeaderMap) -> StatusCode {
+    assert_eq!(headers["mcp-session-id"], "fixture-session");
+    assert_eq!(headers["authorization"], "Bearer renewed");
+    state.deletions.fetch_add(1, Ordering::SeqCst);
+    StatusCode::NO_CONTENT
+}
+
+async fn challenge(State(state): State<Arc<Fixture>>, headers: HeaderMap) -> Response {
+    if headers.contains_key("mcp-session-id") {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
     (
         StatusCode::UNAUTHORIZED,
         [(
@@ -108,11 +120,24 @@ async fn mcp(
         .and_then(|value| value.to_str().ok())
         != Some("Bearer renewed")
     {
-        return challenge(State(state)).await;
+        return challenge(State(state), headers).await;
     }
     let result = match request["method"].as_str().unwrap() {
         "server/discover" => {
-            json!({"resultType":"complete", "supportedVersions":["2026-07-28"], "capabilities":{"tools":{}}, "ttlMs":60000, "cacheScope":"private"})
+            let version = if state.stateful.load(Ordering::SeqCst) {
+                "2025-06-18"
+            } else {
+                "2026-07-28"
+            };
+            json!({"resultType":"complete", "supportedVersions":[version], "capabilities":{"tools":{}}, "ttlMs":60000, "cacheScope":"private"})
+        }
+        "initialize" => {
+            let result = json!({"protocolVersion":"2025-06-18", "capabilities":{"tools":{}}, "serverInfo":{"name":"fixture","version":"1.0.0"}});
+            return (
+                [("mcp-session-id", "fixture-session")],
+                Json(json!({"jsonrpc":"2.0", "id":request["id"], "result":result})),
+            )
+                .into_response();
         }
         "tools/list" => {
             json!({"resultType":"complete", "tools":[{"name":"echo", "inputSchema":{"type":"object"}}], "ttlMs":60000, "cacheScope":"private"})
@@ -133,6 +158,8 @@ async fn fixture() -> (Arc<Fixture>, tokio::task::JoinHandle<()>) {
         refreshes: AtomicUsize::new(0),
         exchanges: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
+        stateful: AtomicBool::new(false),
+        deletions: AtomicUsize::new(0),
         slow_metadata: AtomicBool::new(false),
         pause_refresh: AtomicBool::new(false),
         empty_secret: AtomicBool::new(false),
@@ -140,7 +167,7 @@ async fn fixture() -> (Arc<Fixture>, tokio::task::JoinHandle<()>) {
         release_refresh: tokio::sync::Notify::new(),
     });
     let router = Router::new()
-        .route("/mcp", get(challenge).post(mcp))
+        .route("/mcp", get(challenge).post(mcp).delete(delete_session))
         .route("/.well-known/oauth-protected-resource/mcp", get(resource))
         .route("/.well-known/oauth-authorization-server", get(metadata))
         .route("/register", post(register))
@@ -305,6 +332,46 @@ async fn cancelled_discovery_and_callbacks_cannot_restore_login() {
     assert_eq!(fixture.exchanges.load(Ordering::SeqCst), 0);
     manager.shutdown().await;
     assert!(manager.start_login("fixture").await.is_err());
+    task.abort();
+}
+
+#[tokio::test]
+async fn shutdown_authenticates_session_deletion_before_returning() {
+    let (fixture, task) = fixture().await;
+    fixture.stateful.store(true, Ordering::SeqCst);
+    let directory = tempfile::tempdir().unwrap();
+    let manager = manager(&fixture.base, directory.path());
+    let callback = login(&manager, &fixture.base).await;
+    reqwest::Client::new().get(callback).send().await.unwrap();
+    authenticated(&manager).await;
+    let prompt = manager.prompt().await;
+    assert!(prompt.warnings.is_empty(), "{:?}", prompt.warnings);
+    assert_eq!(fixture.deletions.load(Ordering::SeqCst), 0);
+    manager.shutdown().await;
+    assert_eq!(fixture.deletions.load(Ordering::SeqCst), 1);
+    task.abort();
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_stalled_refresh_during_discovery() {
+    let (fixture, task) = fixture().await;
+    let directory = tempfile::tempdir().unwrap();
+    let manager = Arc::new(manager(&fixture.base, directory.path()));
+    let callback = login(&manager, &fixture.base).await;
+    reqwest::Client::new().get(callback).send().await.unwrap();
+    authenticated(&manager).await;
+    fixture.pause_refresh.store(true, Ordering::SeqCst);
+    let discovering = manager.clone();
+    let discovery = tokio::spawn(async move { discovering.prompt().await });
+    hang_guard(fixture.refresh_started.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), manager.shutdown())
+        .await
+        .unwrap();
+    let prompt = hang_guard(discovery).await.unwrap().unwrap();
+    assert!(!prompt.warnings.is_empty());
+    fixture.release_refresh.notify_one();
     task.abort();
 }
 

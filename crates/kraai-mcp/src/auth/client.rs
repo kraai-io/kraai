@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::stream::BoxStream;
 use http::{HeaderName, HeaderValue};
@@ -11,6 +12,8 @@ use rmcp::transport::streamable_http_client::{
 use tokio::sync::Mutex;
 
 use super::Auth;
+
+const REFRESH_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 type Error = StreamableHttpError<reqwest::Error>;
 type Headers = HashMap<HeaderName, HeaderValue>;
@@ -48,10 +51,20 @@ impl OAuthClient {
                 return Err(AuthError::AuthorizationRequired.into());
             }
             let manager = self.manager.clone();
-            let task = self
-                .auth
-                .token_tasks
-                .spawn(async move { manager.lock().await.get_access_token().await });
+            let stopping = self.auth.stopping.clone();
+            let task = self.auth.token_tasks.spawn(async move {
+                let grace = async {
+                    stopping.cancelled().await;
+                    tokio::time::sleep(REFRESH_SHUTDOWN_GRACE).await;
+                };
+                tokio::select! {
+                    biased;
+                    result = async { manager.lock().await.get_access_token().await } => result,
+                    () = grace => Err(AuthError::InternalError(String::from(
+                        "MCP token refresh cancelled during shutdown",
+                    ))),
+                }
+            });
             drop(stopped);
             task
         };
