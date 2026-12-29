@@ -4,7 +4,6 @@ use std::sync::{
 };
 
 use agent_client_protocol::{Result, v1::schema as acp};
-use kraai_runtime::{Event, RuntimeEvent};
 use tokio::sync::{Notify, OwnedMutexGuard, broadcast, oneshot};
 
 use crate::{Server, config, session::Session, transport::Connection};
@@ -64,27 +63,18 @@ impl<T> PreparedSession<T> {
 pub(crate) async fn run(
     server: &Server,
     connection: &Connection,
-    mut events: broadcast::Receiver<RuntimeEvent>,
+    mut events: broadcast::Receiver<()>,
 ) -> Result<()> {
     loop {
-        let refresh = tokio::select! {
-            () = server.config_updated.wake.notified() => true,
-            event = events.recv() => match event {
-                Ok(event) => matches!(event.event, Event::ModelsUpdated | Event::ConfigLoaded),
-                Err(broadcast::error::RecvError::Lagged(_)) => true,
-                Err(broadcast::error::RecvError::Closed) => return Ok(()),
-            },
-        };
-        if !refresh {
-            continue;
-        }
-        for _ in 0..256 {
-            match events.try_recv() {
-                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(broadcast::error::TryRecvError::Empty) => break,
-                Err(broadcast::error::TryRecvError::Closed) => return Ok(()),
+        tokio::select! {
+            () = server.config_updated.wake.notified() => {},
+            event = events.recv() => {
+                if matches!(event, Err(broadcast::error::RecvError::Closed)) {
+                    return Ok(());
+                }
             }
         }
+        events = events.resubscribe();
         let sessions = server
             .sessions
             .lock()

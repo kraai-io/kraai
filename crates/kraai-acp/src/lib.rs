@@ -222,7 +222,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                 }
                 let server = initialize.clone();
                 let connection = transport::Connection::new(cx.clone(), server.budget.clone());
-                let updates = server.runtime.subscribe();
+                let updates = server.runtime.subscribe_config();
                 cx.spawn(async move {
                     tokio::select! {
                         biased;
