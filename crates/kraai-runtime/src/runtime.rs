@@ -1,5 +1,6 @@
 mod bash_habits;
 mod builder;
+mod by_session;
 mod client_view;
 mod config;
 pub(crate) mod core;

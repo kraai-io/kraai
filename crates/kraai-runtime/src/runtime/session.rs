@@ -40,17 +40,14 @@ struct Actors {
 pub(crate) struct SessionActors {
     actors: Mutex<Actors>,
     activity: Mutex<HashMap<SessionId, ActivityKind>>,
-    barriers: Mutex<HashMap<SessionId, Arc<RwLock<()>>>>,
+    barriers: super::by_session::BySession<RwLock<()>>,
     tasks: TaskTracker,
 }
 
 impl SessionActors {
     /// Orders commits made outside the actor against snapshots of the same session.
     pub(crate) fn barrier(&self, session_id: &SessionId) -> Arc<RwLock<()>> {
-        lock(&self.barriers)
-            .entry(session_id.clone())
-            .or_default()
-            .clone()
+        self.barriers.get_or_create(session_id)
     }
 
     pub(crate) fn activity(&self, session_id: &SessionId) -> ActivityKind {
@@ -115,13 +112,6 @@ impl SessionActors {
         actors.senders.remove(session_id);
         lock(&self.activity).remove(session_id);
         drop(actors);
-        let mut barriers = lock(&self.barriers);
-        if barriers
-            .get(session_id)
-            .is_some_and(|barrier| Arc::strong_count(barrier) == 1)
-        {
-            barriers.remove(session_id);
-        }
         true
     }
 

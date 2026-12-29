@@ -1,6 +1,7 @@
 use kraai_types::SessionId;
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::Arc;
+
+use super::by_session::BySession;
 
 use tokio::task::JoinHandle;
 use tokio_util::task::TaskTracker;
@@ -11,13 +12,19 @@ pub(super) struct SessionTaskToken {
     _all: TaskTrackerToken,
     _session: TaskTrackerToken,
     _auxiliary: Option<TaskTrackerToken>,
+    trackers: Arc<Trackers>,
 }
 
 #[derive(Default)]
 pub(super) struct StreamTasks {
     all: TaskTracker,
-    sessions: Mutex<HashMap<SessionId, TaskTracker>>,
-    auxiliary: Mutex<HashMap<SessionId, TaskTracker>>,
+    sessions: BySession<Trackers>,
+}
+
+#[derive(Default)]
+struct Trackers {
+    session: TaskTracker,
+    auxiliary: TaskTracker,
 }
 
 impl StreamTasks {
@@ -34,66 +41,32 @@ impl StreamTasks {
     }
 
     pub(super) fn session_token(&self, session_id: &SessionId) -> SessionTaskToken {
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .entry(session_id.clone())
-            .or_default()
-            .token();
+        let trackers = self.sessions.get_or_create(session_id);
         SessionTaskToken {
             _all: self.all.token(),
-            _session: session,
+            _session: trackers.session.token(),
             _auxiliary: None,
+            trackers,
         }
     }
 
     pub(super) fn auxiliary_token(&self, session_id: &SessionId) -> SessionTaskToken {
         let mut token = self.session_token(session_id);
-        token._auxiliary = Some(
-            self.auxiliary
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .entry(session_id.clone())
-                .or_default()
-                .token(),
-        );
+        token._auxiliary = Some(token.trackers.auxiliary.token());
         token
     }
 
     pub(super) async fn wait_session(&self, session_id: &SessionId) {
-        Self::wait_tracked_session(&self.sessions, session_id).await;
-    }
-
-    pub(super) async fn wait_auxiliary_session(&self, session_id: &SessionId) {
-        Self::wait_tracked_session(&self.auxiliary, session_id).await;
-    }
-
-    async fn wait_tracked_session(
-        trackers: &Mutex<HashMap<SessionId, TaskTracker>>,
-        session_id: &SessionId,
-    ) {
-        let tracker = trackers
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(session_id)
-            .cloned();
-        if let Some(tracker) = tracker {
-            tracker.close();
-            tracker.wait().await;
-            Self::remove_idle(trackers, session_id);
+        if let Some(trackers) = self.sessions.get(session_id) {
+            trackers.session.close();
+            trackers.session.wait().await;
         }
     }
 
-    pub(super) fn forget_idle(&self, session_id: &SessionId) {
-        Self::remove_idle(&self.sessions, session_id);
-        Self::remove_idle(&self.auxiliary, session_id);
-    }
-
-    fn remove_idle(trackers: &Mutex<HashMap<SessionId, TaskTracker>>, session_id: &SessionId) {
-        let mut trackers = trackers.lock().unwrap_or_else(|error| error.into_inner());
-        if trackers.get(session_id).is_some_and(TaskTracker::is_empty) {
-            trackers.remove(session_id);
+    pub(super) async fn wait_auxiliary_session(&self, session_id: &SessionId) {
+        if let Some(trackers) = self.sessions.get(session_id) {
+            trackers.auxiliary.close();
+            trackers.auxiliary.wait().await;
         }
     }
 

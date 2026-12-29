@@ -29,6 +29,7 @@ async fn idle_mailboxes_retire_after_queued_commands_and_preserve_live_barriers(
     hang_guard(first.closed()).await.unwrap();
     assert!(Arc::ptr_eq(&barrier, &runtime.sessions.barrier(&id)));
     drop(barrier);
+    assert!(weak.upgrade().is_none());
 
     let next = runtime
         .with_session_actor(&id, |actor| Box::pin(async { actor.test_mailbox() }))

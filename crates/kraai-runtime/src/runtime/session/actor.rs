@@ -298,7 +298,6 @@ impl SessionActor {
                     .sessions
                     .remove(&self.session_id, &self.sender, Some(&receiver))
             {
-                self.runtime.stream_tasks.forget_idle(&self.session_id);
                 return;
             }
         }
