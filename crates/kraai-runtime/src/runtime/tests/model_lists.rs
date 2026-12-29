@@ -133,6 +133,7 @@ struct Upstream {
     lists: Arc<AtomicUsize>,
     failing: Arc<AtomicBool>,
     gate: Arc<tokio::sync::Mutex<()>>,
+    alternate_source: Arc<AtomicBool>,
 }
 
 struct ListedProvider {
@@ -168,7 +169,11 @@ impl Provider for ListedProvider {
     }
 
     fn model_list_source(&self) -> Option<String> {
-        Some("https://models.test".into())
+        if self.upstream.alternate_source.load(Ordering::SeqCst) {
+            Some("https://alternate.test".into())
+        } else {
+            Some("https://models.test".into())
+        }
     }
 
     async fn fetch_model_list(&self) -> Result<serde_json::Value> {
@@ -210,7 +215,7 @@ struct Process {
 }
 
 impl Process {
-    async fn start(upstream: &Upstream, directory: Option<PathBuf>) -> Self {
+    fn providers(upstream: &Upstream) -> (ProviderManager, Arc<AtomicUsize>) {
         let attempts = Arc::new(AtomicUsize::new(0));
         let mut providers = ProviderManager::new();
         providers.register_provider(
@@ -221,8 +226,41 @@ impl Process {
                 models: Mutex::default(),
             }),
         );
+        (providers, attempts)
+    }
+
+    async fn start(upstream: &Upstream, directory: Option<PathBuf>) -> Self {
+        let (providers, attempts) = Self::providers(upstream);
         let harness = RuntimeTestHarness::new_in_directory(providers, None, directory).await;
         Self { harness, attempts }
+    }
+
+    async fn exclusive(upstream: &Upstream, directory: &tempfile::TempDir) -> Self {
+        let (providers, attempts) = Self::providers(upstream);
+        let db = kraai_persistence::Persistence::open_exclusive(directory.path())
+            .await
+            .unwrap();
+        let harness = RuntimeTestHarness::new_in_directory(
+            providers,
+            Some(db.messages().clone()),
+            Some(directory.path().to_owned()),
+        )
+        .await;
+        assert!(harness.runtime.session_store.exclusive());
+        Self { harness, attempts }
+    }
+
+    fn replace_stored_list(&self, fetched_at: i64) {
+        let db = rusqlite::Connection::open(self.harness.data_dir.join("kraai.sqlite3")).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE model_lists SET source = 'https://models.test', fetched_at = ?1,
+                 data = '{\"models\":[\"stored\"]}' WHERE provider_id = 'listed'",
+                [fetched_at],
+            )
+            .unwrap(),
+            1
+        );
     }
 
     fn attempts(&self) -> usize {
@@ -263,6 +301,105 @@ impl Process {
             })
             .await;
     }
+}
+
+#[tokio::test]
+async fn exclusive_polls_skip_fresh_versions_but_refresh_and_expiry_still_sync() {
+    let upstream = Upstream::default();
+    let directory = tempfile::tempdir().unwrap();
+    let process = Process::exclusive(&upstream, &directory).await;
+    let runtime = &process.harness.runtime;
+    let start = unix_millis() + STALE;
+    runtime.poll_model_lists(start, SyncRequest::POLL).await;
+    process.replace_stored_list(start + 1);
+
+    runtime
+        .poll_model_lists(start + 5000, SyncRequest::POLL)
+        .await;
+    assert_eq!(process.listed().await, ["model-1"]);
+    runtime
+        .poll_model_lists(start + 5000, SyncRequest::REFRESH)
+        .await;
+    assert_eq!(process.listed().await, ["stored"]);
+    runtime
+        .poll_model_lists(start + STALE, SyncRequest::POLL)
+        .await;
+    assert_eq!(process.listed().await, ["model-2"]);
+    process.harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn exclusive_polls_skip_backoff_only_for_the_failed_source() {
+    let upstream = Upstream::default();
+    upstream.failing.store(true, Ordering::SeqCst);
+    let directory = tempfile::tempdir().unwrap();
+    let process = Process::exclusive(&upstream, &directory).await;
+    let runtime = &process.harness.runtime;
+    let start = unix_millis() + STALE;
+    runtime.poll_model_lists(start, SyncRequest::POLL).await;
+    process.replace_stored_list(start + 1);
+
+    runtime
+        .poll_model_lists(start + 5000, SyncRequest::POLL)
+        .await;
+    assert!(process.listed().await.is_empty());
+    assert_eq!(process.attempts(), 1);
+    upstream.alternate_source.store(true, Ordering::SeqCst);
+    runtime
+        .poll_model_lists(start + 10000, SyncRequest::POLL)
+        .await;
+    assert_eq!(process.attempts(), 2);
+    upstream.failing.store(false, Ordering::SeqCst);
+    runtime
+        .poll_model_lists(start + 130000, SyncRequest::POLL)
+        .await;
+    assert_eq!(process.listed().await, ["model-1"]);
+    upstream.alternate_source.store(false, Ordering::SeqCst);
+    runtime
+        .poll_model_lists(start + 135000, SyncRequest::POLL)
+        .await;
+    assert_eq!(process.listed().await, ["model-2"]);
+    process.harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn exclusive_poll_picks_up_a_refetch_that_finished_after_config_reload() {
+    let upstream = Upstream::default();
+    let directory = tempfile::tempdir().unwrap();
+    let process = Process::exclusive(&upstream, &directory).await;
+    let runtime = &process.harness.runtime;
+    runtime
+        .poll_model_lists(unix_millis(), SyncRequest::POLL)
+        .await;
+    let gate = upstream.gate.lock().await;
+    let fetching = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move { runtime.refetch_model_list(&ProviderId::new("listed")).await })
+    };
+    kraai_test_support::hang_guard(async {
+        while process.attempts() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    runtime.model_lists.reset();
+    runtime
+        .sync_model_lists(unix_millis(), Refetch::Never)
+        .await
+        .unwrap();
+    runtime
+        .poll_model_lists(unix_millis(), SyncRequest::CONFIG_LOADED)
+        .await;
+    drop(gate);
+    fetching.await.unwrap();
+    runtime
+        .poll_model_lists(unix_millis(), SyncRequest::POLL)
+        .await;
+    process.wait_for_models_updates(2).await;
+    assert_eq!(process.attempts(), 2);
+    process.harness.shutdown().await;
 }
 
 #[tokio::test]
