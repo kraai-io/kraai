@@ -57,7 +57,7 @@ async fn run_mixed(
             deltas,
         });
     }
-    let server = ModelServer::start(replies).await?;
+    let server = ModelServer::start(replies)?;
     runtime::prepare(directory, &server.url)?;
     let layout = if bursts > 1 {
         Layout::SocketClients

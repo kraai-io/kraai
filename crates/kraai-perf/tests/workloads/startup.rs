@@ -9,7 +9,7 @@ use crate::fixtures::{self, history, runtime};
 async fn runtime_first_session() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(Vec::new()).await?;
+    let server = ModelServer::start(Vec::new())?;
     runtime::prepare(directory, &server.url)?;
 
     let handle = runtime::start(directory).await?;
@@ -42,7 +42,7 @@ async fn runtime_first_session() -> Result<()> {
 async fn tui() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(Vec::new()).await?;
+    let server = ModelServer::start(Vec::new())?;
     runtime::prepare(directory, &server.url)?;
 
     let handle = runtime::start(directory).await?;
@@ -72,7 +72,7 @@ async fn tui_first_reply_with_many_sessions() -> Result<()> {
 
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(vec![model::Reply::Text(REPLY.into())]).await?;
+    let server = ModelServer::start(vec![model::Reply::Text(REPLY.into())])?;
     runtime::prepare(directory, &server.url)?;
 
     let persistence = Persistence::open(&history::database(directory)).await?;

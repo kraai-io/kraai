@@ -47,11 +47,11 @@ pub(crate) struct ModelServer {
 }
 
 impl ModelServer {
-    pub(crate) async fn start(replies: Vec<Reply>) -> Result<Self> {
-        Self::with_chunk_size(replies, DELTA_BYTES).await
+    pub(crate) fn start(replies: Vec<Reply>) -> Result<Self> {
+        Self::with_chunk_size(replies, DELTA_BYTES)
     }
 
-    pub(crate) async fn with_chunk_size(replies: Vec<Reply>, chunk_size: usize) -> Result<Self> {
+    pub(crate) fn with_chunk_size(replies: Vec<Reply>, chunk_size: usize) -> Result<Self> {
         color_eyre::eyre::ensure!(
             chunk_size >= 4,
             "Chunks must fit a complete UTF-8 character"
@@ -60,20 +60,19 @@ impl ModelServer {
             .into_iter()
             .map(|reply| Rendered::new(reply, chunk_size))
             .collect();
-        Self::listen(move |_| replies.pop_front()).await
+        Self::listen(move |_| replies.pop_front())
     }
 
-    pub(crate) async fn responding(
+    pub(crate) fn responding(
         mut reply: impl FnMut(&str) -> Option<Reply> + Send + 'static,
     ) -> Result<Self> {
         Self::listen(move |request| reply(request).map(|reply| Rendered::new(reply, DELTA_BYTES)))
-            .await
     }
 
-    async fn listen(
-        replies: impl FnMut(&str) -> Option<Rendered> + Send + 'static,
-    ) -> Result<Self> {
-        let mut listener = Listener::bind(PATH).await?;
+    fn listen(replies: impl FnMut(&str) -> Option<Rendered> + Send + 'static) -> Result<Self> {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        socket.bind((std::net::Ipv4Addr::LOCALHOST, 0).into())?;
+        let mut listener = Listener::from_listener(socket.listen(1024)?, PATH);
         let url = listener.url()?;
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));

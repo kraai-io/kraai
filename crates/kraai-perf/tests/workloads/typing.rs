@@ -193,7 +193,7 @@ async fn start_background_agents(
             (send, reply)
         })
         .unzip();
-    let server = ModelServer::start(replies).await?;
+    let server = ModelServer::start(replies)?;
     runtime::prepare(directory, &server.url)?;
     let mut terminal = Terminal::spawn(directory, None)?;
     terminal.wait_for(MODEL)?;
@@ -280,7 +280,7 @@ async fn after_long_draft() -> Result<()> {
 
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(vec![Reply::Text(REPLY.into())]).await?;
+    let server = ModelServer::start(vec![Reply::Text(REPLY.into())])?;
     runtime::prepare(directory, &server.url)?;
     let mut terminal = Terminal::spawn(directory, None)?;
     terminal.wait_for(MODEL)?;
@@ -324,9 +324,10 @@ async fn type_during(mut text: String, next_word: fn(usize, char) -> String) -> 
     let directory = directory.path();
     text.push_str(&next_word(0, SHOWN));
     let (send, deltas) = mpsc::channel(BATCH);
-    let server = ModelServer::start(vec![Reply::Unfinished { text, deltas }]).await?;
+    let server = ModelServer::start(vec![Reply::Unfinished { text, deltas }])?;
     runtime::prepare(directory, &server.url)?;
-    let mut terminal = Terminal::spawn(directory, Some("Stream the fixed reply"))?;
+    let prompt = "Stream the fixed reply";
+    let mut terminal = Terminal::spawn(directory, Some(prompt))?;
     terminal.wait_for(&SHOWN.to_string())?;
     terminal.type_and_wait('é')?;
 
@@ -357,7 +358,12 @@ async fn type_during(mut text: String, next_word: fn(usize, char) -> String) -> 
             );
         }
     }
-    terminal.terminate()
+    terminal.terminate()?;
+    ensure!(
+        matches!(server.prompts().await.as_slice(), [request] if request.contains(prompt)),
+        "Unexpected model request while typing"
+    );
+    Ok(())
 }
 
 fn table(bytes: usize) -> String {

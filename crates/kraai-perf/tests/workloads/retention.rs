@@ -27,7 +27,7 @@ async fn run(cycles: usize, interval: usize) -> Result<()> {
     let replies = (0..=cycles)
         .map(|index| model::Reply::Text(format!("reply {index}")))
         .collect();
-    let server = model::ModelServer::start(replies).await?;
+    let server = model::ModelServer::start(replies)?;
     runtime::prepare(root.path(), &server.url)?;
     exercise(root.path(), cycles, interval).await?;
     let requests = server.arrivals().await.len();

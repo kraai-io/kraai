@@ -19,7 +19,7 @@ async fn streamed_reply() -> Result<()> {
     let directory = directory.path();
     let mut reply = text::markdown(STREAMED_BYTES);
     reply.truncate(STREAMED_BYTES);
-    let server = ModelServer::start(vec![Reply::Text(reply.clone())]).await?;
+    let server = ModelServer::start(vec![Reply::Text(reply.clone())])?;
     runtime::prepare(directory, &server.url)?;
     let handle = runtime::start(directory).await?;
     let session = runtime::create_session(&handle, directory).await?;
@@ -40,7 +40,7 @@ async fn streamed_reply() -> Result<()> {
 async fn long_session() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(vec![Reply::Text(DONE.into())]).await?;
+    let server = ModelServer::start(vec![Reply::Text(DONE.into())])?;
     runtime::prepare(directory, &server.url)?;
     let contents = (0..STORED)
         .map(|index| history::content(index, STORED_BYTES))
@@ -81,8 +81,7 @@ async fn script() -> Result<()> {
     let server = ModelServer::start(vec![
         Reply::Script("# timeout=30sec\nopen --raw note.txt".into()),
         Reply::Text(DONE.into()),
-    ])
-    .await?;
+    ])?;
     runtime::prepare(directory, &server.url)?;
     std::fs::write(runtime::workspace(directory).join("note.txt"), NOTE)?;
     let handle = runtime::start(directory).await?;
@@ -108,7 +107,7 @@ async fn long_session_scripts() -> Result<()> {
         .map(|script| Reply::Script(format!("# timeout=30sec\nopen --raw {}", file(script))))
         .chain([Reply::Text(DONE.into())])
         .collect();
-    let server = ModelServer::start(replies).await?;
+    let server = ModelServer::start(replies)?;
     runtime::prepare(directory, &server.url)?;
     for (script, source) in sources.iter().enumerate() {
         std::fs::write(runtime::workspace(directory).join(file(script)), source)?;

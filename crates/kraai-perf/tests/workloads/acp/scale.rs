@@ -47,7 +47,7 @@ async fn direct_runtime() -> Result<()> {
     const COUNT: usize = 128;
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES).await?;
+    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES)?;
     runtime::prepare(directory, &server.url)?;
     let handle = runtime::start(directory).await?;
     let mut sessions = Vec::with_capacity(COUNT);
@@ -100,7 +100,7 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
     let directory = root.path();
     let workspace = directory.join("work");
     fs::create_dir(&workspace)?;
-    let (reply, server) = model_fixture(count, chunk_size).await?;
+    let (reply, server) = model_fixture(count, chunk_size)?;
     let homes = layout.prepare(directory, count, &server.url)?;
     let frontends = homes.len();
     let writers = if layout.shared_server() { 1 } else { frontends };

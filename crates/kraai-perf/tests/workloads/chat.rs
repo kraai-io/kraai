@@ -99,7 +99,7 @@ async fn resize() -> Result<()> {
 }
 
 async fn store(directory: &Path) -> Result<ModelServer> {
-    let server = ModelServer::start(Vec::new()).await?;
+    let server = ModelServer::start(Vec::new())?;
     runtime::prepare(directory, &server.url)?;
     conversation::store(directory).await?;
     Ok(server)

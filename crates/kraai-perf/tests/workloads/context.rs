@@ -42,7 +42,7 @@ async fn concurrent_long_sessions() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
     let replies = (0..SESSIONS).map(|_| Reply::Text(REPLY.into())).collect();
-    let server = ModelServer::start(replies).await?;
+    let server = ModelServer::start(replies)?;
     runtime::prepare(directory, &server.url)?;
     let workspace = runtime::workspace(directory);
     let prefix = || (0..256).map(|index| history::content(index, 512));
@@ -141,8 +141,7 @@ async fn refresh(change: bool) -> Result<()> {
     let server = ModelServer::start(vec![
         Reply::Text("ready".into()),
         Reply::Text("done".into()),
-    ])
-    .await?;
+    ])?;
     runtime::prepare(directory, &server.url)?;
     let workspace = runtime::workspace(directory);
     let handle = runtime::start(directory).await?;

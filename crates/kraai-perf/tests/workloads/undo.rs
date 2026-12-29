@@ -13,7 +13,7 @@ const UNDONE: usize = 4;
 async fn long_session() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(Vec::new()).await?;
+    let server = ModelServer::start(Vec::new())?;
     runtime::prepare(directory, &server.url)?;
     let contents = (0..STORED)
         .map(|index| history::content(index, STORED_BYTES))

@@ -18,7 +18,7 @@ const HEIGHT: u32 = 1080;
 async fn turn() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(vec![Reply::Text("Done.".into())]).await?;
+    let server = ModelServer::start(vec![Reply::Text("Done.".into())])?;
     runtime::prepare(directory, &server.url)?;
     let mut config = OpenOptions::new()
         .append(true)

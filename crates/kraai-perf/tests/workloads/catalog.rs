@@ -26,7 +26,7 @@ const CHUNK_INTERVAL: Duration = Duration::from_millis(4);
 async fn first_message() -> Result<()> {
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(vec![Reply::Text("Done.".into())]).await?;
+    let server = ModelServer::start(vec![Reply::Text("Done.".into())])?;
     runtime::prepare(directory, &server.url)?;
     let (source, _link) = serve(catalog()?).await?;
     let catalog = ModelCatalog::with_source(Some(directory.join("models.sqlite3")), source);

@@ -121,7 +121,7 @@ async fn start_during_streams(layout: Layout) -> Result<()> {
             deltas,
         });
     }
-    let server = ModelServer::start(replies).await?;
+    let server = ModelServer::start(replies)?;
     runtime::prepare(directory, &server.url)?;
     let start = || Agent::start(directory, &workspace, layout, None);
     let mut agents = try_join_all((0..AGENTS).map(|_| start())).await?;
@@ -149,15 +149,12 @@ async fn start_during_streams(layout: Layout) -> Result<()> {
     Ok(())
 }
 
-async fn model_fixture(count: usize, chunk_size: usize) -> Result<(String, ModelServer)> {
+fn model_fixture(count: usize, chunk_size: usize) -> Result<(String, ModelServer)> {
     let reply = "A fixed model reply.\n".repeat(768);
     let replies = (0..count * ROUNDS)
         .map(|_| Reply::Text(reply.clone()))
         .collect();
-    Ok((
-        reply,
-        ModelServer::with_chunk_size(replies, chunk_size).await?,
-    ))
+    Ok((reply, ModelServer::with_chunk_size(replies, chunk_size)?))
 }
 
 #[tokio::test]
@@ -172,7 +169,7 @@ async fn run(count: usize, layout: Layout) -> Result<()> {
 async fn run_with_catalog(count: usize, layout: Layout, extra_models: usize) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(count, model::DELTA_BYTES).await?;
+    let (reply, server) = model_fixture(count, model::DELTA_BYTES)?;
     let homes = layout.prepare(directory, count, &server.url)?;
     if extra_models > 0 {
         use std::io::Write;

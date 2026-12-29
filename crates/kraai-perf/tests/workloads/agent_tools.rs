@@ -102,8 +102,7 @@ async fn run(count: usize) -> Result<()> {
         } else {
             Reply::Script(SCRIPT.into())
         })
-    })
-    .await?;
+    })?;
     runtime::prepare(directory, &server.url)?;
     let sessions = prepare(directory, count).await?;
     let handle = kraai_perf::client(directory)
