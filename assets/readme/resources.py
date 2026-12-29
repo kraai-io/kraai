@@ -1,4 +1,4 @@
-"""Measures the memory and CPU use of each agent's idle terminal UI and writes the
+"""Measures the memory and CPU use of each agent's terminal UI and writes the
 runs to docs/resources.json, which `python3 assets/readme/charts.py` turns into the
 README chart. Linux only. Run it with `just resources`, which uses the flake's `eval`
 dev shell. Kraai is built from the checkout, and the other agents and tools are the
@@ -13,10 +13,12 @@ are printed after each run, to confirm it reached its prompt.
 import json
 import os
 import pwd
+import select
 import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +32,11 @@ STARTUP_SECONDS = 30
 IDLE_SECONDS = 60
 COLUMNS = 200
 ROWS = 50
+PANES = 8
+LAUNCH_INTERVAL = 1
+KEYS = "abcdefghijklmnopqrstuvwxyz0123" * 2
+KEY_INTERVAL = 0.05
+SOCKET = ".resources.sock"
 TICK = os.sysconf("SC_CLK_TCK")
 OPENAI_KEY = "dummy-openai-key"
 ANTHROPIC_KEY = "dummy-anthropic-key"
@@ -80,20 +87,17 @@ def executable(pid: int) -> str | None:
         return None
 
 
-def pss_mb(pid: int) -> float:
+def pss_mib(pid: int) -> float:
     try:
         for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
             if line.startswith("Pss:"):
                 return int(line.split()[1]) / 1024
-    except OSError:
-        pass
-    return 0.0
+    except (FileNotFoundError, ProcessLookupError):
+        return 0.0
+    raise RuntimeError(f"Cannot measure proportional memory for process {pid}")
 
 
-def snapshot(root: int, bwrap: str) -> tuple[float, list[int]]:
-    """Every process the agent started stays below the pane's bubblewrap, whose PID namespace init reaps
-    orphans. So the CPU of everything the agent ever ran is the live processes' own and reaped time, plus
-    the time bubblewrap reaped, without bubblewrap's own."""
+def snapshot(root: int, excluded: set[str]) -> tuple[float, list[int]]:
     stats = {}
     for entry in Path("/proc").iterdir():
         if entry.name.isdigit() and (stat := read_stat(int(entry.name))):
@@ -108,11 +112,15 @@ def snapshot(root: int, bwrap: str) -> tuple[float, list[int]]:
         if pid not in stats:
             continue
         _, own, reaped = stats[pid]
-        if executable(pid) == bwrap:
+        program = executable(pid)
+        if program in excluded:
             cpu += reaped
         else:
             cpu += own + reaped
-            agent.append(pid)
+            if program:
+                agent.append(pid)
+    if not agent:
+        raise RuntimeError("No agent processes left")
     return cpu, agent
 
 
@@ -122,7 +130,7 @@ def sandbox(bwrap: Path, home: Path, program: Path) -> list[str]:
     for path in HIDDEN:
         if Path(path).exists():
             mounts += ["--tmpfs", path]
-    return [str(bwrap), *mounts, "--unshare-pid", "--die-with-parent", "--", str(program)]
+    return [str(bwrap), *mounts, "--unshare-pid", "--unshare-net", "--die-with-parent", "--", str(program)]
 
 
 def environment(program: Path, tools: dict[str, Path]) -> dict[str, str]:
@@ -158,45 +166,117 @@ def seed(agent: str, home: Path, command: list[str], env: dict[str, str]) -> Non
         (home / ".claude.json").write_text(json.dumps(settings))
 
 
-def tmux(binary: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    return run(str(binary), "-L", "kraai-resources", *args, env=env)
+@contextmanager
+def terminal(binary: Path, bwrap: Path, home: Path, env: dict[str, str]):
+    socket = home / SOCKET
+    socket.unlink(missing_ok=True)
+    tmux = [str(binary), "-S", str(socket)]
+    server = subprocess.Popen(
+        [*sandbox(bwrap, home, binary), "-S", str(HOME / SOCKET), "-f", "/dev/null", "-D"], env=env
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not socket.exists():
+            if server.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("tmux failed to start")
+            time.sleep(0.01)
+        run(*tmux, "set", "-g", "focus-events", "on", ";", "set", "-g", "extended-keys", "on")
+        yield tmux, server.pid
+    finally:
+        subprocess.run([*tmux, "kill-server"], capture_output=True)
+        try:
+            server.wait(timeout=15)
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
 
 
-def launch(binary: Path, command: list[str], env: dict[str, str]) -> int:
-    return int(
-        tmux(
-            binary,
-            "-f", "/dev/null", "start-server", ";",
-            "set", "-g", "focus-events", "on", ";",
-            "set", "-g", "extended-keys", "on", ";",
-            "new-session", "-d", "-P", "-F", "#{pane_pid}", "-x", str(COLUMNS), "-y", str(ROWS), "-c", str(ROOT),
-            *command,
-            env=env,
-        )
+def launch(tmux: list[str], program: Path, index: int = 0) -> None:
+    run(
+        *tmux, "new-session", "-d", "-s", f"ui{index}", "-x", str(COLUMNS), "-y", str(ROWS), "-c", str(ROOT),
+        f"exec {program}",
     )
 
 
-def stop(binary: Path, root: int) -> list[str]:
-    screen = [line.rstrip() for line in tmux(binary, "capture-pane", "-p").splitlines() if line.strip()]
-    tmux(binary, "kill-server")
-    while Path(f"/proc/{root}").exists():
-        time.sleep(0.1)
-    return screen
+def typing(tmux: list[str], root: int, excluded: set[str]) -> dict:
+    control = subprocess.Popen(
+        [*tmux, "-C", "attach-session", "-f", "ignore-size,no-output", "-t", "ui0"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+
+    def command(line: str | None = None) -> bytes:
+        if line is not None:
+            control.stdin.write((line + "\n").encode())
+            control.stdin.flush()
+        reply = bytearray()
+        while b"\n%end " not in reply:
+            if not select.select([control.stdout], [], [], 5)[0]:
+                raise RuntimeError(f"tmux timed out: {line}")
+            chunk = control.stdout.read1(65536)
+            if not chunk or b"%error " in chunk:
+                raise RuntimeError(f"tmux command failed: {line}: {chunk!r}")
+            reply.extend(chunk)
+        return bytes(reply)
+
+    def type_and_wait(index: int, keys: str, expected: str) -> float:
+        start = time.monotonic()
+        command(f"send-keys -t ui{index} -l {keys}")
+        while True:
+            screen = command(f"capture-pane -p -t ui{index}")
+            elapsed = time.monotonic() - start
+            if expected.encode() in screen:
+                return elapsed * 1000
+            if elapsed > 5:
+                raise RuntimeError(f"Input not visible in terminal {index}: {screen.decode(errors='replace')}")
+            time.sleep(0.001)
+
+    try:
+        command()
+        draft = "kjqvx"
+        for index in range(PANES):
+            type_and_wait(index, draft, draft)
+        time.sleep(1)
+        before, _ = snapshot(root, excluded)
+        samples = []
+        for key in KEYS:
+            time.sleep(KEY_INTERVAL)
+            draft += key
+            samples.append(type_and_wait(0, key, draft))
+        after, _ = snapshot(root, excluded)
+        return {
+            "typing_cpu_s": round(after - before, 2),
+            "key_p95_ms": round(sorted(samples)[(95 * len(samples) + 99) // 100 - 1], 2),
+        }
+    finally:
+        control.stdin.close()
+        control.wait(timeout=5)
 
 
-def measure(binary: Path, command: list[str], env: dict[str, str], bwrap: str) -> dict:
+def measure(tmux: list[str], program: Path, root: int, excluded: set[str]) -> dict:
     start = time.monotonic()
-    root = launch(binary, command, env)
+    launch(tmux, program)
     time.sleep(max(0.0, start + STARTUP_SECONDS - time.monotonic()))
-    startup_cpu, _ = snapshot(root, bwrap)
+    startup_cpu, _ = snapshot(root, excluded)
     time.sleep(IDLE_SECONDS)
-    end_cpu, agent = snapshot(root, bwrap)
-    memory = sum(pss_mb(pid) for pid in agent)
-    print("\n".join(stop(binary, root)[-4:]))
+    end_cpu, agent = snapshot(root, excluded)
+    memory = sum(pss_mib(pid) for pid in agent)
+    print("\n".join(run(*tmux, "capture-pane", "-p").splitlines()[-5:]), flush=True)
+    for index in range(1, PANES):
+        time.sleep(LAUNCH_INTERVAL)
+        launch(tmux, program, index)
+    time.sleep(STARTUP_SECONDS)
+    _, agents = snapshot(root, excluded)
+    total = sum(pss_mib(pid) for pid in agents)
+    edits = typing(tmux, root, excluded)
+    if min(memory, total) <= 0 or end_cpu < startup_cpu or edits["typing_cpu_s"] < 0:
+        raise RuntimeError("Invalid process measurements")
     return {
-        "memory_mb": round(memory, 1),
+        "memory_mib": round(memory, 1),
         "startup_cpu_s": round(startup_cpu, 2),
         "idle_cpu_percent": round(100 * (end_cpu - startup_cpu) / IDLE_SECONDS, 4),
+        "total_memory_mib": round(total, 1),
+        **edits,
     }
 
 
@@ -210,31 +290,34 @@ def main() -> None:
     kraai = run("nix", "build", f"{ROOT}#kraai^out", "--no-link", "--print-out-paths")
     programs["kraai"] = Path(kraai) / "bin" / "kraai"
     runs: dict[str, list[dict]] = {agent: [] for agent in AGENTS}
+    excluded = {str(bwrap.resolve()), str(binary.resolve())}
     with tempfile.TemporaryDirectory() as homes:
-        try:
-            commands, environments = {}, {}
-            for agent in AGENTS:
-                home = Path(homes) / agent
-                home.mkdir()
-                commands[agent] = sandbox(bwrap, home, programs[agent])
-                environments[agent] = environment(programs[agent], tools)
-                seed(agent, home, commands[agent], environments[agent])
-                print(f"--- {agent}, warm-up", flush=True)
-                root = launch(binary, commands[agent], environments[agent])
+        for agent in AGENTS:
+            home = Path(homes) / agent
+            home.mkdir()
+            env = environment(programs[agent], tools)
+            seed(agent, home, sandbox(bwrap, home, programs[agent]), env)
+            print(f"--- {agent}, warm-up", flush=True)
+            with terminal(binary, bwrap, home, env) as (tmux, _):
+                launch(tmux, programs[agent])
                 time.sleep(STARTUP_SECONDS)
-                stop(binary, root)
-            for index in range(RUNS):
-                for agent in AGENTS:
-                    print(f"--- {agent}, run {index + 1} of {RUNS}", flush=True)
-                    result = measure(binary, commands[agent], environments[agent], str(bwrap))
-                    print(result, flush=True)
-                    runs[agent].append(result)
-        finally:
-            subprocess.run([binary, "-L", "kraai-resources", "kill-server"], capture_output=True)
+        for index in range(RUNS):
+            for agent in AGENTS:
+                print(f"--- {agent}, run {index + 1} of {RUNS}", flush=True)
+                env = environment(programs[agent], tools)
+                with terminal(binary, bwrap, Path(homes) / agent, env) as (tmux, root):
+                    result = measure(tmux, programs[agent], root, excluded)
+                print(result, flush=True)
+                runs[agent].append(result)
     OUTPUT.write_text(
         json.dumps(
             {
                 "terminal": f"{COLUMNS}x{ROWS}",
+                "terminals": PANES,
+                "launch_interval_seconds": LAUNCH_INTERVAL,
+                "network": "loopback only",
+                "keys": len(KEYS),
+                "key_interval_seconds": KEY_INTERVAL,
                 "startup_seconds": STARTUP_SECONDS,
                 "idle_seconds": IDLE_SECONDS,
                 "cpu_tick_seconds": 1 / TICK,

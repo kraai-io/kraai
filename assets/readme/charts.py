@@ -167,10 +167,12 @@ def render(figure: Figure, theme: dict) -> str:
     for index, panel in enumerate(figure.panels):
         x = PAD + index % columns * (panel_width + GAP)
         top = index // columns * row_step
-        parts.append(text(x, top + 92, panel.headline, 68, "url(#number)", 700, -2.5))
+        size = 54 if len(panel.headline) > 5 else 68
+        parts.append(text(x, top + 92, panel.headline, size, "url(#number)", 700, -2.5))
         parts.append(text(x, top + 122, panel.caption, 15, theme["text"], 500, -0.2))
         scale = min(
-            (panel_width - LABEL_GAP - label_width(bar.label)) / bar.value for bar in panel.bars if bar.value
+            ((panel_width - LABEL_GAP - label_width(bar.label)) / bar.value for bar in panel.bars if bar.value),
+            default=0,
         )
         for b, bar in enumerate(panel.bars):
             y = top + BARS_TOP + b * BAR_STEP
@@ -183,7 +185,7 @@ def render(figure: Figure, theme: dict) -> str:
             parts.append(
                 text(x + LOGO + 7, y + 2, figure.tool_names[bar.tool], 13, name_color, 600 if kraai else 400)
             )
-            length = max(scale * bar.value, BAR)
+            length = scale * bar.value if figure.name == "resources" else max(scale * bar.value, BAR)
             shape = pill_bar(x, y + 12, length)
             if kraai:
                 parts.append(
@@ -371,21 +373,16 @@ def terminal_bench() -> Figure:
     )
 
 
-def multiple(values: dict[str, float]) -> str | None:
-    closest = min(value for tool, value in values.items() if tool != "kraai")
-    if values["kraai"] >= closest:
-        return None
-    ratio = closest / values["kraai"]
-    return f"{ratio:.0f}×" if ratio >= 10 else f"{ratio:.1f}×"
-
-
 def resources() -> Figure:
     data = json.loads((DOCS / "resources.json").read_text(encoding="utf-8"))
     tools = list(TOOL_NAMES)
 
-    def panel(metric: str, caption: str, label) -> Panel:
+    def panel(metric: str, caption: str, label, compare=False) -> Panel:
         values = {tool: statistics.median(run[metric] for run in data["runs"][tool]) for tool in tools}
-        headline = multiple(values)
+        closest = min(value for tool, value in values.items() if tool != "kraai")
+        headline = None
+        if compare and 0 < values["kraai"] < closest:
+            headline = f"{1 - values['kraai'] / closest:.0%}"
         return Panel(
             headline or label(values["kraai"]),
             f"less {caption}" if headline else caption,
@@ -399,11 +396,15 @@ def resources() -> Figure:
 
     return Figure(
         name="resources",
-        title="Idle terminal UI memory and CPU for " + ", ".join(TOOL_NAMES.values()),
+        title="Terminal memory, CPU and typing latency for " + ", ".join(TOOL_NAMES.values()),
+        columns=3,
         panels=[
-            panel("memory_mb", "memory", lambda value: f"{value:.1f} MB"),
+            panel("memory_mib", "memory with 1 UI", lambda value: f"{value:.1f} MiB", compare=True),
             panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.2f} s"),
             panel("idle_cpu_percent", "CPU at idle", idle_label),
+            panel("total_memory_mib", f"memory with {data['terminals']} UIs", lambda value: f"{value:.1f} MiB", compare=True),
+            panel("typing_cpu_s", f"CPU for {data['keys']} keys", lambda value: f"{value:.2f} s", compare=True),
+            panel("key_p95_ms", "key latency at p95", lambda value: f"{value:.2f} ms"),
         ],
         tool_names={
             tool: name if tool == "kraai" else f"{name} {data['versions'][tool]}"
