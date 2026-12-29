@@ -260,24 +260,35 @@ impl AgentManager {
         let submitted = layouts
             .as_ref()
             .and_then(|layouts| layouts.submitted.as_ref());
-        let workspace = prompt.workspace_dir.clone();
         let opened = document.open_files();
-        let instructions = prompt.instructions.clone();
-        let retained = Arc::clone(history);
-        let compacted = previous.is_some();
-        let update = tokio::task::spawn_blocking(move || {
-            let files = crate::context_state::read_open_files(opened, &workspace);
-            crate::context_state::update_entries(
-                document.entries,
-                files,
-                instructions,
-                &retained,
-                compacted,
-                sequence,
-                &workspace,
-            )
-        })
-        .await?;
+        let update =
+            if opened.is_empty() && prompt.instructions.is_empty() && document.entries.is_empty() {
+                crate::context_state::EntryUpdate {
+                    entries: Vec::new(),
+                    shown: Vec::new(),
+                    mutations: Vec::new(),
+                    file_notifications: Vec::new(),
+                    sections: Vec::new(),
+                }
+            } else {
+                let workspace = prompt.workspace_dir.clone();
+                let instructions = prompt.instructions.clone();
+                let retained = Arc::clone(history);
+                let compacted = previous.is_some();
+                tokio::task::spawn_blocking(move || {
+                    let files = crate::context_state::read_open_files(opened, &workspace);
+                    crate::context_state::update_entries(
+                        document.entries,
+                        files,
+                        instructions,
+                        &retained,
+                        compacted,
+                        sequence,
+                        &workspace,
+                    )
+                })
+                .await?
+            };
 
         let observation = self
             .cache_observation(session_id, history, submitted, selection)

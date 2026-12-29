@@ -57,28 +57,38 @@ impl AgentManager {
             return Ok(None);
         }
         let selected_profile = Arc::new(self.resolve_selected_profile(&session)?);
-        self.persist_model_selection(session_id, &selection).await?;
-        let (previous_state, profile) =
+        self.persist_turn_model(&session, &selection).await?;
+        if self.session_has_active_stream(session_id).await {
+            return Ok(None);
+        }
+        let (previous_state, profile, workspace_dir) =
             self.with_runtime_state(session_id, &session.workspace_dir, |state| {
                 let previous_state = state.clone();
                 if state.active_turn.is_none() {
                     state.promote_pending_workspace_dir();
                 }
                 let profile = state.active_turn_profile_or_start(selected_profile);
-                state.last_model = Some(selection.model_id);
-                state.last_provider = Some(selection.provider_id);
-                state.last_options = selection.options;
-                (previous_state, profile)
+                state.last_model = Some(selection.model_id.clone());
+                state.last_provider = Some(selection.provider_id.clone());
+                state.last_options = selection.options.clone();
+                (previous_state, profile, state.active_workspace_dir.clone())
             });
 
         let result = self
-            .prepare_turn_stream(session_id, messages, consumed_queue_through)
+            .prepare_turn_stream(
+                session,
+                selection,
+                &profile,
+                &workspace_dir,
+                messages,
+                consumed_queue_through,
+            )
             .await;
-        if matches!(result, Ok(Some(_))) {
+        if result.is_ok() {
             *lock(&self.last_used_profile_id) = Some(profile.id.clone());
         } else {
             lock(&self.session_states).insert(session_id.clone(), previous_state);
         }
-        result
+        result.map(Some)
     }
 }

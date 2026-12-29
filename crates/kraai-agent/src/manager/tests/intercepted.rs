@@ -1,5 +1,7 @@
 use super::super::*;
 use super::common::{cleanup_dir, test_manager};
+use kraai_persistence::QueuedMessage;
+use kraai_types::ModelSelection;
 
 #[tokio::test]
 async fn rejected_interception_preserves_active_model_and_provider() {
@@ -139,5 +141,63 @@ async fn failed_preparation_appends_no_history() {
         manager.get_tip(&session_id).await.unwrap(),
         Some(retry.message_id.clone())
     );
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn queued_model_change_after_recovery_consumes_only_the_prepared_prefix() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    let store = manager.shared_session_store();
+    store.claim_turn(&session).await.unwrap();
+    let interrupted = manager
+        .prepare_start_stream(
+            &session,
+            "first".into(),
+            ModelId::new("mock-model"),
+            ProviderId::new("mock"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    manager.discard_streaming_state(&session).await;
+
+    let selection = ModelSelection {
+        model_id: ModelId::new("new-model"),
+        provider_id: ProviderId::new("mock-alternate"),
+        options: Default::default(),
+    };
+    let queued = |text: &str| QueuedMessage {
+        content: text.into(),
+        selection: selection.clone(),
+    };
+    store
+        .enqueue_message(&session, &queued("next"))
+        .await
+        .unwrap();
+    let prefix = store.queued_messages(&session).await.unwrap();
+    let later = queued("later");
+    store.enqueue_message(&session, &later).await.unwrap();
+
+    let request = manager
+        .prepare_queued_stream(&session, prefix, selection.clone())
+        .await
+        .unwrap()
+        .expect("recovered stream");
+    assert_eq!(request.model_id, selection.model_id);
+    assert_eq!(
+        manager.get_session_model(&session).await.unwrap(),
+        Some(selection)
+    );
+    assert!(
+        manager
+            .get_message(&interrupted.message_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let remaining = store.queued_messages(&session).await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].message, later);
     cleanup_dir(data_dir).await;
 }

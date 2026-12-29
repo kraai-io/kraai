@@ -61,6 +61,7 @@ async fn discovery_warnings_are_reported_once_until_they_change() {
         .unwrap()
         .expect("continuation");
     assert_eq!(skipped(&fixed), 0);
+    assert!(request_file_context(&fixed).contains("workspace:broken"));
     manager.complete_message(&fixed.message_id).await.unwrap();
 
     tokio::fs::write(&skill_path, invalid).await.unwrap();
@@ -70,6 +71,7 @@ async fn discovery_warnings_are_reported_once_until_they_change() {
         .unwrap()
         .expect("continuation");
     assert_eq!(skipped(&broken_again), 1);
+    assert!(!request_file_context(&broken_again).contains("workspace:broken"));
 
     let _ = tokio::fs::remove_dir_all(&workspace_dir).await;
     cleanup_dir(data_dir).await;

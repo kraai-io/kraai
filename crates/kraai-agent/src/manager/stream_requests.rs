@@ -1,5 +1,6 @@
 use super::*;
 use crate::turn_history::HistoryMessage;
+use kraai_types::ModelSelection;
 use model_context::ModelHistory;
 
 pub(super) struct TurnInput {
@@ -32,29 +33,25 @@ impl AgentManager {
         &self,
         session_id: &SessionId,
     ) -> AgentResult<Option<PendingStreamRequest>> {
-        self.prepare_turn_stream(session_id, Vec::new(), None).await
-    }
-
-    pub(super) async fn prepare_turn_stream(
-        &self,
-        session_id: &SessionId,
-        users: Vec<kraai_types::MessageContent>,
-        consumed_queue_through: Option<i64>,
-    ) -> AgentResult<Option<PendingStreamRequest>> {
         let selection = lock(&self.session_states)
             .get(session_id)
             .and_then(|state| {
-                Some((
-                    state.last_model.clone()?,
-                    state.last_provider.clone()?,
-                    state.last_options.clone(),
-                ))
+                Some(ModelSelection {
+                    model_id: state.last_model.clone()?,
+                    provider_id: state.last_provider.clone()?,
+                    options: state.last_options.clone(),
+                })
             });
-        let Some((model_id, provider_id, options)) = selection else {
+        let Some(selection) = selection else {
             return Ok(None);
         };
-        self.validate_model_options(&provider_id, &model_id, &options, true)
-            .await?;
+        self.validate_model_options(
+            &selection.provider_id,
+            &selection.model_id,
+            &selection.options,
+            true,
+        )
+        .await?;
         let session = self
             .recover_interrupted_stream(self.require_session(session_id).await?)
             .await?;
@@ -65,11 +62,43 @@ impl AgentManager {
                 (profile, state.active_workspace_dir.clone())
             });
 
-        if self.session_has_active_stream(session_id).await {
+        if self.session_has_active_stream(session_id).await || session.tip_id.is_none() {
             return Ok(None);
         }
+        self.persist_turn_model(&session, &selection).await?;
+        self.prepare_turn_stream(
+            session,
+            selection,
+            &profile,
+            &workspace_dir,
+            Vec::new(),
+            None,
+        )
+        .await
+        .map(Some)
+    }
 
-        let tip = self.get_tip(session_id).await?;
+    pub(super) async fn persist_turn_model(
+        &self,
+        session: &SessionMeta,
+        selection: &ModelSelection,
+    ) -> AgentResult<()> {
+        if session.selected_model.as_ref() != Some(selection) {
+            self.persist_model_selection(&session.id, selection).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn prepare_turn_stream(
+        &self,
+        session: SessionMeta,
+        selection: ModelSelection,
+        profile: &AgentProfile,
+        workspace_dir: &Path,
+        users: Vec<kraai_types::MessageContent>,
+        consumed_queue_through: Option<i64>,
+    ) -> AgentResult<PendingStreamRequest> {
+        let session_id = &session.id;
         let input = TurnInput {
             title: users
                 .first()
@@ -84,7 +113,7 @@ impl AgentManager {
                     generation: None,
                 })
                 .collect(),
-            tip,
+            tip: session.tip_id,
             consumed_queue_through,
         };
         let mut parent_id = input.tip.clone();
@@ -103,24 +132,15 @@ impl AgentManager {
                 .into()
             })
             .collect();
-        if parent_id.is_none() {
-            return Ok(None);
-        }
 
-        let selection = kraai_types::ModelSelection {
-            provider_id: provider_id.clone(),
-            model_id: model_id.clone(),
-            options: options.clone(),
-        };
-        self.persist_model_selection(session_id, &selection).await?;
         let providers = self.cloned_provider_manager();
-        let provider_type = providers.provider_type(&provider_id).ok();
+        let provider_type = providers.provider_type(&selection.provider_id).ok();
         let mut history = match &input.tip {
             Some(tip) => {
                 self.get_model_history(
                     session_id,
                     tip,
-                    (&provider_id, &model_id),
+                    (&selection.provider_id, &selection.model_id),
                     provider_type,
                     !pending_users.is_empty(),
                 )
@@ -129,14 +149,16 @@ impl AgentManager {
             None => ModelHistory::default(),
         };
         history.messages.extend(pending_users);
-        let provider = providers.get_provider(&provider_id).ok_or_else(|| {
-            kraai_provider_core::ProviderError::ProviderNotFound(provider_id.clone())
-        })?;
+        let provider = providers
+            .get_provider(&selection.provider_id)
+            .ok_or_else(|| {
+                kraai_provider_core::ProviderError::ProviderNotFound(selection.provider_id.clone())
+            })?;
         let system_prompt = self
-            .build_turn_system_prompt(session_id, &profile, &workspace_dir)
+            .build_turn_system_prompt(session_id, profile, workspace_dir)
             .await?;
 
-        let model = provider.get_model(&model_id).await;
+        let model = provider.get_model(&selection.model_id).await;
         let max_context = model.as_ref().and_then(|model| model.max_context);
         let compaction_point = model
             .as_ref()
@@ -161,6 +183,11 @@ impl AgentManager {
             )
             .await?;
 
+        let ModelSelection {
+            provider_id,
+            model_id,
+            options,
+        } = selection;
         let stream_id = StreamId::new(Ulid::generate());
         let generation = Some(MessageGeneration {
             provider_id: provider_id.clone(),
@@ -189,7 +216,7 @@ impl AgentManager {
             None => warnings,
         };
         context_notifications.extend(notifications);
-        Ok(Some(PendingStreamRequest {
+        Ok(PendingStreamRequest {
             message_id: assistant_msg_id,
             providers,
             provider_id,
@@ -199,6 +226,6 @@ impl AgentManager {
             compact_first,
             context_notifications,
             saved_context,
-        }))
+        })
     }
 }
