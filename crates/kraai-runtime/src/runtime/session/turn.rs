@@ -302,6 +302,10 @@ impl SessionActor {
         intercepted: bool,
         retried: bool,
     ) {
+        if self.runtime.event_tx.disconnecting(&self.session_id) {
+            origin.fail(RuntimeError::unavailable("Runtime client disconnected"));
+            return;
+        }
         let generation = self.generation();
         let agent = self.runtime.agent_manager.clone();
         let session_id = self.session_id.clone();
@@ -371,7 +375,9 @@ impl SessionActor {
             ..
         } = preparation;
         match outcome {
-            Ok(Some(request)) if !self.stopping => {
+            Ok(Some(request))
+                if !self.stopping && !self.runtime.event_tx.disconnecting(&self.session_id) =>
+            {
                 let message_id = request.message_id.to_string();
                 self.start_stream(kind, request);
                 origin.started(message_id);

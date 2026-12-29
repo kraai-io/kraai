@@ -25,6 +25,7 @@ pub(crate) struct Reservation {
     session: SessionId,
     connection: u64,
     establish: bool,
+    metadata: bool,
 }
 
 impl RuntimeEventSender {
@@ -101,6 +102,13 @@ impl RuntimeEventSender {
             session: session.clone(),
             connection,
             establish,
+            metadata: matches!(
+                request,
+                Request::SetSessionModel { .. }
+                    | Request::SetSessionProfile { .. }
+                    | Request::SetWorkspaceDir { .. }
+                    | Request::DeleteSession { .. }
+            ),
         }))
     }
 
@@ -109,23 +117,34 @@ impl RuntimeEventSender {
             session,
             connection,
             establish,
+            metadata,
         } = reservation;
+        let mut changed = accepted && metadata;
+        let mut release = false;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let owner = state.controllers.get_mut(&session)?;
-        if owner.connection != connection {
-            return None;
-        }
-        owner.pending -= 1;
-        owner.established |= accepted && establish;
-        if owner.pending == 0 {
-            if !owner.established {
-                state.controllers.remove(&session);
-                drop(state);
-            } else if owner.attachment == Attachment::Closed {
-                return Some(session);
+        if let Some(owner) = state.controllers.get_mut(&session)
+            && owner.connection == connection
+        {
+            owner.pending -= 1;
+            if owner.attachment == Attachment::Disconnecting {
+                return None;
+            }
+            changed |= !owner.established && accepted && establish;
+            owner.established |= accepted && establish;
+            if owner.pending == 0 {
+                if !owner.established {
+                    state.controllers.remove(&session);
+                    changed = true;
+                } else {
+                    release = owner.attachment == Attachment::Closed;
+                }
             }
         }
-        None
+        drop(state);
+        if changed {
+            self.notify_observers(session.clone(), connection);
+        }
+        release.then_some(session)
     }
 
     pub(crate) fn release_closed<T>(
@@ -157,10 +176,19 @@ impl RuntimeEventSender {
         })
     }
 
-    pub(crate) fn begin_disconnect(&self, connection: u64) -> Vec<SessionId> {
+    pub(crate) fn disconnecting(&self, session: &SessionId) -> bool {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .controllers
+            .get(session)
+            .is_some_and(|owner| owner.attachment == Attachment::Disconnecting)
+    }
+
+    pub(crate) fn begin_disconnect(&self, connection: u64) -> Vec<SessionId> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.routes.remove(connection);
+        state
             .controllers
             .iter_mut()
             .filter(|(_, owner)| owner.connection == connection)

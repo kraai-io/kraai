@@ -50,3 +50,46 @@ async fn idle_observer_receives_another_clients_model_and_profile_changes() {
     observer.activate(&mut harness);
     harness.stop().await;
 }
+
+#[tokio::test]
+async fn observer_tracks_implicit_model_changes_while_sender_remains_connected() {
+    let mut harness = Harness::new(vec!["First".into(), "Second".into()]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    let id = kraai_types::SessionId::new(&session);
+    let writer = super::runtime(&harness);
+    let mut events = writer.subscribe_session(&id);
+    for model in ["mock-model", "mock-alternate"] {
+        writer
+            .send_message(
+                id.clone(),
+                "prompt".into(),
+                model.into(),
+                "mock".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        kraai_test_support::hang_guard(async {
+            while !matches!(
+                events.recv().await.unwrap().event,
+                kraai_runtime::Event::TurnCompleted { .. }
+            ) {}
+        })
+        .await
+        .unwrap();
+    }
+    harness
+        .until(|message| {
+            let update = &message["params"]["update"];
+            update["sessionUpdate"] == "config_option_update"
+                && update["configOptions"].as_array().is_some_and(|options| {
+                    options.iter().any(|option| {
+                        option["id"] == "model" && option["currentValue"] == "4:mock:mock-alternate"
+                    })
+                })
+        })
+        .await;
+    writer.shutdown().await.unwrap();
+    harness.stop().await;
+}

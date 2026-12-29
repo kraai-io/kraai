@@ -59,7 +59,6 @@ async fn image_pressure_and_disconnect_preserve_accepted_writes() {
     let id = serde_json::from_str(session.get()).unwrap();
     assert!(host.runtime.load_session(id).await.unwrap());
     assert!(replies.recv().await.is_none());
-    host.disconnect(1).await;
     host.runtime.shutdown().await.unwrap();
 }
 
@@ -180,8 +179,16 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
         options: Default::default(),
         queue: true,
     };
-    let reservation = events.reserve(&send, 1, &env).unwrap().unwrap();
-    events.settle(reservation, true);
+    while global.try_recv().is_ok() {}
+    for accepted in [false, true] {
+        let reservation = events.reserve(&send, 1, &env).unwrap().unwrap();
+        assert!(events.read_only(&session_id, Some(2)));
+        events.settle(reservation, accepted);
+        assert_eq!(events.read_only(&session_id, Some(2)), accepted);
+        assert!(
+            matches!(global.try_recv(), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
+        );
+    }
     let reservation = events.reserve(&close, 1, &env).unwrap().unwrap();
     events.settle(reservation, true);
     emit();

@@ -68,9 +68,6 @@ pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Resu
                 clients.spawn(async move {
                     let mut stream = stream;
                     let result = shared.client(&mut stream, id).await;
-                    if let Some(host) = shared.host.get() {
-                        host.disconnect(id).await;
-                    }
                     match result {
                         Ok(()) => Some(stream),
                         Err(error) => {
@@ -338,12 +335,6 @@ impl Host {
                                     continue;
                                 }
                             };
-                            let refresh = request.session_id().filter(|_| matches!(
-                                request, Request::SetSessionModel { .. }
-                                    | Request::SetSessionProfile { .. }
-                                    | Request::SetWorkspaceDir { .. }
-                                    | Request::DeleteSession { .. }
-                            )).cloned();
                             let read_only = matches!(request,
                                 Request::LoadModelList { .. } | Request::ListModels { .. }
                                 | Request::GetProviderAuthStatuses { .. } | Request::GetMcpAuthStatuses { .. }
@@ -369,9 +360,6 @@ impl Host {
                                     reply.await
                                 };
                                 self.settle(reservation, reply.is_ok()).await;
-                                if reply.is_ok() && let Some(session) = refresh {
-                                    self.core.event_tx.notify_observers(session, id);
-                                }
                                 drop(permit);
                                 (serial, reply)
                             });
@@ -380,13 +368,23 @@ impl Host {
                 }
             }
         }.await;
-        self.core.event_tx.unregister(id);
+        let sessions = self.core.event_tx.begin_disconnect(id);
         work.cancel();
-        while let Some((serial, reply)) = pending.next().await {
-            if result.is_ok() {
-                result = respond(Outgoing::Response(serial, reply));
+        let stop = self.core.stop_sessions(&sessions);
+        let finish = async {
+            while let Some((serial, reply)) = pending.next().await {
+                if result.is_ok() {
+                    result = respond(Outgoing::Response(serial, reply));
+                }
             }
-        }
+        };
+        tokio::join!(stop, finish);
+        stream::iter(sessions)
+            .for_each_concurrent(8, |session| async move {
+                self.core.disconnect_session(&session).await;
+                self.core.event_tx.release_control(&session, id);
+            })
+            .await;
         result
     }
 
@@ -414,16 +412,6 @@ impl Host {
         if let Request::SetWorkspaceDir { workspace_dir, .. } = request {
             *workspace_dir = resolve(workspace_dir);
         }
-    }
-
-    async fn disconnect(&self, id: u64) {
-        let sessions = self.core.event_tx.begin_disconnect(id);
-        stream::iter(sessions)
-            .for_each_concurrent(8, |session| async move {
-                self.core.disconnect_session(&session).await;
-                self.core.event_tx.release_control(&session, id);
-            })
-            .await;
     }
 }
 

@@ -316,6 +316,10 @@ impl Follower {
                 Ok(())
             }
             Event::HistoryUpdated { .. } => self.sync().await,
+            Event::StreamStart { .. } if !own => {
+                self.config_refresh.request();
+                Ok(())
+            }
             Event::ScriptApprovalRequested { script, .. } => self.request(script),
             Event::MessageUpserted { message, .. } => self.upserted(&message).await,
             event @ (Event::ScriptStarted { .. } | Event::ScriptResultReady { .. }) => {

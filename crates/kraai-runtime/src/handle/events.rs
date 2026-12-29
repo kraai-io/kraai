@@ -354,14 +354,6 @@ impl RuntimeEventSender {
             .register(id, interest, sink);
     }
 
-    pub(crate) fn unregister(&self, id: u64) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .routes
-            .remove(id);
-    }
-
     pub(crate) fn interest(&self) -> (Interest, watch::Receiver<()>, ReceiverDrops) {
         fn watch<T: Send + 'static>(sender: &broadcast::Sender<T>, drops: &ReceiverDrops) -> bool {
             if sender.receiver_count() == 0 {

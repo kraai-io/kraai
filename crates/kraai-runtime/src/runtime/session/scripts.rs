@@ -370,6 +370,9 @@ impl SessionActor {
     }
 
     fn start_prepared_script(&mut self, request: EffectiveScriptRequest) {
+        if self.runtime.event_tx.disconnecting(&self.session_id) {
+            return;
+        }
         self.runtime.event_tx.resume_timer(&self.session_id);
         let generation = self.generation();
         let cancel = CancellationToken::new();

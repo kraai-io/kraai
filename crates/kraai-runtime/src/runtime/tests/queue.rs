@@ -290,3 +290,46 @@ async fn queued_messages_survive_restart_and_drain_on_the_next_send() {
     restarted.shutdown().await;
     previous.shutdown().await;
 }
+
+#[tokio::test]
+async fn disconnect_blocks_queue_drain_while_other_replies_are_pending() {
+    let harness = RuntimeTestHarness::new(Vec::new()).await;
+    let id = create_session_with_profile(&harness.handle, "test-profile").await;
+    let runtime = &harness.runtime;
+    let queued = super::harness::queued(
+        "still queued".into(),
+        kraai_types::ModelId::new("mock-model"),
+        kraai_types::ProviderId::new("mock"),
+    );
+    super::harness::enqueue(runtime, &id, [queued]).await;
+    let events = &runtime.event_tx;
+    let reservation = events
+        .reserve(
+            &crate::handle::Request::SendMessage {
+                session_id: id.clone(),
+                message: "first".into(),
+                model_id: kraai_types::ModelId::new("mock-model"),
+                provider_id: kraai_types::ProviderId::new("mock"),
+                queue: true,
+                options: Default::default(),
+            },
+            1,
+            &Default::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let sessions = events.begin_disconnect(1);
+    assert_eq!(sessions, std::slice::from_ref(&id));
+    events.settle(reservation, false);
+    assert!(events.read_only(&id, Some(2)));
+    drain(&harness, &id).await;
+    runtime.stop_sessions(&sessions).await;
+    runtime.disconnect_session(&id).await;
+    events.release_control(&id, 1);
+    assert!(!events.read_only(&id, Some(2)));
+    let remaining = super::harness::queue(runtime, &id).await;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].content.as_text(), Some("still queued"));
+    assert!(runtime.agent_manager.get_tip(&id).await.unwrap().is_none());
+    harness.shutdown().await;
+}

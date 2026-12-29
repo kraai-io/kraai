@@ -218,8 +218,16 @@ impl RuntimeCore {
         }
     }
 
+    pub(crate) async fn stop_sessions(&self, sessions: &[SessionId]) {
+        futures::future::join_all(
+            sessions
+                .iter()
+                .map(|session| self.sessions.stop_one(session)),
+        )
+        .await;
+    }
+
     pub(crate) async fn disconnect_session(&self, session: &SessionId) {
-        self.sessions.stop_one(session).await;
         self.stream_tasks.wait_session(session).await;
         match self.session_store.owns_turn(session).await {
             Ok(true) => {
