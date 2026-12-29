@@ -109,7 +109,21 @@ pub(super) fn prepare_layouts<'a>(
     })
 }
 
-pub(super) fn write_layouts(
+pub(super) fn record_sent(
+    connection: &Connection,
+    session: &SessionId,
+    layout: ModelLayout,
+    mut layouts: SessionLayouts,
+) -> Result<()> {
+    let model = layouts.for_model(&layout.provider_id, &layout.model_id);
+    model.submitted = Some(RequestLayout {
+        observed: false,
+        ..layout.layout
+    });
+    write_layouts(connection, session, &layouts)
+}
+
+fn write_layouts(
     connection: &Connection,
     session: &SessionId,
     layouts: &SessionLayouts,
