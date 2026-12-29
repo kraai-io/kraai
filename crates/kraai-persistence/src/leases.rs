@@ -17,25 +17,67 @@ pub struct SessionObservation {
     pub turn_timer: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct SnapshotStatus {
+    pub observation: Option<SessionObservation>,
+    pub owns_turn: bool,
+    pub queued_messages: usize,
+}
+
+pub(crate) fn read_snapshot_status(
+    connection: &Connection,
+    leases: &crate::database::LeaseTokens,
+    session: &SessionId,
+) -> Result<SnapshotStatus> {
+    let expected = leases.get(session);
+    let observation = if leases.exclusive && expected.is_some() {
+        None
+    } else {
+        read_observation_and_token(connection, session, now_nanos()?)?
+    };
+    let owns_turn = expected.is_some_and(|token| {
+        leases.exclusive
+            || observation.as_ref().is_some_and(|(state, stored)| {
+                *stored == token && (state.lease_active || state.lease_expired)
+            })
+    });
+    Ok(SnapshotStatus {
+        observation: observation.map(|(state, _)| state),
+        owns_turn,
+        queued_messages: crate::queue::queue_count(connection, session)?,
+    })
+}
+
 fn read_observation(
     connection: &Connection,
     session: &SessionId,
     now: i64,
 ) -> Result<Option<SessionObservation>> {
+    Ok(read_observation_and_token(connection, session, now)?.map(|(state, _)| state))
+}
+
+fn read_observation_and_token(
+    connection: &Connection,
+    session: &SessionId,
+    now: i64,
+) -> Result<Option<(SessionObservation, i64)>> {
     Ok(connection
         .prepare_cached(
             "SELECT revision, lease_active AND lease_expires_at >= ?2,
-                 lease_active AND lease_expires_at < ?2, lease_expires_at, turn_timer
+                 lease_active AND lease_expires_at < ?2, lease_expires_at, turn_timer, lease_token
              FROM sessions WHERE id = ?1",
         )?
         .query_row(params![session.as_str(), now], |row| {
-            Ok(SessionObservation {
-                revision: row.get(0)?,
-                lease_active: row.get(1)?,
-                lease_expired: row.get(2)?,
-                lease_expires_at: row.get(3)?,
-                turn_timer: row.get(4)?,
-            })
+            Ok((
+                SessionObservation {
+                    revision: row.get(0)?,
+                    lease_active: row.get(1)?,
+                    lease_expired: row.get(2)?,
+                    lease_expires_at: row.get(3)?,
+                    turn_timer: row.get(4)?,
+                },
+                row.get(5)?,
+            ))
         })
         .optional()?)
 }
@@ -82,6 +124,13 @@ fn renew(connection: &Connection, session: &SessionId, expected: i64, expiry: i6
 }
 
 impl SqliteSessionStore {
+    pub async fn snapshot_status(&self, session_id: &SessionId) -> Result<SnapshotStatus> {
+        let session = session_id.clone();
+        self.database
+            .read(move |connection, leases| read_snapshot_status(connection, leases, &session))
+            .await
+    }
+
     pub async fn observe(&self, session_id: &SessionId) -> Result<Option<SessionObservation>> {
         let session = session_id.clone();
         self.database

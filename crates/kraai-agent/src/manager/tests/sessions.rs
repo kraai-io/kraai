@@ -492,7 +492,7 @@ async fn deleting_session_aborts_stream_and_removes_transient_state() {
             .streaming_messages
             .read()
             .await
-            .get(&streaming_id)
+            .lock(&streaming_id)
             .is_none()
     );
     assert!(!manager.message_store.exists(&stable_tip).await.unwrap());
@@ -798,7 +798,7 @@ async fn loading_is_passive_and_owned_recovery_restores_interrupted_stream() {
 
     // Simulate process loss: the in-memory active-stream map vanishes, while the
     // persisted session still points at the durable streaming placeholder.
-    manager.streaming_messages.write().await.clear();
+    manager.discard_streaming_state(&session_id).await;
 
     assert!(manager.prepare_session(&session_id).await.unwrap());
     assert_eq!(

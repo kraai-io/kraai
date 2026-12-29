@@ -15,6 +15,7 @@ use std::sync::Arc;
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 pub struct ConversationSnapshot {
+    pub status: crate::SnapshotStatus,
     pub session: SessionMeta,
     pub history: BTreeMap<MessageId, Message>,
     /// Of the messages before `history`, latest first: the latest one that reports usage, those
@@ -162,7 +163,7 @@ impl MessageStore for SqliteMessageStore {
         let settled = self.settled.clone();
         let streams = self.streams.clone();
         self.database
-            .read(move |connection, _| {
+            .read(move |connection, leases| {
                 let Some(session) = crate::sessions::read_session(connection, &session_id)? else {
                     return Ok(None);
                 };
@@ -171,6 +172,7 @@ impl MessageStore for SqliteMessageStore {
                 let history = crate::history_by_id(chain.messages(limit)?);
                 let (older, requests) = settled.read(connection, &session_id, chain)?;
                 Ok(Some(ConversationSnapshot {
+                    status: crate::leases::read_snapshot_status(connection, leases, &session_id)?,
                     session,
                     history,
                     older,

@@ -25,7 +25,7 @@ impl AgentManager {
             .streaming_messages
             .read()
             .await
-            .get(message_id)?
+            .lock(message_id)?
             .usage_order
             .clone();
         Some(order.lock_owned().await)
@@ -37,11 +37,11 @@ impl AgentManager {
     ) -> AgentResult<Option<kraai_types::RequestUsage>> {
         let missing = || eyre!("Missing streaming message");
         let _order = self.usage_order(message_id).await.ok_or_else(missing)?;
-        let streaming = self.streaming_messages.read().await;
-        let state = streaming.get(message_id).ok_or_else(missing)?;
-        let session_id = state.session_id.clone();
-        let request = Self::request_usage(state, None);
-        drop(streaming);
+        let (session_id, request) = {
+            let streaming = self.streaming_messages.read().await;
+            let state = streaming.lock(message_id).ok_or_else(missing)?;
+            (state.session_id.clone(), Self::request_usage(&state, None))
+        };
         if let Some(request) = &request {
             self.usage_store.save(&session_id, request).await?;
         }
@@ -92,16 +92,20 @@ impl AgentManager {
     ) -> AgentResult<Option<kraai_types::RequestUsage>> {
         let missing = || eyre!("Missing streaming message");
         let _order = self.usage_order(message_id).await.ok_or_else(missing)?;
-        let streaming = self.streaming_messages.read().await;
-        let state = streaming.get(message_id).ok_or_else(missing)?;
-        let session_id = state.session_id.clone();
-        let unpriced_attempts = state.reissued_attempts.saturating_add(unpriced_attempts);
-        let mut request = Self::request_usage(state, None);
-        drop(streaming);
+        let (session_id, mut request, unpriced_attempts) = {
+            let streaming = self.streaming_messages.read().await;
+            let state = streaming.lock(message_id).ok_or_else(missing)?;
+            (
+                state.session_id.clone(),
+                Self::request_usage(&state, None),
+                state.reissued_attempts.saturating_add(unpriced_attempts),
+            )
+        };
         if let Some(request) = &mut request {
             request.unpriced_attempts = unpriced_attempts;
             self.usage_store.save(&session_id, request).await?;
-            if let Some(state) = self.streaming_messages.write().await.get_mut(message_id) {
+            let streaming = self.streaming_messages.read().await;
+            if let Some(mut state) = streaming.lock(message_id) {
                 state.unpriced_attempts = unpriced_attempts;
             }
         }
@@ -115,17 +119,17 @@ impl AgentManager {
         let Some(_order) = self.usage_order(message_id).await else {
             return Ok(None);
         };
-        let mut streaming = self.streaming_messages.write().await;
-        let Some(state) = streaming.get_mut(message_id) else {
-            return Ok(None);
+        let (session_id, request) = {
+            let streaming = self.streaming_messages.read().await;
+            let Some(mut state) = streaming.lock(message_id) else {
+                return Ok(None);
+            };
+            state.record(kraai_persistence::StreamDelta::Reset)?;
+            state.text_item_ids.clear();
+            state.reissued_attempts = state.unpriced_attempts.saturating_add(1);
+            state.unpriced_attempts = state.reissued_attempts;
+            (state.session_id.clone(), Self::request_usage(&state, None))
         };
-        state.record(kraai_persistence::StreamDelta::Reset)?;
-        state.text_item_ids.clear();
-        state.reissued_attempts = state.unpriced_attempts.saturating_add(1);
-        state.unpriced_attempts = state.reissued_attempts;
-        let session_id = state.session_id.clone();
-        let request = Self::request_usage(state, None);
-        drop(streaming);
         if let Some(request) = &request {
             self.usage_store.save(&session_id, request).await?;
         }
@@ -143,18 +147,22 @@ impl AgentManager {
         let Some(_order) = self.usage_order(message_id).await else {
             return Ok(None);
         };
-        let streaming = self.streaming_messages.read().await;
-        let Some(state) = streaming.get(message_id) else {
-            return Ok(None);
+        let (session_id, request) = {
+            let streaming = self.streaming_messages.read().await;
+            let Some(state) = streaming.lock(message_id) else {
+                return Ok(None);
+            };
+            (
+                state.session_id.clone(),
+                Self::request_usage(&state, Some(usage.clone())),
+            )
         };
-        let session_id = state.session_id.clone();
-        let request = Self::request_usage(state, Some(usage.clone()));
-        drop(streaming);
         let Some(request) = request else {
             return Ok(None);
         };
         self.usage_store.save(&session_id, &request).await?;
-        if let Some(state) = self.streaming_messages.write().await.get_mut(message_id) {
+        let streaming = self.streaming_messages.read().await;
+        if let Some(mut state) = streaming.lock(message_id) {
             state.record(kraai_persistence::StreamDelta::Usage {
                 usage,
                 request_digest: Some(request_digest),

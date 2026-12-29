@@ -38,8 +38,8 @@ impl AgentManager {
         self.streaming_messages
             .read()
             .await
-            .values()
-            .map(|state| state.session_id.clone())
+            .sessions()
+            .cloned()
             .collect()
     }
 
@@ -77,7 +77,7 @@ impl AgentManager {
             persistence,
             session_states: StdMutex::default(),
             last_used_profile_id: StdMutex::default(),
-            streaming_messages: RwLock::new(BTreeMap::new()),
+            streaming_messages: RwLock::default(),
             streaming_persistence: Mutex::new(()),
             history_observer: StdRwLock::new(None),
         }

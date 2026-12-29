@@ -176,51 +176,47 @@ impl AgentManager {
         self.history_upserted(session_id, message.clone());
         let message_id = message.id.clone();
 
-        self.streaming_messages.write().await.insert(
-            message_id.clone(),
-            StreamingMessageState {
-                session_id: session_id.clone(),
-                previous_tip: stream_tip,
-                previous_title: if started_users {
-                    appended.title
-                } else {
-                    appended.previous_title
-                },
-                message: Arc::new(message),
-                text_item_ids: HashMap::new(),
-                publish_deltas: !self.persistence.sessions().exclusive(),
-                pending_deltas: Vec::new(),
-                first_pending_sequence: 0,
-                sealed_deltas: 0,
-                publish_failed: false,
-                subscription,
-                usage_order: Arc::default(),
-                unpriced_attempts: 0,
-                reissued_attempts: 0,
-                request_started_at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(u64::MAX),
+        let mut streaming = self.streaming_messages.write().await;
+        streaming.insert(StreamingMessageState {
+            session_id: session_id.clone(),
+            previous_tip: stream_tip,
+            previous_title: if started_users {
+                appended.title
+            } else {
+                appended.previous_title
             },
-        );
+            message: Arc::new(message),
+            text_item_ids: HashMap::new(),
+            publish_deltas: !self.persistence.sessions().exclusive(),
+            pending_deltas: Vec::new(),
+            first_pending_sequence: 0,
+            sealed_deltas: 0,
+            publish_failed: false,
+            subscription,
+            usage_order: Arc::default(),
+            unpriced_attempts: 0,
+            reissued_attempts: 0,
+            request_started_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX),
+        });
+        drop(streaming);
         Ok(message_id)
     }
 
     pub async fn session_has_active_stream(&self, session_id: &SessionId) -> bool {
-        let streaming = self.streaming_messages.read().await;
-        streaming
-            .values()
-            .any(|state| state.session_id == *session_id)
+        self.streaming_messages
+            .read()
+            .await
+            .contains_session(session_id)
     }
 
     pub async fn discard_streaming_state(&self, session_id: &SessionId) {
         let _persistence = self.publication_guard().await;
-        self.streaming_messages
-            .write()
-            .await
-            .retain(|_, state| state.session_id != *session_id);
+        self.streaming_messages.write().await.discard(session_id);
     }
 
     pub async fn append_text_chunk(
@@ -231,8 +227,8 @@ impl AgentManager {
         chunk: impl Into<String> + Send,
     ) -> Option<StreamedItem> {
         let chunk = chunk.into();
-        let mut streaming = self.streaming_messages.write().await;
-        let state = streaming.get_mut(message_id)?;
+        let streaming = self.streaming_messages.read().await;
+        let mut state = streaming.lock(message_id)?;
         let ConversationItem::Assistant { items } = &state.message.content else {
             return None;
         };
@@ -251,6 +247,7 @@ impl AgentManager {
                 text: chunk.clone(),
             })
             .ok()?;
+        drop(state);
         drop(streaming);
         Some(if started {
             StreamedItem::Started {
@@ -304,8 +301,8 @@ impl AgentManager {
         item: AssistantItem,
         allowed: impl FnOnce(&[AssistantItem]) -> bool,
     ) -> Option<StreamedItem> {
-        let mut streaming = self.streaming_messages.write().await;
-        let state = streaming.get_mut(message_id)?;
+        let streaming = self.streaming_messages.read().await;
+        let mut state = streaming.lock(message_id)?;
         let items = state.message.content.assistant_items()?;
         if !allowed(items) {
             return None;
@@ -314,6 +311,7 @@ impl AgentManager {
         state
             .record(kraai_persistence::StreamDelta::Item { item: item.clone() })
             .ok()?;
+        drop(state);
         drop(streaming);
         Some(StreamedItem::Started { index, item })
     }
@@ -351,10 +349,7 @@ impl AgentManager {
         };
         if let Err(error) = saved {
             message.status = original_status;
-            self.streaming_messages
-                .write()
-                .await
-                .insert(message_id.clone(), state);
+            self.streaming_messages.write().await.insert(state);
             return Err(error.into());
         }
         self.history_upserted(&state.session_id, Arc::unwrap_or_clone(state.message));
@@ -379,10 +374,7 @@ impl AgentManager {
             )
             .await
         {
-            self.streaming_messages
-                .write()
-                .await
-                .insert(message_id.clone(), state);
+            self.streaming_messages.write().await.insert(state);
             return Err(error.into());
         }
         self.history_removed(&state.session_id, vec![message_id.clone()]);
@@ -440,10 +432,7 @@ impl AgentManager {
         };
         if let Err(error) = persist_result {
             message.status = original_status;
-            self.streaming_messages
-                .write()
-                .await
-                .insert(message_id.clone(), state);
+            self.streaming_messages.write().await.insert(state);
             return Err(error.into());
         }
         if persisted {
@@ -463,14 +452,9 @@ impl AgentManager {
         &self,
         session_id: &SessionId,
     ) -> AgentResult<()> {
-        let to_abort: Vec<MessageId> = {
+        let to_abort: Vec<_> = {
             let streaming = self.streaming_messages.read().await;
-            streaming
-                .iter()
-                .filter_map(|(message_id, state)| {
-                    (state.session_id == *session_id).then_some(message_id.clone())
-                })
-                .collect()
+            streaming.ids(session_id).cloned().collect()
         };
 
         for message_id in to_abort {
@@ -596,8 +580,8 @@ impl AgentManager {
                 .message_store
                 .append_stream_deltas(&message_id, first_sequence, &deltas)
                 .await;
-            let mut streaming = self.streaming_messages.write().await;
-            let Some(state) = streaming.get_mut(&message_id) else {
+            let streaming = self.streaming_messages.read().await;
+            let Some(mut state) = streaming.lock(&message_id) else {
                 continue;
             };
             match result {
@@ -613,6 +597,7 @@ impl AgentManager {
                     }
                 }
             }
+            drop(state);
             drop(streaming);
         }
         failures

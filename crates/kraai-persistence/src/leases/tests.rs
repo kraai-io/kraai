@@ -90,3 +90,61 @@ async fn an_empty_batch_does_not_read_the_database() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn conversation_captures_the_queue_and_turn_for_each_reader() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open(directory.path()).await;
+    let observer = open(directory.path()).await;
+    let session = crate::tests::session("snapshot");
+    owner.sessions().save(&session).await.unwrap();
+    let id = &session.id;
+    owner.sessions().claim_turn(id).await.unwrap();
+    owner
+        .sessions()
+        .enqueue_message(
+            id,
+            &crate::QueuedMessage {
+                content: "pending".into(),
+                selection: kraai_types::ModelSelection {
+                    provider_id: kraai_types::ProviderId::new("provider"),
+                    model_id: kraai_types::ModelId::new("model"),
+                    options: Default::default(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    for (store, owns) in [(&owner, true), (&observer, false)] {
+        let snapshot = store
+            .messages()
+            .read_conversation(id, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot.status.owns_turn, owns);
+        assert_eq!(snapshot.status.queued_messages, 1);
+        assert_eq!(
+            snapshot.status.observation,
+            store.sessions().observe(id).await.unwrap()
+        );
+    }
+    owner.sessions().clear_queued_messages(id).await.unwrap();
+    owner
+        .sessions()
+        .release_turn_with_timer(id, "finished".into())
+        .await
+        .unwrap();
+    let snapshot = observer
+        .messages()
+        .read_conversation(id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!snapshot.status.owns_turn);
+    assert_eq!(snapshot.status.queued_messages, 0);
+    assert_eq!(
+        snapshot.status.observation.unwrap().turn_timer.as_deref(),
+        Some("finished")
+    );
+}

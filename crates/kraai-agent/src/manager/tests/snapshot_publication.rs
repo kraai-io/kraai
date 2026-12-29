@@ -3,6 +3,17 @@ use super::common::{cleanup_dir, open_persistence, test_manager};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
+async fn has_pending_deltas(manager: &AgentManager, message_id: &MessageId) -> bool {
+    !manager
+        .streaming_messages
+        .read()
+        .await
+        .lock(message_id)
+        .unwrap()
+        .pending_deltas
+        .is_empty()
+}
+
 struct ControlledSaves {
     inner: Arc<dyn MessageStore>,
     block: AtomicBool,
@@ -113,11 +124,7 @@ async fn slow_snapshots_allow_chunks_and_precede_terminal_saves() {
         assert!(futures::poll!(&mut finishing).is_pending());
         store.release.notify_one();
         assert!(publication.await.is_empty());
-        assert!(
-            !manager.streaming_messages.read().await[&request.message_id]
-                .pending_deltas
-                .is_empty()
-        );
+        assert!(has_pending_deltas(&manager, &request.message_id).await);
         finishing.await.unwrap();
         let saved = store.get(&request.message_id).await.unwrap();
         if terminal == "abort" {
@@ -171,17 +178,9 @@ async fn failed_or_cancelled_snapshot_saves_remain_retryable() {
         assert!(futures::poll!(&mut publication).is_pending());
     }
     assert_eq!(manager.publish_streaming_snapshots().await.len(), 1);
-    assert!(
-        !manager.streaming_messages.read().await[&request.message_id]
-            .pending_deltas
-            .is_empty()
-    );
+    assert!(has_pending_deltas(&manager, &request.message_id).await);
     assert!(manager.publish_streaming_snapshots().await.is_empty());
-    assert!(
-        manager.streaming_messages.read().await[&request.message_id]
-            .pending_deltas
-            .is_empty()
-    );
+    assert!(!has_pending_deltas(&manager, &request.message_id).await);
     manager
         .abort_streaming_message(&request.message_id)
         .await
@@ -379,10 +378,8 @@ async fn a_failing_session_does_not_stop_other_sessions_from_persisting() {
             Vec::new()
         };
         assert_eq!(failures, expected);
-        let streaming = manager.streaming_messages.read().await;
-        assert!(streaming[healthy].pending_deltas.is_empty());
-        assert!(!streaming[failing].pending_deltas.is_empty());
-        drop(streaming);
+        assert!(!has_pending_deltas(&manager, healthy).await);
+        assert!(has_pending_deltas(&manager, failing).await);
     }
     let reopened = open_persistence(&data_dir).await;
     let saved = reopened
