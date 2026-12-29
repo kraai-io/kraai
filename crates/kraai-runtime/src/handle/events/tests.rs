@@ -70,8 +70,8 @@ fn scoped_channels_preserve_order_and_release_detached_sessions() {
         item_index: 0,
         delta: "text".into(),
     });
-    let scoped_event = first.0.try_recv().unwrap();
-    let global_event = global.0.try_recv().unwrap();
+    let scoped_event = first.try_recv_shared().unwrap();
+    let global_event = global.try_recv_shared().unwrap();
     assert!(Arc::ptr_eq(&scoped_event, &global_event));
     assert!(sender.state.lock().unwrap().timer_updates.is_none());
     let other = first.resubscribe();

@@ -11,10 +11,14 @@ use crate::shared::{
 };
 use crate::{Event, RuntimeEvent};
 
-pub struct RuntimeEventReceiver(
-    broadcast::Receiver<Arc<RuntimeEvent>>,
-    Option<SessionSubscription>,
-);
+mod scoped;
+
+pub struct RuntimeEventReceiver(Receiver, Option<SessionSubscription>);
+
+enum Receiver {
+    Global(broadcast::Receiver<Arc<RuntimeEvent>>),
+    Session(scoped::Receiver),
+}
 
 #[derive(Clone)]
 struct SessionSubscription {
@@ -42,29 +46,47 @@ impl Drop for SessionSubscription {
 
 impl From<broadcast::Receiver<Arc<RuntimeEvent>>> for RuntimeEventReceiver {
     fn from(receiver: broadcast::Receiver<Arc<RuntimeEvent>>) -> Self {
-        Self(receiver, None)
+        Self(Receiver::Global(receiver), None)
     }
 }
 
 impl RuntimeEventReceiver {
     pub async fn recv(&mut self) -> Result<RuntimeEvent, broadcast::error::RecvError> {
-        self.0.recv().await.map(Arc::unwrap_or_clone)
+        match &mut self.0 {
+            Receiver::Global(rx) => rx.recv().await,
+            Receiver::Session(rx) => rx.recv().await,
+        }
+        .map(Arc::unwrap_or_clone)
     }
 
     pub fn try_recv(&mut self) -> Result<RuntimeEvent, broadcast::error::TryRecvError> {
-        self.0.try_recv().map(Arc::unwrap_or_clone)
+        self.try_recv_shared().map(Arc::unwrap_or_clone)
+    }
+
+    fn try_recv_shared(&mut self) -> Result<Arc<RuntimeEvent>, broadcast::error::TryRecvError> {
+        match &mut self.0 {
+            Receiver::Global(rx) => rx.try_recv(),
+            Receiver::Session(rx) => rx.try_recv(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        match &self.0 {
+            Receiver::Global(rx) => rx.len(),
+            Receiver::Session(rx) => rx.len(),
+        }
     }
 
     pub fn resubscribe(&self) -> Self {
-        Self(self.0.resubscribe(), self.1.clone())
+        let receiver = match &self.0 {
+            Receiver::Global(rx) => Receiver::Global(rx.resubscribe()),
+            Receiver::Session(rx) => Receiver::Session(rx.resubscribe()),
+        };
+        Self(receiver, self.1.clone())
     }
 }
 
@@ -93,7 +115,7 @@ struct EventState {
     tx: Option<broadcast::Sender<Arc<RuntimeEvent>>>,
     config_updates: broadcast::Sender<()>,
     timer_updates: Option<broadcast::Sender<SessionId>>,
-    sessions: std::collections::HashMap<SessionId, broadcast::Sender<Arc<RuntimeEvent>>>,
+    sessions: std::collections::HashMap<SessionId, scoped::Sender>,
     capacity: usize,
     sequence: u64,
     timers: std::collections::HashMap<SessionId, crate::TurnTimer>,
@@ -270,16 +292,16 @@ impl RuntimeEventSender {
         if let Some(session_id) = event.event.session_id() {
             if let Some(sender) = state.sessions.get(session_id) {
                 if global.is_none() {
-                    let _ = sender.send(event);
+                    sender.send(event);
                     return;
                 }
                 if sender.receiver_count() > 0 {
-                    let _ = sender.send(event.clone());
+                    sender.send(event.clone());
                 }
             }
         } else if matches!(event.event, Event::ServiceError { .. }) {
             for sender in state.sessions.values() {
-                let _ = sender.send(event.clone());
+                sender.send(event.clone());
             }
         }
         if let Some(tx) = global {
@@ -509,15 +531,14 @@ impl RuntimeEventSender {
         let receiver = match state.sessions.entry(session_id.clone()) {
             Entry::Occupied(entry) => entry.get().subscribe(),
             Entry::Vacant(entry) => {
-                let (tx, receiver) = broadcast::channel(capacity);
-                entry.insert(tx);
+                let receiver = entry.insert(scoped::Sender::new(capacity)).subscribe();
                 state.session_changed(session_id, true);
                 receiver
             }
         };
         drop(state);
         RuntimeEventReceiver(
-            receiver,
+            Receiver::Session(receiver),
             Some(SessionSubscription {
                 events: Arc::downgrade(&self.state),
                 session: session_id.clone(),
