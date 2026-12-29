@@ -815,6 +815,17 @@ impl ContextStateStore for SqliteContextStateStore {
     ) -> Result<Option<CacheObservation>> {
         let session = session_id.clone();
         let reply = reply.clone();
+        if self.database.leases().exclusive {
+            return self
+                .database
+                .transaction(move |transaction, leases| {
+                    assert_owner(transaction, leases, &session)?;
+                    layout::record_reply(transaction, &session, &reply, |connection| {
+                        layout::read_layouts(connection, &session).map(Some)
+                    })
+                })
+                .await;
+        }
         self.database
             .run(move |connection, leases| {
                 let read_layouts = layout::prepare_layouts(connection, &session);
