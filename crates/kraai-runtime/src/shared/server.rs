@@ -193,7 +193,7 @@ impl Server {
                     &Outgoing::Started(RuntimeStartupState::Failed(error)),
                 )
                 .await?;
-                bail!("Rejected runtime connection");
+                return Ok(());
             }
         };
         write_frame(stream, &Outgoing::Started(RuntimeStartupState::ready())).await?;

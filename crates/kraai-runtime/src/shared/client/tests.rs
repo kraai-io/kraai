@@ -241,3 +241,33 @@ async fn final_launcher_waits_for_the_child_status_even_after_eof() {
     exit.send(Ok(std::process::ExitStatus::default())).unwrap();
     hang_guard(shutdown).await.unwrap().unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn startup_rejection_waits_for_the_final_server_to_exit() {
+    let (mut reader, mut server) = tokio::io::duplex(256);
+    let (exit, status) = oneshot::channel();
+    let mut rejection = std::pin::pin!(finish_rejection(&mut reader, Some(status)));
+    assert!(futures::poll!(&mut rejection).is_pending());
+    write_frame(&mut server, &Outgoing::Disconnected { last: true })
+        .await
+        .unwrap();
+    assert!(futures::poll!(&mut rejection).is_pending());
+    drop(server);
+    assert!(futures::poll!(&mut rejection).is_pending());
+    exit.send(Ok(std::process::ExitStatus::default())).unwrap();
+    hang_guard(rejection).await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_rejection_leaves_a_server_with_other_clients_running() {
+    let (mut reader, mut server) = tokio::io::duplex(256);
+    let (exit, status) = oneshot::channel();
+    write_frame(&mut server, &Outgoing::Disconnected { last: false })
+        .await
+        .unwrap();
+    hang_guard(finish_rejection(&mut reader, Some(status)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(exit.is_closed());
+}

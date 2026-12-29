@@ -98,6 +98,39 @@ impl<'a> Subscriptions<'a> {
     }
 }
 
+async fn wait_for_server_exit(
+    reader: &mut (impl AsyncRead + Unpin),
+    exit: Option<ServerExit>,
+) -> Result<()> {
+    match reader.read(&mut [0]).await {
+        Ok(0) => {}
+        Ok(_) => bail!("Unexpected data after Kraai shutdown"),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(error) => return Err(error.into()),
+    }
+    if let Some(exit) = exit {
+        let status = exit
+            .await
+            .context("Lost the Kraai server exit status")?
+            .context("Could not wait for the Kraai server")?;
+        ensure!(status.success(), "Kraai server exited with {status}");
+    }
+    Ok(())
+}
+
+async fn finish_rejection(
+    reader: &mut (impl AsyncRead + Unpin),
+    exit: Option<ServerExit>,
+) -> Result<()> {
+    let Outgoing::Disconnected { last } = read_frame(reader).await? else {
+        bail!("Missing disconnect after rejected startup");
+    };
+    if last {
+        wait_for_server_exit(reader, exit).await?;
+    }
+    Ok(())
+}
+
 async fn session(
     mut stream: impl AsyncRead + AsyncWrite + Unpin + Send,
     mut commands: mpsc::Receiver<Command>,
@@ -114,17 +147,12 @@ async fn session(
     .await?;
     let (reader, mut writer) = tokio::io::split(stream);
     let reader = tokio::io::BufReader::new(reader);
-    let frames = stream::try_unfold(reader, |mut reader| async {
+    let frames = stream::try_unfold((reader, exit), |(mut reader, mut exit)| async {
         let message = super::read_buffered::<Outgoing>(&mut reader).await?;
         if matches!(message, Outgoing::Disconnected { last: true }) {
-            match reader.read(&mut [0]).await {
-                Ok(0) => {}
-                Ok(_) => bail!("Unexpected data after Kraai shutdown"),
-                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
-                Err(error) => return Err(error.into()),
-            }
+            wait_for_server_exit(&mut reader, exit.take()).await?;
         }
-        Ok::<_, color_eyre::Report>(Some((message, reader)))
+        Ok::<_, color_eyre::Report>(Some((message, (reader, exit))))
     });
     tokio::pin!(frames);
     let mut pending = HashMap::new();
@@ -182,15 +210,8 @@ async fn session(
                     let (complete, _) = pending.remove(&id).ok_or_else(|| eyre!("Unknown runtime response"))?;
                     complete(result);
                 }
-                Outgoing::Disconnected { last } => {
+                Outgoing::Disconnected { .. } => {
                     let done = closing.ok_or_else(|| eyre!("Unexpected runtime disconnect"))?;
-                    if last && let Some(exit) = exit {
-                        let status = tokio::time::timeout_at(deadline.deadline(), exit).await
-                            .context("Timed out waiting for the Kraai server to exit")?
-                            .context("Lost the Kraai server exit status")?
-                            .context("Could not wait for the Kraai server")?;
-                        ensure!(status.success(), "Kraai server exited with {status}");
-                    }
                     let _ = done.send(());
                     return Ok(());
                 }
@@ -268,7 +289,12 @@ async fn connect(options: ClientOptions) -> Result<(Stream, Option<ServerExit>)>
                     Ok(Outgoing::Started(RuntimeStartupState::Ready { .. })) => {
                         return Ok((stream, child));
                     }
-                    Ok(Outgoing::Started(RuntimeStartupState::Failed(error))) => bail!("{error}"),
+                    Ok(Outgoing::Started(RuntimeStartupState::Failed(error))) => {
+                        finish_rejection(&mut stream, child)
+                            .await
+                            .context(error.clone())?;
+                        bail!("{error}");
+                    }
                     Ok(_) => bail!("Invalid runtime handshake"),
                     Err(error)
                         if error

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdtempSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, toNamespacedPath } = require('node:path');
 const { test } = require('node:test');
@@ -73,6 +73,8 @@ test('startup failures remain observable and can be shut down', { timeout: HANG_
   const status = unwrap(await runtime.waitForStartup());
   assert.equal(typeof status.Failed, 'string');
   unwrap(await runtime.shutdown());
+  assert.equal(existsSync(join(directory, 'shared-runtime', 'pid')), false);
+  assert.equal(existsSync(join(directory, 'shared-runtime', 'key')), false);
 });
 
 test('MCP auth methods return statuses and structured errors', { timeout: HANG_TIMEOUT }, async t => {
