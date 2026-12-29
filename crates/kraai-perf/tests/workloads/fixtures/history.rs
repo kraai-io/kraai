@@ -25,7 +25,19 @@ pub(crate) async fn store(
 ) -> Result<SessionId> {
     let persistence = Persistence::open(&database(directory)).await?;
     let session = create_session(&persistence, &runtime::workspace(directory)).await?;
-    let messages = contents
+    let messages = new_messages(contents, generation);
+    persistence
+        .conversations()
+        .append_messages(&session, None, messages, None, None)
+        .await?;
+    Ok(session)
+}
+
+pub(crate) fn new_messages(
+    contents: Vec<ConversationItem>,
+    generation: Option<&MessageGeneration>,
+) -> Vec<NewMessage> {
+    contents
         .into_iter()
         .map(|content| NewMessage {
             id: MessageId::new(next_id()),
@@ -36,12 +48,7 @@ pub(crate) async fn store(
             status: MessageStatus::Complete,
             agent_profile_id: None,
         })
-        .collect();
-    persistence
-        .conversations()
-        .append_messages(&session, None, messages, None, None)
-        .await?;
-    Ok(session)
+        .collect()
 }
 
 pub(crate) async fn create_session(

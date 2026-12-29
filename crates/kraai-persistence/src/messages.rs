@@ -226,7 +226,7 @@ impl MessageStore for SqliteMessageStore {
         let consumed_queue_through = request.consumed_queue_through;
         self.database
             .run(move |connection, leases| {
-                let json: Vec<_> = messages.iter().map(serde_json::to_string).collect();
+                let mut first_json = messages.first().map(serde_json::to_string);
                 write_transaction(connection, "save_linked", |transaction| {
                     assert_owner(transaction, leases, &session.id)?;
                     let current = crate::sessions::read_session(transaction, &session.id)?;
@@ -237,7 +237,7 @@ impl MessageStore for SqliteMessageStore {
                         return Ok(false);
                     }
                     crate::sessions::assert_session_revision(current.as_ref(), &session)?;
-                    for (message, json) in messages.iter().zip(json) {
+                    for message in &messages {
                         if let Some(existing) =
                             read_message(transaction, message.id.as_str(), None)?
                         {
@@ -252,7 +252,9 @@ impl MessageStore for SqliteMessageStore {
                             "message",
                             message.id.as_str(),
                             Some(&session.id),
-                            json,
+                            first_json
+                                .take()
+                                .unwrap_or_else(|| serde_json::to_string(message)),
                         )?;
                     }
                     crate::sessions::save_session(transaction, &session)?;
