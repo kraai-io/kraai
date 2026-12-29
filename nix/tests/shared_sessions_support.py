@@ -315,6 +315,14 @@ supports_images = true
         self.assert_server()
         return client
 
+    def kill_server(self):
+        self.assert_server()
+        signal.pidfd_send_signal(self.server_fd, signal.SIGKILL)
+        assert select.select([self.server_fd], [], [], HANG_TIMEOUT)[0]
+        os.close(self.server_fd)
+        self.server_fd = None
+        self.server_pid = None
+
     def assert_server(self):
         assert self.server_pid not in [client.process.pid for client in self.clients]
         assert int(self.pid_file.read_text()) == self.server_pid

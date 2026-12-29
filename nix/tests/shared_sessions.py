@@ -145,10 +145,19 @@ def script_ownership(fixture):
 
 
 def killed_owner(fixture):
-    first = fixture.client("killed-owner")
-    second = fixture.client("replacement")
+    stop_during_script(fixture, kill_server=False)
+
+
+def killed_server(fixture):
+    stop_during_script(fixture, kill_server=True)
+
+
+def stop_during_script(fixture, kill_server):
+    first = fixture.client("owner")
     session = first.session()
-    second.load(session)
+    if not kill_server:
+        second = fixture.client("replacement")
+        second.load(session)
     runs = fixture.root / "runs.txt"
     fixture.provider.add(
         script="# timeout=20min permissions=no-sandbox\n"
@@ -159,13 +168,21 @@ def killed_owner(fixture):
     execution = running(fixture, session)
     wait_for("script side effect", lambda: runs.exists() and runs.read_text())
     assert fixture.unfinished(session)
-    first.process.kill()
-    first.process.wait(timeout=HANG_TIMEOUT)
+    if kill_server:
+        fixture.kill_server()
+        first.close()
+        second = fixture.client("fresh")
+        second.load(session)
+        expected = "interrupted"
+    else:
+        first.process.kill()
+        first.process.wait(timeout=HANG_TIMEOUT)
+        expected = "cancelled"
     fixture.idle(session)
     fixture.assert_server()
     assert len(fixture.provider.requests) == 1, fixture.provider.requests
     record = fixture.records(session, "execution")[execution["id"]]
-    assert record["phase"] == "finished" and record["status"] == "interrupted", record
+    assert record["phase"] == "finished" and record["status"] == expected, record
     assert record["result_message_id"] in fixture.records(session), record
     fixture.provider.add(text="crash-recovered")
 
@@ -221,7 +238,7 @@ def main():
     binary = os.path.abspath(sys.argv[1])
     root = Path(tempfile.mkdtemp(prefix="kraai-sessions-"))
     print(f"Testing {binary}; logs in {root}", flush=True)
-    for test in (concurrent_clients, script_ownership, killed_owner, paused_owner):
+    for test in (concurrent_clients, script_ownership, killed_owner, killed_server, paused_owner):
         started_at = time.monotonic()
         print(f"Running {test.__name__}", flush=True)
         fixture = Fixture(binary, root / test.__name__)
