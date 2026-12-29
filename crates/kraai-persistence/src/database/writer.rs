@@ -246,7 +246,10 @@ where
 
 fn commit_group(database: &Database, group: &mut Vec<(&'static str, Box<dyn Write>)>) {
     let grouped = group.len() > 1;
-    let name = if grouped { "group_commit" } else { group[0].0 };
+    let name = match group.as_slice() {
+        [(name, _)] => *name,
+        _ => "group_commit",
+    };
     let dequeue = queued_at();
     let mut timings = Vec::new();
     let commit = database.with_writer(|connection, leases| {

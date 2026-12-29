@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use baseline_perf::section;
 use color_eyre::eyre::{self, OptionExt, Result, bail, ensure};
@@ -83,11 +83,16 @@ async fn type_with_background_agents() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "streams 64 background sessions, run alone with --ignored --nocapture"]
 async fn while_many_background_agents_stream() -> Result<()> {
-    hang_guard(measure_loaded_typing()).await?
+    hang_guard(measure_loaded_typing::<64>(false)).await?
 }
 
-async fn measure_loaded_typing() -> Result<()> {
-    const AGENTS: usize = 64;
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "types for ten seconds with 256 streams producing 40 small deltas per second each"]
+async fn sustained_typing() -> Result<()> {
+    hang_guard(measure_loaded_typing::<256>(true)).await?
+}
+
+async fn measure_loaded_typing<const AGENTS: usize>(paced: bool) -> Result<()> {
     const SAMPLES: usize = 256;
 
     let directory = fixtures::directory()?;
@@ -100,15 +105,29 @@ async fn measure_loaded_typing() -> Result<()> {
         let stop = stop.clone();
         let mut notify = Some(ready.clone());
         streams.spawn(async move {
-            let chunk = text::markdown(256);
+            let chunk = if paced {
+                String::new()
+            } else {
+                text::markdown(256)
+            };
+            let mut ticks = tokio::time::interval_at(
+                tokio::time::Instant::now()
+                    + Duration::from_micros((25_000 * index / AGENTS) as u64),
+                Duration::from_millis(25),
+            );
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut expected = SHOWN.to_string();
             let mut markers = Vec::new();
             while !stop.is_cancelled() {
+                if paced {
+                    ticks.tick().await;
+                }
                 let marker = conversation::mark(markers.len() * AGENTS + index);
                 let delta = format!("{chunk}{marker}");
+                let sent = Instant::now();
                 agent.send.try_send(Delta::new(&delta))?;
                 agent.wait_for(marker).await?;
-                markers.push(Instant::now());
+                markers.push((Instant::now(), sent.elapsed().as_micros()));
                 expected.push_str(&delta);
                 if let Some(ready) = notify.take() {
                     ready.try_send(())?;
@@ -126,26 +145,31 @@ async fn measure_loaded_typing() -> Result<()> {
     }
 
     let mut latency = Vec::with_capacity(SAMPLES);
-    let (start, end) = section(|| {
-        let start = Instant::now();
-        for key in (FIRST_KEY..).take(SAMPLES) {
-            ensure!(start.elapsed() < HANG_TIMEOUT, "Typing timed out");
-            let pressed = Instant::now();
-            terminal.type_and_wait(key)?;
-            latency.push(pressed.elapsed().as_micros());
+    let start = Instant::now();
+    for key in (FIRST_KEY..).take(SAMPLES) {
+        ensure!(start.elapsed() < HANG_TIMEOUT, "Typing timed out");
+        if paced {
+            tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        eyre::Ok((start, Instant::now()))
-    })?;
+        let pressed = Instant::now();
+        section(|| terminal.type_and_wait(key))?;
+        latency.push(pressed.elapsed().as_micros());
+    }
+    let end = Instant::now();
     stop.cancel();
     terminal.terminate()?;
 
     let mut progress = Vec::with_capacity(AGENTS);
+    let mut delivery = Vec::new();
     while let Some(result) = streams.join_next().await {
         let (agent, expected, markers) = result??;
-        let observed = markers
-            .into_iter()
-            .filter(|at| (start..end).contains(at))
-            .count();
+        let previous = delivery.len();
+        delivery.extend(
+            markers
+                .into_iter()
+                .filter_map(|(at, elapsed)| (start..end).contains(&at).then_some(elapsed)),
+        );
+        let observed = delivery.len() - previous;
         ensure!(
             observed > 0,
             "Session {} stalled during typing",
@@ -155,6 +179,7 @@ async fn measure_loaded_typing() -> Result<()> {
         agent.verify(&handle, &expected).await?;
     }
     runtime::shutdown(handle).await?;
+    delivery.sort_unstable();
     latency.sort_unstable();
     let percentile = |p: usize| latency[(latency.len() * p).div_ceil(100) - 1];
     println!(
@@ -163,6 +188,7 @@ async fn measure_loaded_typing() -> Result<()> {
             "agents": progress.len(),
             "markers_during_typing": progress.iter().sum::<usize>(),
             "min_markers_per_agent": progress.iter().min(),
+            "delivery_p95_us": delivery[(delivery.len() * 95).div_ceil(100) - 1],
             "typing_ms": end.duration_since(start).as_millis(),
             "key_us": {
                 "n": latency.len(), "p50": percentile(50), "p95": percentile(95),

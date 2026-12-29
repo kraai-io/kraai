@@ -52,6 +52,70 @@ async fn pooled_sessions() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires kraai-acp from this build on PATH, measures 128 packaged frontends"]
+async fn packaged_frontends() -> Result<()> {
+    const COUNT: usize = 128;
+    let root = fixtures::directory()?;
+    let directory = root.path();
+    let workspace = runtime::workspace(directory);
+    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES)?;
+    runtime::prepare(directory, &server.url)?;
+    let layout = Layout::SharedServer;
+    let launcher = hang_guard(Agent::start(directory, &workspace, layout, None)).await??;
+    let pid = layout.server_pid(directory, std::slice::from_ref(&launcher))?;
+    let start = Instant::now();
+    let mut agents = hang_guard(try_join_all((0..COUNT).map(|_| {
+        let mut command = Command::new("kraai-acp");
+        command
+            .arg("--provider-config")
+            .arg(kraai_perf::provider_config(directory))
+            .arg("--storage-root")
+            .arg(kraai_perf::storage(directory))
+            .args([
+                "--provider",
+                model::PROVIDER,
+                "--model",
+                model::MODEL,
+                "--agent-profile",
+                kraai_perf::PROFILE,
+            ])
+            .env("KRAAI_MCP_CONFIG", directory.join("mcp.toml"))
+            .env("HOME", kraai_perf::home(directory))
+            .current_dir(&workspace)
+            .kill_on_drop(true);
+        Agent::launch(command, &workspace, true)
+    })))
+    .await??;
+    let startup = start.elapsed();
+    for round in 0..ROUNDS {
+        let responses = hang_guard(try_join_all(
+            agents.iter_mut().map(|agent| agent.prompt(round)),
+        ))
+        .await??;
+        ensure!(
+            responses.iter().all(|text| text == &reply),
+            "Incomplete reply"
+        );
+    }
+    let idle = idle(&agents, pid).await?;
+    ensure!(
+        layout.server_pid(directory, &agents)? == pid,
+        "Server changed"
+    );
+    ensure!(
+        server.arrivals().await.len() == COUNT * ROUNDS,
+        "Wrong request count"
+    );
+    hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;
+    hang_guard(launcher.stop()).await??;
+    println!(
+        "{}",
+        json!({"frontends": COUNT, "startup_ms": startup.as_millis(), "idle": idle})
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_runtime() -> Result<()> {
     const COUNT: usize = 128;
     let root = fixtures::directory()?;
@@ -283,7 +347,7 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
     Ok(())
 }
 
-async fn multiplex(
+pub(super) async fn multiplex(
     agent: &mut Agent,
     sessions: &[String],
     round: usize,
@@ -330,7 +394,7 @@ async fn multiplex(
     Ok(results)
 }
 
-fn distribution(mut values: Vec<u128>) -> Value {
+pub(super) fn distribution(mut values: Vec<u128>) -> Value {
     values.sort_unstable();
     let percentile = |p: usize| values[(values.len() * p).div_ceil(100) - 1];
     json!({"n":values.len(),"p50":percentile(50),"p95":percentile(95),"p99":percentile(99),"max":values.last()})

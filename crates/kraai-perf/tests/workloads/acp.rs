@@ -14,7 +14,9 @@ use tokio_util::either::Either;
 use crate::fixtures::model::{self, ModelServer, Reply};
 use crate::fixtures::{self, runtime};
 
+mod direct;
 mod mixed;
+mod reconnect;
 mod scale;
 
 const AGENTS: usize = 16;
@@ -95,6 +97,71 @@ async fn shared_database() -> Result<()> {
 #[tokio::test]
 async fn shared_server() -> Result<()> {
     run(4, Layout::SharedServer).await
+}
+
+#[tokio::test]
+async fn shared_usage_accounting() -> Result<()> {
+    use kraai_types::{ModelId, ProviderId, SessionId};
+
+    const COUNT: usize = 8;
+    let root = fixtures::directory()?;
+    let directory = root.path();
+    let workspace = runtime::workspace(directory);
+    let replies = (0..COUNT * ROUNDS)
+        .map(|_| Reply::MeteredText("done".into()))
+        .collect();
+    let server = ModelServer::start(replies)?;
+    runtime::prepare(directory, &server.url)?;
+    let mut agent = hang_guard(Agent::start(
+        directory,
+        &workspace,
+        Layout::OneSharedClient,
+        None,
+    ))
+    .await??;
+    let sessions = mixed::open_sessions(&mut agent, &workspace, COUNT).await?;
+    for round in 0..ROUNDS {
+        let responses = section_async(hang_guard(scale::multiplex(
+            &mut agent,
+            &sessions,
+            round,
+            std::time::Instant::now(),
+        )))
+        .await??;
+        ensure!(
+            responses.iter().all(|(text, _, _)| text == "done"),
+            "Wrong response"
+        );
+    }
+    hang_guard(agent.stop()).await??;
+    let store =
+        kraai_persistence::Persistence::open(&fixtures::history::database(directory)).await?;
+    for session in sessions {
+        let id = SessionId::new(session);
+        let requests = store.usage().load(&id).await?;
+        ensure!(
+            requests.len() == ROUNDS
+                && requests.values().all(|request| {
+                    request.usage.as_ref().is_some_and(|usage| {
+                        usage.cache_read_tokens == 1024 && usage.total_tokens == 2080
+                    })
+                }),
+            "Missing token usage for {id}"
+        );
+        let context = store.context().load(&id).await?;
+        let measured = context
+            .layouts(
+                &ProviderId::new(model::PROVIDER),
+                &ModelId::new(model::MODEL),
+            )
+            .and_then(|layout| layout.measured.as_ref())
+            .ok_or_eyre("No cache observation")?;
+        ensure!(
+            requests.contains_key(&measured.reply),
+            "Usage from another session"
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -275,7 +342,11 @@ impl Agent {
             .env("HOME", kraai_perf::home(directory))
             .current_dir(workspace)
             .kill_on_drop(true);
-        let (child, input, output) = if layout == Layout::SocketClients {
+        Self::launch(command, workspace, layout == Layout::SocketClients).await
+    }
+
+    async fn launch(mut command: Command, workspace: &Path, sockets: bool) -> Result<Self> {
+        let (child, input, output) = if sockets {
             let (input, stdin) = socket_pair()?;
             let (output, stdout) = socket_pair()?;
             let child = command.stdin(stdin).stdout(stdout).spawn()?;

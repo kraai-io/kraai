@@ -33,6 +33,7 @@ impl Delta {
 
 pub(crate) enum Reply {
     Text(String),
+    MeteredText(String),
     Script(String),
     Unfinished {
         text: String,
@@ -123,6 +124,16 @@ impl Rendered {
             Reply::Text(text) => {
                 push_text(&mut events, &text, chunk_size);
                 push_end(&mut events, "stop");
+            }
+            Reply::MeteredText(text) => {
+                push_text(&mut events, &text, chunk_size);
+                push_event(&mut events, &json!({}), Some("stop"));
+                let usage = json!({
+                    "choices": [],
+                    "usage": {"prompt_tokens": 2048, "completion_tokens": 32,
+                              "prompt_tokens_details": {"cached_tokens": 1024}}
+                });
+                events.push_str(&format!("data: {usage}\n\ndata: [DONE]\n\n"));
             }
             Reply::Script(input) => {
                 let arguments = json!({"input": input}).to_string();
