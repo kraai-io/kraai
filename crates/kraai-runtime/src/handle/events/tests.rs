@@ -74,7 +74,11 @@ fn scoped_channels_preserve_order_and_release_detached_sessions() {
     let global_event = global.0.try_recv().unwrap();
     assert!(Arc::ptr_eq(&scoped_event, &global_event));
     assert!(sender.state.lock().unwrap().timer_updates.is_none());
+    let other = first.resubscribe();
     drop(first);
+    assert!(sender.has_session_subscribers(&SessionId::new("first")));
+    drop(other);
+    assert!(sender.state.lock().unwrap().sessions.is_empty());
     let _second = sender.subscribe_session(&SessionId::new("second"));
     let state = sender
         .state

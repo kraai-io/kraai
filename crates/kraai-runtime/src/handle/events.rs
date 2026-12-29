@@ -11,11 +11,40 @@ use crate::shared::{
 };
 use crate::{Event, RuntimeEvent};
 
-pub struct RuntimeEventReceiver(broadcast::Receiver<Arc<RuntimeEvent>>);
+pub struct RuntimeEventReceiver(
+    broadcast::Receiver<Arc<RuntimeEvent>>,
+    Option<SessionSubscription>,
+);
+
+#[derive(Clone)]
+struct SessionSubscription {
+    events: std::sync::Weak<Mutex<EventState>>,
+    session: SessionId,
+}
+
+impl Drop for SessionSubscription {
+    fn drop(&mut self) {
+        let Some(events) = self.events.upgrade() else {
+            return;
+        };
+        let mut state = events.lock().unwrap_or_else(PoisonError::into_inner);
+        if state
+            .sessions
+            .get(&self.session)
+            .is_some_and(|tx| tx.receiver_count() == 0)
+        {
+            state.sessions.remove(&self.session);
+            if let Some(changed) = &state.interest_changed {
+                changed.send_replace(());
+            }
+        }
+        drop(state);
+    }
+}
 
 impl From<broadcast::Receiver<Arc<RuntimeEvent>>> for RuntimeEventReceiver {
     fn from(receiver: broadcast::Receiver<Arc<RuntimeEvent>>) -> Self {
-        Self(receiver)
+        Self(receiver, None)
     }
 }
 
@@ -37,7 +66,7 @@ impl RuntimeEventReceiver {
     }
 
     pub fn resubscribe(&self) -> Self {
-        self.0.resubscribe().into()
+        Self(self.0.resubscribe(), self.1.clone())
     }
 }
 
@@ -405,12 +434,7 @@ impl RuntimeEventSender {
         let interest = Interest {
             global: state.tx.as_ref().is_some_and(|tx| watch(tx, &drops)),
             config: watch(&state.config_updates, &drops),
-            sessions: state
-                .sessions
-                .iter()
-                .filter(|(_, sender)| watch(sender, &drops))
-                .map(|(id, _)| id.clone())
-                .collect(),
+            sessions: state.sessions.keys().cloned().collect(),
         };
         drop(state);
         (interest, changed, drops)
@@ -447,20 +471,26 @@ impl RuntimeEventSender {
     }
 
     pub(crate) fn subscribe_session(&self, session_id: &SessionId) -> RuntimeEventReceiver {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some(changed) = &state.interest_changed {
-            changed.send_replace(());
-        }
-        state
-            .sessions
-            .retain(|_, sender| sender.receiver_count() > 0);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let capacity = state.capacity;
-        state
+        let tx = state
             .sessions
             .entry(session_id.clone())
-            .or_insert_with(|| broadcast::channel(capacity).0)
-            .subscribe()
-            .into()
+            .or_insert_with(|| broadcast::channel(capacity).0);
+        let receiver = tx.subscribe();
+        if tx.receiver_count() == 1
+            && let Some(changed) = &state.interest_changed
+        {
+            changed.send_replace(());
+        }
+        drop(state);
+        RuntimeEventReceiver(
+            receiver,
+            Some(SessionSubscription {
+                events: Arc::downgrade(&self.state),
+                session: session_id.clone(),
+            }),
+        )
     }
 
     #[cfg(test)]
