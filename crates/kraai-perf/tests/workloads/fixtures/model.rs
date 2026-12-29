@@ -63,8 +63,11 @@ impl ModelServer {
         Self::listen(move |_| replies.pop_front()).await
     }
 
-    pub(crate) async fn responding(reply: fn(&str) -> Reply) -> Result<Self> {
-        Self::listen(move |request| Some(Rendered::new(reply(request), DELTA_BYTES))).await
+    pub(crate) async fn responding(
+        mut reply: impl FnMut(&str) -> Option<Reply> + Send + 'static,
+    ) -> Result<Self> {
+        Self::listen(move |request| reply(request).map(|reply| Rendered::new(reply, DELTA_BYTES)))
+            .await
     }
 
     async fn listen(
@@ -78,6 +81,7 @@ impl ModelServer {
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
+                while connections.try_join_next().is_some() {}
                 connections.spawn(serve(stream, replies.clone(), received.clone()));
             }
         });

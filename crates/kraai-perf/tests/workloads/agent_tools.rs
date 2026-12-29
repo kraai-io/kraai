@@ -91,12 +91,17 @@ async fn prepare(directory: &Path, count: usize) -> Result<Vec<SessionId>> {
 async fn run(count: usize) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
-    let server = ModelServer::responding(|request| {
-        if request.contains("\"tool_call_id\"") {
+    let mut remaining = count * 2;
+    let server = ModelServer::responding(move |request| {
+        remaining = remaining.checked_sub(1)?;
+        if !request.contains(REVIEW) {
+            return None;
+        }
+        Some(if request.contains("\"tool_call_id\"") {
             Reply::Text(DONE.into())
         } else {
             Reply::Script(SCRIPT.into())
-        }
+        })
     })
     .await?;
     runtime::prepare(directory, &server.url)?;
