@@ -54,7 +54,7 @@ impl RuntimeEventReceiver {
     pub async fn recv(&mut self) -> Result<RuntimeEvent, broadcast::error::RecvError> {
         match &mut self.0 {
             Receiver::Global(rx) => rx.recv().await,
-            Receiver::Session(rx) => rx.recv().await,
+            Receiver::Session(rx) => tokio::task::coop::cooperative(rx.recv()).await,
         }
         .map(Arc::unwrap_or_clone)
     }

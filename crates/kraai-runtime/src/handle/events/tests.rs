@@ -375,3 +375,28 @@ fn remote_service_warnings_only_reach_global_subscribers() {
     });
     assert_eq!(scoped.try_recv().unwrap().sequence, 2);
 }
+
+#[tokio::test]
+async fn scoped_backlogs_yield_to_other_sessions_before_draining() {
+    let sender = RuntimeEventSender::new(1024);
+    let session = SessionId::new("busy");
+    let mut receiver = sender.subscribe_session(&session);
+    for _ in 0..1024 {
+        sender.send(Event::HistoryUpdated {
+            session_id: session.clone(),
+        });
+    }
+    let progress = std::cell::Cell::new(0);
+    let (_, observed) = tokio::join!(
+        biased;
+        async {
+            while !receiver.is_empty() {
+                receiver.recv().await.unwrap();
+                progress.set(progress.get() + 1);
+            }
+        },
+        async { progress.get() },
+    );
+    assert_eq!(progress.get(), 1024);
+    assert!(observed < progress.get());
+}
