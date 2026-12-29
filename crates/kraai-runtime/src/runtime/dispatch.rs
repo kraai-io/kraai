@@ -427,17 +427,15 @@ impl RuntimeCore {
                             }
                         })
                         .collect();
-                    let foreign = if self.session_store.exclusive() {
-                        HashMap::new()
-                    } else {
-                        self.session_store.foreign_session_activity().await?
-                    };
-                    for session in &mut sessions {
-                        if let Some(activity) = foreign.get(&session.id) {
-                            session.profile_locked = true;
-                            session.is_running = true;
-                            session.waiting_for_approval = activity.awaiting_approval;
-                            session.is_streaming = activity.streaming;
+                    if !self.session_store.exclusive() {
+                        let foreign = self.session_store.foreign_session_activity().await?;
+                        for session in &mut sessions {
+                            if let Some(activity) = foreign.get(&session.id) {
+                                session.profile_locked = true;
+                                session.is_running = true;
+                                session.waiting_for_approval = activity.awaiting_approval;
+                                session.is_streaming = activity.streaming;
+                            }
                         }
                     }
                     sessions.retain(|session| {

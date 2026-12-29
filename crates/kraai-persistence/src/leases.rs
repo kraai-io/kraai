@@ -437,8 +437,15 @@ impl SqliteSessionStore {
             .await
     }
 
-    pub async fn save_turn_timer(&self, session_id: &SessionId, turn_timer: String) -> Result<()> {
+    pub async fn save_turn_timer(
+        &self,
+        session_id: &SessionId,
+        capture: impl FnOnce() -> Result<Option<String>> + Send,
+    ) -> Result<()> {
         let Some(expected) = self.database.leases().get(session_id) else {
+            return Ok(());
+        };
+        let Some(turn_timer) = capture()? else {
             return Ok(());
         };
         let session = session_id.clone();

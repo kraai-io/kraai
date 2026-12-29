@@ -25,7 +25,7 @@ async fn a_batch_matches_single_observations_and_keeps_an_unreadable_row_to_itse
     }
     owner
         .sessions()
-        .save_turn_timer(running, "timer".into())
+        .save_turn_timer(running, || Ok(Some("timer".into())))
         .await
         .unwrap();
     owner

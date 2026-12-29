@@ -35,34 +35,60 @@ impl RuntimeCore {
     }
 
     pub(crate) fn spawn_turn_timer_persistence(&self) -> JoinHandle<()> {
+        use futures::StreamExt;
+
         let runtime = self.clone();
         let mut timers = self.event_tx.subscribe_timers();
         tokio::spawn(async move {
             loop {
-                let sessions = match timers.recv().await {
-                    Ok(session_id) => vec![session_id],
+                let first = timers.recv().await;
+                let sessions = match first {
+                    Ok(session) if runtime.session_store.exclusive() => {
+                        let mut batch = vec![session];
+                        for _ in 1..32 {
+                            match timers.try_recv() {
+                                Ok(session) => batch.push(session),
+                                Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                                    batch = runtime.session_store.owned_sessions();
+                                    break;
+                                }
+                                Err(
+                                    broadcast::error::TryRecvError::Empty
+                                    | broadcast::error::TryRecvError::Closed,
+                                ) => break,
+                            }
+                        }
+                        batch.sort_unstable();
+                        batch.dedup();
+                        batch
+                    }
+                    Ok(session) => vec![session],
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         runtime.session_store.owned_sessions()
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
-                for session_id in sessions {
-                    let timer = runtime.event_tx.turn_snapshot(&session_id).timer;
-                    let saved = match serde_json::to_string(&timer) {
-                        Ok(timer) => {
-                            runtime
-                                .session_store
-                                .save_turn_timer(&session_id, timer)
-                                .await
-                        }
-                        Err(error) => Err(error.into()),
-                    };
-                    if let Err(error) = saved {
-                        tracing::warn!(%session_id, error = %format!("{error:#}"), "Unable to save turn timer");
-                    }
-                }
+                futures::stream::iter(sessions)
+                    .for_each_concurrent(32, |session| runtime.persist_timer(session))
+                    .await;
             }
         })
+    }
+
+    async fn persist_timer(&self, session_id: SessionId) {
+        let store = &self.session_store;
+        let saved = store
+            .save_turn_timer(&session_id, || {
+                let timer = self.event_tx.turn_snapshot(&session_id).timer;
+                if store.exclusive() && timer.elapsed(Instant::now()).is_none() {
+                    return Ok(None);
+                }
+                Ok(Some(serde_json::to_string(&timer)?))
+            })
+            .await;
+        if let Err(error) = saved {
+            tracing::warn!(%session_id, error = %format!("{error:#}"), "Unable to save turn timer");
+        }
     }
 
     pub(crate) fn spawn_lease_heartbeat(&self) -> JoinHandle<()> {
