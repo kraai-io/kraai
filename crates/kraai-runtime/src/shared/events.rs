@@ -14,10 +14,10 @@ const FRAME_COST: usize = QUEUE_BUDGET / 1024;
 
 pub(super) struct Queued {
     pub(super) message: Outgoing,
-    _credit: Credit,
+    pub(super) credit: Credit,
 }
 
-struct Credit {
+pub(super) struct Credit {
     available: Arc<AtomicUsize>,
     cost: usize,
 }
@@ -35,6 +35,7 @@ pub(crate) struct Sink {
     pub(super) open_sessions_only: bool,
     output: mpsc::Sender<Queued>,
     credit: Arc<AtomicUsize>,
+    large_slot: Arc<AtomicUsize>,
     pub(super) closed: CancellationToken,
 }
 
@@ -45,6 +46,7 @@ impl Sink {
             open_sessions_only,
             output,
             credit: Arc::new(AtomicUsize::new(QUEUE_BUDGET)),
+            large_slot: Arc::new(AtomicUsize::new(1)),
             closed: CancellationToken::new(),
         };
         (Arc::new(sink), messages)
@@ -56,8 +58,15 @@ impl Sink {
     }
 
     fn enqueue_with_cost(&self, message: Outgoing, cost: usize) -> bool {
-        if self
-            .credit
+        if cost > super::MAX_FRAME {
+            return false;
+        }
+        let (available, cost) = if cost > QUEUE_BUDGET / 2 {
+            (&self.large_slot, 1)
+        } else {
+            (&self.credit, cost)
+        };
+        if available
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
                 remaining.checked_sub(cost)
             })
@@ -66,15 +75,10 @@ impl Sink {
             return false;
         }
         let credit = Credit {
-            available: self.credit.clone(),
+            available: available.clone(),
             cost,
         };
-        self.output
-            .try_send(Queued {
-                message,
-                _credit: credit,
-            })
-            .is_ok()
+        self.output.try_send(Queued { message, credit }).is_ok()
     }
 
     fn send(&self, event: &Arc<RuntimeEvent>) {

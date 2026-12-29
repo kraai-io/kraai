@@ -128,11 +128,13 @@ async fn send_output(
 ) -> Result<()> {
     const MAX_BATCH: usize = 64 * 1024;
     let mut data = Vec::new();
+    let mut credits = Vec::new();
     while let Some(first) = messages.recv().await {
         data.clear();
         let mut charge = 0;
         let mut next = Some(first);
-        while let Some(Queued { message, .. }) = next {
+        while let Some(Queued { message, credit }) = next {
+            credits.push(credit);
             super::append_frame(&mut data, &message)?;
             charge += response_charge(&message);
             if data.len() >= MAX_BATCH {
@@ -142,6 +144,7 @@ async fn send_output(
         }
         writer.write_all(&data).await?;
         writer.flush().await?;
+        credits.clear();
         if charge > 0 {
             budget.add_permits(charge);
         }

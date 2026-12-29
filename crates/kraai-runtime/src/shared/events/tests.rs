@@ -177,3 +177,48 @@ fn large_messages_and_scripts_consume_queue_credit_by_retained_capacity() {
         assert_eq!(sink.credit.load(Ordering::Relaxed), QUEUE_BUDGET);
     }
 }
+
+#[test]
+fn a_large_prompt_leaves_room_for_normal_events_but_cannot_pile_up() {
+    use kraai_types::{ConversationItem, Message, MessageId, MessageStatus};
+
+    let session_id = SessionId::new("session");
+    let prompt = Arc::new(RuntimeEvent {
+        sequence: 2,
+        event: Event::MessageUpserted {
+            session_id: session_id.clone(),
+            message: Box::new(Message {
+                id: MessageId::new("prompt"),
+                parent_id: None,
+                content: ConversationItem::User {
+                    content: "a".repeat(QUEUE_BUDGET + 1).into(),
+                },
+                status: MessageStatus::Complete,
+                agent_profile_id: None,
+                generation: None,
+            }),
+        },
+    });
+    let (sink, mut reader) = Sink::channel(false);
+    sink.send(&Arc::new(RuntimeEvent {
+        sequence: 1,
+        event: Event::ConfigLoaded,
+    }));
+    sink.send(&prompt);
+    sink.send(&Arc::new(RuntimeEvent {
+        sequence: 3,
+        event: Event::TurnCompleted { session_id },
+    }));
+    assert!(!sink.closed.is_cancelled());
+    for expected in 1..=3 {
+        assert!(
+            matches!(reader.try_recv().unwrap().message, Outgoing::Event(event) if event.sequence == expected)
+        );
+    }
+    assert_eq!(sink.credit.load(Ordering::Relaxed), QUEUE_BUDGET);
+    sink.send(&prompt);
+    assert!(!sink.closed.is_cancelled());
+    sink.send(&prompt);
+    assert!(sink.closed.is_cancelled());
+    assert_eq!(reader.len(), 1);
+}

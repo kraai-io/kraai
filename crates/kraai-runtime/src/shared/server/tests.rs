@@ -202,3 +202,39 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
         matches!(ui.try_recv().map(|frame| frame.message), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
     );
 }
+
+#[tokio::test]
+async fn oversized_credit_is_held_until_the_socket_write_completes() {
+    use crate::{Event, RuntimeEvent};
+
+    let (output, mut messages) = Sink::channel(false);
+    let mut delta = String::with_capacity(33 * 1024 * 1024);
+    delta.push_str("small wire representation");
+    let event = Arc::new(RuntimeEvent {
+        sequence: 1,
+        event: Event::ItemDelta {
+            session_id: kraai_types::SessionId::new("session"),
+            message_id: "message".into(),
+            item_index: 0,
+            delta,
+        },
+    });
+    let enqueue = || output.enqueue(Outgoing::Event(event.clone()));
+    assert!(enqueue());
+    let (mut writer, mut reader) = tokio::io::duplex(1);
+    let budget = Semaphore::new(0);
+    let mut sending = std::pin::pin!(send_output(&mut writer, &mut messages, &budget));
+    assert!(futures::poll!(&mut sending).is_pending());
+    assert!(!enqueue());
+    let frame = hang_guard(async {
+        tokio::select! {
+            frame = super::super::read_frame::<Outgoing>(&mut reader) => frame.unwrap(),
+            result = &mut sending => panic!("unexpected writer exit: {result:?}"),
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(frame, Outgoing::Event(received) if received.sequence == 1));
+    assert!(futures::poll!(&mut sending).is_pending());
+    assert!(enqueue());
+}
