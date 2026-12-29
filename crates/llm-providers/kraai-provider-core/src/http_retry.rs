@@ -99,6 +99,23 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = reqwest::Result<Response>>,
 {
+    send_with_checked_retry(operation, policy, request_context, || {
+        let attempt = send();
+        async move { Ok(attempt.await) }
+    })
+    .await
+}
+
+pub async fn send_with_checked_retry<F, Fut>(
+    operation: &'static str,
+    policy: &HttpRetryPolicy,
+    request_context: &ProviderRequestContext,
+    mut send: F,
+) -> color_eyre::Result<Response>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = color_eyre::Result<reqwest::Result<Response>>>,
+{
     let started = Instant::now();
     let max_attempts = policy
         .max_attempts
@@ -133,7 +150,7 @@ where
             observer.before_attempt(unpriced_prior_attempts).await?;
         }
         let attempt_started = Instant::now();
-        match send().await {
+        match send().await? {
             Ok(response) => {
                 let status = response.status();
                 let (response, is_rate_limit, retry_after) = match status {

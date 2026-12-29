@@ -52,7 +52,8 @@ pub use error::{
 pub use rate_limit::embedded_retry_after;
 
 pub use http_retry::{
-    DEFAULT_HTTP_RETRY_POLICY, HttpRetryPolicy, ProviderCooldown, send_with_retry,
+    DEFAULT_HTTP_RETRY_POLICY, HttpRetryPolicy, ProviderCooldown, send_with_checked_retry,
+    send_with_retry,
 };
 pub use manager::ProviderManager;
 pub use model_discovery::DiscoveredModelOptions;

@@ -781,3 +781,28 @@ fn auth_replacement_restricts_existing_public_permissions() {
     );
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[tokio::test]
+async fn a_delayed_attempt_uses_refreshed_auth_but_never_changes_accounts() {
+    let controller = auth_controller();
+    let same_account = || stored_auth("test@example.com", "pro", "first", unix_now());
+    controller
+        .replace_auth_for_test(same_account())
+        .await
+        .unwrap();
+    let mut pending = controller.get_request_auth().await.unwrap();
+    let refreshed = same_account();
+    let generation = refreshed.generation.clone();
+    controller.replace_auth_for_test(refreshed).await.unwrap();
+    controller.check_attempt(&mut pending).await.unwrap();
+    assert_eq!(pending.generation, generation);
+
+    controller.logout().await.unwrap();
+    assert!(controller.check_attempt(&mut pending).await.is_err());
+    controller
+        .replace_auth_for_test(stored_auth("other@example.com", "pro", "other", unix_now()))
+        .await
+        .unwrap();
+    assert!(controller.check_attempt(&mut pending).await.is_err());
+    assert_eq!(pending.account_id(), "first");
+}
