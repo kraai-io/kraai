@@ -149,11 +149,33 @@ async fn model_fixture(count: usize, chunk_size: usize) -> Result<(String, Model
     ))
 }
 
+#[tokio::test]
+async fn prompts_with_large_catalog() -> Result<()> {
+    run_with_catalog(4, Layout::SharedServer, 1024).await
+}
+
 async fn run(count: usize, layout: Layout) -> Result<()> {
+    run_with_catalog(count, layout, 0).await
+}
+
+async fn run_with_catalog(count: usize, layout: Layout, extra_models: usize) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
     let (reply, server) = model_fixture(count, model::DELTA_BYTES).await?;
     let homes = layout.prepare(directory, count, &server.url)?;
+    if extra_models > 0 {
+        use std::io::Write;
+        let mut config = std::fs::OpenOptions::new()
+            .append(true)
+            .open(kraai_perf::provider_config(&homes[0]))?;
+        for index in 0..extra_models {
+            writeln!(
+                config,
+                "\n[[model]]\nid = \"catalog-{index}\"\nprovider_id = \"{}\"",
+                model::PROVIDER
+            )?;
+        }
+    }
     let workspace = directory.join("work");
     std::fs::create_dir(&workspace)?;
     let mut agents = hang_guard(try_join_all(
@@ -163,6 +185,12 @@ async fn run(count: usize, layout: Layout) -> Result<()> {
     ))
     .await??;
     let pid = layout.server_pid(&homes[0], &agents)?;
+    ensure!(
+        agents
+            .iter()
+            .all(|agent| agent.model_count == extra_models + 1),
+        "ACP did not load the complete model catalog"
+    );
     for round in 0..ROUNDS {
         let responses = section_async(hang_guard(try_join_all(
             agents.iter_mut().map(|agent| agent.prompt(round)),
@@ -192,6 +220,7 @@ struct Agent {
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
     session: String,
+    model_count: usize,
     first_text: Option<std::time::Instant>,
 }
 
@@ -226,6 +255,7 @@ impl Agent {
             output: BufReader::new(child.stdout.take().ok_or_eyre("Missing ACP stdout")?).lines(),
             child,
             session: String::new(),
+            model_count: 0,
             first_text: None,
         };
         agent
@@ -243,6 +273,12 @@ impl Agent {
         let (result, _) = self
             .request(id, "session/new", json!({"cwd":workspace,"mcpServers":[]}))
             .await?;
+        self.model_count = result["configOptions"]
+            .as_array()
+            .and_then(|options| options.iter().find(|option| option["id"] == "model"))
+            .and_then(|option| option["options"].as_array())
+            .ok_or_eyre("Missing ACP model choices")?
+            .len();
         Ok(result["sessionId"]
             .as_str()
             .ok_or_eyre("Missing ACP session ID")?

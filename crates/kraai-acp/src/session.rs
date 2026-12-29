@@ -155,31 +155,12 @@ pub(crate) fn runtime_id(id: &acp::SessionId) -> Result<SessionId> {
     SessionId::try_new(id.0.as_ref()).map_err(error::invalid)
 }
 
-pub(crate) async fn selected_model(runtime: &RuntimeHandle, id: &SessionId) -> Result<Model> {
-    let models = runtime.list_models().await.map_err(error::runtime)?;
-    selected_model_with_models(runtime, id, &models).await
-}
-
-pub(crate) async fn selected_model_with_models(
-    runtime: &RuntimeHandle,
-    id: &SessionId,
-    models: &HashMap<String, Vec<kraai_runtime::Model>>,
-) -> Result<Model> {
-    let mut selected = runtime
+async fn saved_model(runtime: &RuntimeHandle, id: &SessionId) -> Result<Model> {
+    let selected = runtime
         .get_session_model(id.clone())
         .await
         .map_err(error::runtime)?
         .ok_or_else(|| error::internal("Session has no selected model"))?;
-    if let Some(model) = models
-        .get(selected.provider_id.as_str())
-        .and_then(|models| {
-            models
-                .iter()
-                .find(|model| model.id == selected.model_id.as_str())
-        })
-    {
-        kraai_types::reconcile_model_option_values(&model.options, &mut selected.options);
-    }
     Ok(Model {
         provider: selected.provider_id.to_string(),
         model: selected.model_id.to_string(),
@@ -187,7 +168,34 @@ pub(crate) async fn selected_model_with_models(
     })
 }
 
+pub(crate) async fn selected_model(runtime: &RuntimeHandle, id: &SessionId) -> Result<Model> {
+    let mut selected = saved_model(runtime, id).await?;
+    if !selected.options.is_empty() {
+        selected.reconcile(&runtime.list_models().await.map_err(error::runtime)?);
+    }
+    Ok(selected)
+}
+
+pub(crate) async fn selected_model_with_models(
+    runtime: &RuntimeHandle,
+    id: &SessionId,
+    models: &HashMap<String, Vec<kraai_runtime::Model>>,
+) -> Result<Model> {
+    let mut selected = saved_model(runtime, id).await?;
+    selected.reconcile(models);
+    Ok(selected)
+}
+
 impl Model {
+    fn reconcile(&mut self, models: &HashMap<String, Vec<kraai_runtime::Model>>) {
+        if let Some(model) = models
+            .get(&self.provider)
+            .and_then(|models| models.iter().find(|model| model.id == self.model))
+        {
+            kraai_types::reconcile_model_option_values(&model.options, &mut self.options);
+        }
+    }
+
     pub(crate) fn selection(&self) -> Result<kraai_types::ModelSelection> {
         Ok(kraai_types::ModelSelection {
             provider_id: kraai_types::ProviderId::try_new(self.provider.clone())
