@@ -317,3 +317,41 @@ async fn startup_rejection_leaves_a_server_with_other_clients_running() {
         .unwrap();
     assert!(exit.is_closed());
 }
+
+#[tokio::test]
+async fn a_protocol_upgrade_rejects_attachment_without_launching_a_second_server() {
+    use tokio::io::AsyncWriteExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    kraai_io::fs::create_private_dir_all_in(&root, &directory(&root)).unwrap();
+    let mut listener = platform::Listener::bind(&root).await.unwrap();
+    let options = ClientOptions {
+        program: root.join("must-not-launch"),
+        storage_root: Some(root.clone()),
+        provider_config: None,
+        mcp_config: None,
+        script_roots: None,
+        nushell_host: None,
+        open_sessions_only: false,
+    };
+    let old = crate::shared::PROTOCOL - 1;
+    let result = hang_guard(async {
+        let server = async {
+            let mut peer = listener.accept().await.unwrap();
+            peer.write_u32(old).await.unwrap();
+            peer
+        };
+        let (result, _peer) = tokio::join!(connect(options), server);
+        result
+    })
+    .await
+    .unwrap();
+    let Err(error) = result else {
+        panic!("connected to an incompatible runtime");
+    };
+    assert!(error.to_string().contains(&format!(
+        "protocol {old}, expected {}",
+        crate::shared::PROTOCOL
+    )));
+}
