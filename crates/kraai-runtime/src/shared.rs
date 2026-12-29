@@ -92,21 +92,57 @@ impl Outgoing {
     }
 }
 
+fn append_frame(data: &mut Vec<u8>, frame: &impl Serialize) -> Result<()> {
+    let start = data.len();
+    data.extend_from_slice(&[0; 4]);
+    serde_json::to_writer(&mut *data, frame)?;
+    let length = data.len() - start - 4;
+    ensure!(length <= MAX_FRAME, "Runtime frame too large");
+    data.get_mut(start..start + 4)
+        .ok_or_eyre("Missing frame header")?
+        .copy_from_slice(&u32::try_from(length)?.to_be_bytes());
+    Ok(())
+}
+
 async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &impl Serialize) -> Result<()> {
-    let data = serde_json::to_vec(frame)?;
-    ensure!(data.len() <= MAX_FRAME, "Runtime frame too large");
-    writer.write_u32(u32::try_from(data.len())?).await?;
+    let mut data = Vec::new();
+    append_frame(&mut data, frame)?;
     writer.write_all(&data).await?;
     writer.flush().await?;
     Ok(())
 }
 
-async fn read_frame<T: DeserializeOwned>(reader: &mut (impl AsyncRead + Unpin)) -> Result<T> {
+async fn frame_length(reader: &mut (impl AsyncRead + Unpin)) -> Result<usize> {
     let length = usize::try_from(reader.read_u32().await?)?;
     ensure!(
         (1..=MAX_FRAME).contains(&length),
         "Invalid runtime frame length"
     );
+    Ok(length)
+}
+
+async fn read_frame<T: DeserializeOwned>(reader: &mut (impl AsyncRead + Unpin)) -> Result<T> {
+    let length = frame_length(reader).await?;
+    read_payload(reader, length).await
+}
+
+async fn read_buffered<T: DeserializeOwned>(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+) -> Result<T> {
+    use tokio::io::AsyncBufReadExt;
+    let length = frame_length(reader).await?;
+    if let Some(data) = reader.fill_buf().await?.get(..length) {
+        let message = serde_json::from_slice(data)?;
+        reader.consume(length);
+        return Ok(message);
+    }
+    read_payload(reader, length).await
+}
+
+async fn read_payload<T: DeserializeOwned>(
+    reader: &mut (impl AsyncRead + Unpin),
+    length: usize,
+) -> Result<T> {
     let mut data = Vec::with_capacity(length.min(64 * 1024));
     let mut limited = reader.take(u64::try_from(length)?);
     limited.read_to_end(&mut data).await?;

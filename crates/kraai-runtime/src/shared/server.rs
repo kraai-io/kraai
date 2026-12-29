@@ -7,6 +7,7 @@ use std::time::Duration;
 use color_eyre::eyre::{Result, bail, ensure};
 use futures::{StreamExt, stream, stream::FuturesUnordered};
 use kraai_io::lock::{FileLock, open_private_lock_file};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{OnceCell, Semaphore, mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -106,6 +107,42 @@ pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Resu
     Ok(())
 }
 
+fn response_charge(message: &Outgoing) -> usize {
+    const BASE_ALLOWANCE: usize = 4096;
+    message.size_hint().saturating_sub(BASE_ALLOWANCE)
+}
+
+async fn send_output(
+    writer: &mut (impl AsyncWrite + Unpin),
+    messages: &mut mpsc::Receiver<Outgoing>,
+    budget: &Semaphore,
+) -> Result<()> {
+    const MAX_BATCH: usize = 64 * 1024;
+    let mut data = Vec::new();
+    while let Some(first) = messages.recv().await {
+        data.clear();
+        let mut charge = 0;
+        let mut next = Some(first);
+        while let Some(message) = next {
+            super::append_frame(&mut data, &message)?;
+            charge += response_charge(&message);
+            if data.len() >= MAX_BATCH {
+                break;
+            }
+            next = messages.try_recv().ok();
+        }
+        writer.write_all(&data).await?;
+        writer.flush().await?;
+        if charge > 0 {
+            budget.add_permits(charge);
+        }
+        if data.capacity() > MAX_BATCH * 2 {
+            data = Vec::new();
+        }
+    }
+    Ok(())
+}
+
 async fn acknowledge(stream: &mut Stream) {
     let _ = timeout(
         Duration::from_secs(2),
@@ -155,15 +192,7 @@ impl Server {
             closed: closed.clone(),
         });
         let budget = Arc::new(Semaphore::new(super::MAX_FRAME));
-        let writer_loop = async {
-            while let Some(message) = messages.recv().await {
-                write_frame(&mut writer, &message).await?;
-                if matches!(message, Outgoing::Response(..)) {
-                    budget.add_permits(message.size_hint());
-                }
-            }
-            Ok::<_, color_eyre::Report>(())
-        };
+        let writer_loop = send_output(&mut writer, &mut messages, &budget);
         tokio::pin!(writer_loop);
         let result = {
             let requests = host.requests(
@@ -252,14 +281,14 @@ impl Host {
         tokio::pin!(frames);
         let respond = |message: Outgoing| -> Result<()> {
             budget
-                .try_acquire_many(u32::try_from(message.size_hint())?)?
+                .try_acquire_many(u32::try_from(response_charge(&message))?)?
                 .forget();
             sink.output
                 .try_send(message)
                 .map_err(|_full| color_eyre::eyre::eyre!("Runtime output queue full"))?;
             Ok(())
         };
-        let result = async {
+        let mut result = async {
             loop {
                 tokio::select! {
                     () = sink.closed.cancelled() => bail!("Runtime output closed"),
@@ -302,16 +331,34 @@ impl Host {
                                     | Request::SetWorkspaceDir { .. }
                                     | Request::DeleteSession { .. }
                             )).cloned();
+                            let read_only = matches!(request,
+                                Request::LoadModelList { .. } | Request::ListModels { .. }
+                                | Request::GetProviderAuthStatuses { .. } | Request::GetMcpAuthStatuses { .. }
+                                | Request::GetSessionSnapshot { .. } | Request::GetHistoryPage { .. }
+                                | Request::GetAgentProfileCatalog { .. } | Request::ListAgentProfiles { .. }
+                                | Request::GetSessionContextUsage { .. } | Request::GetSessionModel { .. }
+                                | Request::GetSettings { .. } | Request::ReadImage { .. }
+                                | Request::GetWorkspaceState { .. } | Request::GetTip { .. }
+                                | Request::ListSessions { .. } | Request::ListUserInputHistory { .. }
+                                | Request::GetPendingScript { .. } | Request::ListProviderDefinitions { .. });
                             let cancel = work.child_token();
                             let (command, reply) = request.into_command(cancel.clone());
-                            cancels.insert(serial, cancel);
+                            cancels.insert(serial, cancel.clone());
                             self.core.dispatch_as(command, Some(id));
                             pending.push(async move {
-                                let reply = reply.await;
+                                let reply = if read_only {
+                                    tokio::select! {
+                                        biased;
+                                        result = reply => result,
+                                        () = cancel.cancelled() => Err(RuntimeError::unavailable("Runtime client disconnected")),
+                                    }
+                                } else {
+                                    reply.await
+                                };
+                                self.settle(reservation, reply.is_ok()).await;
                                 if reply.is_ok() && let Some(session) = refresh {
                                     self.core.event_tx.notify_observers(session, id);
                                 }
-                                self.settle(reservation, reply.is_ok()).await;
                                 drop(permit);
                                 (serial, reply)
                             });
@@ -322,7 +369,11 @@ impl Host {
         }.await;
         self.core.event_tx.unregister(id);
         work.cancel();
-        while pending.next().await.is_some() {}
+        while let Some((serial, reply)) = pending.next().await {
+            if result.is_ok() {
+                result = respond(Outgoing::Response(serial, reply));
+            }
+        }
         result
     }
 
@@ -353,7 +404,7 @@ impl Host {
     }
 
     async fn disconnect(&self, id: u64) {
-        let sessions = self.core.event_tx.controlled_sessions(id);
+        let sessions = self.core.event_tx.begin_disconnect(id);
         stream::iter(sessions)
             .for_each_concurrent(8, |session| async move {
                 self.core.disconnect_session(&session).await;
@@ -362,3 +413,6 @@ impl Host {
             .await;
     }
 }
+
+#[cfg(test)]
+mod tests;

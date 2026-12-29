@@ -110,8 +110,9 @@ async fn session(
     )
     .await?;
     let (reader, mut writer) = tokio::io::split(stream);
+    let reader = tokio::io::BufReader::new(reader);
     let frames = stream::try_unfold(reader, |mut reader| async {
-        let message = read_frame::<Outgoing>(&mut reader).await?;
+        let message = super::read_buffered::<Outgoing>(&mut reader).await?;
         Ok::<_, color_eyre::Report>(Some((message, reader)))
     });
     tokio::pin!(frames);

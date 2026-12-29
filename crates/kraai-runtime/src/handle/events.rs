@@ -161,7 +161,13 @@ impl RuntimeEventSender {
     pub(crate) fn forward(&self, event: RuntimeEvent) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sequence = event.sequence;
-        Self::deliver(&state, event);
+        if matches!(event.event, Event::ServiceError { .. }) {
+            if let Some(global) = &state.tx {
+                let _ = global.send(event);
+            }
+        } else {
+            Self::deliver(&state, event);
+        }
         drop(state);
     }
 

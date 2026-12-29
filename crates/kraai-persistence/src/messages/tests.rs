@@ -59,6 +59,45 @@ async fn check(reader: &SqliteMessageStore, message: &Message, replayed: usize) 
     assert_eq!(reader.streams.replayed.swap(0, Ordering::Relaxed), replayed);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_saves_keep_their_place_between_stream_deltas() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, mut message) = start(directory.path()).await;
+    let mut session = writer
+        .sessions()
+        .get(&SessionId::new("chat"))
+        .await
+        .unwrap()
+        .unwrap();
+    message.parent_id = session.tip_id.take();
+    message.id = MessageId::new("next");
+    session.tip_id = Some(message.id.clone());
+    let prefix = "x".repeat(128 * 1024);
+    text(&prefix).apply(&mut message).unwrap();
+
+    let messages = writer.messages();
+    let before = [text("before")];
+    let after = [text("after")];
+    let (linked, first, saved, second) = tokio::join!(
+        biased;
+        messages.save_linked(LinkRequest {
+            messages: std::slice::from_ref(&message),
+            session: &session,
+            expected_tip: message.parent_id.as_ref(),
+            consumed_queue_through: None,
+        }),
+        messages.append_stream_deltas(&message.id, 0, &before),
+        messages.save(&message),
+        messages.append_stream_deltas(&message.id, 0, &after),
+    );
+    assert_eq!(linked.unwrap(), Some(true));
+    first.unwrap();
+    saved.unwrap();
+    second.unwrap();
+    let stored = messages.get(&message.id).await.unwrap().unwrap();
+    assert_eq!(stored.display_text().strip_prefix(&prefix), Some("after"));
+}
+
 #[tokio::test]
 async fn a_linked_batch_rolls_back_when_an_id_conflicts_with_replayed_content() {
     let directory = tempfile::tempdir().unwrap();

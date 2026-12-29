@@ -91,12 +91,6 @@ impl Routes {
         if self.clients.is_empty() {
             return;
         }
-        if matches!(event.event, Event::ServiceError { .. }) {
-            for (_, sink) in self.clients.values() {
-                sink.send(event);
-            }
-            return;
-        }
         for (id, sink) in &self.global {
             if Some(*id) != except {
                 sink.send(event);

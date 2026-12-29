@@ -52,3 +52,22 @@ fn late_rejections_cannot_release_a_successful_claim() {
     assert_eq!(events.release_closed(&session_id, || Some(())), Some(()));
     assert!(events.reserve(&send(), 2, &env).is_ok());
 }
+
+#[test]
+fn close_cannot_release_a_session_once_disconnect_cleanup_has_started() {
+    let events = RuntimeEventSender::new(1);
+    let env = Environment::default();
+    let session = SessionId::new("test");
+    let claim = events.reserve(&send(), 1, &env).unwrap().unwrap();
+    events.settle(claim, true);
+    let close = Request::CloseSession {
+        session_id: session.clone(),
+    };
+    let reservation = events.reserve(&close, 1, &env).unwrap().unwrap();
+    events.settle(reservation, true);
+    assert_eq!(events.begin_disconnect(1), std::slice::from_ref(&session));
+    assert!(events.release_closed(&session, || Some(())).is_none());
+    assert!(events.reserve(&send(), 2, &env).is_err());
+    events.release_control(&session, 1);
+    assert!(events.reserve(&send(), 2, &env).is_ok());
+}

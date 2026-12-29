@@ -269,9 +269,12 @@ impl RuntimeCore {
             }
             Command::LoadModelList {
                 provider_id,
-                response,
+                mut response,
             } => {
-                let _ = response.send(self.load_model_list(provider_id).await);
+                tokio::select! {
+                    () = response.closed() => {}
+                    loaded = self.load_model_list(provider_id) => { let _ = response.send(loaded); }
+                }
             }
             Command::ListProviderDefinitions { response } => {
                 let _ = response.send(Ok(self.provider_registry.list_definitions()));

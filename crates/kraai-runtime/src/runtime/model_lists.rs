@@ -14,7 +14,7 @@ use tokio::sync::{Notify, broadcast};
 use tokio::task::{JoinHandle, JoinSet};
 
 use super::core::RuntimeCore;
-use crate::Event;
+use crate::{Event, RuntimeError, RuntimeResult};
 
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(10 * 60);
 pub(crate) const MANUAL_MAX_AGE: Duration = Duration::from_secs(60);
@@ -62,17 +62,26 @@ pub(crate) struct ModelListSync {
     state: Mutex<SyncState>,
     requested: Notify,
     refetches: Mutex<JoinSet<()>>,
-    finished: broadcast::Sender<(ProviderId, Result<(), String>)>,
 }
 
 #[derive(Default)]
 struct SyncState {
     installed: BTreeMap<ProviderId, ModelListVersion>,
     backoff_until: BTreeMap<ProviderId, i64>,
+    loads: BTreeMap<ProviderId, broadcast::Sender<RuntimeResult<()>>>,
     generation: u64,
     requested: Option<SyncRequest>,
 }
 
+impl SyncState {
+    fn finish_load(&mut self, provider: &ProviderId, result: RuntimeResult<()>) {
+        if let Some(load) = self.loads.remove(provider) {
+            let _ = load.send(result);
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct SyncOutcome {
     pub(crate) changed: bool,
     pub(crate) failures: Vec<ProviderModelCacheRefreshError>,
@@ -92,7 +101,6 @@ impl ModelListSync {
             state: Mutex::default(),
             requested: Notify::new(),
             refetches: Mutex::default(),
-            finished: broadcast::channel(64).0,
         }
     }
 
@@ -108,6 +116,7 @@ impl ModelListSync {
 
     pub(crate) fn reset(&self) {
         let mut state = self.state();
+        state.loads.clear();
         state.installed.clear();
         state.backoff_until.clear();
         state.generation = state.generation.wrapping_add(1);
@@ -128,24 +137,20 @@ impl ModelListSync {
         self.state().requested.take()
     }
 
-    fn is_installed(&self, provider: &ProviderId) -> bool {
-        self.state().installed.contains_key(provider)
-    }
-
-    pub(crate) async fn sync(
+    async fn sync(
         &self,
         providers: &ProviderManager,
         only: Option<&ProviderId>,
+        generation: u64,
         now: i64,
         refetch: Refetch,
     ) -> Result<SyncOutcome> {
-        let (installed, backoff_until, generation) = {
+        let (installed, backoff_until) = {
             let state = self.state();
-            (
-                state.installed.clone(),
-                state.backoff_until.clone(),
-                state.generation,
-            )
+            if state.generation != generation {
+                return Ok(SyncOutcome::default());
+            }
+            (state.installed.clone(), state.backoff_until.clone())
         };
         let stored = self.store.versions().await?;
         let mut pending = providers.providers().filter_map(|(id, provider)| {
@@ -166,10 +171,7 @@ impl ModelListSync {
             })
         });
         let mut tasks = JoinSet::new();
-        let mut outcome = SyncOutcome {
-            changed: false,
-            failures: Vec::new(),
-        };
+        let mut outcome = SyncOutcome::default();
         loop {
             while tasks.len() < SYNC_CONCURRENCY {
                 let Some(task) = pending.next() else {
@@ -180,38 +182,39 @@ impl ModelListSync {
             let Some(joined) = tasks.join_next().await else {
                 break;
             };
+            let mut state = self.state();
+            if state.generation != generation {
+                continue;
+            }
             let (provider_id, result) = match joined {
                 Ok(joined) => joined,
                 Err(error) => {
+                    let message = format!("Model list sync task failed: {error}");
+                    if let Some(id) = only {
+                        state.finish_load(id, Err(RuntimeError::unavailable(&message)));
+                    }
+                    drop(state);
                     outcome.failures.push(ProviderModelCacheRefreshError {
-                        provider_id: ProviderId::new("<unknown>"),
-                        message: format!("Model list sync task failed: {error}"),
+                        provider_id: only
+                            .cloned()
+                            .unwrap_or_else(|| ProviderId::new("<unknown>")),
+                        message,
                     });
                     continue;
                 }
             };
-            let mut state = self.state();
             if let Some(version) = result.installed {
                 outcome.changed = true;
-                if state.generation == generation {
-                    state.installed.insert(provider_id.clone(), version);
-                    state.backoff_until.remove(&provider_id);
-                    let _ = self.finished.send((provider_id.clone(), Ok(())));
-                }
+                state.installed.insert(provider_id.clone(), version);
+                state.backoff_until.remove(&provider_id);
+                state.finish_load(&provider_id, Ok(()));
             }
-            if let Some(until) = result.backoff_until
-                && state.generation == generation
-            {
+            if let Some(until) = result.backoff_until {
                 state.backoff_until.insert(provider_id.clone(), until);
             }
-            let current = state.generation == generation;
-            drop(state);
             if let Some(message) = result.failure {
-                if current {
-                    let _ = self
-                        .finished
-                        .send((provider_id.clone(), Err(message.clone())));
-                }
+                state.finish_load(&provider_id, Err(RuntimeError::unavailable(&message)));
+                drop(state);
                 outcome.failures.push(ProviderModelCacheRefreshError {
                     provider_id,
                     message,
@@ -387,10 +390,12 @@ impl ProviderSyncTask {
 
 impl RuntimeCore {
     pub(crate) async fn sync_model_lists(&self, now: i64, refetch: Refetch) -> Result<SyncOutcome> {
+        let generation = self.model_lists.state().generation;
         self.model_lists
             .sync(
                 &self.agent_manager.cloned_provider_manager(),
                 None,
+                generation,
                 now,
                 refetch,
             )
@@ -406,80 +411,108 @@ impl RuntimeCore {
         self.report_model_list_sync(outcome, request.report_failures);
     }
 
-    pub(crate) fn check_lists_models(&self, provider: &ProviderId) -> crate::RuntimeResult<()> {
+    pub(crate) fn check_lists_models(&self, provider: &ProviderId) -> RuntimeResult<()> {
         let lists = self
             .agent_manager
             .cloned_provider_manager()
             .get_provider(provider)
             .map(|provider| provider.model_list_source().is_some());
         match lists {
-            None => Err(crate::RuntimeError::not_found(format!(
+            None => Err(RuntimeError::not_found(format!(
                 "Provider {provider} is not loaded"
             ))),
-            Some(false) => Err(crate::RuntimeError::invalid_argument(format!(
+            Some(false) => Err(RuntimeError::invalid_argument(format!(
                 "Provider {provider} does not list models"
             ))),
             Some(true) => Ok(()),
         }
     }
 
-    pub(crate) async fn load_model_list(&self, provider: ProviderId) -> crate::RuntimeResult<()> {
-        self.check_lists_models(&provider)?;
-        let mut finished = self.model_lists.finished.subscribe();
-        if self.model_lists.is_installed(&provider) {
-            return Ok(());
-        }
-        self.spawn_model_list_refetch(provider.clone());
-        loop {
-            match finished.recv().await {
-                Ok((id, result)) if id == provider => {
-                    return result.map_err(crate::RuntimeError::unavailable);
-                }
-                Ok(_) => {}
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if self.model_lists.is_installed(&provider) {
-                        return Ok(());
-                    }
-                }
-                Err(broadcast::error::RecvError::Closed) => {
-                    return Err(crate::RuntimeError::unavailable("The runtime stopped"));
-                }
+    pub(crate) async fn load_model_list(&self, provider: ProviderId) -> RuntimeResult<()> {
+        let mut finished = {
+            let mut state = self.model_lists.state();
+            if self.is_stopping() {
+                return Err(RuntimeError::unavailable("Runtime is stopping"));
             }
-        }
+            self.check_lists_models(&provider)?;
+            if state.installed.contains_key(&provider) {
+                return Ok(());
+            }
+            if let Some(load) = state.loads.get(&provider) {
+                load.subscribe()
+            } else {
+                let (load, finished) = broadcast::channel(1);
+                state.loads.insert(provider.clone(), load);
+                let generation = state.generation;
+                drop(state);
+                let runtime = self.clone();
+                self.spawn_refetch(async move {
+                    runtime.fetch_model_list(&provider, generation, false).await;
+                });
+                finished
+            }
+        };
+        finished.recv().await.map_err(|_closed| {
+            RuntimeError::unavailable(if self.is_stopping() {
+                "Runtime is stopping"
+            } else {
+                "Provider configuration changed while loading the model list"
+            })
+        })?
     }
 
     pub(crate) fn spawn_model_list_refetch(&self, provider: ProviderId) {
+        let runtime = self.clone();
+        self.spawn_refetch(async move { runtime.refetch_model_list(&provider).await });
+    }
+
+    fn spawn_refetch(&self, task: impl Future<Output = ()> + Send + 'static) {
         let mut refetches = self.model_lists.refetches();
         if self.is_stopping() {
             return;
         }
         while refetches.try_join_next().is_some() {}
-        let runtime = self.clone();
-        refetches.spawn(async move { runtime.refetch_model_list(&provider).await });
+        refetches.spawn(task);
     }
 
     pub(crate) async fn stop_model_list_refetches(&self) {
+        self.model_lists.state().loads.clear();
         let mut refetches = std::mem::take(&mut *self.model_lists.refetches());
         refetches.shutdown().await;
     }
 
     pub(crate) async fn refetch_model_list(&self, provider: &ProviderId) {
+        let generation = self.model_lists.state().generation;
+        self.fetch_model_list(provider, generation, true).await;
+    }
+
+    async fn fetch_model_list(
+        &self,
+        provider: &ProviderId,
+        generation: u64,
+        report_failures: bool,
+    ) {
         let outcome = self
             .model_lists
             .sync(
                 &self.agent_manager.cloned_provider_manager(),
                 Some(provider),
+                generation,
                 unix_millis(),
                 Refetch::Always,
             )
             .await;
         if let Err(error) = &outcome {
-            let _ = self
-                .model_lists
-                .finished
-                .send((provider.clone(), Err(format!("{error:#}"))));
+            let mut state = self.model_lists.state();
+            if state.generation == generation {
+                state.finish_load(
+                    provider,
+                    Err(RuntimeError::unavailable(format!("{error:#}"))),
+                );
+            }
+            drop(state);
         }
-        self.report_model_list_sync(outcome, true);
+        self.report_model_list_sync(outcome, report_failures);
     }
 
     fn report_model_list_sync(&self, outcome: Result<SyncOutcome>, report_failures: bool) {

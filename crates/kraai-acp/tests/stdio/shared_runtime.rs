@@ -374,3 +374,75 @@ async fn observers_see_metadata_commits_without_polling() {
 }
 
 mod metadata;
+
+#[tokio::test]
+async fn disconnected_queue_is_preserved_until_explicit_cancellation() {
+    use crate::support::Reply;
+    use kraai_runtime::{Event, SubmitMessageOutcome};
+
+    let mut harness = Harness::new(vec![Reply::Streaming, "After takeover".into()]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    let id = kraai_types::SessionId::new(session.as_str());
+    let owner = runtime(&harness);
+    let observer = runtime(&harness);
+    let mut changes = observer.subscribe_session(&id);
+    assert!(observer.load_session(id.clone()).await.unwrap());
+    for text in ["first", "second"] {
+        let outcome = owner
+            .send_message(
+                id.clone(),
+                text.into(),
+                "mock-model".into(),
+                "mock".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        if text == "second" {
+            assert!(matches!(outcome, SubmitMessageOutcome::Queued { .. }));
+        } else {
+            hang_guard(async {
+                while !matches!(
+                    changes.recv().await.unwrap().event,
+                    Event::ItemStarted { .. }
+                ) {}
+            })
+            .await
+            .unwrap();
+        }
+    }
+    assert!(observer.cancel_turn(id.clone()).await.is_err());
+    assert!(
+        observer
+            .get_session_snapshot(id.clone())
+            .await
+            .unwrap()
+            .read_only
+    );
+    owner.shutdown().await.unwrap();
+    hang_guard(async {
+        while !matches!(
+            changes.recv().await.unwrap().event,
+            Event::HistoryUpdated { .. }
+        ) {}
+    })
+    .await
+    .unwrap();
+    let snapshot = observer.get_session_snapshot(id.clone()).await.unwrap();
+    assert!(!snapshot.read_only);
+    assert!(!snapshot.session.is_running);
+    assert_eq!(snapshot.queued_messages, 1);
+    assert!(observer.cancel_turn(id.clone()).await.unwrap());
+    assert_eq!(
+        observer
+            .get_session_snapshot(id)
+            .await
+            .unwrap()
+            .queued_messages,
+        0
+    );
+    assert_reply(&mut harness, &session, "After takeover").await;
+    observer.shutdown().await.unwrap();
+    harness.stop().await;
+}

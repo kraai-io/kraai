@@ -232,9 +232,6 @@ impl RuntimeCore {
                     self.send_session_report_error(session, error);
                 }
                 self.finish_turn(session).await;
-                self.send_event(Event::HistoryUpdated {
-                    session_id: session.clone(),
-                });
             }
             Err(error) => self.send_session_error(session, error),
             Ok(false) => {}

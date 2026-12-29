@@ -1,5 +1,5 @@
 use crate::SessionMeta;
-use crate::database::{Database, assert_owner, write_transaction};
+use crate::database::{Database, assert_owner};
 use crate::history::HistoryChain;
 use crate::message_references::{
     delete_message_record, message_session_for_save, write_message_json,
@@ -8,10 +8,11 @@ use crate::outline::MessageOutline;
 use crate::settled_history::SettledHistories;
 use crate::stream_deltas::{StreamCache, read_message};
 use color_eyre::eyre::{Result, ensure};
-use kraai_types::{Message, MessageId, SessionId};
+use kraai_types::{AssistantItem, Message, MessageId, SessionId};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use tokio::runtime::{Handle, RuntimeFlavor};
 
 pub struct ConversationSnapshot {
     pub session: SessionMeta,
@@ -111,6 +112,24 @@ impl SqliteMessageStore {
     }
 }
 
+fn serialize_message(message: &Message) -> serde_json::Result<String> {
+    let text = match message.content.assistant_items() {
+        Some([]) => Some(""),
+        Some([AssistantItem::Text { text, .. }]) => Some(text.as_str()),
+        Some(_) => None,
+        None => message.content.text(),
+    };
+    let prepare = || serde_json::to_string(message);
+    if text.is_none_or(|text| text.len() >= 64 * 1024)
+        && Handle::try_current()
+            .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread)
+    {
+        tokio::task::block_in_place(prepare)
+    } else {
+        prepare()
+    }
+}
+
 #[async_trait::async_trait]
 impl MessageStore for SqliteMessageStore {
     async fn check_history(
@@ -200,69 +219,65 @@ impl MessageStore for SqliteMessageStore {
     }
 
     async fn save(&self, message: &Message) -> Result<()> {
-        let message = message.clone();
+        let id = message.id.clone();
+        let parent = message.parent_id.clone();
+        let json = serialize_message(message);
         self.database
-            .run(move |connection, leases| {
-                let json = serde_json::to_string(&message);
-                write_transaction(connection, "save_message", |transaction| {
-                    let session = message_session_for_save(transaction, leases, &message)?;
-                    write_message_json(
-                        transaction,
-                        leases,
-                        "message",
-                        message.id.as_str(),
-                        session.as_ref(),
-                        json,
-                    )
-                })
+            .transaction(move |transaction, leases| {
+                let session = message_session_for_save(transaction, leases, &id, parent.as_ref())?;
+                write_message_json(
+                    transaction,
+                    leases,
+                    "message",
+                    id.as_str(),
+                    session.as_ref(),
+                    json,
+                )
             })
             .await
     }
 
     async fn save_linked(&self, request: LinkRequest<'_>) -> Result<Option<bool>> {
-        let messages = request.messages.to_vec();
+        let messages: Vec<_> = request
+            .messages
+            .iter()
+            .map(|message| (message.clone(), serialize_message(message)))
+            .collect();
         let session = request.session.clone();
         let expected = request.expected_tip.cloned();
         let consumed_queue_through = request.consumed_queue_through;
         self.database
-            .run(move |connection, leases| {
-                let mut first_json = messages.first().map(serde_json::to_string);
-                write_transaction(connection, "save_linked", |transaction| {
-                    assert_owner(transaction, leases, &session.id)?;
-                    let current = crate::sessions::read_session(transaction, &session.id)?;
-                    if current
-                        .as_ref()
-                        .is_none_or(|current| current.tip_id != expected)
-                    {
-                        return Ok(false);
+            .transaction(move |transaction, leases| {
+                assert_owner(transaction, leases, &session.id)?;
+                let current = crate::sessions::read_session(transaction, &session.id)?;
+                if current
+                    .as_ref()
+                    .is_none_or(|current| current.tip_id != expected)
+                {
+                    return Ok(false);
+                }
+                crate::sessions::assert_session_revision(current.as_ref(), &session)?;
+                for (message, json) in messages {
+                    if let Some(existing) = read_message(transaction, message.id.as_str(), None)? {
+                        ensure!(
+                            serde_json::to_value(&existing)? == serde_json::to_value(&message)?,
+                            "Message ID reused with different content"
+                        );
                     }
-                    crate::sessions::assert_session_revision(current.as_ref(), &session)?;
-                    for message in &messages {
-                        if let Some(existing) =
-                            read_message(transaction, message.id.as_str(), None)?
-                        {
-                            ensure!(
-                                serde_json::to_value(&existing)? == serde_json::to_value(message)?,
-                                "Message ID reused with different content"
-                            );
-                        }
-                        write_message_json(
-                            transaction,
-                            leases,
-                            "message",
-                            message.id.as_str(),
-                            Some(&session.id),
-                            first_json
-                                .take()
-                                .unwrap_or_else(|| serde_json::to_string(message)),
-                        )?;
-                    }
-                    crate::sessions::save_session(transaction, &session)?;
-                    if let Some(through) = consumed_queue_through {
-                        crate::queue::consume_queued_messages(transaction, &session.id, through)?;
-                    }
-                    Ok(true)
-                })
+                    write_message_json(
+                        transaction,
+                        leases,
+                        "message",
+                        message.id.as_str(),
+                        Some(&session.id),
+                        json,
+                    )?;
+                }
+                crate::sessions::save_session(transaction, &session)?;
+                if let Some(through) = consumed_queue_through {
+                    crate::queue::consume_queued_messages(transaction, &session.id, through)?;
+                }
+                Ok(true)
             })
             .await
             .map(Some)

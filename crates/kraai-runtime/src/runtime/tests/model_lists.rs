@@ -706,3 +706,92 @@ async fn loading_a_list_waits_for_the_fetch_already_running_and_reports_failures
     );
     failing.harness.shutdown().await;
 }
+
+#[tokio::test]
+async fn resetting_model_lists_releases_every_waiter_for_the_old_config() {
+    let upstream = Upstream::default();
+    let process = Process::start(&upstream, None).await;
+    let _gate = upstream.gate.lock().await;
+    let runtime = process.harness.runtime.clone();
+    let mut first = Box::pin(runtime.load_model_list(ProviderId::new("listed")));
+    let mut second = Box::pin(runtime.load_model_list(ProviderId::new("listed")));
+    assert!(futures::poll!(&mut first).is_pending());
+    assert!(futures::poll!(&mut second).is_pending());
+    kraai_test_support::hang_guard(async {
+        while process.attempts() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    runtime.model_lists.reset();
+    for load in [first, second] {
+        let error = kraai_test_support::hang_guard(load)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind, crate::RuntimeErrorKind::Unavailable);
+        assert!(error.message.contains("configuration changed"));
+    }
+    process.harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn shutdown_releases_pending_loads_and_rejects_new_ones() {
+    let upstream = Upstream::default();
+    let process = Process::start(&upstream, None).await;
+    let _gate = upstream.gate.lock().await;
+    let runtime = process.harness.runtime.clone();
+    let mut loading = Box::pin(runtime.load_model_list(ProviderId::new("listed")));
+    assert!(futures::poll!(&mut loading).is_pending());
+
+    process.harness.shutdown().await;
+    for load in [
+        loading,
+        Box::pin(runtime.load_model_list(ProviderId::new("listed"))),
+    ] {
+        let error = kraai_test_support::hang_guard(load)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind, crate::RuntimeErrorKind::Unavailable);
+        assert!(error.message.contains("stopping"));
+    }
+}
+
+#[tokio::test]
+async fn a_slow_load_waiter_keeps_its_error_after_later_successes() {
+    let upstream = Upstream::default();
+    upstream.failing.store(true, Ordering::SeqCst);
+    let process = Process::start(&upstream, None).await;
+    let runtime = process.harness.runtime.clone();
+    let listed = ProviderId::new("listed");
+    let mut slow = Box::pin(runtime.load_model_list(listed.clone()));
+    assert!(futures::poll!(&mut slow).is_pending());
+    let error = kraai_test_support::hang_guard(runtime.load_model_list(listed.clone()))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.message.contains("upstream unavailable"));
+    assert_eq!(process.attempts(), 1);
+
+    upstream.failing.store(false, Ordering::SeqCst);
+    for _ in 0..64 {
+        runtime.refetch_model_list(&listed).await;
+    }
+    assert_eq!(
+        kraai_test_support::hang_guard(slow).await.unwrap(),
+        Err(error)
+    );
+    process.wait_for_models_updates(1).await;
+    assert!(
+        !process
+            .harness
+            .events
+            .snapshot()
+            .iter()
+            .any(|event| matches!(event, Event::ServiceError { .. }))
+    );
+    process.harness.shutdown().await;
+}

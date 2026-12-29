@@ -6,12 +6,19 @@ use crate::{RuntimeError, RuntimeResult};
 
 type Environment = Arc<BTreeMap<String, String>>;
 
+#[derive(PartialEq, Eq)]
+enum Attachment {
+    Open,
+    Closed,
+    Disconnecting,
+}
+
 pub(super) struct Controller {
     pub(super) connection: u64,
     environment: Environment,
     pending: usize,
     established: bool,
-    closed: bool,
+    attachment: Attachment,
 }
 
 pub(crate) struct Reservation {
@@ -75,11 +82,15 @@ impl RuntimeEventSender {
                 environment: environment.clone(),
                 pending: 0,
                 established: false,
-                closed: false,
+                attachment: Attachment::Open,
             }),
         };
         if close || load || establish {
-            owner.closed = close;
+            owner.attachment = if close {
+                Attachment::Closed
+            } else {
+                Attachment::Open
+            };
         }
         owner.pending += 1;
         drop(state);
@@ -107,7 +118,7 @@ impl RuntimeEventSender {
             if !owner.established {
                 state.controllers.remove(&session);
                 drop(state);
-            } else if owner.closed {
+            } else if owner.attachment == Attachment::Closed {
                 return Some(session);
             }
         }
@@ -121,10 +132,12 @@ impl RuntimeEventSender {
     ) -> Option<T> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let owner = state.controllers.get(session)?;
-        if owner.closed && owner.pending == 0 {
+        if owner.attachment == Attachment::Closed && owner.pending == 0 {
+            let origin = owner.connection;
             let result = detach();
             state.controllers.remove(session);
             drop(state);
+            self.notify_observers(session.clone(), origin);
             return result;
         }
         None
@@ -141,14 +154,17 @@ impl RuntimeEventSender {
         })
     }
 
-    pub(crate) fn controlled_sessions(&self, connection: u64) -> Vec<SessionId> {
+    pub(crate) fn begin_disconnect(&self, connection: u64) -> Vec<SessionId> {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .controllers
-            .iter()
+            .iter_mut()
             .filter(|(_, owner)| owner.connection == connection)
-            .map(|(session, _)| session.clone())
+            .map(|(session, owner)| {
+                owner.attachment = Attachment::Disconnecting;
+                session.clone()
+            })
             .collect()
     }
 
@@ -160,8 +176,9 @@ impl RuntimeEventSender {
             .is_some_and(|owner| owner.connection == connection)
         {
             state.controllers.remove(session);
+            drop(state);
+            self.notify_observers(session.clone(), connection);
         }
-        drop(state);
     }
 
     pub(crate) fn client_environment(&self, session: &SessionId) -> Option<Environment> {
@@ -188,7 +205,7 @@ impl RuntimeEventSender {
                     environment,
                     pending: 0,
                     established: true,
-                    closed: false,
+                    attachment: Attachment::Open,
                 },
             );
         } else {
