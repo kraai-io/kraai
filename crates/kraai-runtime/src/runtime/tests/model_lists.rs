@@ -15,6 +15,8 @@ use super::harness::RuntimeTestHarness;
 use crate::Event;
 use crate::runtime::model_lists::{MANUAL_MAX_AGE, MAX_AGE, Refetch, SyncRequest, unix_millis};
 
+mod concurrency;
+
 const STALE: i64 = 11 * 60 * 1000;
 
 struct Unlisted {
@@ -267,6 +269,16 @@ impl Process {
         self.attempts.load(Ordering::SeqCst)
     }
 
+    async fn wait_for_attempts(&self, count: usize) {
+        kraai_test_support::hang_guard(async {
+            while self.attempts() < count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     async fn listed(&self) -> Vec<String> {
         self.harness
             .handle
@@ -363,7 +375,7 @@ async fn exclusive_polls_skip_backoff_only_for_the_failed_source() {
 }
 
 #[tokio::test]
-async fn exclusive_poll_picks_up_a_refetch_that_finished_after_config_reload() {
+async fn reload_keeps_the_cached_list_but_cancels_an_old_refetch() {
     let upstream = Upstream::default();
     let directory = tempfile::tempdir().unwrap();
     let process = Process::exclusive(&upstream, &directory).await;
@@ -376,29 +388,27 @@ async fn exclusive_poll_picks_up_a_refetch_that_finished_after_config_reload() {
         let runtime = runtime.clone();
         tokio::spawn(async move { runtime.refetch_model_list(&ProviderId::new("listed")).await })
     };
-    kraai_test_support::hang_guard(async {
-        while process.attempts() < 2 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    process.wait_for_attempts(2).await;
 
     runtime.model_lists.reset();
     runtime
         .sync_model_lists(unix_millis(), Refetch::Never)
         .await
         .unwrap();
+    kraai_test_support::hang_guard(fetching)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(gate);
     runtime
         .poll_model_lists(unix_millis(), SyncRequest::CONFIG_LOADED)
         .await;
-    drop(gate);
-    fetching.await.unwrap();
-    runtime
-        .poll_model_lists(unix_millis(), SyncRequest::POLL)
-        .await;
-    process.wait_for_models_updates(2).await;
+    assert_eq!(process.listed().await, ["model-1"]);
     assert_eq!(process.attempts(), 2);
+    runtime.refetch_model_list(&ProviderId::new("listed")).await;
+    process.wait_for_models_updates(2).await;
+    assert_eq!(process.attempts(), 3);
+    assert_eq!(process.listed().await, ["model-2"]);
     process.harness.shutdown().await;
 }
 
@@ -669,13 +679,7 @@ async fn a_list_being_fetched_by_any_process_is_not_fetched_again() {
         let listed = listed.clone();
         tokio::spawn(async move { runtime.refetch_model_list(&listed).await })
     };
-    kraai_test_support::hang_guard(async {
-        while first.attempts() == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    first.wait_for_attempts(1).await;
 
     kraai_test_support::hang_guard(async {
         first.harness.runtime.refetch_model_list(&listed).await;
@@ -734,13 +738,7 @@ async fn a_fetch_renews_its_claim_and_stops_once_another_fetch_takes_it() {
             runtime.refetch_model_list(&ProviderId::new("listed")).await;
         })
     };
-    kraai_test_support::hang_guard(async {
-        while process.attempts() == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    process.wait_for_attempts(1).await;
     let database =
         rusqlite::Connection::open(process.harness.data_dir.join("kraai.sqlite3")).unwrap();
     let claimed_until = || {
@@ -786,13 +784,7 @@ async fn loading_a_list_waits_for_the_fetch_already_running_and_reports_failures
         let runtime = process.harness.runtime.clone();
         tokio::spawn(async move { runtime.refetch_model_list(&ProviderId::new("listed")).await })
     };
-    kraai_test_support::hang_guard(async {
-        while process.attempts() == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    process.wait_for_attempts(1).await;
     let mut loading = {
         let handle = process.harness.handle.clone();
         tokio::spawn(async move { handle.load_model_list("listed".into()).await })
@@ -854,13 +846,7 @@ async fn resetting_model_lists_releases_every_waiter_for_the_old_config() {
     let mut second = Box::pin(runtime.load_model_list(ProviderId::new("listed")));
     assert!(futures::poll!(&mut first).is_pending());
     assert!(futures::poll!(&mut second).is_pending());
-    kraai_test_support::hang_guard(async {
-        while process.attempts() == 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    process.wait_for_attempts(1).await;
 
     runtime.model_lists.reset();
     for load in [first, second] {

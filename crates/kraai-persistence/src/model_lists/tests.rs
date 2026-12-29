@@ -253,3 +253,53 @@ async fn only_the_current_holder_can_renew_a_claim() {
     store.release(&provider, 300).await.unwrap();
     assert!(!store.claim_any_version(&provider, 350, 450).await.unwrap());
 }
+
+#[tokio::test]
+async fn exclusive_reopen_reclaims_abandoned_fetches_but_not_live_ones() {
+    let directory = tempfile::tempdir().unwrap();
+    let provider = ProviderId::new("provider");
+    let first = Persistence::open_exclusive(directory.path()).await.unwrap();
+    let store = first.model_lists();
+    assert!(store.claim(&provider, None, 100, 200).await.unwrap());
+    let cached = version("https://api.test", 110);
+    store
+        .save(&provider, 200, &cached, &json!([]))
+        .await
+        .unwrap();
+    store.database.close().await.unwrap();
+
+    let shared = Persistence::open(directory.path()).await.unwrap();
+    assert!(
+        !shared
+            .model_lists()
+            .claim_any_version(&provider, 120, 220)
+            .await
+            .unwrap()
+    );
+    shared.model_lists().database.close().await.unwrap();
+
+    let restarted = Persistence::open_exclusive(directory.path()).await.unwrap();
+    let store = restarted.model_lists();
+    assert_eq!(
+        store.read(&provider).await.unwrap().unwrap().version,
+        cached
+    );
+    assert!(
+        store
+            .claim(&provider, Some(&cached), 130, 230)
+            .await
+            .unwrap()
+    );
+
+    let same_writer =
+        Persistence::open_with_messages(directory.path(), restarted.messages().clone())
+            .await
+            .unwrap();
+    assert!(
+        !same_writer
+            .model_lists()
+            .claim_any_version(&provider, 140, 240)
+            .await
+            .unwrap()
+    );
+}

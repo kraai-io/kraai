@@ -123,6 +123,12 @@ impl Database {
         if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {
             self.update_schema(&mut connection)?;
         }
+        if self.leases.exclusive {
+            connection.execute(
+                "UPDATE model_lists SET claimed_until = 0 WHERE claimed_until != 0",
+                [],
+            )?;
+        }
         Ok(Writer {
             connection,
             _lock: lock,
