@@ -148,3 +148,38 @@ async fn conversation_captures_the_queue_and_turn_for_each_reader() {
         Some("finished")
     );
 }
+
+#[tokio::test]
+async fn history_reads_keep_the_lease_state_at_the_start_of_the_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open(directory.path()).await;
+    let observer = open(directory.path()).await;
+    let session = crate::tests::session("renewing");
+    let id = &session.id;
+    owner.sessions().save(&session).await.unwrap();
+    owner
+        .sessions()
+        .claim_turn_for(id, kraai_test_support::HANG_TIMEOUT)
+        .await
+        .unwrap();
+
+    let db = observer.sessions().sqlite_database();
+    let mut reader = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    let snapshot = reader.transaction().unwrap();
+    let status = super::read_snapshot_status(&snapshot, db.leases(), id).unwrap();
+    let initial = status.observation.unwrap();
+    assert!(!status.owns_turn);
+    owner.sessions().renew_turn(id).await.unwrap();
+
+    let after_expiry = initial.lease_expires_at + 1;
+    let late = super::read_observation(&snapshot, id, after_expiry)
+        .unwrap()
+        .unwrap();
+    assert!(late.lease_expired);
+    assert!(initial.lease_active);
+    snapshot.commit().unwrap();
+    let renewed = super::read_observation(&reader, id, after_expiry)
+        .unwrap()
+        .unwrap();
+    assert!(renewed.lease_active);
+}

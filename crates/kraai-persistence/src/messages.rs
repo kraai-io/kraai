@@ -164,6 +164,7 @@ impl MessageStore for SqliteMessageStore {
         let streams = self.streams.clone();
         self.database
             .read(move |connection, leases| {
+                let status = crate::leases::read_snapshot_status(connection, leases, &session_id)?;
                 let Some(session) = crate::sessions::read_session(connection, &session_id)? else {
                     return Ok(None);
                 };
@@ -172,7 +173,7 @@ impl MessageStore for SqliteMessageStore {
                 let history = crate::history_by_id(chain.messages(limit)?);
                 let (older, requests) = settled.read(connection, &session_id, chain)?;
                 Ok(Some(ConversationSnapshot {
-                    status: crate::leases::read_snapshot_status(connection, leases, &session_id)?,
+                    status,
                     session,
                     history,
                     older,
