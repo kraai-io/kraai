@@ -17,6 +17,12 @@ pub(crate) const DELTA_BYTES: usize = 128;
 pub(crate) struct Delta(String);
 
 impl Delta {
+    pub(crate) fn finish() -> Self {
+        let mut event = String::new();
+        push_end(&mut event, "stop");
+        Self(event)
+    }
+
     pub(crate) fn new(text: &str) -> Self {
         let mut event = String::new();
         push_text(&mut event, text);

@@ -1,9 +1,12 @@
 use baseline_perf::section;
 use color_eyre::eyre::{self, OptionExt, Result, bail, ensure};
+use kraai_runtime::{Event, RuntimeEvent};
+use kraai_test_support::hang_guard;
+use kraai_types::{AssistantItem, SessionId};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
-use crate::fixtures::model::{Delta, MODEL, ModelServer, Reply};
+use crate::fixtures::model::{Delta, MODEL, ModelServer, PROVIDER, Reply};
 use crate::fixtures::terminal::{FIRST_KEY, Terminal};
 use crate::fixtures::{self, conversation, runtime, text};
 
@@ -27,6 +30,121 @@ async fn during_code_reply() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn during_table_reply() -> Result<()> {
     type_during(table(REPLY_BYTES), table_word).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn while_background_agents_stream() -> Result<()> {
+    hang_guard(type_with_background_agents()).await?
+}
+
+async fn type_with_background_agents() -> Result<()> {
+    const AGENTS: usize = 4;
+
+    let directory = fixtures::directory()?;
+    let directory = directory.path();
+    let mut expected = SHOWN.to_string();
+    let (senders, replies): (Vec<_>, Vec<_>) = (0..AGENTS)
+        .map(|_| {
+            let (send, deltas) = mpsc::channel(BATCH);
+            let reply = Reply::Unfinished {
+                text: expected.clone(),
+                deltas,
+            };
+            (send, reply)
+        })
+        .unzip();
+    let server = ModelServer::start(replies).await?;
+    runtime::prepare(directory, &server.url)?;
+    let mut terminal = Terminal::spawn(directory, None)?;
+    terminal.wait_for(MODEL)?;
+    terminal.type_and_wait('é')?;
+
+    let handle = runtime::start(directory).await?;
+    let mut agents = Vec::new();
+    for _ in 0..AGENTS {
+        let session = runtime::create_session(&handle, directory).await?;
+        let events = handle.subscribe_session(&session);
+        handle
+            .send_message(
+                session.clone(),
+                "Stream the fixed reply".into(),
+                MODEL.into(),
+                PROVIDER.into(),
+                Default::default(),
+            )
+            .await?;
+        agents.push((session, events));
+    }
+    wait_for_agents(&mut agents, SHOWN).await?;
+
+    let chunk = text::markdown(REPLY_BYTES / KEYS);
+    let mut keys = FIRST_KEY..;
+    for first in (0..KEYS).step_by(BATCH) {
+        let end = (first + BATCH).min(KEYS);
+        let mut batch = Vec::<[Delta; AGENTS]>::new();
+        for index in first..end {
+            let text = format!("{chunk}{}", conversation::mark(index));
+            expected.push_str(&text);
+            batch.push(std::array::from_fn(|_| Delta::new(&text)));
+        }
+        section(|| {
+            for (deltas, key) in batch.into_iter().zip(&mut keys) {
+                for (send, delta) in senders.iter().zip(deltas) {
+                    send.try_send(delta)?;
+                }
+                terminal.type_and_wait(key)?;
+            }
+            eyre::Ok(())
+        })?;
+        wait_for_agents(&mut agents, conversation::mark(end - 1)).await?;
+    }
+
+    terminal.terminate()?;
+    for (session, _) in agents {
+        ensure!(
+            handle.cancel_turn(session.clone()).await?,
+            "Background session {session} stopped early"
+        );
+        let messages = runtime::latest_messages(&handle, &session).await?;
+        ensure!(
+            messages
+                .last()
+                .is_some_and(|message| message.content.display_text() == expected),
+            "Background session {session} lost streamed text"
+        );
+    }
+    runtime::shutdown(handle).await
+}
+
+async fn wait_for_agents(
+    agents: &mut [(SessionId, broadcast::Receiver<RuntimeEvent>)],
+    marker: char,
+) -> Result<()> {
+    for (session, events) in agents {
+        loop {
+            match events.recv().await?.event {
+                Event::ItemStarted {
+                    item: AssistantItem::Text { text, .. },
+                    ..
+                }
+                | Event::ItemDelta { delta: text, .. }
+                    if text.contains(marker) =>
+                {
+                    break;
+                }
+                event @ (Event::StreamError { .. }
+                | Event::StreamCancelled { .. }
+                | Event::StreamComplete { .. }
+                | Event::SessionError { .. }
+                | Event::ServiceError { .. }
+                | Event::ProviderRetryScheduled { .. }) => {
+                    bail!("Background session {session} stopped streaming: {event:?}");
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

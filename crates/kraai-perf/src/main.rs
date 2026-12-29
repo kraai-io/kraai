@@ -17,6 +17,25 @@ fn main() -> Result<()> {
             profile: Some(kraai_perf::PROFILE.into()),
             options: Vec::new(),
         };
+        if let Some(path) = arguments.next() {
+            use tracing_subscriber::prelude::*;
+
+            let filter = tracing_subscriber::filter::Targets::new().with_target(
+                "kraai_persistence::writes",
+                tracing_subscriber::filter::LevelFilter::TRACE,
+            );
+            tracing_subscriber::registry()
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_writer(std::sync::Mutex::new(std::fs::File::create(path)?))
+                        .with_ansi(false)
+                        .without_time()
+                        .with_target(false)
+                        .with_level(false)
+                        .with_filter(filter),
+                )
+                .init();
+        }
         let builder = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
