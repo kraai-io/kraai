@@ -76,7 +76,7 @@ pub(super) fn event_cost(event: &RuntimeEvent) -> usize {
                 + match state {
                     ContextCompactionState::Failed { error } => error.capacity(),
                     ContextCompactionState::Running
-                    | ContextCompactionState::Completed { .. }
+                    | ContextCompactionState::Completed
                     | ContextCompactionState::Cancelled => 0,
                 }
         }

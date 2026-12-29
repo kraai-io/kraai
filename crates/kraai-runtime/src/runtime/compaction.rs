@@ -65,9 +65,7 @@ pub(super) async fn run(
         .await
         .map_err(|error| format!("{error:#}"));
     progress.finish(match &result {
-        Ok(outcome) => ContextCompactionState::Completed {
-            context_tokens: outcome.context_tokens,
-        },
+        Ok(_) => ContextCompactionState::Completed,
         Err(error) => ContextCompactionState::Failed {
             error: error.clone(),
         },

@@ -7,8 +7,8 @@ use super::actor::{
     CancelRequest, Responder, SessionActor, SessionMessage, StreamJob, TurnState,
     cancelled_before_start,
 };
-use crate::RuntimeError;
 use crate::api::Event;
+use crate::{RuntimeError, RuntimeResult};
 
 impl SessionActor {
     pub(in crate::runtime) async fn cancel(
@@ -156,6 +156,10 @@ impl SessionActor {
     }
 
     pub(super) async fn delete(&mut self, response: Responder<()>) -> bool {
+        let stopped = matches!(
+            self.state,
+            TurnState::Compacting(_) | TurnState::Streaming(_)
+        );
         match std::mem::replace(&mut self.state, TurnState::Idle) {
             state @ (TurnState::RunningScript(_) | TurnState::AwaitingApproval(_)) => {
                 self.state = state;
@@ -186,28 +190,32 @@ impl SessionActor {
             .stream_tasks
             .wait_session(&self.session_id)
             .await;
-        let mut output_sessions = match self.runtime.session_store.get(&self.session_id).await {
-            Ok(session) => session.map_or_else(Vec::new, |session| session.forked_from),
-            Err(error) => {
-                let _ = response.send(Err(RuntimeError::from(error)));
-                return false;
-            }
-        };
-        output_sessions.push(self.session_id.clone());
-        let result = self
+        let result = self.delete_stored().await;
+        let deleted = result.is_ok();
+        if !deleted && stopped {
+            self.finish_turn().await;
+        }
+        let _ = response.send(result);
+        deleted
+    }
+
+    async fn delete_stored(&self) -> RuntimeResult<()> {
+        let mut output_sessions = self
             .runtime
+            .session_store
+            .get(&self.session_id)
+            .await?
+            .map_or_else(Vec::new, |session| session.forked_from);
+        output_sessions.push(self.session_id.clone());
+        self.runtime
             .agent_manager
             .delete_session(&self.session_id)
-            .await;
-        let deleted = result.is_ok();
-        if deleted {
-            self.runtime.release_turn(&self.session_id).await;
-            self.runtime.observed_sessions.remove(&self.session_id);
-            self.runtime.event_tx.forget_session(&self.session_id);
-            self.remove_script_output(output_sessions).await;
-        }
-        let _ = response.send(result.map_err(RuntimeError::from));
-        deleted
+            .await?;
+        self.runtime.release_turn(&self.session_id).await;
+        self.runtime.observed_sessions.remove(&self.session_id);
+        self.runtime.event_tx.forget_session(&self.session_id);
+        self.remove_script_output(output_sessions).await;
+        Ok(())
     }
 
     async fn remove_script_output(&self, sessions: Vec<SessionId>) {

@@ -274,7 +274,7 @@ pub enum SessionActivity {
 #[serde(rename_all = "snake_case")]
 pub enum ContextCompactionState {
     Running,
-    Completed { context_tokens: usize },
+    Completed,
     Failed { error: String },
     Cancelled,
 }

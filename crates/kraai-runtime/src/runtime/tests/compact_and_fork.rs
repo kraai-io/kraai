@@ -269,13 +269,12 @@ async fn compacting_replaces_all_but_the_last_reply_and_updates_the_context_size
     let states = states(&events);
     let [
         ContextCompactionState::Running,
-        ContextCompactionState::Completed { context_tokens },
+        ContextCompactionState::Completed,
     ] = states[..]
     else {
         panic!("unexpected compaction states: {states:?}");
     };
-    assert!(context_tokens < PROMPT_TOKENS);
-    assert_eq!(chat.used(&chat.session).await, context_tokens);
+    assert!(chat.used(&chat.session).await < PROMPT_TOKENS);
     let snapshot = chat
         .harness
         .handle
@@ -381,6 +380,42 @@ async fn deleting_a_session_stops_its_compaction() {
             .unwrap()
             .is_empty()
     );
+    chat.harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_session_that_could_not_be_deleted_no_longer_holds_its_turn() {
+    let chat = Chat::new(&["first", "second"]).await;
+    let connection =
+        rusqlite::Connection::open(chat.harness.data_dir.join("kraai.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_delete BEFORE DELETE ON sessions
+             BEGIN SELECT RAISE(FAIL, 'injected persistence failure'); END;",
+        )
+        .unwrap();
+    let handle = &chat.harness.handle;
+    let (compacted, ()) = tokio::join!(chat.compact(), async {
+        chat.wait_for_running_compaction().await;
+        let deleted = hang_guard(handle.delete_session(chat.session.clone()))
+            .await
+            .unwrap();
+        deleted.unwrap_err();
+    });
+    compacted.unwrap_err();
+    connection
+        .execute_batch("DROP TRIGGER fail_delete")
+        .unwrap();
+
+    let state = handle
+        .get_workspace_state(chat.session.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    handle
+        .fork_session(chat.session.clone(), state.workspace_dir)
+        .await
+        .unwrap();
     chat.harness.shutdown().await;
 }
 

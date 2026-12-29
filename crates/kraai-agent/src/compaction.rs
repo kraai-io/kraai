@@ -8,8 +8,8 @@ use kraai_persistence::{
 };
 use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest, RequestItem};
 use kraai_types::{
-    ContentPart, ConversationItem, MessageContent, MessageId, ModelId, ProviderId, RequestUsage,
-    SessionId,
+    ContentPart, ConversationItem, MessageContent, MessageId, MessageStatus, ModelId, ProviderId,
+    RequestUsage, SessionId,
 };
 
 use crate::turn_history::HistoryMessage;
@@ -53,8 +53,6 @@ impl std::fmt::Debug for ContextCompaction {
 
 pub struct CompactionOutcome {
     pub request: ProviderRequest,
-    /// The estimated size of `request` before the user messages no reply has answered.
-    pub context_tokens: usize,
     pub requests: Vec<RequestUsage>,
     /// What `request` was built from, or `None` when its entries could not be saved.
     pub saved: Option<SavedContext>,
@@ -213,13 +211,13 @@ impl ContextCompaction {
             return Err(eyre!("Missing compaction boundary"));
         }
         let mut native = providers.supports_native_compaction(provider_id, model_id)?;
-        let mut limit = match providers.get_provider(provider_id) {
-            Some(provider) => provider
-                .get_model(model_id)
-                .await
-                .and_then(|model| model.compaction_point()),
+        let model = match providers.get_provider(provider_id) {
+            Some(provider) => provider.get_model(model_id).await,
             None => None,
         };
+        let mut limit = model
+            .as_ref()
+            .and_then(kraai_provider_core::Model::compaction_point);
         let mut requests = Vec::new();
         let mut previous_boundary = self.previous_boundary.clone();
         let mut rebuilt: Option<(ProviderRequest, Vec<usize>)> = None;
@@ -330,6 +328,7 @@ impl ContextCompaction {
                     .map(|message| message.id.clone())
                     .collect(),
                 context_tokens: None,
+                max_context: model.as_ref().and_then(|model| model.max_context),
                 previous_boundary: previous_boundary.clone(),
                 replacement,
                 provider_id: provider_id.clone(),
@@ -355,8 +354,7 @@ impl ContextCompaction {
                 kept,
                 &self.dropped,
             );
-            let context_tokens = answered_tokens(&assembled, kept);
-            checkpoint.context_tokens = last.then_some(context_tokens);
+            checkpoint.context_tokens = last.then(|| answered_tokens(&assembled, kept));
             if let Some(barrier) = &self.usage_barrier {
                 self.store
                     .save_with_barrier(&self.session_id, &checkpoint, barrier.clone())
@@ -367,7 +365,6 @@ impl ContextCompaction {
             if last {
                 return Ok(CompactionOutcome {
                     request: assembled.request,
-                    context_tokens,
                     requests,
                     saved: self.save_entries().await,
                 });
@@ -409,10 +406,21 @@ impl ContextCompaction {
     }
 }
 
+/// The estimated size of the request before the user messages no reply has answered.
 fn answered_tokens(assembled: &Assembled, kept: &[HistoryMessage]) -> usize {
+    let replied = kept
+        .iter()
+        .rposition(|message| {
+            matches!(message.content, ConversationItem::Assistant { .. })
+                && matches!(message.status, MessageStatus::Complete)
+        })
+        .unwrap_or_default();
     let answered = kept
         .iter()
-        .position(|message| matches!(message.content, ConversationItem::User { .. }))
+        .enumerate()
+        .skip(replied)
+        .find(|(_, message)| message.is_user())
+        .map(|(index, _)| index)
         .and_then(|index| assembled.indices.get(index))
         .copied()
         .unwrap_or(assembled.request.messages.len());

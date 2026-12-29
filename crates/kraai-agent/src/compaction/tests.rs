@@ -5,9 +5,7 @@ use kraai_persistence::{ContextEntry, ContextEntryState, ContextSource, SqliteCo
 use kraai_provider_core::{
     Model, ModelConfig, Provider, ProviderRequestContext, ProviderStreamEvent,
 };
-use kraai_types::{
-    AssistantItem, AssistantPhase, MessageId, MessageStatus, ScriptCall, TokenUsage, ToolCallId,
-};
+use kraai_types::{AssistantItem, AssistantPhase, MessageId, ScriptCall, TokenUsage, ToolCallId};
 use std::sync::Mutex;
 
 type Requests = Arc<Mutex<Vec<ProviderRequest>>>;
@@ -651,9 +649,21 @@ async fn compaction_keeps_the_last_response_and_its_results_after_the_summary() 
 }
 
 #[tokio::test]
-async fn unanswered_user_messages_do_not_count_as_context_after_a_compaction() {
+async fn only_unanswered_user_messages_do_not_count_as_context_after_a_compaction() {
     let mut sizes = Vec::new();
-    for unanswered in [vec![], vec![user("next"), call("cut-off")]] {
+    let cut_off = kraai_types::Message {
+        status: MessageStatus::Cancelled,
+        ..(*call("cut-off")).clone()
+    };
+    for later in [
+        vec![],
+        vec![user("next"), cut_off.into()],
+        vec![
+            user("next"),
+            call("newer"),
+            result("newer-result", "newer", "newer output"),
+        ],
+    ] {
         let root = data_dir();
         let mut history = vec![
             user("Preserve the filesystem"),
@@ -662,7 +672,7 @@ async fn unanswered_user_messages_do_not_count_as_context_after_a_compaction() {
             call("last"),
             result("result", "last", "last output"),
         ];
-        history.extend(unanswered);
+        history.extend(later);
         let messages = history.len();
         let context = prepare(&root, history, 3, vec![None; messages]);
         let (providers, _) = summarizing(None);
@@ -676,15 +686,23 @@ async fn unanswered_user_messages_do_not_count_as_context_after_a_compaction() {
             .await
             .unwrap()
             .expect("missing checkpoint");
-        assert_eq!(saved.context_tokens, Some(outcome.context_tokens));
-        sizes.push((outcome.context_tokens, outcome.request.input_tokens()));
+        sizes.push((
+            saved.context_tokens.expect("missing context size"),
+            outcome.request.input_tokens(),
+        ));
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
-    let [(answered, whole), (with_unanswered, larger)] = sizes[..] else {
-        panic!("expected two compactions");
+    let [
+        (answered, whole),
+        (with_unanswered, larger),
+        (with_answered, all),
+    ] = sizes[..]
+    else {
+        panic!("expected three compactions");
     };
     assert_eq!(answered, with_unanswered);
     assert!(whole < larger);
+    assert_eq!(with_answered - answered, all - whole);
 }
 
 #[tokio::test]

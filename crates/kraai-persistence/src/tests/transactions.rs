@@ -592,6 +592,7 @@ async fn compaction_validation_preserves_the_saved_checkpoint() {
         covered_through: message.message.id.clone(),
         superseded_usage: Vec::new(),
         context_tokens: None,
+        max_context: None,
         previous_boundary: None,
         replacement: vec![ConversationItem::User {
             content: "summary".into(),

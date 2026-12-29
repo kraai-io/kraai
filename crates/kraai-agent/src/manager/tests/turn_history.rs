@@ -178,6 +178,7 @@ async fn compact(manager: &AgentManager, session: &SessionId, summary: &str) {
                 covered_through: manager.get_tip(session).await.unwrap().unwrap(),
                 superseded_usage: Vec::new(),
                 context_tokens: None,
+                max_context: None,
                 previous_boundary: None,
                 replacement: vec![ConversationItem::Compaction {
                     provider_id: ProviderId::new("mock"),

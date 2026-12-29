@@ -765,6 +765,7 @@ async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes(
             .unwrap_err();
         fixture.queued(1).await;
         assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
+        fixture.prompt("/compact").await.unwrap_err();
 
         tokio::fs::remove_file(&instructions).await.unwrap();
         let response = kraai_test_support::hang_guard(fixture.prompt("next"))
@@ -906,6 +907,62 @@ async fn a_compaction_cut_off_by_cancellation_does_not_stay_running() {
             messages.iter().any(|value| {
                 value.pointer("/params/update/compactionId") == Some(&json!("compaction"))
                     && value.pointer("/params/update/status") == Some(&json!("cancelled"))
+            })
+        })
+        .await;
+    fixture.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_compaction_that_ends_reports_the_context_that_is_stored() {
+    let fixture = Fixture::new(vec![Reply::Text("first")]).await;
+    let (events, receiver) = broadcast::channel(8);
+    fixture.follow_with(receiver.into());
+    fixture.send(&fixture.runtime, "prompt").await;
+    fixture.idle(&fixture.runtime).await;
+    let boundary = fixture
+        .runtime
+        .get_tip(fixture.id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    rusqlite::Connection::open(fixture.root.path().join("state/data/kraai.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO records(kind, id, session_id, data) VALUES ('compaction', ?1 || ':' || ?2, ?1, ?3)",
+            rusqlite::params![
+                fixture.id.as_str(),
+                boundary,
+                json!({
+                    "covered_through": boundary,
+                    "context_tokens": 123,
+                    "max_context": 456,
+                    "previous_boundary": null,
+                    "replacement": [{"type": "user", "content": "summary"}],
+                    "model_id": "mock-model",
+                    "provider_id": "mock",
+                    "prompt_version": 1,
+                    "usage": null,
+                })
+                .to_string(),
+            ],
+        )
+        .unwrap();
+    events
+        .send(Arc::new(RuntimeEvent {
+            sequence: 1,
+            event: Event::ContextCompactionChanged {
+                session_id: fixture.id.clone(),
+                compaction_id: "compaction".into(),
+                state: kraai_runtime::ContextCompactionState::Cancelled,
+            },
+        }))
+        .unwrap();
+    fixture
+        .until("refreshed usage", |messages| {
+            messages.iter().any(|value| {
+                value.pointer("/params/update/used") == Some(&json!(123))
+                    && value.pointer("/params/update/size") == Some(&json!(456))
             })
         })
         .await;

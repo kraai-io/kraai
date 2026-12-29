@@ -16,6 +16,8 @@ pub struct CompactionCheckpoint {
     pub superseded_usage: Vec<MessageId>,
     #[serde(default)]
     pub context_tokens: Option<usize>,
+    #[serde(default)]
+    pub max_context: Option<usize>,
     pub previous_boundary: Option<MessageId>,
     pub replacement: Vec<ConversationItem>,
     pub model_id: ModelId,
@@ -31,6 +33,9 @@ pub struct CompactedContext {
     #[serde(default)]
     pub superseded_usage: Vec<MessageId>,
     pub context_tokens: Option<usize>,
+    pub max_context: Option<usize>,
+    pub model_id: ModelId,
+    pub provider_id: ProviderId,
 }
 
 impl CompactionCheckpoint {
@@ -268,10 +273,18 @@ pub(crate) fn fork(connection: &Connection, source: &SessionId, fork: &SessionId
     Ok(())
 }
 
-pub(crate) fn delete(connection: &Connection, session: &SessionId, boundary: &str) -> Result<()> {
+pub(crate) fn delete_outside_history(connection: &Connection, session: &SessionId) -> Result<()> {
     connection.execute(
-        "DELETE FROM records WHERE kind = 'compaction' AND id = ?1",
-        [record_id(session, boundary)],
+        "DELETE FROM records WHERE session_id = ?1 AND kind = 'compaction'
+         AND substr(id, length(?1) + 2) NOT IN (
+            WITH RECURSIVE history(id) AS (
+                SELECT tip_id FROM sessions WHERE id = ?1 AND tip_id IS NOT NULL
+                UNION SELECT json_extract(records.data, '$.parent_id') FROM records JOIN history ON records.id = history.id
+                WHERE records.kind = 'message' AND json_valid(records.data)
+                AND json_extract(records.data, '$.parent_id') IS NOT NULL
+            ) SELECT id FROM history
+         )",
+        [session.as_str()],
     )?;
     Ok(())
 }

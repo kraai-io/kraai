@@ -147,6 +147,9 @@ impl SqliteSessionStore {
                     "Cannot link missing message {tip}");
             }
             save_session(transaction, &session)?;
+            if !require_message && current.is_some_and(|current| current.tip_id != session.tip_id) {
+                crate::compaction::delete_outside_history(transaction, &session.id)?;
+            }
             if let Some(tip) = &session.tip_id {
                 transaction
                     .prepare_cached("UPDATE records SET session_id = COALESCE(session_id, ?1) WHERE kind = 'message' AND id = ?2")?
@@ -205,11 +208,10 @@ fn delete_unreferenced(connection: &Connection, leases: &LeaseTokens, id: &str) 
 }
 
 fn delete_message_records(connection: &Connection, leases: &LeaseTokens, id: &str) -> Result<()> {
-    if let Some(session) = crate::database::record_session(connection, "message", id)? {
-        if read_session(connection, &session)?.is_some() {
-            assert_owner(connection, leases, &session)?;
-        }
-        crate::compaction::delete(connection, &session, id)?;
+    if let Some(session) = crate::database::record_session(connection, "message", id)?
+        && read_session(connection, &session)?.is_some()
+    {
+        assert_owner(connection, leases, &session)?;
     }
     connection.execute(
         "DELETE FROM records WHERE kind = 'message' AND id = ?1",

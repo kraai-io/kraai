@@ -11,6 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub provider: Option<String>,
@@ -114,6 +117,9 @@ impl Session {
             .try_read_owned()
             .map_err(|_busy| error::invalid("The session is being opened or changed"))?;
         let mut prompts = self.prompts();
+        if prompts.deletions > 0 {
+            return Err(error::invalid("The session is being deleted"));
+        }
         if prompts.token.is_cancelled() {
             return Err(error::invalid("The active prompt is being cancelled"));
         }
@@ -134,6 +140,17 @@ impl Session {
         }
     }
 
+    /// Cancels the active prompts and refuses new ones until the returned guard is dropped.
+    pub(crate) fn begin_deletion(&self) -> Deletion<'_> {
+        let mut prompts = self.prompts();
+        prompts.deletions += 1;
+        if prompts.active > 0 {
+            prompts.token.cancel();
+        }
+        drop(prompts);
+        Deletion(self)
+    }
+
     fn prompts(&self) -> std::sync::MutexGuard<'_, Prompts> {
         self.prompts
             .lock()
@@ -144,7 +161,16 @@ impl Session {
 #[derive(Default)]
 struct Prompts {
     active: usize,
+    deletions: usize,
     token: CancellationToken,
+}
+
+pub(crate) struct Deletion<'a>(&'a Session);
+
+impl Drop for Deletion<'_> {
+    fn drop(&mut self) {
+        self.0.prompts().deletions -= 1;
+    }
 }
 
 pub(crate) struct ActiveTurn {

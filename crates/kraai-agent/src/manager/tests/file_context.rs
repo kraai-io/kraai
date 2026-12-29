@@ -562,6 +562,7 @@ async fn compaction_moves_current_snapshots_before_the_conversation_once() {
         covered_through: boundary.clone(),
         superseded_usage: vec![],
         context_tokens: None,
+        max_context: None,
         previous_boundary: None,
         replacement: vec![
             ConversationItem::User {
@@ -830,6 +831,7 @@ async fn undo_past_compaction_drops_files_opened_by_the_compacted_turn() {
                 covered_through: reply.clone(),
                 superseded_usage: vec![],
                 context_tokens: None,
+                max_context: None,
                 previous_boundary: None,
                 replacement: vec![ConversationItem::Compaction {
                     provider_id: ProviderId::new("mock"),

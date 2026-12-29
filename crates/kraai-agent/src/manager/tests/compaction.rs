@@ -20,6 +20,7 @@ fn checkpoint(
         covered_through: boundary,
         superseded_usage: Vec::new(),
         context_tokens: None,
+        max_context: None,
         previous_boundary: previous,
         replacement: vec![ConversationItem::Assistant {
             items: vec![AssistantItem::Text {
@@ -917,5 +918,78 @@ async fn a_snapshot_reports_the_context_size_from_when_it_was_captured() {
             saved.context_tokens
         );
     }
+    cleanup_dir(data_dir).await;
+}
+
+async fn used(manager: &AgentManager, session: &SessionId) -> Option<usize> {
+    let snapshot = manager.capture_session_snapshot(session).await.unwrap();
+    let captured = snapshot.load().await.unwrap().context_usage;
+    let current = manager.get_session_context_usage(session).await.unwrap();
+    let [captured, current] = [captured, current]
+        .map(|usage| usage.map(|usage| (usage.usage.used_context_tokens(), usage.max_context)));
+    assert_eq!(captured, current);
+    current.map(|(used, _)| used)
+}
+
+async fn compact_at(
+    store: &SqliteCompactionStore,
+    session: &SessionId,
+    boundary: &MessageId,
+    superseded: &[&MessageId],
+    context_tokens: usize,
+) {
+    let mut saved = checkpoint(boundary.clone(), None, "summary");
+    saved.superseded_usage = superseded.iter().copied().cloned().collect();
+    saved.context_tokens = Some(context_tokens);
+    saved.max_context = Some(10_000);
+    store.save(session, &saved).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_context_size_after_a_compaction_outlives_the_recent_history() {
+    let (manager, data_dir) = test_manager().await;
+    let store = SqliteCompactionStore::new(&data_dir);
+    for reported in [None, Some(100)] {
+        let session = manager.create_session().await.unwrap();
+        exchange(&manager, &session, reported).await;
+        let boundary = exchange(&manager, &session, reported).await;
+        assert_eq!(used(&manager, &session).await, reported);
+        compact_at(&store, &session, &boundary, &[], 7).await;
+        assert_eq!(used(&manager, &session).await, Some(7));
+        for _ in 0..SNAPSHOT_HISTORY_LIMIT / 2 + 1 {
+            exchange(&manager, &session, None).await;
+        }
+        assert_eq!(used(&manager, &session).await, Some(7));
+        exchange(&manager, &session, Some(50)).await;
+        assert_eq!(used(&manager, &session).await, Some(50));
+    }
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn undoing_in_a_fork_returns_to_the_context_of_the_earlier_compaction() {
+    let (manager, data_dir) = test_manager().await;
+    let store = SqliteCompactionStore::new(&data_dir);
+    let session = manager.create_session().await.unwrap();
+    let first = exchange(&manager, &session, Some(100)).await;
+    let second = exchange(&manager, &session, Some(200)).await;
+    compact_at(&store, &session, &first, &[&second], 7).await;
+    let third = exchange(&manager, &session, Some(300)).await;
+    let fourth = exchange(&manager, &session, Some(400)).await;
+    compact_at(&store, &session, &third, &[&fourth], 9).await;
+    let workspace = manager
+        .get_workspace_dir_state(&session)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let fork = manager.fork_session(&session, workspace).await.unwrap();
+    assert_eq!(used(&manager, &fork).await, Some(9));
+
+    for expected in [9, 7] {
+        manager.undo_last_user_message(&fork).await.unwrap();
+        assert_eq!(used(&manager, &fork).await, Some(expected));
+    }
+    assert_eq!(used(&manager, &session).await, Some(9));
     cleanup_dir(data_dir).await;
 }

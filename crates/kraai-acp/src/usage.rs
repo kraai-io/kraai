@@ -54,11 +54,6 @@ impl Usage {
         self.update()
     }
 
-    pub(crate) fn compacted(&mut self, context_tokens: usize) -> Option<acp::UsageUpdate> {
-        self.used = tokens(context_tokens);
-        self.update()
-    }
-
     fn set_context(&mut self, usage: &TokenUsage, max_context: Option<usize>) {
         self.used = tokens(usage.used_context_tokens());
         self.size = tokens(max_context.unwrap_or_default());

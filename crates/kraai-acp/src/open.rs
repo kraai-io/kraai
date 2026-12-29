@@ -261,11 +261,9 @@ impl Server {
         self.require_initialized()?;
         let id = session::runtime_id(&request.session_id)?;
         let session = self.sessions.lock().await.get(&id).cloned();
+        let _deletion = session.as_ref().map(|session| session.begin_deletion());
         let _turn = match &session {
-            Some(session) => {
-                session.cancel();
-                Some(session.turn.write().await)
-            }
+            Some(session) => Some(session.turn.write().await),
             None => None,
         };
         self.runtime

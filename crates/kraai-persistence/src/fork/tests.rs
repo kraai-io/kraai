@@ -23,6 +23,7 @@ fn checkpoint(boundary: &MessageId, summary: &str) -> CompactionCheckpoint {
         covered_through: boundary.clone(),
         superseded_usage: Vec::new(),
         context_tokens: None,
+        max_context: None,
         previous_boundary: None,
         replacement: vec![ConversationItem::User {
             content: summary.into(),

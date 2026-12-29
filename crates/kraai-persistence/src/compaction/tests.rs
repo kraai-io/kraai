@@ -9,6 +9,7 @@ fn replacement_reasoning_must_come_from_the_current_provider_type() {
         covered_through: MessageId::new("boundary"),
         superseded_usage: Vec::new(),
         context_tokens: None,
+        max_context: None,
         previous_boundary: None,
         replacement: vec![ConversationItem::Assistant {
             items: vec![AssistantItem::Reasoning {
@@ -52,6 +53,7 @@ async fn only_checkpoints_of_the_given_boundaries_are_found() {
                     covered_through: MessageId::new(boundary),
                     superseded_usage: Vec::new(),
                     context_tokens: None,
+                    max_context: None,
                     previous_boundary: None,
                     replacement: vec![ConversationItem::Compaction {
                         provider_id: provider.clone(),
@@ -90,6 +92,7 @@ async fn upgrading_keeps_the_checkpoints_of_each_session() {
         covered_through: MessageId::new("boundary"),
         superseded_usage: Vec::new(),
         context_tokens: None,
+        max_context: None,
         previous_boundary: None,
         replacement: vec![ConversationItem::User {
             content: "summary".into(),

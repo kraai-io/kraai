@@ -242,7 +242,7 @@ impl Renderer {
                     acp::NoticeSeverity::Info,
                     "Compacting conversation context.",
                 ),
-                ContextCompactionState::Completed { .. } => {
+                ContextCompactionState::Completed => {
                     self.notice(acp::NoticeSeverity::Info, "Conversation context compacted.")
                 }
                 ContextCompactionState::Failed { .. } => self.notice(
@@ -260,7 +260,7 @@ impl Renderer {
             ContextCompactionState::Running => {
                 acp::CompactionUpdate::new(id, acp::CompactionStatus::InProgress)
             }
-            ContextCompactionState::Completed { .. } => {
+            ContextCompactionState::Completed => {
                 acp::CompactionUpdate::new(id, acp::CompactionStatus::Completed)
             }
             ContextCompactionState::Failed { error } => {
@@ -285,6 +285,22 @@ impl Renderer {
         match usage {
             Some(usage) => self.update(acp::SessionUpdate::UsageUpdate(usage)),
             None => Ok(()),
+        }
+    }
+
+    async fn refresh_usage(&mut self, runtime: &RuntimeHandle) -> Result<()> {
+        match runtime
+            .get_session_context_usage(self.session_id.clone())
+            .await
+        {
+            Ok(context) => {
+                let usage = self.usage.context(context);
+                self.send_usage(usage)
+            }
+            Err(error) => {
+                tracing::warn!(%error, session_id = %self.session_id, "Could not refresh ACP context usage");
+                Ok(())
+            }
         }
     }
 
@@ -379,16 +395,10 @@ impl Renderer {
                 state,
                 ..
             } => {
-                let context_tokens = match state {
-                    ContextCompactionState::Completed { context_tokens } => Some(context_tokens),
-                    ContextCompactionState::Running
-                    | ContextCompactionState::Failed { .. }
-                    | ContextCompactionState::Cancelled => None,
-                };
+                let ended = !matches!(state, ContextCompactionState::Running);
                 self.compaction(compaction_id, state)?;
-                if let Some(context_tokens) = context_tokens {
-                    let usage = self.usage.compacted(context_tokens);
-                    self.send_usage(usage)?;
+                if ended {
+                    self.refresh_usage(runtime).await?;
                 }
             }
             Event::RequestUsageUpdated { request, .. } => self.usage.record(*request),
@@ -396,20 +406,7 @@ impl Renderer {
                 let usage = self.usage.message(&message);
                 self.send_usage(usage)?;
             }
-            Event::MessagesRemoved { .. } => {
-                match runtime
-                    .get_session_context_usage(self.session_id.clone())
-                    .await
-                {
-                    Ok(context) => {
-                        let usage = self.usage.context(context);
-                        self.send_usage(usage)?;
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, session_id = %self.session_id, "Could not refresh ACP context usage");
-                    }
-                }
-            }
+            Event::MessagesRemoved { .. } => self.refresh_usage(runtime).await?,
             Event::ProviderRetryScheduled {
                 retry_number,
                 delay_seconds,

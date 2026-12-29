@@ -225,6 +225,9 @@ impl Follower {
                 self.begin_turn(message, model, &token).await
             }
             (Task::Message(message), None | Some(true)) => self.steer(message, model, &token).await,
+            (Task::Compact, None) if !self.sent.is_empty() => Err(error::invalid(
+                "Cannot compact while earlier messages are waiting. Send another message to continue them",
+            )),
             (Task::Compact, None) => {
                 self.render.usage.begin_turn();
                 let (runtime, id) = (self.runtime.clone(), self.render.session_id.clone());

@@ -155,21 +155,7 @@ impl AgentManager {
             .compactions()
             .latest_context(session_id)
             .await?;
-        let mut covered = false;
-        while let Some(page) = history.next_page().await? {
-            for message in &page {
-                covered |= covers(compacted.as_ref(), &message.id);
-                if let Some(usage) = message_context_usage(message) {
-                    return Ok(Some(since_compaction(
-                        compacted.as_ref(),
-                        covered,
-                        &message.id,
-                        usage,
-                    )));
-                }
-            }
-        }
-        Ok(None)
+        latest_usage(&mut history, compacted.as_ref()).await
     }
 }
 
@@ -190,26 +176,25 @@ impl SessionSnapshotReader {
                 .map(|(id, message)| (id, Arc::unwrap_or_clone(message))),
         );
         let mut context_usage = None;
-        let mut covered = false;
         let mut cursor = self.session.tip_id.clone();
-        while let Some(message) = cursor.as_ref().and_then(|id| history.get(id)) {
-            covered |= covers(self.compacted.as_ref(), &message.id);
-            if let Some(usage) = message_context_usage(message) {
-                context_usage = Some((message.id.clone(), usage));
-                break;
-            }
-            cursor = message.parent_id.clone();
+        while context_usage.is_none()
+            && let Some(message) = cursor.as_ref().and_then(|id| history.get(id))
+        {
+            context_usage = usage_at(message, self.compacted.as_ref());
+            cursor.clone_from(&message.parent_id);
         }
-
-        let context_usage = context_usage
-            .or_else(|| {
-                self.older
-                    .iter()
-                    .find_map(|message| Some((message.id.clone(), outline_context_usage(message)?)))
-            })
-            .map(|(reply, usage)| {
-                since_compaction(self.compacted.as_ref(), covered, &reply, usage)
-            });
+        if context_usage.is_none() {
+            let sized = self
+                .compacted
+                .as_ref()
+                .is_some_and(|compacted| compacted.context_tokens.is_some());
+            context_usage = if sized {
+                let mut older = HistoryCursor::new(self.messages.as_ref(), cursor);
+                latest_usage(&mut older, self.compacted.as_ref()).await?
+            } else {
+                self.older.iter().find_map(outline_context_usage)
+            };
+        }
 
         let mut requests = self.requests;
         let generations = history
@@ -274,31 +259,42 @@ impl SessionSnapshotReader {
     }
 }
 
-fn covers(compacted: Option<&CompactedContext>, message: &MessageId) -> bool {
-    compacted.is_some_and(|compacted| &compacted.covered_through == message)
+async fn latest_usage(
+    history: &mut HistoryCursor<'_>,
+    compacted: Option<&CompactedContext>,
+) -> AgentResult<Option<SessionContextUsage>> {
+    while let Some(page) = history.next_page().await? {
+        if let Some(usage) = page.iter().find_map(|message| usage_at(message, compacted)) {
+            return Ok(Some(usage));
+        }
+    }
+    Ok(None)
 }
 
-/// Usage reported before a compaction says nothing about the context that is left. `covered` is
-/// whether the compaction covers `reply`.
-fn since_compaction(
+/// Usage reported before a compaction says nothing about the context that is left.
+fn usage_at(
+    message: &Message,
     compacted: Option<&CompactedContext>,
-    covered: bool,
-    reply: &MessageId,
-    usage: SessionContextUsage,
-) -> SessionContextUsage {
-    let left = compacted
-        .filter(|compacted| covered || compacted.superseded_usage.contains(reply))
-        .and_then(|compacted| compacted.context_tokens);
-    match left {
-        Some(input_tokens) => SessionContextUsage {
-            usage: TokenUsage {
-                input_tokens,
-                ..Default::default()
-            },
-            ..usage
-        },
-        None => usage,
+) -> Option<SessionContextUsage> {
+    if let Some(compacted) = compacted
+        && let Some(input_tokens) = compacted.context_tokens
+    {
+        if compacted.covered_through == message.id {
+            return Some(SessionContextUsage {
+                provider_id: compacted.provider_id.clone(),
+                model_id: compacted.model_id.clone(),
+                max_context: compacted.max_context,
+                usage: TokenUsage {
+                    input_tokens,
+                    ..Default::default()
+                },
+            });
+        }
+        if compacted.superseded_usage.contains(&message.id) {
+            return None;
+        }
     }
+    message_context_usage(message)
 }
 
 pub(super) fn message_context_usage(message: &Message) -> Option<SessionContextUsage> {
