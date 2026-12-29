@@ -44,10 +44,10 @@ fn sustained_backpressure_disconnects_only_the_stalled_sink() {
     let (slow, mut slow_reader) = Sink::channel(false);
     let (fast, mut fast_reader) = Sink::channel(false);
     let mut routes = Routes::default();
-    for (id, sink) in [(1, slow.clone()), (2, fast.clone())] {
+    for (id, sink) in [(1, &slow), (2, &fast)] {
         routes.register(
             id,
-            Interest {
+            SubscriptionUpdate {
                 global: true,
                 ..Default::default()
             },
@@ -245,32 +245,49 @@ fn changing_scope_keeps_shared_subscriptions_and_delivers_each_event_once() {
     let (other, mut peer) = Sink::channel(false);
     routes.register(
         2,
-        Interest {
-            sessions: [a.clone()].into(),
-            ..Interest::default()
+        SubscriptionUpdate {
+            session_changes: [(a.clone(), true)].into(),
+            ..Default::default()
         },
-        other,
+        &other,
     );
-    for (global, sessions) in [
-        (false, [a.clone(), b.clone()]),
-        (false, [b.clone(), c.clone()]),
-        (true, [a.clone(), c.clone()]),
-        (false, [a.clone(), c.clone()]),
+    for (global, changes, sessions) in [
+        (false, vec![(&a, true), (&b, true)], [&a, &b]),
+        (false, vec![(&a, false), (&c, true)], [&b, &c]),
+        (true, vec![(&a, true), (&b, false)], [&a, &c]),
+        (false, vec![], [&a, &c]),
+        (true, vec![], [&a, &c]),
     ] {
         routes.register(
             1,
-            Interest {
+            SubscriptionUpdate {
                 global,
                 config: true,
-                sessions: sessions.clone().into(),
+                session_changes: changes
+                    .into_iter()
+                    .map(|(id, add)| (id.clone(), add))
+                    .collect(),
             },
-            sink.clone(),
+            &sink,
         );
+        routes.publish(
+            &Arc::new(RuntimeEvent {
+                sequence: 2,
+                event: Event::ConfigLoaded,
+            }),
+            None,
+            |_, _| false,
+        );
+        assert!(reader.try_recv().is_ok());
+        assert!(reader.is_empty());
+        assert!(peer.is_empty());
         for session in [&a, &b, &c] {
             publish(&routes, session);
+            let scoped = sessions.contains(&session);
+            assert_eq!(reader.try_recv().is_ok(), global || scoped);
             assert_eq!(
-                reader.try_recv().is_ok(),
-                global || sessions.contains(session)
+                routes.watches(session),
+                session == &a || (!global && scoped)
             );
             assert!(reader.is_empty());
             assert_eq!(peer.try_recv().is_ok(), session == &a);
@@ -281,4 +298,6 @@ fn changing_scope_keeps_shared_subscriptions_and_delivers_each_event_once() {
     assert!(!routes.watches(&c));
     routes.remove(2);
     assert!(routes.scoped.is_empty());
+    assert!(routes.sessions.is_empty());
+    assert!(routes.is_empty());
 }

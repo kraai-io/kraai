@@ -122,11 +122,11 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
         let (sink, rx) = Sink::channel(open_sessions_only);
         events.register(
             id,
-            super::super::Interest {
+            super::super::SubscriptionUpdate {
                 global: true,
                 ..Default::default()
             },
-            sink,
+            &sink,
         );
         rx
     };

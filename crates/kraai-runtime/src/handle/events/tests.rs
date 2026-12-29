@@ -90,6 +90,59 @@ fn scoped_channels_preserve_order_and_release_detached_sessions() {
 }
 
 #[test]
+fn replacing_a_scoped_receiver_before_or_after_cleanup_keeps_one_subscription() {
+    let sender = RuntimeEventSender::new(1);
+    let session = SessionId::new("session");
+    let mut changed = sender.watch_interest();
+    let RuntimeEventReceiver(receiver, cleanup) = sender.subscribe_session(&session);
+    drop(receiver);
+    let replacement = sender.subscribe_session(&session);
+    drop(cleanup);
+    assert_eq!(
+        sender.take_interest(&mut changed).0.session_changes,
+        [(session.clone(), true)].into()
+    );
+
+    drop(replacement);
+    let replacement = sender.subscribe_session(&session);
+    let other = replacement.resubscribe();
+    drop(replacement);
+    assert!(
+        sender
+            .take_interest(&mut changed)
+            .0
+            .session_changes
+            .is_empty()
+    );
+    drop(other);
+    assert_eq!(
+        sender.take_interest(&mut changed).0.session_changes,
+        [(session, false)].into()
+    );
+}
+
+#[test]
+fn reconnect_discards_pending_changes_and_starts_with_live_sessions() {
+    let sender = RuntimeEventSender::new(1);
+    let closed = sender.subscribe_session(&SessionId::new("closed"));
+    let mut changed = sender.watch_interest();
+    assert_eq!(
+        sender.take_interest(&mut changed).0.session_changes.len(),
+        1
+    );
+    drop(closed);
+    let live = SessionId::new("live");
+    let _receiver = sender.subscribe_session(&live);
+    sender.unwatch_interest(&changed);
+    assert!(sender.state.lock().unwrap().session_changes.is_empty());
+    let mut reconnected = sender.watch_interest();
+    assert_eq!(
+        sender.take_interest(&mut reconnected).0.session_changes,
+        [(live, true)].into()
+    );
+}
+
+#[test]
 fn terminal_events_do_not_finish_a_turn_before_cleanup() {
     let sender = RuntimeEventSender::new(16);
     sender.resume_timer(&SessionId::new("session"));

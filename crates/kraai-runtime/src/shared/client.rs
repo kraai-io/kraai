@@ -12,8 +12,8 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::{
-    CONNECT_TIMEOUT, ClientOptions, Configuration, Hello, Incoming, Interest, Outgoing, auth,
-    directory,
+    CONNECT_TIMEOUT, ClientOptions, Configuration, Hello, Incoming, Outgoing, SubscriptionUpdate,
+    auth, directory,
     platform::{self, Stream},
     read_frame, write_frame,
 };
@@ -60,28 +60,43 @@ async fn send(writer: &mut (impl AsyncWrite + Unpin + Send), frame: Incoming) ->
 
 struct Subscriptions<'a> {
     events: &'a RuntimeEventSender,
-    current: Interest,
-    added: watch::Receiver<()>,
+    global: bool,
+    config: bool,
+    changed: watch::Receiver<()>,
     dropped: FuturesUnordered<BoxFuture<'static, ()>>,
 }
 
+impl Drop for Subscriptions<'_> {
+    fn drop(&mut self) {
+        self.events.unwatch_interest(&self.changed);
+    }
+}
+
 impl<'a> Subscriptions<'a> {
-    fn new(events: &'a RuntimeEventSender) -> Self {
-        let (current, added, dropped) = events.interest();
-        Self {
+    fn new(events: &'a RuntimeEventSender) -> (Self, SubscriptionUpdate) {
+        let mut changed = events.watch_interest();
+        let (initial, dropped) = events.take_interest(&mut changed);
+        let subscriptions = Self {
             events,
-            current,
-            added,
+            global: initial.global,
+            config: initial.config,
+            changed,
             dropped,
-        }
+        };
+        (subscriptions, initial)
     }
 
     async fn refresh(&mut self, writer: &mut (impl AsyncWrite + Unpin + Send)) -> Result<()> {
-        let next = Self::new(self.events);
-        if next.current != self.current {
-            send(writer, Incoming::Subscribe(next.current.clone())).await?;
+        let (update, dropped) = self.events.take_interest(&mut self.changed);
+        self.dropped = dropped;
+        if update.global != self.global
+            || update.config != self.config
+            || !update.session_changes.is_empty()
+        {
+            self.global = update.global;
+            self.config = update.config;
+            send(writer, Incoming::Subscribe(update)).await?;
         }
-        *self = next;
         Ok(())
     }
 
@@ -91,7 +106,7 @@ impl<'a> Subscriptions<'a> {
         id: u64,
         request: Request,
     ) -> Result<()> {
-        if self.added.has_changed()? {
+        if self.changed.has_changed()? {
             self.refresh(writer).await?;
         }
         send(writer, Incoming::Request(id, request)).await
@@ -139,12 +154,8 @@ async fn session(
     startup: &watch::Sender<RuntimeStartupState>,
     exit: Option<ServerExit>,
 ) -> Result<()> {
-    let mut subscriptions = Subscriptions::new(events);
-    send(
-        &mut stream,
-        Incoming::Subscribe(subscriptions.current.clone()),
-    )
-    .await?;
+    let (mut subscriptions, initial) = Subscriptions::new(events);
+    send(&mut stream, Incoming::Subscribe(initial)).await?;
     let (reader, mut writer) = tokio::io::split(stream);
     let reader = tokio::io::BufReader::new(reader);
     let frames = stream::try_unfold((reader, exit), |(mut reader, mut exit)| async {
@@ -172,7 +183,8 @@ async fn session(
                 deadline.as_mut().reset(Instant::now() + DISCONNECT_TIMEOUT);
             }
             () = &mut deadline, if closing.is_some() => bail!("Timed out disconnecting from Kraai"),
-            _ = subscriptions.added.changed(), if closing.is_none() => {
+            result = subscriptions.changed.changed(), if closing.is_none() => {
+                result?;
                 subscriptions.refresh(&mut writer).await?;
             }
             Some(()) = subscriptions.dropped.next(), if closing.is_none() => {
