@@ -89,8 +89,9 @@ impl SessionActor {
             .filter(|_| !owns_turn)
             .and_then(|observation| stored_turn_timer(&self.session_id, observation));
         let queued_messages = reader.status.queued_messages;
-        let is_running =
-            self.runtime.agent_manager.is_turn_active(&self.session_id) || foreign_owner;
+        let is_running = !matches!(self.state, TurnState::Idle)
+            || self.runtime.agent_manager.is_turn_active(&self.session_id)
+            || foreign_owner;
         let turn_timer = stored_timer.unwrap_or(turn.timer);
         drop(guard);
         Ok(CapturedSnapshot {

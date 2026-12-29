@@ -702,6 +702,14 @@ impl Measurements {
             .iter()
             .rposition(|message| snapshot::message_context_usage(message).is_some())
             .filter(|index| *index > 0)
+            .or_else(|| {
+                history
+                    .iter()
+                    .rposition(|message| {
+                        matches!(message.content, ConversationItem::Assistant { .. })
+                    })
+                    .filter(|index| *index > 0)
+            })
             .unwrap_or(history.len());
         Self {
             reported,

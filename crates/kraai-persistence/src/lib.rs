@@ -27,7 +27,7 @@ mod settled_history;
 mod stream_deltas;
 mod turns;
 mod usage;
-pub use compaction::{CompactionCheckpoint, SqliteCompactionStore};
+pub use compaction::{CompactedContext, CompactionCheckpoint, SqliteCompactionStore};
 pub use database::Database as SqliteDatabase;
 pub use fork::ForkRequest;
 pub use history::{HistoryCursor, history_by_id};

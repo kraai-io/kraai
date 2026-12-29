@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use agent_client_protocol::v1::schema as acp;
 use kraai_runtime::{SessionContextUsage, SessionSnapshot};
@@ -12,7 +12,8 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct Usage {
     requests: BTreeMap<MessageId, RequestUsage>,
-    before_turn: HashSet<MessageId>,
+    /// Usage that earlier turns already counted.
+    before_turn: HashMap<MessageId, TokenUsage>,
     used: u64,
     size: u64,
     sent: Option<acp::UsageUpdate>,
@@ -83,26 +84,33 @@ impl Usage {
     }
 
     pub(crate) fn begin_turn(&mut self) {
-        self.before_turn = self.requests.keys().cloned().collect();
+        self.before_turn = self
+            .requests
+            .iter()
+            .filter_map(|(id, request)| Some((id.clone(), request.usage.clone()?)))
+            .collect();
     }
 
     pub(crate) fn turn(&self) -> Option<acp::Usage> {
         let mut requests = self
             .requests
             .iter()
-            .filter(|(id, _)| !self.before_turn.contains(*id))
-            .filter_map(|(_, request)| request.usage.as_ref())
+            .filter_map(|(id, request)| Some((request.usage.as_ref()?, self.before_turn.get(id))))
+            .filter(|(usage, counted)| Some(*usage) != *counted)
             .peekable();
         requests.peek()?;
         let mut turn = acp::Usage::new(0, 0, 0);
         let (mut thought, mut cache_read, mut cache_write) = (0, 0, 0);
-        for usage in requests {
-            turn.total_tokens += tokens(usage.used_context_tokens());
-            turn.input_tokens += tokens(usage.prompt_tokens());
-            turn.output_tokens += tokens(usage.output_tokens + usage.reasoning_tokens);
-            thought += tokens(usage.reasoning_tokens);
-            cache_read += tokens(usage.cache_read_tokens);
-            cache_write += tokens(usage.cache_write_tokens);
+        for (usage, counted) in requests {
+            let added = |count: fn(&TokenUsage) -> usize| {
+                tokens(count(usage).saturating_sub(counted.map_or(0, count)))
+            };
+            turn.total_tokens += added(TokenUsage::used_context_tokens);
+            turn.input_tokens += added(TokenUsage::prompt_tokens);
+            turn.output_tokens += added(|usage| usage.output_tokens + usage.reasoning_tokens);
+            thought += added(|usage| usage.reasoning_tokens);
+            cache_read += added(|usage| usage.cache_read_tokens);
+            cache_write += added(|usage| usage.cache_write_tokens);
         }
         Some(
             turn.thought_tokens(thought)

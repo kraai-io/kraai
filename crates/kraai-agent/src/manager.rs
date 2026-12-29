@@ -96,6 +96,13 @@ pub struct PendingStreamRequest {
     pub saved_context: crate::SavedContext,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CompactionPreparation {
+    pub notifications: Vec<String>,
+    /// `None` when there is nothing to compact.
+    pub compaction: Option<PendingCompaction>,
+}
+
 #[derive(Clone, Debug)]
 pub struct PendingCompaction {
     pub providers: ProviderManager,

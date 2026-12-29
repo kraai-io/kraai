@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub provider: Option<String>,
     pub model: Option<String>,

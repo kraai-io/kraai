@@ -276,6 +276,7 @@ pub enum ContextCompactionState {
     Running,
     Completed { context_tokens: usize },
     Failed { error: String },
+    Cancelled,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

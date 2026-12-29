@@ -811,3 +811,111 @@ async fn compaction_triggers_on_the_projected_size_of_content_without_reported_u
     assert!(projected_compaction(&manager, &reported).await.is_some());
     cleanup_dir(data_dir).await;
 }
+
+fn selection() -> kraai_types::ModelSelection {
+    kraai_types::ModelSelection {
+        provider_id: ProviderId::new("mock"),
+        model_id: ModelId::new("mock-model"),
+        options: Default::default(),
+    }
+}
+
+async fn exchange(manager: &AgentManager, session: &SessionId, usage: Option<usize>) -> MessageId {
+    manager
+        .add_message(session, ChatRole::User, "question".into(), None)
+        .await
+        .unwrap();
+    let reply = manager
+        .add_message(session, ChatRole::Assistant, "answer".into(), None)
+        .await
+        .unwrap();
+    let mut message = manager.message_store.get(&reply).await.unwrap().unwrap();
+    message.generation = Some(MessageGeneration {
+        options: Default::default(),
+        provider_id: ProviderId::new("mock"),
+        model_id: ModelId::new("mock-model"),
+        max_context: Some(10_000),
+        usage: usage.map(|input_tokens| TokenUsage {
+            input_tokens,
+            ..Default::default()
+        }),
+        request_digest: None,
+    });
+    manager.message_store.save(&message).await.unwrap();
+    reply
+}
+
+#[tokio::test]
+async fn the_last_reply_is_kept_when_the_provider_reports_no_usage() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    exchange(&manager, &session, None).await;
+    let last = exchange(&manager, &session, None).await;
+
+    let prepared = manager
+        .prepare_compaction(&session, selection())
+        .await
+        .unwrap();
+
+    let compaction = prepared.compaction.expect("missing compaction").compaction;
+    assert_eq!(compaction.history[compaction.tail_start].id, last);
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn preparing_a_compaction_reports_files_that_were_closed() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    exchange(&manager, &session, None).await;
+    let missing = data_dir.join("missing");
+    super::file_context::open(&manager, &session, &missing).await;
+
+    let prepared = manager
+        .prepare_compaction(&session, selection())
+        .await
+        .unwrap();
+
+    assert!(prepared.compaction.is_none());
+    assert!(
+        prepared
+            .notifications
+            .iter()
+            .any(|notification| notification.contains("automatically closed"))
+    );
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn a_snapshot_reports_the_context_size_from_when_it_was_captured() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    let reply = exchange(&manager, &session, Some(100)).await;
+    let later = exchange(&manager, &session, None).await;
+    let used = |snapshot: SessionSnapshotData| {
+        let usage = snapshot.context_usage.expect("missing context usage");
+        usage.usage.used_context_tokens()
+    };
+    let store = SqliteCompactionStore::new(&data_dir);
+    for (boundary, superseded) in [(&reply, vec![later.clone()]), (&later, Vec::new())] {
+        let before = manager.capture_session_snapshot(&session).await.unwrap();
+        let mut saved = checkpoint(boundary.clone(), None, "summary");
+        saved.context_tokens = Some(boundary.as_str().len());
+        saved.superseded_usage = superseded;
+        store.save(&session, &saved).await.unwrap();
+        let after = manager.capture_session_snapshot(&session).await.unwrap();
+
+        let earlier = if boundary == &reply {
+            100
+        } else {
+            reply.as_str().len()
+        };
+        assert_eq!(used(before.load().await.unwrap()), earlier);
+        assert_eq!(used(after.load().await.unwrap()), boundary.as_str().len());
+        let current = manager.get_session_context_usage(&session).await.unwrap();
+        assert_eq!(
+            current.map(|usage| usage.usage.used_context_tokens()),
+            saved.context_tokens
+        );
+    }
+    cleanup_dir(data_dir).await;
+}

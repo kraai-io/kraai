@@ -112,7 +112,7 @@ impl Server {
             .await
             .map_err(error::runtime)?;
         self.or_delete(&id, async {
-            let model = self.saved_model(&id).await?;
+            let model = self.forked_model(&id).await?;
             let opening = self.open_new(&id, model, mcp).await?;
             let mut snapshot = self
                 .runtime
@@ -286,6 +286,33 @@ impl Server {
             .await
             .map_err(error::runtime)?;
         session::select_model(&self.runtime, &self.options, saved).await
+    }
+
+    /// The model of the source, whatever this server was started with, so that the fork repeats
+    /// the next request of its source.
+    async fn forked_model(&self, id: &SessionId) -> Result<session::Model> {
+        let saved = self
+            .runtime
+            .get_session_model(id.clone())
+            .await
+            .map_err(error::runtime)?;
+        let models = self.runtime.list_models().await.map_err(error::runtime)?;
+        let configured = saved.as_ref().is_some_and(|saved| {
+            models
+                .get(saved.provider_id.as_str())
+                .is_some_and(|models| {
+                    models
+                        .iter()
+                        .any(|model| model.id == saved.model_id.as_str())
+                })
+        });
+        let unchanged = session::Options::default();
+        let options = if configured {
+            &unchanged
+        } else {
+            &self.options
+        };
+        session::select_model(&self.runtime, options, saved).await
     }
 
     async fn open_new(

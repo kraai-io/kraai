@@ -132,6 +132,9 @@ impl Database {
     fn update_schema(&self, connection: &mut Connection) -> Result<()> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
+        if version == SCHEMA_VERSION {
+            return Ok(());
+        }
         ensure!(
             matches!(version, 0 | 3..=SCHEMA_VERSION),
             "Database {} has schema version {version}, but this build needs version \

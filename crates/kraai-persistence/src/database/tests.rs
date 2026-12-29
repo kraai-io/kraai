@@ -360,3 +360,25 @@ async fn late_exclusive_timer_cannot_replace_a_finished_turn_after_reclaim() {
         Some("finished")
     );
 }
+
+#[test]
+fn a_database_that_another_opener_upgraded_opens_during_a_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Database::new(directory.path());
+    let mut connection = Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    connection
+        .execute_batch(include_str!("../schema.sql"))
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO sessions(id, data, lease_active, lease_expires_at) VALUES ('a', '{}', 1, ?1)",
+            [i64::MAX],
+        )
+        .unwrap();
+    for (version, opens) in [(SCHEMA_VERSION - 1, false), (SCHEMA_VERSION, true)] {
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+        assert_eq!(database.update_schema(&mut connection).is_ok(), opens);
+    }
+}

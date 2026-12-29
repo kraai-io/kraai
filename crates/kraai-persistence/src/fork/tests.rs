@@ -363,3 +363,30 @@ async fn a_session_is_abandoned_once_it_and_its_forks_are_deleted() {
         assert_eq!(sessions.abandoned(all()).await.unwrap(), abandoned);
     }
 }
+
+#[tokio::test]
+async fn a_fork_keeps_reporting_its_usage_after_its_source_is_deleted() {
+    let directory = tempfile::tempdir().unwrap();
+    let (persistence, messages) = chat(&directory).await;
+    fork(&persistence, "chat", "fork").await.unwrap();
+    persistence.sessions().delete(&id("chat")).await.unwrap();
+
+    for _ in 0..2 {
+        let snapshot = persistence
+            .messages()
+            .read_conversation(&id("fork"), 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            snapshot.requests.keys().collect::<Vec<_>>(),
+            [&messages[1].id, &messages[3].id]
+        );
+        assert!(
+            snapshot
+                .requests
+                .values()
+                .all(|request| request.subscription)
+        );
+    }
+}

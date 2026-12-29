@@ -249,6 +249,10 @@ impl Renderer {
                     acp::NoticeSeverity::Error,
                     "Conversation context compaction failed.",
                 ),
+                ContextCompactionState::Cancelled => self.notice(
+                    acp::NoticeSeverity::Info,
+                    "Conversation context compaction cancelled.",
+                ),
             };
         }
         self.compaction = matches!(state, ContextCompactionState::Running).then(|| id.clone());
@@ -261,6 +265,9 @@ impl Renderer {
             }
             ContextCompactionState::Failed { error } => {
                 acp::CompactionUpdate::new(id, acp::CompactionStatus::Failed).error(error)
+            }
+            ContextCompactionState::Cancelled => {
+                acp::CompactionUpdate::new(id, acp::CompactionStatus::Cancelled)
             }
         }))
     }
@@ -374,7 +381,9 @@ impl Renderer {
             } => {
                 let context_tokens = match state {
                     ContextCompactionState::Completed { context_tokens } => Some(context_tokens),
-                    ContextCompactionState::Running | ContextCompactionState::Failed { .. } => None,
+                    ContextCompactionState::Running
+                    | ContextCompactionState::Failed { .. }
+                    | ContextCompactionState::Cancelled => None,
                 };
                 self.compaction(compaction_id, state)?;
                 if let Some(context_tokens) = context_tokens {

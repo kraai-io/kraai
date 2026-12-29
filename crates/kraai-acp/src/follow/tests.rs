@@ -12,7 +12,7 @@ use axum::{
 };
 use futures::{StreamExt, stream};
 use kraai_runtime::{RuntimeBuilder, RuntimeStartupState};
-use kraai_types::{AssistantItem, SessionId};
+use kraai_types::AssistantItem;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio_util::task::AbortOnDropHandle;
@@ -708,6 +708,76 @@ async fn a_failed_turn_reports_the_error_and_goes_on_with_the_steering_message()
             .any(|message| message.to_string().contains("provider failed"))
     );
     fixture.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes() {
+    for lagged in [false, true] {
+        let fixture = Fixture::new(vec![
+            Reply::Script("# timeout=10min permissions=no-sandbox\nprint 'must-not-run'"),
+            Reply::Text("resumed"),
+        ])
+        .await;
+        let mut received = fixture.runtime.subscribe_session(&fixture.id);
+        let (events, forwarded) = broadcast::channel(256);
+        fixture.follow_with(forwarded.into());
+        let _forward = AbortOnDropHandle::new(tokio::spawn({
+            let session_id = fixture.id.clone();
+            async move {
+                while let Ok(mut event) = received.recv().await {
+                    if lagged && matches!(event.event, Event::ContinuationFailed { .. }) {
+                        event.event = Event::HistoryUpdated {
+                            session_id: session_id.clone(),
+                        };
+                    }
+                    let _ = events.send(Arc::new(event));
+                }
+            }
+        }));
+        let first = fixture.spawn_prompt("first");
+        fixture
+            .until("permission request", |messages| {
+                messages
+                    .iter()
+                    .any(|value| value.get("method") == Some(&json!("session/request_permission")))
+            })
+            .await;
+        let steer = fixture.spawn_prompt("steer");
+        first.await.unwrap().unwrap();
+        fixture.queued(1).await;
+        let instructions = fixture.root.path().join("AGENTS.md");
+        tokio::fs::write(&instructions, [0xff]).await.unwrap();
+        let pending = fixture
+            .runtime
+            .get_pending_script(fixture.id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        fixture
+            .runtime
+            .deny_script(fixture.id.clone(), pending.execution_id)
+            .await
+            .unwrap();
+        kraai_test_support::hang_guard(steer)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        fixture.queued(1).await;
+        assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
+
+        tokio::fs::remove_file(&instructions).await.unwrap();
+        let response = kraai_test_support::hang_guard(fixture.prompt("next"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+        assert_eq!(fixture.updates("agent_message_chunk", "resumed"), 1);
+        for own in ["first", "steer", "next"] {
+            assert_eq!(fixture.updates("user_message_chunk", own), 0);
+        }
+        fixture.runtime.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]

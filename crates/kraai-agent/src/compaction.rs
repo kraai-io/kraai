@@ -53,6 +53,8 @@ impl std::fmt::Debug for ContextCompaction {
 
 pub struct CompactionOutcome {
     pub request: ProviderRequest,
+    /// The estimated size of `request` before the user messages no reply has answered.
+    pub context_tokens: usize,
     pub requests: Vec<RequestUsage>,
     /// What `request` was built from, or `None` when its entries could not be saved.
     pub saved: Option<SavedContext>,
@@ -340,6 +342,7 @@ impl ContextCompaction {
             } else {
                 self.tail_start
             };
+            let kept = self.history.get(end..kept_until).unwrap_or_default();
             let assembled = assemble(
                 &AssemblyBase {
                     prefix: &self.prefix,
@@ -349,10 +352,11 @@ impl ContextCompaction {
                     options: &original.options,
                 },
                 &self.entries,
-                self.history.get(end..kept_until).unwrap_or_default(),
+                kept,
                 &self.dropped,
             );
-            checkpoint.context_tokens = last.then(|| assembled.request.input_tokens());
+            let context_tokens = answered_tokens(&assembled, kept);
+            checkpoint.context_tokens = last.then_some(context_tokens);
             if let Some(barrier) = &self.usage_barrier {
                 self.store
                     .save_with_barrier(&self.session_id, &checkpoint, barrier.clone())
@@ -363,6 +367,7 @@ impl ContextCompaction {
             if last {
                 return Ok(CompactionOutcome {
                     request: assembled.request,
+                    context_tokens,
                     requests,
                     saved: self.save_entries().await,
                 });
@@ -402,6 +407,22 @@ impl ContextCompaction {
             }
         }
     }
+}
+
+fn answered_tokens(assembled: &Assembled, kept: &[HistoryMessage]) -> usize {
+    let answered = kept
+        .iter()
+        .position(|message| matches!(message.content, ConversationItem::User { .. }))
+        .and_then(|index| assembled.indices.get(index))
+        .copied()
+        .unwrap_or(assembled.request.messages.len());
+    assembled
+        .request
+        .messages
+        .iter()
+        .take(answered)
+        .map(RequestItem::estimated_tokens)
+        .fold(0, usize::saturating_add)
 }
 
 fn retained_users(

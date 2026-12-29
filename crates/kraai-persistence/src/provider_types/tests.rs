@@ -107,6 +107,12 @@ fn version_6_database(root: &std::path::Path) -> rusqlite::Connection {
             }),
         ),
     ];
+    connection
+        .execute(
+            "INSERT INTO sessions(id, data) VALUES ('session', '{}')",
+            [],
+        )
+        .unwrap();
     for (kind, id, data) in records {
         connection
             .execute(

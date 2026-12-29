@@ -21,7 +21,7 @@ fn referencing_sessions(connection: &Connection, id: &str) -> Result<BTreeSet<Se
         .collect()
 }
 
-fn message_sessions(
+pub(crate) fn message_sessions(
     connection: &Connection,
     id: &str,
     associated_session: Option<&SessionId>,

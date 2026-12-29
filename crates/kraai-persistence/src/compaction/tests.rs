@@ -86,8 +86,6 @@ async fn only_checkpoints_of_the_given_boundaries_are_found() {
 
 #[tokio::test]
 async fn upgrading_keeps_the_checkpoints_of_each_session() {
-    let directory = tempfile::tempdir().unwrap();
-    let session = SessionId::new("session");
     let checkpoint = CompactionCheckpoint {
         covered_through: MessageId::new("boundary"),
         superseded_usage: Vec::new(),
@@ -101,25 +99,47 @@ async fn upgrading_keeps_the_checkpoints_of_each_session() {
         prompt_version: 1,
         usage: None,
     };
-    let connection = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
-    connection
-        .execute_batch(include_str!("../schema.sql"))
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO records(kind, id, session_id, data)
-             VALUES ('compaction', 'boundary', 'session', ?1)",
-            [serde_json::to_string(&checkpoint).unwrap()],
-        )
-        .unwrap();
-    connection.pragma_update(None, "user_version", 11).unwrap();
-    drop(connection);
-
-    for _ in 0..2 {
-        let saved = SqliteCompactionStore::new(directory.path())
-            .get(&session, &checkpoint.covered_through)
-            .await
+    for (owner, found) in [
+        ("session", vec!["session", "other"]),
+        ("undone", vec!["session", "other", "undone"]),
+        ("deleted", vec!["session", "other"]),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let connection =
+            rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+        connection
+            .execute_batch(include_str!("../schema.sql"))
             .unwrap();
-        assert_eq!(saved.as_ref(), Some(&checkpoint));
+        connection
+            .execute_batch(
+                "INSERT INTO sessions(id, data, tip_id) VALUES
+                     ('session', '{}', 'boundary'), ('other', '{}', 'reply'), ('undone', '{}', 'root');
+                 INSERT INTO records(kind, id, data) VALUES
+                     ('message', 'root', '{}'),
+                     ('message', 'boundary', '{\"parent_id\":\"root\"}'),
+                     ('message', 'reply', '{\"parent_id\":\"boundary\"}');",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO records(kind, id, session_id, data)
+                 VALUES ('compaction', 'boundary', ?1, ?2)",
+                [owner, &serde_json::to_string(&checkpoint).unwrap()],
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 11).unwrap();
+        drop(connection);
+
+        for _ in 0..2 {
+            let store = SqliteCompactionStore::new(directory.path());
+            for session in ["session", "other", "undone", "deleted"] {
+                let saved = store
+                    .get(&SessionId::new(session), &checkpoint.covered_through)
+                    .await
+                    .unwrap();
+                let expected = found.contains(&session).then_some(&checkpoint);
+                assert_eq!(saved.as_ref(), expected, "{owner} {session}");
+            }
+        }
     }
 }

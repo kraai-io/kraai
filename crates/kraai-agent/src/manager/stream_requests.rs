@@ -178,13 +178,12 @@ impl AgentManager {
             saved_context,
         }))
     }
-    /// Prepares to compact the conversation outside a turn. Returns `None` when there is nothing
-    /// to compact. The caller ends the turn this starts.
+    /// Prepares to compact the conversation outside a turn. The caller ends the turn this starts.
     pub async fn prepare_compaction(
         &self,
         session_id: &SessionId,
         selection: kraai_types::ModelSelection,
-    ) -> AgentResult<Option<PendingCompaction>> {
+    ) -> AgentResult<CompactionPreparation> {
         self.validate_model_options(
             &selection.provider_id,
             &selection.model_id,
@@ -196,7 +195,7 @@ impl AgentManager {
             .recover_interrupted_stream(self.require_session(session_id).await?)
             .await?;
         let Some(tip) = &session.tip_id else {
-            return Ok(None);
+            return Ok(CompactionPreparation::default());
         };
         let selected_profile = Arc::new(self.resolve_selected_profile(&session)?);
         let (profile, workspace_dir) =
@@ -220,15 +219,18 @@ impl AgentManager {
                 },
             )
             .await?;
-        Ok(context
-            .compaction
-            .filter(crate::ContextCompaction::is_worthwhile)
-            .map(|compaction| PendingCompaction {
-                providers,
-                selection,
-                request: context.request,
-                compaction,
-            }))
+        Ok(CompactionPreparation {
+            notifications: context.notifications,
+            compaction: context
+                .compaction
+                .filter(crate::ContextCompaction::is_worthwhile)
+                .map(|compaction| PendingCompaction {
+                    providers,
+                    selection,
+                    request: context.request,
+                    compaction,
+                }),
+        })
     }
 
     async fn turn_context(

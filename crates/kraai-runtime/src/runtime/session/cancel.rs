@@ -171,10 +171,10 @@ impl SessionActor {
                     .push_back(super::actor::SessionMessage::Delete { response });
                 return false;
             }
-            TurnState::Compacting(job) => {
+            TurnState::Compacting(mut job) => {
                 job.cancel.cancel();
-                let _ = job.task.await;
-                let _ = job.response.send(Err(super::compact::cancelled()));
+                let _ = (&mut job.task).await;
+                job.answer(Err(super::compact::cancelled()));
             }
             TurnState::Streaming(job) => {
                 job.cancel.cancel();

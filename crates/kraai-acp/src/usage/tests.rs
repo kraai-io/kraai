@@ -53,3 +53,26 @@ fn a_turn_counts_each_of_its_requests_once() {
     usage.record(request("follow-up", None));
     assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(20));
 }
+
+#[test]
+fn usage_that_arrives_after_a_turn_was_steered_counts_for_the_next_one() {
+    let mut usage = Usage::default();
+    let unreported = RequestUsage {
+        usage: None,
+        ..request("reply", None)
+    };
+    usage.begin_turn();
+    usage.record(unreported);
+    usage.record(request("partial", None));
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(10));
+
+    usage.begin_turn();
+    assert!(usage.turn().is_none());
+    usage.record(request("reply", None));
+    let mut finished = request("partial", None);
+    if let Some(usage) = &mut finished.usage {
+        usage.input_tokens = 15;
+    }
+    usage.record(finished);
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(15));
+}

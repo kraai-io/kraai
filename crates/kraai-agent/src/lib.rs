@@ -16,8 +16,8 @@ pub use compaction::{CompactionOutcome, ContextCompaction, SavedContext};
 pub use skills::discover_skill_read_roots;
 
 pub use manager::{
-    AbridgedStdout, AgentManager, CancelledStreamResult, HistoryChange, HistoryObserver,
-    PendingCompaction, PendingStreamRequest, SNAPSHOT_HISTORY_LIMIT, ScriptResultOutput,
-    ScriptTurnContext, SessionContextUsage, SessionSnapshotData, SessionSnapshotReader,
-    StreamedItem,
+    AbridgedStdout, AgentManager, CancelledStreamResult, CompactionPreparation, HistoryChange,
+    HistoryObserver, PendingCompaction, PendingStreamRequest, SNAPSHOT_HISTORY_LIMIT,
+    ScriptResultOutput, ScriptTurnContext, SessionContextUsage, SessionSnapshotData,
+    SessionSnapshotReader, StreamedItem,
 };

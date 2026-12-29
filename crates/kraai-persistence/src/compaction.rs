@@ -1,4 +1,5 @@
-use crate::database::{Database, assert_owner, read_record, write_record};
+use crate::database::{Database, assert_owner, parse_session_id, read_record, write_record};
+use crate::message_references::message_sessions;
 use color_eyre::eyre::{Result, ensure, eyre};
 use kraai_types::{
     AssistantItem, ConversationItem, MessageId, ModelId, ProviderId, SessionId, TokenUsage,
@@ -21,6 +22,15 @@ pub struct CompactionCheckpoint {
     pub provider_id: ProviderId,
     pub prompt_version: u32,
     pub usage: Option<TokenUsage>,
+}
+
+/// What the latest compaction of a session left in its context.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CompactedContext {
+    pub covered_through: MessageId,
+    #[serde(default)]
+    pub superseded_usage: Vec<MessageId>,
+    pub context_tokens: Option<usize>,
 }
 
 impl CompactionCheckpoint {
@@ -171,14 +181,8 @@ impl SqliteCompactionStore {
             .await
     }
 
-    /// The estimated context size after the latest compaction, when it replaced the context that
-    /// `reply` reported usage for.
-    pub async fn context_tokens_since(
-        &self,
-        session: &SessionId,
-        reply: &MessageId,
-    ) -> Result<Option<usize>> {
-        let (session, reply) = (session.clone(), reply.clone());
+    pub async fn latest_context(&self, session: &SessionId) -> Result<Option<CompactedContext>> {
+        let session = session.clone();
         self.database
             .read(move |connection, _| {
                 let latest: Option<String> = connection
@@ -188,13 +192,9 @@ impl SqliteCompactionStore {
                     )?
                     .query_row([session.as_str()], |row| row.get(0))
                     .optional()?;
-                let Some(latest) = latest else {
-                    return Ok(None);
-                };
-                let checkpoint: CompactionCheckpoint = serde_json::from_str(&latest)?;
-                Ok(checkpoint
-                    .context_tokens
-                    .filter(|_| checkpoint.superseded_usage.contains(&reply)))
+                Ok(latest
+                    .map(|latest| serde_json::from_str(&latest))
+                    .transpose()?)
             })
             .await
     }
@@ -234,11 +234,27 @@ fn record_id(session: &SessionId, boundary: &str) -> String {
 }
 
 pub(crate) fn migrate_to_v12(connection: &Connection) -> Result<()> {
-    connection.execute(
-        "UPDATE records SET id = session_id || ':' || id
-         WHERE kind = 'compaction' AND session_id IS NOT NULL",
-        [],
+    let boundaries: Vec<(String, Option<String>)> = connection
+        .prepare("SELECT id, session_id FROM records WHERE kind = 'compaction'")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut copy = connection.prepare(
+        "INSERT INTO records(kind, id, session_id, data)
+         SELECT kind, ?2, ?3, data FROM records WHERE kind = 'compaction' AND id = ?1",
     )?;
+    let mut remove =
+        connection.prepare("DELETE FROM records WHERE kind = 'compaction' AND id = ?1")?;
+    for (boundary, owner) in boundaries {
+        let owner = owner.map(parse_session_id).transpose()?;
+        for session in message_sessions(connection, &boundary, owner.as_ref())? {
+            copy.execute(params![
+                boundary,
+                record_id(&session, &boundary),
+                session.as_str()
+            ])?;
+        }
+        remove.execute([&boundary])?;
+    }
     Ok(())
 }
 

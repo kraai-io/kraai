@@ -651,6 +651,43 @@ async fn compaction_keeps_the_last_response_and_its_results_after_the_summary() 
 }
 
 #[tokio::test]
+async fn unanswered_user_messages_do_not_count_as_context_after_a_compaction() {
+    let mut sizes = Vec::new();
+    for unanswered in [vec![], vec![user("next"), call("cut-off")]] {
+        let root = data_dir();
+        let mut history = vec![
+            user("Preserve the filesystem"),
+            call("first"),
+            result("first-result", "first", "first output"),
+            call("last"),
+            result("result", "last", "last output"),
+        ];
+        history.extend(unanswered);
+        let messages = history.len();
+        let context = prepare(&root, history, 3, vec![None; messages]);
+        let (providers, _) = summarizing(None);
+        let outcome = context
+            .run(&providers, &ProviderId::new("test"), &ModelId::new("model"))
+            .await
+            .unwrap();
+        let saved = context
+            .store
+            .latest_context(&SessionId::new("session"))
+            .await
+            .unwrap()
+            .expect("missing checkpoint");
+        assert_eq!(saved.context_tokens, Some(outcome.context_tokens));
+        sizes.push((outcome.context_tokens, outcome.request.input_tokens()));
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+    let [(answered, whole), (with_unanswered, larger)] = sizes[..] else {
+        panic!("expected two compactions");
+    };
+    assert_eq!(answered, with_unanswered);
+    assert!(whole < larger);
+}
+
+#[tokio::test]
 async fn an_overflowing_compaction_summarizes_the_older_part_first() {
     let output = |text: &str| text.repeat(600);
     for overflow in [Overflow::Rejected, Overflow::Truncated] {

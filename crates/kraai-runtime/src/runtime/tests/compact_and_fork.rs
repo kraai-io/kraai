@@ -340,6 +340,13 @@ async fn cancelling_a_compaction_keeps_the_conversation() {
         assert!(hang_guard(cancelled).await.unwrap().unwrap());
     });
     assert_eq!(compacted.unwrap_err().kind, RuntimeErrorKind::Conflict);
+    assert_eq!(
+        states(&chat.harness.events.snapshot()),
+        [
+            ContextCompactionState::Running,
+            ContextCompactionState::Cancelled
+        ]
+    );
     assert_eq!(chat.used(&chat.session).await, PROMPT_TOKENS);
 
     chat.prompt(&chat.session, "third").await;
@@ -353,10 +360,19 @@ async fn deleting_a_session_stops_its_compaction() {
     let chat = Chat::new(&["first", "second"]).await;
     let (compacted, ()) = tokio::join!(chat.compact(), async {
         chat.wait_for_running_compaction().await;
-        let deleted = chat.harness.handle.delete_session(chat.session.clone());
-        hang_guard(deleted).await.unwrap().unwrap();
+        let handle = &chat.harness.handle;
+        let (cancelled, deleted) = hang_guard(async {
+            tokio::join!(
+                handle.cancel_stream(chat.session.clone()),
+                handle.delete_session(chat.session.clone()),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(cancelled.unwrap());
+        deleted.unwrap();
     });
-    compacted.unwrap_err();
+    assert_eq!(compacted.unwrap_err().kind, RuntimeErrorKind::Conflict);
     assert!(
         chat.harness
             .handle
@@ -475,4 +491,31 @@ async fn saved_script_output_stays_readable_until_the_last_fork_is_deleted() {
     harness.handle.delete_session(fork).await.unwrap();
     assert!(!tokio::fs::try_exists(&output_dir).await.unwrap());
     harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn compacting_reports_open_files_that_no_longer_exist() {
+    let chat = Chat::new(&["only"]).await;
+    chat.harness
+        .runtime
+        .context_state_store
+        .append_runtime(
+            &chat.session,
+            "test",
+            vec![kraai_types::ContextStateMutation::OpenFile {
+                path: chat.harness.data_dir.join("missing"),
+                scope: kraai_types::OpenFileScope::Host,
+            }],
+        )
+        .await
+        .unwrap();
+
+    assert!(!chat.compact().await.unwrap());
+
+    assert!(chat.harness.events.snapshot().iter().any(|event| matches!(
+        event,
+        Event::ContextStateChanged { notifications, .. }
+            if notifications.iter().any(|text| text.contains("automatically closed"))
+    )));
+    chat.harness.shutdown().await;
 }

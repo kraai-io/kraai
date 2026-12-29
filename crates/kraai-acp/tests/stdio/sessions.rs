@@ -210,6 +210,41 @@ async fn a_fork_continues_the_conversation_apart_from_its_source() {
 }
 
 #[tokio::test]
+async fn a_fork_keeps_the_model_selected_in_its_source() {
+    let mut harness = Harness::new(vec!["First".into(), "Second".into()]).await;
+    harness.initialize().await;
+    let session = harness.session().await;
+    harness
+        .request(
+            2,
+            "session/set_config_option",
+            json!({"sessionId":session,"configId":"model","value":"4:mock:mock-alternate"}),
+        )
+        .await;
+    harness
+        .request(3, "session/prompt", text_prompt(&session, "Source"))
+        .await;
+
+    let (fork, forked) = fork(&mut harness, &session, 4).await;
+    assert_eq!(
+        result(&forked).pointer("/configOptions/0/currentValue"),
+        Some(&json!("4:mock:mock-alternate"))
+    );
+    harness
+        .request(5, "session/prompt", text_prompt(&fork, "Fork"))
+        .await;
+    let models: Vec<_> = harness
+        .provider_payloads
+        .lock()
+        .await
+        .iter()
+        .map(|payload| payload["model"].clone())
+        .collect();
+    assert_eq!(models, ["mock-alternate", "mock-alternate"]);
+    harness.stop().await
+}
+
+#[tokio::test]
 async fn unknown_and_running_sessions_are_not_forked() {
     let mut harness = Harness::new(vec![Reply::Streaming]).await;
     harness.initialize().await;

@@ -6,7 +6,7 @@ use kraai_runtime::{
     Event, PendingScriptInfo, RuntimeErrorKind, RuntimeEvent, RuntimeHandle, RuntimeResult,
     SubmitMessageOutcome, TurnOutcome,
 };
-use kraai_types::{ConversationItem, MessageContent};
+use kraai_types::{ConversationItem, MessageContent, SessionId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -93,7 +93,8 @@ pub(crate) struct Follower {
     config_refresh: Arc<SessionRefresh>,
     pending: Option<PendingScriptInfo>,
     own: Option<Own>,
-    /// Messages the client sent that have not reached the conversation yet.
+    /// Messages the client sent that have not reached the conversation yet. They outlive their
+    /// prompt when the runtime stopped working on its queue.
     sent: Vec<MessageContent>,
     permission: Option<Permission>,
     abort: Option<Error>,
@@ -206,7 +207,11 @@ impl Follower {
             let _ = done.send(Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)));
             return;
         }
-        if let Err(error) = self.drain().await {
+        let mut current = self.drain().await;
+        if current.is_ok() && self.own.is_none() && !self.sent.is_empty() {
+            current = self.sync().await;
+        }
+        if let Err(error) = current {
             let _ = done.send(Err(error));
             return;
         }
@@ -215,11 +220,11 @@ impl Follower {
             .as_ref()
             .map(|own| matches!(own.work, Work::Turn { .. }));
         let started = match (task, steerable) {
-            (Task::Message(message), None) => {
+            (Task::Message(message), None) if self.sent.is_empty() => {
                 self.render.usage.begin_turn();
                 self.begin_turn(message, model, &token).await
             }
-            (Task::Message(message), Some(true)) => self.steer(message, model, &token).await,
+            (Task::Message(message), None | Some(true)) => self.steer(message, model, &token).await,
             (Task::Compact, None) => {
                 self.render.usage.begin_turn();
                 let (runtime, id) = (self.runtime.clone(), self.render.session_id.clone());
@@ -425,10 +430,14 @@ impl Follower {
             })
         );
         match event.event {
-            Event::TurnCompleted { .. } => self.end(own, Ok(acp::StopReason::EndTurn)),
-            Event::StreamCancelled { .. } => self.end(own, Ok(acp::StopReason::Cancelled)),
-            Event::StreamError { error, .. } | Event::ContinuationFailed { error, .. } => {
-                self.end(own, Err(error::internal(error)))
+            Event::TurnCompleted { .. } => self.end(own, Ok(acp::StopReason::EndTurn), false),
+            Event::StreamCancelled { .. } => self.end(own, Ok(acp::StopReason::Cancelled), false),
+            Event::StreamError { error, .. } => self.end(own, Err(error::internal(error)), false),
+            Event::ContinuationFailed { error, .. } => {
+                let stopped = own
+                    && !self.sent.is_empty()
+                    && queue_stopped(&self.runtime, &self.render.session_id).await?;
+                self.end(own, Err(error::internal(error)), stopped)
             }
             Event::SessionError { error, .. } => {
                 if own {
@@ -485,7 +494,8 @@ impl Follower {
         }
     }
 
-    fn end(&mut self, own: bool, result: Result<acp::StopReason>) -> Result<()> {
+    /// `stopped` is whether the runtime leaves the messages still queued alone.
+    fn end(&mut self, own: bool, result: Result<acp::StopReason>, stopped: bool) -> Result<()> {
         self.permission = None;
         let (retry, compaction) = match &result {
             Ok(acp::StopReason::Cancelled) => (
@@ -505,11 +515,12 @@ impl Follower {
         if !own {
             return settled;
         }
-        if self.sent.is_empty() {
+        if self.sent.is_empty() || stopped {
+            let sent = std::mem::take(&mut self.sent);
             self.finish_own(result);
+            self.sent = sent;
             return settled;
         }
-        // The runtime goes on with the messages still queued.
         match result {
             Ok(_) => settled,
             Err(error) => settled.and(
@@ -553,7 +564,7 @@ impl Follower {
             Some(TurnOutcome::Cancelled) => Ok(acp::StopReason::Cancelled),
             Some(TurnOutcome::Completed) | None => Ok(acp::StopReason::EndTurn),
         };
-        self.end(true, result)
+        self.end(true, result, true)
     }
 
     fn request(&mut self, script: PendingScriptInfo) -> Result<()> {
@@ -642,6 +653,14 @@ impl Follower {
             Err(error) => Err(error::runtime(error)),
         }
     }
+}
+
+async fn queue_stopped(runtime: &RuntimeHandle, id: &SessionId) -> Result<bool> {
+    let snapshot = runtime
+        .get_session_snapshot(id.clone())
+        .await
+        .map_err(error::runtime)?;
+    Ok(snapshot.queued_messages > 0 && !snapshot.session.is_running)
 }
 
 fn closed() -> Error {
