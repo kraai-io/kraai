@@ -21,7 +21,7 @@ mod server;
 pub(crate) const ARGUMENT: &str = "--internal-kraai-server";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FRAME: usize = 256 * 1024 * 1024;
-const PROTOCOL: u32 = 3;
+const PROTOCOL: u32 = 4;
 
 pub(crate) struct ClientOptions {
     pub(crate) open_sessions_only: bool,
@@ -72,7 +72,7 @@ pub(crate) enum Outgoing {
     Started(RuntimeStartupState),
     Response(u64, WireResponse),
     Event(Arc<RuntimeEvent>),
-    Disconnected,
+    Disconnected { last: bool },
 }
 
 impl Outgoing {
@@ -89,7 +89,7 @@ impl Outgoing {
                             .map(|v| v.field.capacity() + v.message.capacity())
                             .sum::<usize>()
                 }
-                Self::Started(_) | Self::Event(_) | Self::Disconnected => 0,
+                Self::Started(_) | Self::Event(_) | Self::Disconnected { .. } => 0,
             }
     }
 }
@@ -175,7 +175,10 @@ pub(crate) fn run(catalog: Option<&'static [u8]>) -> i32 {
             builder.worker_threads(workers.min(8));
         }
         let executor = builder.enable_all().build()?;
-        executor.block_on(server::serve(root, catalog))
+        let last_client = executor.block_on(server::serve(root, catalog))?;
+        drop(executor);
+        drop(last_client);
+        Ok(())
     };
     match result() {
         Ok(()) => 0,

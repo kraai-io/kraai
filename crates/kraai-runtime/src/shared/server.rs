@@ -38,11 +38,11 @@ struct Host {
     core: RuntimeCore,
 }
 
-pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Result<()> {
+pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Result<Option<Stream>> {
     let dir = directory(&root);
     let lock = match FileLock::try_acquire(open_private_lock_file(&dir.join("server.lock"))?) {
         Ok(lock) => lock,
-        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::WouldBlock) => return Ok(None),
         Err(TryLockError::Error(error)) => return Err(error.into()),
     };
     let key = Key::create(&root)?;
@@ -83,7 +83,7 @@ pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Resu
                     break client;
                 }
                 if let Some(mut stream) = client {
-                    acknowledge(&mut stream).await;
+                    acknowledge(&mut stream, false).await;
                 }
             }
             () = tokio::time::sleep(CONNECT_TIMEOUT), if serial == 0 => break None,
@@ -97,10 +97,11 @@ pub(super) async fn serve(root: PathBuf, catalog: Option<&'static [u8]>) -> Resu
     let _ = std::fs::remove_file(dir.join("pid"));
     let _ = std::fs::remove_file(dir.join("key"));
     drop(lock);
-    if let Some(mut stream) = last {
-        acknowledge(&mut stream).await;
+    let mut last = last;
+    if let Some(stream) = &mut last {
+        acknowledge(stream, true).await;
     }
-    Ok(())
+    Ok(last)
 }
 
 async fn accept_client<T>(mut accept: impl AsyncFnMut() -> std::io::Result<T>) -> T {
@@ -151,10 +152,10 @@ async fn send_output(
     Ok(())
 }
 
-async fn acknowledge(stream: &mut Stream) {
+async fn acknowledge(stream: &mut Stream, last: bool) {
     let _ = timeout(
         Duration::from_secs(2),
-        write_frame(stream, &Outgoing::Disconnected),
+        write_frame(stream, &Outgoing::Disconnected { last }),
     )
     .await;
 }

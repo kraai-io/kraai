@@ -131,7 +131,15 @@ async fn shared_runtime_survives_launcher_death_and_exits_with_last_client() {
     let session = harness.session().await;
     let lock = server_lock(&harness);
     assert_reply(&mut harness, &session, "Fresh start").await;
+    #[cfg(target_os = "linux")]
+    let fresh_pid = server_pid(&harness);
     harness.stop().await;
+    #[cfg(target_os = "linux")]
+    assert!(
+        !Path::new(&format!("/proc/{fresh_pid}"))
+            .try_exists()
+            .unwrap()
+    );
     wait_for_exit(lock).await;
 }
 

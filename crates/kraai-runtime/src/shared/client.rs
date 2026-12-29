@@ -6,7 +6,7 @@ use std::time::Duration;
 use color_eyre::eyre::{Context, Result, bail, ensure, eyre};
 use futures::{StreamExt, future::BoxFuture, stream, stream::FuturesUnordered};
 use kraai_io::lock::open_private_lock_file;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::task::AbortOnDropHandle;
@@ -19,6 +19,8 @@ use super::{
 };
 use crate::handle::{Call, Command, Request, RuntimeEventSender};
 use crate::{Event, RuntimeError, RuntimeStartupState};
+
+type ServerExit = oneshot::Receiver<std::io::Result<std::process::ExitStatus>>;
 
 const MAX_PENDING: usize = 256;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -35,10 +37,10 @@ pub(crate) async fn run(
     let result = tokio::select! {
         _ = shutdown.changed() => return,
         result = async {
-            let stream = timeout(CONNECT_TIMEOUT, connect(options))
+            let (stream, exit) = timeout(CONNECT_TIMEOUT, connect(options))
                 .await
                 .context("Timed out connecting to Kraai")??;
-            session(stream, commands, &events, disconnect, &startup).await
+            session(stream, commands, &events, disconnect, &startup, exit).await
         } => result,
     };
     if let Err(error) = result {
@@ -102,6 +104,7 @@ async fn session(
     events: &RuntimeEventSender,
     mut disconnect: oneshot::Receiver<oneshot::Sender<()>>,
     startup: &watch::Sender<RuntimeStartupState>,
+    exit: Option<ServerExit>,
 ) -> Result<()> {
     let mut subscriptions = Subscriptions::new(events);
     send(
@@ -113,6 +116,14 @@ async fn session(
     let reader = tokio::io::BufReader::new(reader);
     let frames = stream::try_unfold(reader, |mut reader| async {
         let message = super::read_buffered::<Outgoing>(&mut reader).await?;
+        if matches!(message, Outgoing::Disconnected { last: true }) {
+            match reader.read(&mut [0]).await {
+                Ok(0) => {}
+                Ok(_) => bail!("Unexpected data after Kraai shutdown"),
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         Ok::<_, color_eyre::Report>(Some((message, reader)))
     });
     tokio::pin!(frames);
@@ -171,8 +182,15 @@ async fn session(
                     let (complete, _) = pending.remove(&id).ok_or_else(|| eyre!("Unknown runtime response"))?;
                     complete(result);
                 }
-                Outgoing::Disconnected => {
+                Outgoing::Disconnected { last } => {
                     let done = closing.ok_or_else(|| eyre!("Unexpected runtime disconnect"))?;
+                    if last && let Some(exit) = exit {
+                        let status = tokio::time::timeout_at(deadline.deadline(), exit).await
+                            .context("Timed out waiting for the Kraai server to exit")?
+                            .context("Lost the Kraai server exit status")?
+                            .context("Could not wait for the Kraai server")?;
+                        ensure!(status.success(), "Kraai server exited with {status}");
+                    }
                     let _ = done.send(());
                     return Ok(());
                 }
@@ -226,7 +244,7 @@ fn prepare(options: ClientOptions) -> Result<(PathBuf, Hello)> {
     ))
 }
 
-async fn connect(options: ClientOptions) -> Result<Stream> {
+async fn connect(options: ClientOptions) -> Result<(Stream, Option<ServerExit>)> {
     let program = if options.program.components().count() > 1 {
         std::path::absolute(&options.program)?
     } else {
@@ -247,7 +265,9 @@ async fn connect(options: ClientOptions) -> Result<Stream> {
                 }
                 .await;
                 match attempt {
-                    Ok(Outgoing::Started(RuntimeStartupState::Ready { .. })) => return Ok(stream),
+                    Ok(Outgoing::Started(RuntimeStartupState::Ready { .. })) => {
+                        return Ok((stream, child));
+                    }
                     Ok(Outgoing::Started(RuntimeStartupState::Failed(error))) => bail!("{error}"),
                     Ok(_) => bail!("Invalid runtime handshake"),
                     Err(error)

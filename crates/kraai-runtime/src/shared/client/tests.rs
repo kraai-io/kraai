@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use kraai_test_support::hang_guard;
 use kraai_types::SessionId;
-use tokio::io::{AsyncReadExt, DuplexStream};
+use tokio::io::DuplexStream;
 
 use super::*;
 use crate::RuntimeHandle;
@@ -20,6 +20,10 @@ async fn subscription(server: &mut DuplexStream) -> Interest {
 }
 
 async fn client() -> (RuntimeHandle, DuplexStream) {
+    client_with_exit(None).await
+}
+
+async fn client_with_exit(exit: Option<ServerExit>) -> (RuntimeHandle, DuplexStream) {
     let (stream, mut server) = tokio::io::duplex(256);
     let (command_tx, commands) = mpsc::channel(1);
     let (startup, startup_rx) = watch::channel(RuntimeStartupState::Starting);
@@ -34,7 +38,7 @@ async fn client() -> (RuntimeHandle, DuplexStream) {
         startup_rx,
     };
     lifecycle.set_task(tokio::spawn(async move {
-        if let Err(error) = session(stream, commands, &events, disconnect, &startup).await {
+        if let Err(error) = session(stream, commands, &events, disconnect, &startup, exit).await {
             startup.send_replace(RuntimeStartupState::Failed(error.to_string()));
         }
     }));
@@ -80,7 +84,7 @@ async fn disconnect_bypasses_full_queues_and_waits_for_acknowledgement() {
             .is_empty()
     );
     assert!(futures::poll!(&mut shutdown).is_pending());
-    write_frame(&mut server, &Outgoing::Disconnected)
+    write_frame(&mut server, &Outgoing::Disconnected { last: false })
         .await
         .unwrap();
     hang_guard(shutdown).await.unwrap().unwrap();
@@ -184,4 +188,56 @@ fn relative_host_is_resolved_in_the_client_directory() {
         hello.configuration.nushell_host.unwrap(),
         std::env::current_dir().unwrap().join("bin/host")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn launcher_can_leave_while_a_peer_still_uses_the_server() {
+    let (exit, status) = oneshot::channel();
+    let (handle, mut server) = client_with_exit(Some(status)).await;
+    let mut shutdown = std::pin::pin!(handle.shutdown());
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    assert!(matches!(next(&mut server).await, Incoming::Disconnect));
+    write_frame(&mut server, &Outgoing::Disconnected { last: false })
+        .await
+        .unwrap();
+    hang_guard(shutdown).await.unwrap().unwrap();
+    assert!(exit.is_closed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn last_peer_waits_for_executor_teardown_after_the_ack() {
+    let (handle, mut server) = client().await;
+    let mut shutdown = std::pin::pin!(handle.shutdown());
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    assert!(matches!(next(&mut server).await, Incoming::Disconnect));
+    write_frame(&mut server, &Outgoing::Disconnected { last: true })
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_secs(1), &mut shutdown)
+            .await
+            .is_err()
+    );
+    drop(server);
+    hang_guard(shutdown).await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn final_launcher_waits_for_the_child_status_even_after_eof() {
+    let (exit, status) = oneshot::channel();
+    let (handle, mut server) = client_with_exit(Some(status)).await;
+    let mut shutdown = std::pin::pin!(handle.shutdown());
+    assert!(futures::poll!(&mut shutdown).is_pending());
+    assert!(matches!(next(&mut server).await, Incoming::Disconnect));
+    write_frame(&mut server, &Outgoing::Disconnected { last: true })
+        .await
+        .unwrap();
+    drop(server);
+    assert!(
+        timeout(Duration::from_secs(1), &mut shutdown)
+            .await
+            .is_err()
+    );
+    exit.send(Ok(std::process::ExitStatus::default())).unwrap();
+    hang_guard(shutdown).await.unwrap().unwrap();
 }
