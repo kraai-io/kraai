@@ -228,7 +228,7 @@ pub(in crate::runtime) struct SessionActor {
     pub(super) catalog_wait: Option<CatalogWait>,
     pub(super) stopping: bool,
     stopped: Vec<oneshot::Sender<()>>,
-    published: (SessionActivity, bool),
+    published: (ActivityKind, bool),
 }
 
 pub(super) fn spawn(
@@ -247,7 +247,7 @@ pub(super) fn spawn(
         catalog_wait: None,
         stopping: false,
         stopped: Vec::new(),
-        published: (SessionActivity::Idle, false),
+        published: (ActivityKind::Idle, false),
     };
     tasks.spawn(actor.run(receiver));
     sender
@@ -394,20 +394,25 @@ impl SessionActor {
 
     fn publish_state(&mut self) {
         let activity = self.state.kind();
-        self.runtime
-            .sessions
-            .publish_activity(&self.session_id, activity);
-        let running = activity != ActivityKind::Idle
-            || self.runtime.agent_manager.is_turn_active(&self.session_id);
-        let state = (SessionActivity::from(activity), running);
-        if state == self.published {
+        let (previous, was_running) = self.published;
+        if activity != previous {
+            self.runtime
+                .sessions
+                .publish_activity(&self.session_id, activity);
+        } else if activity != ActivityKind::Idle {
             return;
         }
-        self.published = state;
+        let running = activity != ActivityKind::Idle
+            || self.runtime.agent_manager.is_turn_active(&self.session_id);
+        self.published = (activity, running);
+        let activity = SessionActivity::from(activity);
+        if activity == SessionActivity::from(previous) && running == was_running {
+            return;
+        }
         self.runtime.send_event(Event::SessionStateChanged {
             session_id: self.session_id.clone(),
-            activity: state.0,
-            is_running: state.1,
+            activity,
+            is_running: running,
         });
     }
 

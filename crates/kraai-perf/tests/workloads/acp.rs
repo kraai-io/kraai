@@ -137,18 +137,21 @@ async fn start_during_streams(layout: Layout) -> Result<()> {
     Ok(())
 }
 
-async fn model_fixture(count: usize) -> Result<(String, ModelServer)> {
+async fn model_fixture(count: usize, chunk_size: usize) -> Result<(String, ModelServer)> {
     let reply = "A fixed model reply.\n".repeat(768);
     let replies = (0..count * ROUNDS)
         .map(|_| Reply::Text(reply.clone()))
         .collect();
-    Ok((reply, ModelServer::start(replies).await?))
+    Ok((
+        reply,
+        ModelServer::with_chunk_size(replies, chunk_size).await?,
+    ))
 }
 
 async fn run(count: usize, layout: Layout) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(count).await?;
+    let (reply, server) = model_fixture(count, model::DELTA_BYTES).await?;
     let homes = layout.prepare(directory, count, &server.url)?;
     let workspace = directory.join("work");
     std::fs::create_dir(&workspace)?;
@@ -188,6 +191,7 @@ struct Agent {
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
     session: String,
+    first_text: Option<std::time::Instant>,
 }
 
 impl Agent {
@@ -221,6 +225,7 @@ impl Agent {
             output: BufReader::new(child.stdout.take().ok_or_eyre("Missing ACP stdout")?).lines(),
             child,
             session: String::new(),
+            first_text: None,
         };
         agent
             .request(
@@ -244,6 +249,7 @@ impl Agent {
     }
 
     async fn prompt(&mut self, round: usize) -> Result<String> {
+        self.first_text = None;
         let (result, text) = self.request(round + 2, "session/prompt", json!({
             "sessionId": self.session, "prompt": [{"type":"text","text":format!("Run round {round}")}]
         })).await?;
@@ -289,6 +295,9 @@ impl Agent {
                     message["params"]["sessionId"] == self.session,
                     "ACP reply for an unexpected session"
                 );
+                if !chunk.is_empty() {
+                    self.first_text.get_or_insert_with(std::time::Instant::now);
+                }
                 text.push_str(chunk);
             }
         }

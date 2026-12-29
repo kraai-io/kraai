@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
 
 use color_eyre::eyre::Result;
 use kraai_test_support::http::{Listener, PATH, read_request};
@@ -25,7 +26,7 @@ impl Delta {
 
     pub(crate) fn new(text: &str) -> Self {
         let mut event = String::new();
-        push_text(&mut event, text);
+        push_text(&mut event, text, DELTA_BYTES);
         Self(event)
     }
 }
@@ -41,15 +42,26 @@ pub(crate) enum Reply {
 
 pub(crate) struct ModelServer {
     pub url: String,
-    prompts: Arc<Mutex<Vec<String>>>,
+    prompts: Arc<Mutex<Vec<(Instant, String)>>>,
     _task: AbortOnDropHandle<()>,
 }
 
 impl ModelServer {
     pub(crate) async fn start(replies: Vec<Reply>) -> Result<Self> {
+        Self::with_chunk_size(replies, DELTA_BYTES).await
+    }
+
+    pub(crate) async fn with_chunk_size(replies: Vec<Reply>, chunk_size: usize) -> Result<Self> {
+        color_eyre::eyre::ensure!(
+            chunk_size >= 4,
+            "Chunks must fit a complete UTF-8 character"
+        );
         let mut listener = Listener::bind(PATH).await?;
         let url = listener.url()?;
-        let replies: VecDeque<_> = replies.into_iter().map(Rendered::new).collect();
+        let replies: VecDeque<_> = replies
+            .into_iter()
+            .map(|reply| Rendered::new(reply, chunk_size))
+            .collect();
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let received = prompts.clone();
@@ -67,7 +79,21 @@ impl ModelServer {
     }
 
     pub(crate) async fn prompts(&self) -> Vec<String> {
-        self.prompts.lock().await.clone()
+        self.prompts
+            .lock()
+            .await
+            .iter()
+            .map(|(_, request)| request.clone())
+            .collect()
+    }
+
+    pub(crate) async fn arrivals(&self) -> Vec<Instant> {
+        self.prompts
+            .lock()
+            .await
+            .iter()
+            .map(|(when, _)| *when)
+            .collect()
     }
 }
 
@@ -77,12 +103,12 @@ struct Rendered {
 }
 
 impl Rendered {
-    fn new(reply: Reply) -> Self {
+    fn new(reply: Reply, chunk_size: usize) -> Self {
         let mut deltas = None;
         let mut events = headers("200 OK", "text/event-stream");
         match reply {
             Reply::Text(text) => {
-                push_text(&mut events, &text);
+                push_text(&mut events, &text, chunk_size);
                 push_end(&mut events, "stop");
             }
             Reply::Script(input) => {
@@ -100,7 +126,7 @@ impl Rendered {
                 push_end(&mut events, "tool_calls");
             }
             Reply::Unfinished { text, deltas: rest } => {
-                push_text(&mut events, &text);
+                push_text(&mut events, &text, chunk_size);
                 deltas = Some(rest);
             }
         }
@@ -111,7 +137,7 @@ impl Rendered {
 async fn serve(
     mut stream: TcpStream,
     replies: Arc<Mutex<VecDeque<Rendered>>>,
-    prompts: Arc<Mutex<Vec<String>>>,
+    prompts: Arc<Mutex<Vec<(Instant, String)>>>,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
     if request.starts_with("GET ") {
@@ -121,7 +147,7 @@ async fn serve(
             .await?;
         return Ok(stream.shutdown().await?);
     }
-    prompts.lock().await.push(request);
+    prompts.lock().await.push((Instant::now(), request));
     let reply = replies.lock().await.pop_front();
     let Some(Rendered { events, deltas }) = reply else {
         stream
@@ -143,10 +169,10 @@ fn headers(status: &str, content_type: &str) -> String {
     format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n")
 }
 
-fn push_text(events: &mut String, text: &str) {
+fn push_text(events: &mut String, text: &str, chunk_size: usize) {
     let mut rest = text;
     while !rest.is_empty() {
-        let (delta, remaining) = rest.split_at(rest.floor_char_boundary(DELTA_BYTES));
+        let (delta, remaining) = rest.split_at(rest.floor_char_boundary(chunk_size));
         push_event(events, &json!({"content": delta}), None);
         rest = remaining;
     }

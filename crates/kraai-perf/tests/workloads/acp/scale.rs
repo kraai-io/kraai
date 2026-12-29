@@ -8,12 +8,16 @@ use super::*;
 #[ignore = "launches up to 128 ACP processes, run alone with --ignored --nocapture"]
 async fn process_sweep() -> Result<()> {
     for count in [1, 4, 8, 16, 32, 64, 128] {
-        measure(count, Layout::SharedDatabase).await?;
-        measure(count, Layout::SharedServer).await?;
+        measure(count, Layout::SharedDatabase, model::DELTA_BYTES).await?;
+        measure(count, Layout::SharedServer, model::DELTA_BYTES).await?;
+        if count == 128 {
+            measure(count, Layout::SharedDatabase, 2048).await?;
+            measure(count, Layout::SharedServer, 2048).await?;
+        }
         if count > 1 {
-            measure(count, Layout::SeparateDatabases).await?;
-            measure(count, Layout::OneRuntime).await?;
-            measure(count, Layout::OneSharedClient).await?;
+            measure(count, Layout::SeparateDatabases, model::DELTA_BYTES).await?;
+            measure(count, Layout::OneRuntime, model::DELTA_BYTES).await?;
+            measure(count, Layout::OneSharedClient, model::DELTA_BYTES).await?;
         }
     }
     Ok(())
@@ -24,7 +28,7 @@ async fn direct_runtime() -> Result<()> {
     const COUNT: usize = 128;
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(COUNT).await?;
+    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES).await?;
     runtime::prepare(directory, &server.url)?;
     let handle = runtime::start(directory).await?;
     let mut sessions = Vec::with_capacity(COUNT);
@@ -71,13 +75,13 @@ async fn direct_runtime() -> Result<()> {
     Ok(())
 }
 
-async fn measure(count: usize, layout: Layout) -> Result<()> {
+async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> {
     let shared = layout != Layout::SeparateDatabases;
     let root = fixtures::directory()?;
     let directory = root.path();
     let workspace = directory.join("work");
     fs::create_dir(&workspace)?;
-    let (reply, server) = model_fixture(count).await?;
+    let (reply, server) = model_fixture(count, chunk_size).await?;
     let homes = layout.prepare(directory, count, &server.url)?;
     let frontends = homes.len();
     let writers = if layout.shared_server() { 1 } else { frontends };
@@ -101,6 +105,9 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
     let startup = started.elapsed();
     let server_pid = layout.server_pid(&homes[0], &agents)?;
     let mut turns = Vec::with_capacity(count * ROUNDS);
+    let mut first_text = Vec::with_capacity(count * ROUNDS);
+    let mut after_first = Vec::with_capacity(count * ROUNDS);
+    let mut rounds = Vec::with_capacity(ROUNDS);
     let mut elapsed = Duration::ZERO;
     let starts = logs
         .iter()
@@ -108,19 +115,37 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         .collect::<std::io::Result<Vec<_>>>()?;
     for round in 0..ROUNDS {
         let start = Instant::now();
+        rounds.push(start);
         let responses = if layout.multiplexed() {
             hang_guard(multiplex(&mut agents[0], &sessions, round, start)).await??
         } else {
             hang_guard(try_join_all(agents.iter_mut().map(|agent| async move {
                 let text = agent.prompt(round).await?;
-                color_eyre::eyre::Ok((text, start.elapsed()))
+                let first = agent
+                    .first_text
+                    .ok_or_eyre("Missing first text")?
+                    .duration_since(start);
+                color_eyre::eyre::Ok((text, first, start.elapsed()))
             })))
             .await??
         };
         elapsed += start.elapsed();
-        for (text, took) in responses {
+        for (text, first, took) in responses {
+            first_text.push(first.as_micros());
+            after_first.push(took.saturating_sub(first).as_micros());
             ensure!(text == reply, "Incomplete streamed reply");
             turns.push(took.as_micros());
+        }
+    }
+    let arrivals = server.arrivals().await;
+    ensure!(
+        arrivals.len() == count * ROUNDS,
+        "Unexpected model request count"
+    );
+    let mut to_model = Vec::with_capacity(arrivals.len());
+    for (round, start) in arrivals.chunks_exact(count).zip(rounds) {
+        for received in round {
+            to_model.push(received.duration_since(start).as_micros());
         }
     }
     let mut queued = Vec::new();
@@ -169,7 +194,9 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         "Shared server changed during measurement"
     );
     let row = json!({
-        "layout":layout, "idle":idle,
+        "layout":layout, "idle":idle, "delta_bytes":chunk_size,
+        "to_model_us":distribution(to_model), "first_text_us":distribution(first_text),
+        "after_first_text_us":distribution(after_first),
         "agents":count, "frontends":frontends, "server_pid":server_pid,
         "processes":frontends + usize::from(server_pid.is_some()),
         "shared":shared, "startup_ms":startup.as_millis(),
@@ -178,10 +205,6 @@ async fn measure(count: usize, layout: Layout) -> Result<()> {
         "writes_count_wait_us_transaction_us":by_operation,
     });
     hang_guard(try_join_all(agents.into_iter().map(Agent::stop))).await??;
-    ensure!(
-        server.prompts().await.len() == count * ROUNDS,
-        "Unexpected model request count"
-    );
     println!("{row}");
     Ok(())
 }
@@ -191,12 +214,12 @@ async fn multiplex(
     sessions: &[String],
     round: usize,
     start: Instant,
-) -> Result<Vec<(String, Duration)>> {
+) -> Result<Vec<(String, Duration, Duration)>> {
     let mut active = BTreeMap::new();
     let mut pending = BTreeMap::new();
     for (index, session) in sessions.iter().enumerate() {
         let id = (round + 1) * sessions.len() + index + 1;
-        active.insert(session.as_str(), String::new());
+        active.insert(session.as_str(), (String::new(), None));
         pending.insert(id, session.as_str());
         agent.send(id, "session/prompt", json!({
             "sessionId":session, "prompt":[{"type":"text","text":format!("Run round {round}")}]
@@ -213,16 +236,21 @@ async fn multiplex(
             let session = pending
                 .remove(&usize::try_from(id)?)
                 .ok_or_eyre("Unknown request ID")?;
-            let text = active.remove(session).ok_or_eyre("Unknown session")?;
-            results.push((text, start.elapsed()));
+            let (text, first) = active.remove(session).ok_or_eyre("Unknown session")?;
+            results.push((
+                text,
+                first.ok_or_eyre("Missing first text")?,
+                start.elapsed(),
+            ));
         } else if let Some(chunk) = message_text(&message)? {
             let id = message["params"]["sessionId"]
                 .as_str()
                 .ok_or_eyre("Missing session ID")?;
-            active
-                .get_mut(id)
-                .ok_or_eyre("Unexpected stream")?
-                .push_str(chunk);
+            let (text, first) = active.get_mut(id).ok_or_eyre("Unexpected stream")?;
+            if !chunk.is_empty() {
+                first.get_or_insert_with(|| start.elapsed());
+            }
+            text.push_str(chunk);
         }
     }
     Ok(results)

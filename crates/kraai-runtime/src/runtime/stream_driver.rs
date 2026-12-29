@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use kraai_agent::{ContextCompaction, PendingStreamRequest, SavedContext};
 use kraai_execution_types::{SandboxCapabilities, ScriptRewrites};
 use kraai_provider_core::{
@@ -577,7 +577,7 @@ impl StreamReader {
 
     async fn read_response(
         &self,
-        mut stream: BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
+        stream: BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
         provider_id: &ProviderId,
         request_digest: u64,
         response: &mut ResponseState,
@@ -586,6 +586,8 @@ impl StreamReader {
             Ok(provider_type) => provider_type,
             Err(error) => return ResponseEnd::Failed(error.to_string()),
         };
+        let mut stream = stream.peekable();
+        let mut previous_text = None;
         let mut drained_events = 0_usize;
         loop {
             let Some(event) = stream.next().await else {
@@ -629,7 +631,7 @@ impl StreamReader {
                 Ok(ProviderStreamEvent::TextDelta {
                     item_id,
                     phase,
-                    delta,
+                    mut delta,
                 }) => {
                     if draining {
                         tracing::trace!(
@@ -637,6 +639,11 @@ impl StreamReader {
                             "Discarding text after script protocol boundary"
                         );
                         continue;
+                    }
+                    if previous_text.as_ref() == Some(&item_id) {
+                        append_ready_text(&mut stream, &item_id, phase, &mut delta);
+                    } else {
+                        previous_text = Some(item_id.clone());
                     }
                     response.answered |= !delta.trim().is_empty();
                     self.forward(StreamEvent::Text {
@@ -684,6 +691,32 @@ impl StreamReader {
                 return ResponseEnd::Stopped;
             }
         }
+    }
+}
+
+fn append_ready_text(
+    stream: &mut futures::stream::Peekable<
+        BoxStream<'static, color_eyre::Result<ProviderStreamEvent>>,
+    >,
+    item: &str,
+    phase: kraai_types::AssistantPhase,
+    text: &mut String,
+) {
+    const MAX_BYTES: usize = 16 * 1024;
+    const MAX_CHUNKS: usize = 32;
+    for _ in 1..MAX_CHUNKS {
+        let Some(remaining) = MAX_BYTES.checked_sub(text.len()) else {
+            break;
+        };
+        let next = std::pin::Pin::new(&mut *stream).next_if(|event| {
+            matches!(event, Ok(ProviderStreamEvent::TextDelta { item_id, phase: next_phase, delta })
+                if item_id == item && *next_phase == phase && delta.len() <= remaining)
+        });
+        let Some(Some(Ok(ProviderStreamEvent::TextDelta { delta, .. }))) = next.now_or_never()
+        else {
+            break;
+        };
+        text.push_str(&delta);
     }
 }
 
@@ -827,3 +860,6 @@ fn log_file_contexts(session_id: &SessionId, message_id: &MessageId, request: &P
 
 #[cfg(not(debug_assertions))]
 fn log_file_contexts(_: &SessionId, _: &MessageId, _: &ProviderRequest) {}
+
+#[cfg(test)]
+mod tests;
