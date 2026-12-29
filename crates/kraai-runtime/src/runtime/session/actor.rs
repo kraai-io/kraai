@@ -290,6 +290,16 @@ impl SessionActor {
             if exit || (self.stopping && !self.has_child()) {
                 break;
             }
+            if !self.published.1
+                && self.catalog_wait.is_none()
+                && self.deferred.is_empty()
+                && self
+                    .runtime
+                    .sessions
+                    .remove(&self.session_id, &self.sender, Some(&receiver))
+            {
+                return;
+            }
         }
         if let Some(wait) = self.catalog_wait.take() {
             wait.reject(RuntimeError::unavailable("Session actor stopped"));
@@ -297,7 +307,9 @@ impl SessionActor {
         for message in self.deferred.drain(..) {
             message.reject();
         }
-        self.runtime.sessions.remove(&self.session_id, &self.sender);
+        self.runtime
+            .sessions
+            .remove(&self.session_id, &self.sender, None);
         receiver.close();
         for stopped in self.stopped.drain(..) {
             let _ = stopped.send(());

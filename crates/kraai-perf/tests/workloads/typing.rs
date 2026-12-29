@@ -1,10 +1,15 @@
+use std::path::Path;
+use std::time::Instant;
+
 use baseline_perf::section;
 use color_eyre::eyre::{self, OptionExt, Result, bail, ensure};
-use kraai_runtime::{Event, RuntimeEvent};
-use kraai_test_support::hang_guard;
+use kraai_runtime::{Event, RuntimeEventReceiver, RuntimeHandle};
+use kraai_test_support::{HANG_TIMEOUT, hang_guard};
 use kraai_types::{AssistantItem, SessionId};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 use crate::fixtures::model::{Delta, MODEL, ModelServer, PROVIDER, Reply};
 use crate::fixtures::terminal::{FIRST_KEY, Terminal};
@@ -41,43 +46,9 @@ async fn type_with_background_agents() -> Result<()> {
     const AGENTS: usize = 4;
 
     let directory = fixtures::directory()?;
-    let directory = directory.path();
+    let (_server, mut terminal, handle, mut agents) =
+        start_background_agents(directory.path(), AGENTS).await?;
     let mut expected = SHOWN.to_string();
-    let (senders, replies): (Vec<_>, Vec<_>) = (0..AGENTS)
-        .map(|_| {
-            let (send, deltas) = mpsc::channel(BATCH);
-            let reply = Reply::Unfinished {
-                text: expected.clone(),
-                deltas,
-            };
-            (send, reply)
-        })
-        .unzip();
-    let server = ModelServer::start(replies).await?;
-    runtime::prepare(directory, &server.url)?;
-    let mut terminal = Terminal::spawn(directory, None)?;
-    terminal.wait_for(MODEL)?;
-    terminal.type_and_wait('é')?;
-
-    let handle = kraai_perf::client(directory)
-        .connect_shared_on(&tokio::runtime::Handle::current(), runtime::PROGRAM.into());
-    let mut agents = Vec::new();
-    for _ in 0..AGENTS {
-        let session = runtime::create_session(&handle, directory).await?;
-        let events = handle.subscribe_session(&session);
-        handle
-            .send_message(
-                session.clone(),
-                "Stream the fixed reply".into(),
-                MODEL.into(),
-                PROVIDER.into(),
-                Default::default(),
-            )
-            .await?;
-        agents.push((session, events));
-    }
-    wait_for_agents(&mut agents, SHOWN).await?;
-
     let chunk = text::markdown(REPLY_BYTES / KEYS);
     let mut keys = FIRST_KEY..;
     for first in (0..KEYS).step_by(BATCH) {
@@ -90,40 +61,190 @@ async fn type_with_background_agents() -> Result<()> {
         }
         section(|| {
             for (deltas, key) in batch.into_iter().zip(&mut keys) {
-                for (send, delta) in senders.iter().zip(deltas) {
-                    send.try_send(delta)?;
+                for (agent, delta) in agents.iter().zip(deltas) {
+                    agent.send.try_send(delta)?;
                 }
                 terminal.type_and_wait(key)?;
             }
             eyre::Ok(())
         })?;
-        wait_for_agents(&mut agents, conversation::mark(end - 1)).await?;
+        for agent in &mut agents {
+            agent.wait_for(conversation::mark(end - 1)).await?;
+        }
     }
 
     terminal.terminate()?;
-    for (session, _) in agents {
+    for agent in agents {
+        agent.verify(&handle, &expected).await?;
+    }
+    runtime::shutdown(handle).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "streams 64 background sessions, run alone with --ignored --nocapture"]
+async fn while_many_background_agents_stream() -> Result<()> {
+    hang_guard(measure_loaded_typing()).await?
+}
+
+async fn measure_loaded_typing() -> Result<()> {
+    const AGENTS: usize = 64;
+    const SAMPLES: usize = 256;
+
+    let directory = fixtures::directory()?;
+    let (_server, mut terminal, handle, agents) =
+        start_background_agents(directory.path(), AGENTS).await?;
+    let stop = CancellationToken::new();
+    let mut streams = JoinSet::new();
+    let (ready, mut started) = mpsc::channel(AGENTS);
+    for (index, mut agent) in agents.into_iter().enumerate() {
+        let stop = stop.clone();
+        let mut notify = Some(ready.clone());
+        streams.spawn(async move {
+            let chunk = text::markdown(256);
+            let mut expected = SHOWN.to_string();
+            let mut markers = Vec::new();
+            while !stop.is_cancelled() {
+                let marker = conversation::mark(markers.len() * AGENTS + index);
+                let delta = format!("{chunk}{marker}");
+                agent.send.try_send(Delta::new(&delta))?;
+                agent.wait_for(marker).await?;
+                markers.push(Instant::now());
+                expected.push_str(&delta);
+                if let Some(ready) = notify.take() {
+                    ready.try_send(())?;
+                }
+            }
+            eyre::Ok((agent, expected, markers))
+        });
+    }
+    drop(ready);
+    for _ in 0..AGENTS {
+        started
+            .recv()
+            .await
+            .ok_or_eyre("Background stream failed to start")?;
+    }
+
+    let mut latency = Vec::with_capacity(SAMPLES);
+    let (start, end) = section(|| {
+        let start = Instant::now();
+        for key in (FIRST_KEY..).take(SAMPLES) {
+            ensure!(start.elapsed() < HANG_TIMEOUT, "Typing timed out");
+            let pressed = Instant::now();
+            terminal.type_and_wait(key)?;
+            latency.push(pressed.elapsed().as_micros());
+        }
+        eyre::Ok((start, Instant::now()))
+    })?;
+    stop.cancel();
+    terminal.terminate()?;
+
+    let mut progress = Vec::with_capacity(AGENTS);
+    while let Some(result) = streams.join_next().await {
+        let (agent, expected, markers) = result??;
+        let observed = markers
+            .into_iter()
+            .filter(|at| (start..end).contains(at))
+            .count();
+        ensure!(
+            observed > 0,
+            "Session {} stalled during typing",
+            agent.session
+        );
+        progress.push(observed);
+        agent.verify(&handle, &expected).await?;
+    }
+    runtime::shutdown(handle).await?;
+    latency.sort_unstable();
+    let percentile = |p: usize| latency[(latency.len() * p).div_ceil(100) - 1];
+    println!(
+        "{}",
+        json!({
+            "agents": progress.len(),
+            "markers_during_typing": progress.iter().sum::<usize>(),
+            "min_markers_per_agent": progress.iter().min(),
+            "typing_ms": end.duration_since(start).as_millis(),
+            "key_us": {
+                "n": latency.len(), "p50": percentile(50), "p95": percentile(95),
+                "p99": percentile(99), "max": latency.last(),
+            },
+        })
+    );
+    Ok(())
+}
+
+struct BackgroundAgent {
+    session: SessionId,
+    events: RuntimeEventReceiver,
+    send: mpsc::Sender<Delta>,
+}
+
+async fn start_background_agents(
+    directory: &Path,
+    count: usize,
+) -> Result<(ModelServer, Terminal, RuntimeHandle, Vec<BackgroundAgent>)> {
+    let (senders, replies): (Vec<_>, Vec<_>) = (0..count)
+        .map(|_| {
+            let (send, deltas) = mpsc::channel(BATCH);
+            let reply = Reply::Unfinished {
+                text: SHOWN.to_string(),
+                deltas,
+            };
+            (send, reply)
+        })
+        .unzip();
+    let server = ModelServer::start(replies)?;
+    runtime::prepare(directory, &server.url)?;
+    let mut terminal = Terminal::spawn(directory, None)?;
+    terminal.wait_for(MODEL)?;
+    terminal.type_and_wait('é')?;
+
+    let handle = kraai_perf::client(directory)
+        .connect_shared_on(&tokio::runtime::Handle::current(), runtime::PROGRAM.into());
+    let mut agents = Vec::with_capacity(count);
+    for send in senders {
+        let session = runtime::create_session(&handle, directory).await?;
+        let events = handle.subscribe_session(&session);
+        handle
+            .send_message(
+                session.clone(),
+                "Stream the fixed reply".into(),
+                MODEL.into(),
+                PROVIDER.into(),
+                Default::default(),
+            )
+            .await?;
+        let mut agent = BackgroundAgent {
+            session,
+            events,
+            send,
+        };
+        agent.wait_for(SHOWN).await?;
+        agents.push(agent);
+    }
+    Ok((server, terminal, handle, agents))
+}
+
+impl BackgroundAgent {
+    async fn verify(&self, handle: &RuntimeHandle, expected: &str) -> Result<()> {
+        let session = &self.session;
         ensure!(
             handle.cancel_turn(session.clone()).await?,
             "Background session {session} stopped early"
         );
-        let messages = runtime::latest_messages(&handle, &session).await?;
+        let messages = runtime::latest_messages(handle, session).await?;
         ensure!(
             messages
                 .last()
                 .is_some_and(|message| message.content.display_text() == expected),
             "Background session {session} lost streamed text"
         );
+        Ok(())
     }
-    runtime::shutdown(handle).await
-}
 
-async fn wait_for_agents(
-    agents: &mut [(SessionId, broadcast::Receiver<RuntimeEvent>)],
-    marker: char,
-) -> Result<()> {
-    for (session, events) in agents {
+    async fn wait_for(&mut self, marker: char) -> Result<()> {
         loop {
-            let event = events.recv().await?.event;
+            let event = self.events.recv().await?.event;
             if matches!(
                 &event,
                 Event::ItemStarted {
@@ -133,7 +254,7 @@ async fn wait_for_agents(
                 | Event::ItemDelta { delta: text, .. }
                     if text.contains(marker)
             ) {
-                break;
+                return Ok(());
             }
             if matches!(
                 event,
@@ -144,11 +265,13 @@ async fn wait_for_agents(
                     | Event::ServiceError { .. }
                     | Event::ProviderRetryScheduled { .. }
             ) {
-                bail!("Background session {session} stopped streaming: {event:?}");
+                bail!(
+                    "Background session {} stopped streaming: {event:?}",
+                    self.session
+                );
             }
         }
     }
-    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -157,7 +280,7 @@ async fn after_long_draft() -> Result<()> {
 
     let directory = fixtures::directory()?;
     let directory = directory.path();
-    let server = ModelServer::start(vec![Reply::Text(REPLY.into())]).await?;
+    let server = ModelServer::start(vec![Reply::Text(REPLY.into())])?;
     runtime::prepare(directory, &server.url)?;
     let mut terminal = Terminal::spawn(directory, None)?;
     terminal.wait_for(MODEL)?;
@@ -201,9 +324,10 @@ async fn type_during(mut text: String, next_word: fn(usize, char) -> String) -> 
     let directory = directory.path();
     text.push_str(&next_word(0, SHOWN));
     let (send, deltas) = mpsc::channel(BATCH);
-    let server = ModelServer::start(vec![Reply::Unfinished { text, deltas }]).await?;
+    let server = ModelServer::start(vec![Reply::Unfinished { text, deltas }])?;
     runtime::prepare(directory, &server.url)?;
-    let mut terminal = Terminal::spawn(directory, Some("Stream the fixed reply"))?;
+    let prompt = "Stream the fixed reply";
+    let mut terminal = Terminal::spawn(directory, Some(prompt))?;
     terminal.wait_for(&SHOWN.to_string())?;
     terminal.type_and_wait('é')?;
 
@@ -234,7 +358,12 @@ async fn type_during(mut text: String, next_word: fn(usize, char) -> String) -> 
             );
         }
     }
-    terminal.terminate()
+    terminal.terminate()?;
+    ensure!(
+        matches!(server.prompts().await.as_slice(), [request] if request.contains(prompt)),
+        "Unexpected model request while typing"
+    );
+    Ok(())
 }
 
 fn table(bytes: usize) -> String {

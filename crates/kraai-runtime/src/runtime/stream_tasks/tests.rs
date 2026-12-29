@@ -38,11 +38,36 @@ async fn cancelled_wait_keeps_session_tasks_registered() {
     release.cancel();
     waiting.await;
     assert!(task.await.is_ok());
-    assert!(
-        tasks
-            .sessions
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .is_empty()
-    );
+    assert!(tasks.sessions.get(&session).is_none());
+}
+
+#[tokio::test]
+async fn a_drained_waiter_cannot_detach_a_replacement_task() {
+    let tasks = StreamTasks::default();
+    let id = SessionId::new("session");
+    let token = tasks.auxiliary_token(&id);
+    let old = tasks.wait_session(&id);
+    tokio::pin!(old);
+    assert!(futures::poll!(&mut old).is_pending());
+    drop(token);
+    let replacement = tasks.session_token(&id);
+    old.await;
+    let current = tasks.wait_session(&id);
+    tokio::pin!(current);
+    assert!(futures::poll!(&mut current).is_pending());
+    drop(replacement);
+    current.await;
+    assert!(tasks.sessions.get(&id).is_none());
+}
+
+#[test]
+fn last_detached_commit_releases_its_trackers_without_another_command() {
+    let tasks = StreamTasks::default();
+    let id = SessionId::new("session");
+    let token = tasks.auxiliary_token(&id);
+    let copy = token.clone();
+    drop(token);
+    assert!(tasks.sessions.get(&id).is_some());
+    drop(copy);
+    assert!(tasks.sessions.get(&id).is_none());
 }

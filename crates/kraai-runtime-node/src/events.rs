@@ -28,14 +28,14 @@ pub struct EventSubscription {
 struct PendingRead(Arc<SubscriptionState>);
 
 struct SubscriptionState {
-    receiver: Mutex<Option<broadcast::Receiver<RuntimeEvent>>>,
+    receiver: Mutex<Option<kraai_runtime::RuntimeEventReceiver>>,
     reading: AtomicBool,
     closed: CancellationToken,
 }
 
 impl EventSubscription {
     pub(crate) fn new(
-        receiver: broadcast::Receiver<RuntimeEvent>,
+        receiver: kraai_runtime::RuntimeEventReceiver,
         closed: CancellationToken,
     ) -> Self {
         Self {

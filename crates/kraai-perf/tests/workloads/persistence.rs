@@ -210,3 +210,96 @@ async fn concurrent_agent_writes() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn branched_exclusive_writes() -> Result<()> {
+    use futures::future::try_join_all;
+    use kraai_persistence::{SessionMeta, SessionStore};
+    use kraai_types::SessionId;
+
+    const BRANCHES: usize = 128;
+    const DEPTH: usize = 8;
+
+    let directory = fixtures::directory()?;
+    let store = Persistence::open_exclusive(directory.path()).await?;
+    let root = history::create_session(&store, directory.path()).await?;
+    let trunk = store
+        .conversations()
+        .append_messages(
+            &root,
+            None,
+            history::new_messages(contents(256, 512), None),
+            None,
+            None,
+        )
+        .await?;
+    let parent = trunk
+        .messages
+        .last()
+        .ok_or_eyre("Missing trunk")?
+        .id
+        .clone();
+    let template = store
+        .sessions()
+        .get(&root)
+        .await?
+        .ok_or_eyre("Missing root")?;
+    let mut sessions = Vec::with_capacity(BRANCHES);
+    for index in 0..BRANCHES {
+        let id = SessionId::new(format!("branch-{index}"));
+        store
+            .sessions()
+            .save(&SessionMeta {
+                id: id.clone(),
+                revision: 0,
+                ..template.clone()
+            })
+            .await?;
+        sessions.push(id);
+    }
+    let writes = sessions.iter().map(|session| {
+        let store = &store;
+        async move {
+            store.sessions().claim_turn(session).await?;
+            let ids = history::append(store, session, contents(DEPTH, STORED_BYTES)).await?;
+            ensure!(
+                store.sessions().release_turn(session).await?,
+                "Lost branch ownership"
+            );
+            eyre::Ok(ids)
+        }
+    });
+    let branches = section_async(try_join_all(writes)).await?;
+    store.sessions().sqlite_database().close().await?;
+    let reopened = Persistence::open_exclusive(directory.path()).await?;
+    let mut seen = std::collections::HashSet::new();
+    for (session, ids) in sessions.iter().zip(branches) {
+        let snapshot = reopened
+            .messages()
+            .read_conversation(session, DEPTH + 1)
+            .await?
+            .ok_or_eyre("Missing branch")?;
+        ensure!(
+            snapshot.session.tip_id.as_ref() == ids.last(),
+            "Wrong branch tip"
+        );
+        ensure!(
+            snapshot.history.contains_key(&parent),
+            "Lost common ancestor"
+        );
+        let mut previous = &parent;
+        for id in &ids {
+            let message = snapshot
+                .history
+                .get(id)
+                .ok_or_eyre("Missing branch message")?;
+            ensure!(
+                message.parent_id.as_ref() == Some(previous) && seen.insert(id.clone()),
+                "Messages crossed branches"
+            );
+            previous = id;
+        }
+    }
+    ensure!(seen.len() == BRANCHES * DEPTH, "Missing messages");
+    Ok(())
+}

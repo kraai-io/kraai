@@ -4,6 +4,9 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+mod after_idle;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "launches up to 128 ACP processes, run alone with --ignored --nocapture"]
 async fn process_sweep() -> Result<()> {
@@ -24,11 +27,27 @@ async fn process_sweep() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "launches up to 512 ACP processes and needs at least 2048 file descriptors"]
+async fn high_concurrency() -> Result<()> {
+    for count in [256, 512] {
+        for layout in [
+            Layout::SharedServer,
+            Layout::SocketClients,
+            Layout::OneSharedClient,
+            Layout::SeparateDatabases,
+        ] {
+            measure(count, layout, model::DELTA_BYTES).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_runtime() -> Result<()> {
     const COUNT: usize = 128;
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES).await?;
+    let (reply, server) = model_fixture(COUNT, model::DELTA_BYTES)?;
     runtime::prepare(directory, &server.url)?;
     let handle = runtime::start(directory).await?;
     let mut sessions = Vec::with_capacity(COUNT);
@@ -81,7 +100,7 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
     let directory = root.path();
     let workspace = directory.join("work");
     fs::create_dir(&workspace)?;
-    let (reply, server) = model_fixture(count, chunk_size).await?;
+    let (reply, server) = model_fixture(count, chunk_size)?;
     let homes = layout.prepare(directory, count, &server.url)?;
     let frontends = homes.len();
     let writers = if layout.shared_server() { 1 } else { frontends };
@@ -184,11 +203,7 @@ async fn measure(count: usize, layout: Layout, chunk_size: usize) -> Result<()> 
         !waits.is_empty() && queued.len() >= turns.len(),
         "Missing database write measurements"
     );
-    let idle = if shared {
-        idle(&agents, server_pid).await?
-    } else {
-        Value::Null
-    };
+    let idle = idle(&agents, server_pid).await?;
     ensure!(
         layout.server_pid(&homes[0], &agents)? == server_pid,
         "Shared server changed during measurement"
@@ -263,12 +278,12 @@ fn distribution(mut values: Vec<u128>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-fn memory_kib(data: &str, field: &str) -> Result<u64> {
+pub(super) fn proc_value(data: &str, field: &str) -> Result<u64> {
     Ok(data
         .lines()
         .find_map(|line| line.strip_prefix(field))
         .and_then(|value| value.split_whitespace().next())
-        .ok_or_eyre("Missing memory measurement")?
+        .ok_or_eyre("Missing process measurement")?
         .parse()?)
 }
 
@@ -276,7 +291,8 @@ fn memory_kib(data: &str, field: &str) -> Result<u64> {
 async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
     let frontends = agents
         .iter()
-        .map(|agent| agent.child.id().ok_or_eyre("ACP exited during measurement"));
+        .map(|agent| agent.child.id().ok_or_eyre("ACP exited during measurement"))
+        .collect::<Result<Vec<_>>>()?;
     let mut rss_kib = 0_u64;
     let mut rss_anon_kib = 0_u64;
     let mut private_kib = 0_u64;
@@ -284,19 +300,31 @@ async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
     let mut anonymous_kib = 0_u64;
     let mut rollup_error = None;
     let mut tasks = Vec::new();
-    for pid in frontends.chain(server_pid.map(Ok)) {
-        let process = PathBuf::from(format!("/proc/{}", pid?));
+    let mut client_threads = BTreeMap::<String, usize>::new();
+    let mut server_threads = BTreeMap::<String, usize>::new();
+    let mut server_pss = 0;
+    let mut server_anon = 0;
+    for pid in frontends.iter().copied().chain(server_pid) {
+        let is_server = Some(pid) == server_pid;
+        let pid = pid.to_string();
+        let process = PathBuf::from(format!("/proc/{pid}"));
         let status = fs::read_to_string(process.join("status"))?;
-        rss_kib += memory_kib(&status, "VmRSS:")?;
-        rss_anon_kib += memory_kib(&status, "RssAnon:")?;
+        rss_kib += proc_value(&status, "VmRSS:")?;
+        rss_anon_kib += proc_value(&status, "RssAnon:")?;
         if rollup_error.is_none() {
             let path = process.join("smaps_rollup");
             match fs::read_to_string(&path) {
                 Ok(data) => {
                     private_kib +=
-                        memory_kib(&data, "Private_Clean:")? + memory_kib(&data, "Private_Dirty:")?;
-                    pss_kib += memory_kib(&data, "Pss:")?;
-                    anonymous_kib += memory_kib(&data, "Anonymous:")?;
+                        proc_value(&data, "Private_Clean:")? + proc_value(&data, "Private_Dirty:")?;
+                    let pss = proc_value(&data, "Pss:")?;
+                    let anonymous = proc_value(&data, "Anonymous:")?;
+                    pss_kib += pss;
+                    anonymous_kib += anonymous;
+                    if is_server {
+                        server_pss = pss;
+                        server_anon = anonymous;
+                    }
                 }
                 Err(error)
                     if matches!(
@@ -310,7 +338,26 @@ async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
             }
         }
         for entry in fs::read_dir(process.join("task"))? {
-            tasks.push(entry?.path().join("schedstat"));
+            let task = entry?.path();
+            let name = match fs::read_to_string(task.join("comm")) {
+                Ok(name) => name,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let threads = if is_server {
+                &mut server_threads
+            } else {
+                &mut client_threads
+            };
+            let key = if task.file_name().is_some_and(|id| id == pid.as_str()) {
+                "main"
+            } else {
+                name.trim()
+                    .trim_end_matches(|c: char| c.is_ascii_digit())
+                    .trim_end_matches('-')
+            };
+            *threads.entry(key.to_owned()).or_default() += 1;
+            tasks.push(task.join("schedstat"));
         }
     }
     let cpu = || -> Result<Vec<u64>> {
@@ -339,12 +386,20 @@ async fn idle(agents: &[Agent], server_pid: Option<u32>) -> Result<Value> {
         .zip(before)
         .map(|(end, start)| end.saturating_sub(start))
         .sum();
+    let wall_ms = started.elapsed().as_millis();
+    let after_idle = after_idle::snapshot(&frontends, server_pid);
     Ok(json!({
-        "wall_ms":started.elapsed().as_millis(), "cpu_us":cpu_ns / 1000, "threads":tasks.len(),
+        "wall_ms":wall_ms, "cpu_us":cpu_ns / 1000, "threads":tasks.len(),
+        "after_idle":after_idle,
         "rss_kib":rss_kib, "rss_anon_kib":rss_anon_kib,
         "private_kib":rollup_error.is_none().then_some(private_kib),
         "pss_kib":rollup_error.is_none().then_some(pss_kib),
         "anonymous_kib":rollup_error.is_none().then_some(anonymous_kib),
+        "frontend_threads":client_threads, "server_threads":server_threads,
+        "frontend_pss_kib":rollup_error.is_none().then_some(pss_kib - server_pss),
+        "server_pss_kib":(rollup_error.is_none() && server_pid.is_some()).then_some(server_pss),
+        "frontend_anonymous_kib":rollup_error.is_none().then_some(anonymous_kib - server_anon),
+        "server_anonymous_kib":(rollup_error.is_none() && server_pid.is_some()).then_some(server_anon),
         "smaps_rollup_error":rollup_error,
     }))
 }

@@ -12,12 +12,12 @@ impl EventSubscription {
 #[tokio::test]
 async fn read_permit_spans_scheduling_and_delivery_of_buffered_events() {
     let (sender, receiver) = broadcast::channel(2);
-    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
     sender
-        .send(RuntimeEvent {
+        .send(Arc::new(RuntimeEvent {
             sequence: 1,
             event: kraai_runtime::Event::ConfigLoaded,
-        })
+        }))
         .unwrap();
 
     let pending = subscription.begin_read().unwrap();
@@ -31,14 +31,14 @@ async fn read_permit_spans_scheduling_and_delivery_of_buffered_events() {
 #[tokio::test]
 async fn pending_read_outlives_the_subscription_wrapper() {
     let (sender, receiver) = broadcast::channel(2);
-    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
     let pending = subscription.begin_read().unwrap();
     drop(subscription);
     sender
-        .send(RuntimeEvent {
+        .send(Arc::new(RuntimeEvent {
             sequence: 1,
             event: kraai_runtime::Event::ConfigLoaded,
-        })
+        }))
         .unwrap();
     assert!(matches!(pending.0.read().await, EventRead::Event { .. }));
     drop(pending);
@@ -48,12 +48,12 @@ async fn pending_read_outlives_the_subscription_wrapper() {
 #[tokio::test]
 async fn reports_lag_and_preserves_sequence() {
     let (sender, receiver) = broadcast::channel(2);
-    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
     for sequence in 1..=3 {
-        let _ = sender.send(RuntimeEvent {
+        let _ = sender.send(Arc::new(RuntimeEvent {
             sequence,
             event: kraai_runtime::Event::ConfigLoaded,
-        });
+        }));
     }
     assert!(matches!(
         subscription.read().await.unwrap(),
@@ -76,7 +76,7 @@ async fn reports_lag_and_preserves_sequence() {
 async fn cancellation_wakes_pending_read_and_rejects_concurrent_reads() {
     let (_sender, receiver) = broadcast::channel(2);
     let closed = CancellationToken::new();
-    let subscription = EventSubscription::new(receiver, closed.child_token());
+    let subscription = EventSubscription::new(receiver.into(), closed.child_token());
     let pending = subscription.read();
     tokio::pin!(pending);
     tokio::select! {
@@ -92,7 +92,7 @@ async fn cancellation_wakes_pending_read_and_rejects_concurrent_reads() {
 #[tokio::test]
 async fn close_releases_receiver_without_a_pending_read() {
     let (sender, receiver) = broadcast::channel(2);
-    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
     assert_eq!(sender.receiver_count(), 1);
     subscription.close();
     assert_eq!(sender.receiver_count(), 0);
@@ -105,7 +105,7 @@ async fn close_releases_receiver_without_a_pending_read() {
 #[tokio::test]
 async fn close_wakes_pending_read_without_allowing_a_second_reader() {
     let (sender, receiver) = broadcast::channel(2);
-    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
     let mut pending = Box::pin(subscription.read());
     assert!(
         pending
@@ -132,7 +132,7 @@ async fn close_wakes_pending_read_without_allowing_a_second_reader() {
 async fn abandoned_reads_release_the_permit_and_closed_receiver() {
     for close in [false, true] {
         let (sender, receiver) = broadcast::channel(2);
-        let subscription = EventSubscription::new(receiver, CancellationToken::new());
+        let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
         let mut pending = Box::pin(subscription.read());
         assert!(
             pending
@@ -153,10 +153,10 @@ async fn abandoned_reads_release_the_permit_and_closed_receiver() {
             ));
         } else {
             sender
-                .send(RuntimeEvent {
+                .send(Arc::new(RuntimeEvent {
                     sequence: 1,
                     event: kraai_runtime::Event::ConfigLoaded,
-                })
+                }))
                 .unwrap();
             assert!(matches!(
                 subscription.read().await.unwrap(),
@@ -171,7 +171,7 @@ async fn abandoned_reads_release_the_permit_and_closed_receiver() {
 #[tokio::test]
 async fn close_mutex_contention_is_not_a_second_pending_read() {
     let (sender, receiver) = broadcast::channel(2);
-    let subscription = EventSubscription::new(receiver, CancellationToken::new());
+    let subscription = EventSubscription::new(receiver.into(), CancellationToken::new());
     let receiver_guard = subscription.state.receiver.lock().await;
     subscription.close();
     let mut pending = Box::pin(subscription.read());

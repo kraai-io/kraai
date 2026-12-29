@@ -2,6 +2,91 @@ use super::super::*;
 use super::common::{cleanup_dir, test_manager};
 use kraai_types::ScriptCall;
 
+async fn start_stream(manager: &AgentManager) -> (SessionId, MessageId) {
+    let session = manager.create_session().await.unwrap();
+    let request = manager
+        .prepare_start_stream(
+            &session,
+            "start".into(),
+            ModelId::new("mock-model"),
+            ProviderId::new("mock"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    (session, request.message_id)
+}
+
+#[tokio::test]
+async fn text_appends_share_registry_access_but_full_snapshots_wait() {
+    use futures::FutureExt;
+
+    let (manager, data_dir) = test_manager().await;
+    let (_, first) = start_stream(&manager).await;
+    let (_, second) = start_stream(&manager).await;
+    let registry = manager.streaming_messages.read().await;
+    {
+        let _first = registry.lock(&first).unwrap();
+        let append = manager.append_text_chunk(&second, "text", AssistantPhase::FinalAnswer, "one");
+        assert!(
+            tokio::task::unconstrained(append)
+                .now_or_never()
+                .unwrap()
+                .is_some()
+        );
+    }
+    let capture = manager.capture_in_flight_messages(None);
+    tokio::pin!(capture);
+    assert!(futures::poll!(&mut capture).is_pending());
+    drop(registry);
+    let snapshot = capture.await;
+    manager
+        .append_text_chunk(&second, "text", AssistantPhase::FinalAnswer, " two")
+        .await
+        .unwrap();
+    manager.complete_message(&second).await.unwrap();
+    manager.abort_streaming_message(&first).await.unwrap();
+    assert_eq!(snapshot.len(), 2);
+    assert!(snapshot.contains_key(&first));
+    assert_eq!(snapshot[&second].display_text(), "one");
+    assert!(manager.streaming_session_ids().await.is_empty());
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn discard_detaches_only_the_requested_session() {
+    let (manager, data_dir) = test_manager().await;
+    let (discarded, first) = start_stream(&manager).await;
+    let (active, second) = start_stream(&manager).await;
+    manager.discard_streaming_state(&discarded).await;
+    assert!(!manager.session_has_active_stream(&discarded).await);
+    assert!(manager.session_has_active_stream(&active).await);
+    assert_eq!(
+        manager.streaming_session_ids().await,
+        HashSet::from([active.clone()])
+    );
+    assert!(
+        manager
+            .append_text_chunk(&first, "text", AssistantPhase::FinalAnswer, "late")
+            .await
+            .is_none()
+    );
+    assert_eq!(manager.complete_message(&first).await.unwrap(), None);
+    manager
+        .append_text_chunk(&second, "text", AssistantPhase::FinalAnswer, "live")
+        .await
+        .unwrap();
+    let snapshot = manager.capture_in_flight_messages(Some(&active)).await;
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[&second].display_text(), "live");
+    manager
+        .abort_streaming_messages_for_session(&active)
+        .await
+        .unwrap();
+    assert!(manager.capture_in_flight_messages(None).await.is_empty());
+    cleanup_dir(data_dir).await;
+}
+
 #[tokio::test]
 async fn encrypted_reasoning_survives_persistence_and_next_request() {
     use kraai_persistence::MessageStore;
@@ -162,6 +247,7 @@ async fn failed_finalization_preserves_stream_content_and_allows_retry() {
             .await
             .is_err()
     );
+    assert!(manager.session_has_active_stream(&session_id).await);
     manager.message_store = working_store;
     let restored = manager
         .get_chat_history(&session_id)

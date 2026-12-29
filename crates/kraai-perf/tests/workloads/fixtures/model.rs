@@ -47,27 +47,40 @@ pub(crate) struct ModelServer {
 }
 
 impl ModelServer {
-    pub(crate) async fn start(replies: Vec<Reply>) -> Result<Self> {
-        Self::with_chunk_size(replies, DELTA_BYTES).await
+    pub(crate) fn start(replies: Vec<Reply>) -> Result<Self> {
+        Self::with_chunk_size(replies, DELTA_BYTES)
     }
 
-    pub(crate) async fn with_chunk_size(replies: Vec<Reply>, chunk_size: usize) -> Result<Self> {
+    pub(crate) fn with_chunk_size(replies: Vec<Reply>, chunk_size: usize) -> Result<Self> {
         color_eyre::eyre::ensure!(
             chunk_size >= 4,
             "Chunks must fit a complete UTF-8 character"
         );
-        let mut listener = Listener::bind(PATH).await?;
-        let url = listener.url()?;
-        let replies: VecDeque<_> = replies
+        let mut replies: VecDeque<_> = replies
             .into_iter()
             .map(|reply| Rendered::new(reply, chunk_size))
             .collect();
+        Self::listen(move |_| replies.pop_front())
+    }
+
+    pub(crate) fn responding(
+        mut reply: impl FnMut(&str) -> Option<Reply> + Send + 'static,
+    ) -> Result<Self> {
+        Self::listen(move |request| reply(request).map(|reply| Rendered::new(reply, DELTA_BYTES)))
+    }
+
+    fn listen(replies: impl FnMut(&str) -> Option<Rendered> + Send + 'static) -> Result<Self> {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        socket.bind((std::net::Ipv4Addr::LOCALHOST, 0).into())?;
+        let mut listener = Listener::from_listener(socket.listen(1024)?, PATH);
+        let url = listener.url()?;
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let received = prompts.clone();
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
+                while connections.try_join_next().is_some() {}
                 connections.spawn(serve(stream, replies.clone(), received.clone()));
             }
         });
@@ -136,7 +149,7 @@ impl Rendered {
 
 async fn serve(
     mut stream: TcpStream,
-    replies: Arc<Mutex<VecDeque<Rendered>>>,
+    replies: Arc<Mutex<impl FnMut(&str) -> Option<Rendered> + Send>>,
     prompts: Arc<Mutex<Vec<(Instant, String)>>>,
 ) -> Result<()> {
     let request = read_request(&mut stream).await?;
@@ -147,8 +160,9 @@ async fn serve(
             .await?;
         return Ok(stream.shutdown().await?);
     }
-    prompts.lock().await.push((Instant::now(), request));
-    let reply = replies.lock().await.pop_front();
+    let arrived = Instant::now();
+    let reply = replies.lock().await(&request);
+    prompts.lock().await.push((arrived, request));
     let Some(Rendered { events, deltas }) = reply else {
         stream
             .write_all(headers("400 Bad Request", "text/plain").as_bytes())

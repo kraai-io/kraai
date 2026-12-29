@@ -23,11 +23,16 @@ pub struct Listener {
 
 impl Listener {
     pub async fn bind(prefix: &str) -> io::Result<Self> {
-        Ok(Self {
-            inner: TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?,
+        let inner = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        Ok(Self::from_listener(inner, prefix))
+    }
+
+    pub fn from_listener(inner: TcpListener, prefix: &str) -> Self {
+        Self {
+            inner,
             prefix: prefix.to_owned(),
             pending: JoinSet::new(),
-        })
+        }
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {

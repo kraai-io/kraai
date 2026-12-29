@@ -12,6 +12,7 @@ use super::{AgentManager, AgentResult, SessionContextUsage};
 pub const SNAPSHOT_HISTORY_LIMIT: usize = 200;
 
 pub struct SessionSnapshotReader {
+    pub status: kraai_persistence::SnapshotStatus,
     session: SessionMeta,
     profile_locked: bool,
     streaming: bool,
@@ -44,22 +45,28 @@ impl AgentManager {
             .message_store
             .read_conversation(session_id, SNAPSHOT_HISTORY_LIMIT)
             .await?;
-        let (session, history, older, requests) = match persisted {
+        let (session, history, older, requests, status) = match persisted {
             Some(snapshot) => (
                 snapshot.session,
                 snapshot.history,
                 snapshot.older,
                 snapshot.requests,
+                snapshot.status,
             ),
             None => (
                 self.require_session(session_id).await?,
                 BTreeMap::new(),
                 Vec::new(),
                 self.usage_store.load(session_id).await?,
+                self.persistence
+                    .sessions()
+                    .snapshot_status(session_id)
+                    .await?,
             ),
         };
         let in_flight = self.capture_in_flight_messages(Some(session_id)).await;
         Ok(SessionSnapshotReader {
+            status,
             session,
             profile_locked: self.is_profile_locked(session_id),
             streaming: !in_flight.is_empty(),
@@ -76,12 +83,25 @@ impl AgentManager {
         &self,
         session_id: Option<&SessionId>,
     ) -> HashMap<MessageId, Arc<Message>> {
+        let Some(session_id) = session_id else {
+            return self
+                .streaming_messages
+                .write()
+                .await
+                .iter_mut()
+                .map(|(id, state)| (id.clone(), state.message.clone()))
+                .collect();
+        };
         let streaming = self.streaming_messages.read().await;
-        let in_flight: HashMap<_, _> = streaming
-            .iter()
-            .filter(|(_, state)| session_id.is_none_or(|id| state.session_id == *id))
-            .map(|(id, state)| (id.clone(), state.message.clone()))
+        let states: Vec<_> = streaming
+            .ids(session_id)
+            .filter_map(|id| streaming.lock(id))
             .collect();
+        let in_flight = states
+            .iter()
+            .map(|state| (state.message.id.clone(), state.message.clone()))
+            .collect();
+        drop(states);
         drop(streaming);
         in_flight
     }

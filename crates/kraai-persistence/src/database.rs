@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::eyre::{Context, Result, ensure, eyre};
+use kraai_io::lock::FileLock;
 use kraai_types::SessionId;
 use rand::RngExt;
 use rusqlite::{
@@ -57,7 +58,7 @@ impl LeaseTokens {
 
 struct Writer {
     connection: Connection,
-    _lock: std::fs::File,
+    _lock: FileLock,
 }
 
 #[derive(Clone)]
@@ -105,18 +106,18 @@ impl Database {
             .ok_or_else(|| eyre!("Database has no parent"))?;
         kraai_io::fs::create_dir_all(parent)?;
         let lock = kraai_io::lock::open_private_lock_file(&parent.join("kraai.lock"))?;
-        let acquired = if self.leases.exclusive {
-            lock.try_lock()
+        let lock = if self.leases.exclusive {
+            FileLock::try_acquire(lock)
         } else {
-            lock.try_lock_shared()
-        };
-        acquired.wrap_err("Kraai storage is already in use. Connect to the shared runtime or close other instances")?;
+            FileLock::try_acquire_shared(lock)
+        }.wrap_err("Kraai storage is already in use. Connect to the shared runtime or close other instances")?;
         let mut connection = self.connect()?;
         ensure!(
             !connection.is_readonly("main")?,
             "Database {} is read-only",
             self.path.display()
         );
+        connection.set_prepared_statement_cache_capacity(64);
         enable_wal(&connection)?;
         connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         if ensure_schema_not_newer(&connection)? != SCHEMA_VERSION {

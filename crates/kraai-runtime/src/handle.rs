@@ -9,9 +9,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::RuntimeError;
 use crate::{
-    AgentProfileCatalog, AgentProfilesState, CreateSessionRequest, Model, RuntimeEvent,
-    RuntimeResult, RuntimeStartupState, Session, SessionContextUsage, SessionSnapshot,
-    SettingsDocument, SubmitMessageOutcome, WorkspaceState,
+    AgentProfileCatalog, AgentProfilesState, CreateSessionRequest, Model, RuntimeResult,
+    RuntimeStartupState, Session, SessionContextUsage, SessionSnapshot, SettingsDocument,
+    SubmitMessageOutcome, WorkspaceState,
 };
 
 mod command;
@@ -22,6 +22,7 @@ mod lifecycle;
 #[cfg(test)]
 mod tests;
 pub(crate) use command::{Call, Command, Request};
+pub use events::RuntimeEventReceiver;
 pub(crate) use events::{Reservation, RuntimeEventSender};
 pub(crate) use lifecycle::RuntimeLifecycle;
 
@@ -67,7 +68,7 @@ impl RuntimeHandle {
         }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+    pub fn subscribe(&self) -> RuntimeEventReceiver {
         self.event_tx.subscribe()
     }
 
@@ -75,7 +76,7 @@ impl RuntimeHandle {
         self.event_tx.subscribe_config()
     }
 
-    pub fn subscribe_session(&self, session_id: &SessionId) -> broadcast::Receiver<RuntimeEvent> {
+    pub fn subscribe_session(&self, session_id: &SessionId) -> RuntimeEventReceiver {
         self.event_tx.subscribe_session(session_id)
     }
 

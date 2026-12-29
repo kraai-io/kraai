@@ -70,11 +70,15 @@ fn scoped_channels_preserve_order_and_release_detached_sessions() {
         item_index: 0,
         delta: "text".into(),
     });
-    assert_eq!(
-        first.try_recv().unwrap().sequence,
-        global.try_recv().unwrap().sequence
-    );
+    let scoped_event = first.0.try_recv().unwrap();
+    let global_event = global.0.try_recv().unwrap();
+    assert!(Arc::ptr_eq(&scoped_event, &global_event));
+    assert!(sender.state.lock().unwrap().timer_updates.is_none());
+    let other = first.resubscribe();
     drop(first);
+    assert!(sender.has_session_subscribers(&SessionId::new("first")));
+    drop(other);
+    assert!(sender.state.lock().unwrap().sessions.is_empty());
     let _second = sender.subscribe_session(&SessionId::new("second"));
     let state = sender
         .state
@@ -305,12 +309,12 @@ fn remote_service_warnings_only_reach_global_subscribers() {
     let events = RuntimeEventSender::new(4);
     let mut global = events.subscribe();
     let mut scoped = events.subscribe_session(&SessionId::new("chat"));
-    events.forward(RuntimeEvent {
+    events.forward(Arc::new(RuntimeEvent {
         sequence: 1,
         event: Event::ServiceError {
             error: crate::RuntimeError::unavailable("Model refresh failed"),
         },
-    });
+    }));
     assert_eq!(global.try_recv().unwrap().sequence, 1);
     assert!(scoped.is_empty());
     events.send(Event::ServiceError {

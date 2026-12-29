@@ -33,6 +33,7 @@ pub use ids::next_id;
 pub use images::FileImageStore;
 pub use leases::{
     ForeignSessionActivity, LEASE_DURATION, LEASE_RENEWAL_INTERVAL, SessionObservation,
+    SnapshotStatus,
 };
 pub use legacy_layout::move_legacy_state;
 pub use messages::{ConversationSnapshot, LinkRequest, MessageStore, SqliteMessageStore};

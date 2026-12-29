@@ -25,7 +25,7 @@ async fn a_batch_matches_single_observations_and_keeps_an_unreadable_row_to_itse
     }
     owner
         .sessions()
-        .save_turn_timer(running, "timer".into())
+        .save_turn_timer(running, || Ok(Some("timer".into())))
         .await
         .unwrap();
     owner
@@ -89,4 +89,97 @@ async fn an_empty_batch_does_not_read_the_database() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn conversation_captures_the_queue_and_turn_for_each_reader() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open(directory.path()).await;
+    let observer = open(directory.path()).await;
+    let session = crate::tests::session("snapshot");
+    owner.sessions().save(&session).await.unwrap();
+    let id = &session.id;
+    owner.sessions().claim_turn(id).await.unwrap();
+    owner
+        .sessions()
+        .enqueue_message(
+            id,
+            &crate::QueuedMessage {
+                content: "pending".into(),
+                selection: kraai_types::ModelSelection {
+                    provider_id: kraai_types::ProviderId::new("provider"),
+                    model_id: kraai_types::ModelId::new("model"),
+                    options: Default::default(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    for (store, owns) in [(&owner, true), (&observer, false)] {
+        let snapshot = store
+            .messages()
+            .read_conversation(id, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot.status.owns_turn, owns);
+        assert_eq!(snapshot.status.queued_messages, 1);
+        assert_eq!(
+            snapshot.status.observation,
+            store.sessions().observe(id).await.unwrap()
+        );
+    }
+    owner.sessions().clear_queued_messages(id).await.unwrap();
+    owner
+        .sessions()
+        .release_turn_with_timer(id, "finished".into())
+        .await
+        .unwrap();
+    let snapshot = observer
+        .messages()
+        .read_conversation(id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!snapshot.status.owns_turn);
+    assert_eq!(snapshot.status.queued_messages, 0);
+    assert_eq!(
+        snapshot.status.observation.unwrap().turn_timer.as_deref(),
+        Some("finished")
+    );
+}
+
+#[tokio::test]
+async fn history_reads_keep_the_lease_state_at_the_start_of_the_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = open(directory.path()).await;
+    let observer = open(directory.path()).await;
+    let session = crate::tests::session("renewing");
+    let id = &session.id;
+    owner.sessions().save(&session).await.unwrap();
+    owner
+        .sessions()
+        .claim_turn_for(id, kraai_test_support::HANG_TIMEOUT)
+        .await
+        .unwrap();
+
+    let db = observer.sessions().sqlite_database();
+    let mut reader = rusqlite::Connection::open(directory.path().join("kraai.sqlite3")).unwrap();
+    let snapshot = reader.transaction().unwrap();
+    let status = super::read_snapshot_status(&snapshot, db.leases(), id).unwrap();
+    let initial = status.observation.unwrap();
+    assert!(!status.owns_turn);
+    owner.sessions().renew_turn(id).await.unwrap();
+
+    let after_expiry = initial.lease_expires_at + 1;
+    let late = super::read_observation(&snapshot, id, after_expiry)
+        .unwrap()
+        .unwrap();
+    assert!(late.lease_expired);
+    assert!(initial.lease_active);
+    snapshot.commit().unwrap();
+    let renewed = super::read_observation(&reader, id, after_expiry)
+        .unwrap()
+        .unwrap();
+    assert!(renewed.lease_active);
 }

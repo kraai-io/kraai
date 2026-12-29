@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod acp;
+mod agent_tools;
 mod catalog;
 mod chat;
 mod context;
@@ -11,6 +12,7 @@ mod images;
 mod nushell;
 mod persistence;
 mod refresh;
+mod retention;
 mod startup;
 mod turns;
 mod typing;

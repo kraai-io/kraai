@@ -30,7 +30,13 @@ kraai-sandbox = { workspace = true }
 kraai-test-support = { workspace = true }
 kraai-types = { workspace = true }
 png = { workspace = true }
-rustix = { workspace = true, features = ["event", "process", "pty", "termios"] }
+rustix = { workspace = true, features = [
+  "event",
+  "param",
+  "process",
+  "pty",
+  "termios",
+] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

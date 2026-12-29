@@ -66,14 +66,15 @@ impl SessionActor {
         let guard = barrier.write().await;
         let turn = self.runtime.event_tx.turn_snapshot(&self.session_id);
         let store = &self.runtime.session_store;
-        let owns_turn = store.owns_turn(&self.session_id).await?;
-        let observation = if store.exclusive() && owns_turn {
-            None
-        } else {
-            store.observe(&self.session_id).await?
-        };
+        let reader = self
+            .runtime
+            .agent_manager
+            .capture_session_snapshot(&self.session_id)
+            .await?;
+        let owns_turn = reader.status.owns_turn;
+        let observation = &reader.status.observation;
         if !store.exclusive()
-            && let Some(observation) = &observation
+            && let Some(observation) = observation
         {
             self.runtime
                 .observed_sessions
@@ -87,12 +88,7 @@ impl SessionActor {
             .as_ref()
             .filter(|_| !owns_turn)
             .and_then(|observation| stored_turn_timer(&self.session_id, observation));
-        let queued_messages = store.queued_message_count(&self.session_id).await?;
-        let reader = self
-            .runtime
-            .agent_manager
-            .capture_session_snapshot(&self.session_id)
-            .await?;
+        let queued_messages = reader.status.queued_messages;
         let is_running =
             self.runtime.agent_manager.is_turn_active(&self.session_id) || foreign_owner;
         let turn_timer = stored_timer.unwrap_or(turn.timer);

@@ -38,6 +38,7 @@ mod sessions;
 mod snapshot;
 mod stream_requests;
 mod streaming;
+mod streaming_messages;
 mod usage;
 
 pub use history_changes::{HistoryChange, HistoryObserver, StreamedItem};
@@ -238,7 +239,7 @@ pub struct AgentManager {
     context_state_store: Arc<dyn ContextStateStore>,
     session_states: StdMutex<HashMap<SessionId, SessionRuntimeState>>,
     last_used_profile_id: StdMutex<Option<String>>,
-    streaming_messages: RwLock<BTreeMap<MessageId, StreamingMessageState>>,
+    streaming_messages: RwLock<streaming_messages::StreamingMessages>,
     streaming_persistence: Mutex<()>,
     history_observer: StdRwLock<Option<HistoryObserver>>,
 }

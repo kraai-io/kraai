@@ -7,11 +7,14 @@ use futures::future::try_join_all;
 use kraai_test_support::hang_guard;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio_util::either::Either;
 
 use crate::fixtures::model::{self, ModelServer, Reply};
 use crate::fixtures::{self, runtime};
 
+mod mixed;
 mod scale;
 
 const AGENTS: usize = 16;
@@ -23,6 +26,7 @@ enum Layout {
     SeparateDatabases,
     SharedDatabase,
     SharedServer,
+    SocketClients,
     OneRuntime,
     OneSharedClient,
 }
@@ -33,7 +37,10 @@ impl Layout {
     }
 
     fn shared_server(self) -> bool {
-        matches!(self, Self::SharedServer | Self::OneSharedClient)
+        matches!(
+            self,
+            Self::SharedServer | Self::SocketClients | Self::OneSharedClient
+        )
     }
 
     fn prepare(self, directory: &Path, count: usize, model_url: &str) -> Result<Vec<PathBuf>> {
@@ -80,6 +87,11 @@ async fn shared_server() -> Result<()> {
 }
 
 #[tokio::test]
+async fn socket_clients() -> Result<()> {
+    run(4, Layout::SocketClients).await
+}
+
+#[tokio::test]
 async fn separate_databases() -> Result<()> {
     run(AGENTS, Layout::SeparateDatabases).await
 }
@@ -109,7 +121,7 @@ async fn start_during_streams(layout: Layout) -> Result<()> {
             deltas,
         });
     }
-    let server = ModelServer::start(replies).await?;
+    let server = ModelServer::start(replies)?;
     runtime::prepare(directory, &server.url)?;
     let start = || Agent::start(directory, &workspace, layout, None);
     let mut agents = try_join_all((0..AGENTS).map(|_| start())).await?;
@@ -137,22 +149,41 @@ async fn start_during_streams(layout: Layout) -> Result<()> {
     Ok(())
 }
 
-async fn model_fixture(count: usize, chunk_size: usize) -> Result<(String, ModelServer)> {
+fn model_fixture(count: usize, chunk_size: usize) -> Result<(String, ModelServer)> {
     let reply = "A fixed model reply.\n".repeat(768);
     let replies = (0..count * ROUNDS)
         .map(|_| Reply::Text(reply.clone()))
         .collect();
-    Ok((
-        reply,
-        ModelServer::with_chunk_size(replies, chunk_size).await?,
-    ))
+    Ok((reply, ModelServer::with_chunk_size(replies, chunk_size)?))
+}
+
+#[tokio::test]
+async fn prompts_with_large_catalog() -> Result<()> {
+    run_with_catalog(4, Layout::SharedServer, 1024).await
 }
 
 async fn run(count: usize, layout: Layout) -> Result<()> {
+    run_with_catalog(count, layout, 0).await
+}
+
+async fn run_with_catalog(count: usize, layout: Layout, extra_models: usize) -> Result<()> {
     let root = fixtures::directory()?;
     let directory = root.path();
-    let (reply, server) = model_fixture(count, model::DELTA_BYTES).await?;
+    let (reply, server) = model_fixture(count, model::DELTA_BYTES)?;
     let homes = layout.prepare(directory, count, &server.url)?;
+    if extra_models > 0 {
+        use std::io::Write;
+        let mut config = std::fs::OpenOptions::new()
+            .append(true)
+            .open(kraai_perf::provider_config(&homes[0]))?;
+        for index in 0..extra_models {
+            writeln!(
+                config,
+                "\n[[model]]\nid = \"catalog-{index}\"\nprovider_id = \"{}\"",
+                model::PROVIDER
+            )?;
+        }
+    }
     let workspace = directory.join("work");
     std::fs::create_dir(&workspace)?;
     let mut agents = hang_guard(try_join_all(
@@ -162,6 +193,12 @@ async fn run(count: usize, layout: Layout) -> Result<()> {
     ))
     .await??;
     let pid = layout.server_pid(&homes[0], &agents)?;
+    ensure!(
+        agents
+            .iter()
+            .all(|agent| agent.model_count == extra_models + 1),
+        "ACP did not load the complete model catalog"
+    );
     for round in 0..ROUNDS {
         let responses = section_async(hang_guard(try_join_all(
             agents.iter_mut().map(|agent| agent.prompt(round)),
@@ -186,11 +223,21 @@ async fn run(count: usize, layout: Layout) -> Result<()> {
     Ok(())
 }
 
+fn socket_pair() -> Result<(UnixStream, Stdio)> {
+    let (parent, child) = std::os::unix::net::UnixStream::pair()?;
+    parent.set_nonblocking(true)?;
+    Ok((
+        UnixStream::from_std(parent)?,
+        Stdio::from(std::os::fd::OwnedFd::from(child)),
+    ))
+}
+
 struct Agent {
     child: Child,
-    input: ChildStdin,
-    output: Lines<BufReader<ChildStdout>>,
+    input: Either<ChildStdin, UnixStream>,
+    output: Lines<BufReader<Either<ChildStdout, UnixStream>>>,
     session: String,
+    model_count: usize,
     first_text: Option<std::time::Instant>,
 }
 
@@ -210,21 +257,34 @@ impl Agent {
         if let Some(path) = measurements {
             command.env(kraai_perf::WRITES_ENV, path);
         }
-        let mut child = command
+        command
             .arg(kraai_perf::ACP_COMMAND)
             .arg(directory)
             .args([model::PROVIDER, model::MODEL])
             .env("HOME", kraai_perf::home(directory))
             .current_dir(workspace)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        let (child, input, output) = if layout == Layout::SocketClients {
+            let (input, stdin) = socket_pair()?;
+            let (output, stdout) = socket_pair()?;
+            let child = command.stdin(stdin).stdout(stdout).spawn()?;
+            (child, Either::Right(input), Either::Right(output))
+        } else {
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let input = child.stdin.take().ok_or_eyre("Missing ACP stdin")?;
+            let output = child.stdout.take().ok_or_eyre("Missing ACP stdout")?;
+            (child, Either::Left(input), Either::Left(output))
+        };
+        drop(command);
         let mut agent = Self {
-            input: child.stdin.take().ok_or_eyre("Missing ACP stdin")?,
-            output: BufReader::new(child.stdout.take().ok_or_eyre("Missing ACP stdout")?).lines(),
+            input,
+            output: BufReader::new(output).lines(),
             child,
             session: String::new(),
+            model_count: 0,
             first_text: None,
         };
         agent
@@ -242,6 +302,12 @@ impl Agent {
         let (result, _) = self
             .request(id, "session/new", json!({"cwd":workspace,"mcpServers":[]}))
             .await?;
+        self.model_count = result["configOptions"]
+            .as_array()
+            .and_then(|options| options.iter().find(|option| option["id"] == "model"))
+            .and_then(|option| option["options"].as_array())
+            .ok_or_eyre("Missing ACP model choices")?
+            .len();
         Ok(result["sessionId"]
             .as_str()
             .ok_or_eyre("Missing ACP session ID")?

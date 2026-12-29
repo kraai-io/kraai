@@ -46,8 +46,7 @@ async fn save(
         .unwrap()
 }
 
-async fn stored_json(root: &Path) -> String {
-    let database = Database::new(root);
+async fn stored_json(database: &Database) -> String {
     database
         .read(|connection, _| {
             Ok(connection
@@ -174,7 +173,7 @@ async fn closing_keeps_entries_until_a_refresh_drops_them_and_dropping_erases_th
             .unwrap()
             .unwrap();
         assert!(store.load(&session).await.unwrap().entries == cleaned);
-        let json = stored_json(&root).await;
+        let json = stored_json(&store.database).await;
         assert!(json.contains("retained-file-contents"));
         assert!(!json.contains("closed-file-sensitive-contents"));
         fs::remove_dir_all(root).await.unwrap();
@@ -282,8 +281,8 @@ fn prompt(input: usize, cache_read: usize, cache_write: usize) -> kraai_types::T
     }
 }
 
-async fn stored_layouts(root: &Path) -> String {
-    Database::new(root)
+async fn stored_layouts(database: &Database) -> String {
+    database
         .read(|connection, _| {
             Ok(connection
                 .query_row(
@@ -314,7 +313,7 @@ async fn sent_layouts_are_recorded_per_model_while_their_context_is_unchanged() 
         .unwrap()
         .generation;
     assert!(store.load(&session).await.unwrap().layouts.0.is_empty());
-    let unchanged = stored_layouts(&root).await;
+    let unchanged = stored_layouts(&store.database).await;
     assert!(
         !store
             .record_sent(
@@ -325,7 +324,7 @@ async fn sent_layouts_are_recorded_per_model_while_their_context_is_unchanged() 
             .await
             .unwrap()
     );
-    assert_eq!(stored_layouts(&root).await, unchanged);
+    assert_eq!(stored_layouts(&store.database).await, unchanged);
     for (model, item) in [("first", 1), ("second", 2)] {
         assert!(
             store
@@ -346,7 +345,7 @@ async fn sent_layouts_are_recorded_per_model_while_their_context_is_unchanged() 
         .unwrap()
         .unwrap();
     assert!(two > one);
-    let unchanged = stored_json(&root).await;
+    let unchanged = stored_json(&store.database).await;
     assert!(
         store
             .save_compacted(&session, one, vec![])
@@ -354,7 +353,7 @@ async fn sent_layouts_are_recorded_per_model_while_their_context_is_unchanged() 
             .unwrap()
             .is_none()
     );
-    assert_eq!(stored_json(&root).await, unchanged);
+    assert_eq!(stored_json(&store.database).await, unchanged);
     assert!(
         store
             .record_sent(&session, two, model_layout("first", "two", 3))

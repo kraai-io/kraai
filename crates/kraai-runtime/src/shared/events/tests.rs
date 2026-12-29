@@ -222,3 +222,63 @@ fn a_large_prompt_leaves_room_for_normal_events_but_cannot_pile_up() {
     assert!(sink.closed.is_cancelled());
     assert_eq!(reader.len(), 1);
 }
+
+#[test]
+fn changing_scope_keeps_shared_subscriptions_and_delivers_each_event_once() {
+    let mut routes = Routes::default();
+    let (sink, mut reader) = Sink::channel(false);
+    let a = SessionId::new("a");
+    let b = SessionId::new("b");
+    let c = SessionId::new("c");
+    let publish = |routes: &Routes, session_id: &SessionId| {
+        routes.publish(
+            &Arc::new(RuntimeEvent {
+                sequence: 1,
+                event: Event::HistoryUpdated {
+                    session_id: session_id.clone(),
+                },
+            }),
+            None,
+            |_, _| false,
+        );
+    };
+    let (other, mut peer) = Sink::channel(false);
+    routes.register(
+        2,
+        Interest {
+            sessions: [a.clone()].into(),
+            ..Interest::default()
+        },
+        other,
+    );
+    for (global, sessions) in [
+        (false, [a.clone(), b.clone()]),
+        (false, [b.clone(), c.clone()]),
+        (true, [a.clone(), c.clone()]),
+        (false, [a.clone(), c.clone()]),
+    ] {
+        routes.register(
+            1,
+            Interest {
+                global,
+                config: true,
+                sessions: sessions.clone().into(),
+            },
+            sink.clone(),
+        );
+        for session in [&a, &b, &c] {
+            publish(&routes, session);
+            assert_eq!(
+                reader.try_recv().is_ok(),
+                global || sessions.contains(session)
+            );
+            assert!(reader.is_empty());
+            assert_eq!(peer.try_recv().is_ok(), session == &a);
+        }
+    }
+    routes.remove(1);
+    assert!(routes.watches(&a));
+    assert!(!routes.watches(&c));
+    routes.remove(2);
+    assert!(routes.scoped.is_empty());
+}

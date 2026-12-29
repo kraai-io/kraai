@@ -169,7 +169,7 @@ async fn interrupted_stream_recovery_keeps_the_persisted_options() {
         )
         .await
         .unwrap();
-    manager.streaming_messages.write().await.clear();
+    manager.discard_streaming_state(&session).await;
     lock(&manager.session_states).remove(&session);
     manager
         .recover_interrupted_stream(manager.require_session(&session).await.unwrap())

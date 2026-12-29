@@ -91,7 +91,7 @@ async fn queued_timer_does_not_seek_a_write_lock_after_losing_its_lease() {
         .await
         .unwrap();
     let release = pause_writer(&db).await;
-    let save = pending(sessions.save_turn_timer(&session.id, "stale".into()));
+    let save = pending(sessions.save_turn_timer(&session.id, || Ok(Some("stale".into()))));
     let mut other = Connection::open(&db.path).unwrap();
     let lock = other
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -316,4 +316,47 @@ async fn a_full_group_commits_before_the_next_waiting_write() {
         write.await.unwrap();
     }
     assert_eq!(next.await.unwrap(), Some(writer::MAX_GROUP));
+}
+
+#[tokio::test]
+async fn late_exclusive_timer_cannot_replace_a_finished_turn_after_reclaim() {
+    use crate::SessionStore;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = crate::Persistence::open_exclusive(directory.path())
+        .await
+        .unwrap();
+    let sessions = owner.sessions();
+    let session = crate::tests::session("timer");
+    sessions.save(&session).await.unwrap();
+    let id = &session.id;
+    sessions.claim_turn(id).await.unwrap();
+
+    let db = sessions.sqlite_database();
+    let resume = pause_writer(&db).await;
+    let release = pending(sessions.release_turn_with_timer(id, "finished".into()));
+    let replacement = pending(sessions.claim_turn(id));
+    let stale = pending(sessions.save_turn_timer(id, || Ok(Some("stale".into()))));
+    resume.send(()).unwrap();
+    assert!(release.await.unwrap());
+    replacement.await.unwrap();
+    stale.await.unwrap();
+    assert!(sessions.release_turn(id).await.unwrap());
+    db.close().await.unwrap();
+
+    let reopened = crate::Persistence::open_exclusive(directory.path())
+        .await
+        .unwrap();
+    let status = reopened
+        .messages()
+        .read_conversation(id, 1)
+        .await
+        .unwrap()
+        .unwrap()
+        .status;
+    assert!(!status.owns_turn);
+    assert_eq!(
+        status.observation.unwrap().turn_timer.as_deref(),
+        Some("finished")
+    );
 }

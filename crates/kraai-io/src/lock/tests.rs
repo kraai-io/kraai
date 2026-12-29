@@ -63,3 +63,22 @@ async fn zero_poll_interval_is_rejected() {
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 }
+
+#[cfg(unix)]
+#[test]
+fn dropping_a_guard_unlocks_even_with_an_inherited_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("lock");
+    for acquire in [FileLock::try_acquire, FileLock::try_acquire_shared] {
+        let file = open_private_lock_file(&path).unwrap();
+        let inherited = file.try_clone().unwrap();
+        let guard = acquire(file).unwrap();
+        assert!(matches!(
+            FileLock::try_acquire(open_private_lock_file(&path).unwrap()),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(guard);
+        let next = FileLock::try_acquire(open_private_lock_file(&path).unwrap()).unwrap();
+        drop((next, inherited));
+    }
+}

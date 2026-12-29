@@ -283,8 +283,9 @@ impl Host {
         let mut cancels = HashMap::<u64, CancellationToken>::new();
         let work = CancellationToken::new();
         let mut pending = FuturesUnordered::new();
+        let reader = tokio::io::BufReader::new(reader);
         let frames = stream::try_unfold(reader, |mut reader| async {
-            let message = read_frame::<Incoming>(&mut reader).await?;
+            let message = super::read_buffered::<Incoming>(&mut reader).await?;
             Ok::<_, color_eyre::Report>(Some((message, reader)))
         });
         tokio::pin!(frames);

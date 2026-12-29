@@ -6,7 +6,7 @@ use std::time::Duration;
 
 #[derive(Debug)]
 pub struct FileLock {
-    _file: File,
+    file: File,
 }
 
 pub fn open_private_lock_file(path: &Path) -> io::Result<File> {
@@ -23,12 +23,17 @@ pub fn open_private_lock_file(path: &Path) -> io::Result<File> {
 impl FileLock {
     pub fn try_acquire(file: File) -> Result<Self, std::fs::TryLockError> {
         file.try_lock()?;
-        Ok(Self { _file: file })
+        Ok(Self { file })
+    }
+
+    pub fn try_acquire_shared(file: File) -> Result<Self, std::fs::TryLockError> {
+        file.try_lock_shared()?;
+        Ok(Self { file })
     }
 
     pub fn acquire(file: File) -> io::Result<Self> {
         file.lock()?;
-        Ok(Self { _file: file })
+        Ok(Self { file })
     }
 
     #[cfg(feature = "async")]
@@ -45,7 +50,7 @@ impl FileLock {
         }
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Self { _file: file }),
+                Ok(()) => return Ok(Self { file }),
                 Err(std::fs::TryLockError::WouldBlock) => {
                     let wake = tokio::time::Instant::now() + poll_interval;
                     if let Some(deadline) = deadline {
@@ -63,6 +68,12 @@ impl FileLock {
                 Err(std::fs::TryLockError::Error(error)) => return Err(error),
             }
         }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 

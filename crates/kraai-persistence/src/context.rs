@@ -529,24 +529,34 @@ impl SqliteContextStateStore {
         generation: u64,
         update: impl FnOnce(&Connection, &SessionId, StoredDocument) -> Result<T> + Send + 'static,
     ) -> Result<Option<T>> {
+        let operation = std::any::type_name_of_val(&update);
+        let apply =
+            move |transaction: &Connection, session: &SessionId, document: StoredDocument| {
+                if document.generation != generation {
+                    return Ok(None);
+                }
+                update(transaction, session, document).map(Some)
+            };
+        if self.database.leases().exclusive {
+            return self
+                .database
+                .transaction(move |transaction, leases| {
+                    assert_owner(transaction, leases, &session)?;
+                    apply(transaction, &session, read_stored(transaction, &session)?)
+                })
+                .await;
+        }
         self.database
             .run(move |connection, leases| {
                 let read = prepare_record(connection, DOCUMENT, &session, |json| {
                     serde_json::from_str::<StoredDocument>(json)
                 });
-                write_transaction(
-                    connection,
-                    std::any::type_name_of_val(&update),
-                    |transaction| {
-                        assert_owner(transaction, leases, &session)?;
-                        let document = ensure_migrated(transaction, &session, read(transaction)?)?
-                            .unwrap_or_default();
-                        if document.generation != generation {
-                            return Ok(None);
-                        }
-                        update(transaction, &session, document).map(Some)
-                    },
-                )
+                write_transaction(connection, operation, |transaction| {
+                    assert_owner(transaction, leases, &session)?;
+                    let document = ensure_migrated(transaction, &session, read(transaction)?)?
+                        .unwrap_or_default();
+                    apply(transaction, &session, document)
+                })
             })
             .await
     }
@@ -755,6 +765,15 @@ impl ContextStateStore for SqliteContextStateStore {
         layout: ModelLayout,
     ) -> Result<bool> {
         let session = session_id.clone();
+        if self.database.leases().exclusive {
+            return self
+                .update_at_generation(session, generation, move |transaction, session, _| {
+                    let layouts = layout::read_layouts(transaction, session)?;
+                    layout::record_sent(transaction, session, layout, layouts)
+                })
+                .await
+                .map(|saved| saved.is_some());
+        }
         self.database
             .run(move |connection, leases| {
                 let read_generation = prepare_record(connection, DOCUMENT, &session, |json| {
@@ -768,13 +787,8 @@ impl ContextStateStore for SqliteContextStateStore {
                     if current.unwrap_or_default() != generation {
                         return Ok(false);
                     }
-                    let mut layouts = read_layouts(transaction)?.unwrap_or_default();
-                    let model = layouts.for_model(&layout.provider_id, &layout.model_id);
-                    model.submitted = Some(RequestLayout {
-                        observed: false,
-                        ..layout.layout
-                    });
-                    layout::write_layouts(transaction, &session, &layouts)?;
+                    let layouts = read_layouts(transaction)?.unwrap_or_default();
+                    layout::record_sent(transaction, &session, layout, layouts)?;
                     Ok(true)
                 })
             })

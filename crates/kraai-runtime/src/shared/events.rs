@@ -110,7 +110,15 @@ impl Routes {
 
     pub(crate) fn remove(&mut self, id: u64) {
         self.opened.remove(&id);
-        self.unsubscribe(id);
+        self.global.remove(&id);
+        self.config.remove(&id);
+        if let Some((previous, _)) = self.clients.remove(&id)
+            && !previous.global
+        {
+            for session in previous.sessions {
+                self.remove_scope(id, &session);
+            }
+        }
     }
 
     pub(crate) fn set_open(&mut self, id: u64, session: &SessionId, open: bool) {
@@ -123,38 +131,56 @@ impl Routes {
         }
     }
 
-    fn unsubscribe(&mut self, id: u64) {
-        if let Some((previous, _)) = self.clients.remove(&id) {
-            self.global.remove(&id);
-            self.config.remove(&id);
-            for session in previous.sessions {
-                if let Some(targets) = self.scoped.get_mut(&session) {
-                    targets.remove(&id);
-                    if targets.is_empty() {
-                        self.scoped.remove(&session);
-                    }
-                }
+    fn remove_scope(&mut self, id: u64, session: &SessionId) {
+        if let Some(targets) = self.scoped.get_mut(session) {
+            targets.remove(&id);
+            if targets.is_empty() {
+                self.scoped.remove(session);
             }
         }
     }
 
     pub(crate) fn register(&mut self, id: u64, interest: Interest, sink: Arc<Sink>) {
-        self.unsubscribe(id);
         if sink.open_sessions_only {
             self.opened.entry(id).or_default();
         }
+        let previous = self.clients.remove(&id);
         if interest.global {
             self.global.insert(id, sink.clone());
         } else {
-            if interest.config {
-                self.config.insert(id, sink.clone());
-            }
-            for session in &interest.sessions {
-                self.scoped
-                    .entry(session.clone())
-                    .or_default()
-                    .insert(id, sink.clone());
-            }
+            self.global.remove(&id);
+        }
+        if interest.config && !interest.global {
+            self.config.insert(id, sink.clone());
+        } else {
+            self.config.remove(&id);
+        }
+        let empty = BTreeSet::new();
+        let old = match &previous {
+            Some((old, _)) if !old.global => &old.sessions,
+            _ => &empty,
+        };
+        let new = if interest.global {
+            &empty
+        } else {
+            &interest.sessions
+        };
+        for session in old.difference(new) {
+            self.remove_scope(id, session);
+        }
+        let retained = if previous
+            .as_ref()
+            .is_some_and(|(_, old)| Arc::ptr_eq(old, &sink))
+        {
+            old
+        } else {
+            &empty
+        };
+        for session in new.difference(retained) {
+            self.scoped
+                .entry(session.clone())
+                .or_default()
+                .insert(id, sink.clone());
         }
         self.clients.insert(id, (interest, sink));
     }

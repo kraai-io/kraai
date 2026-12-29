@@ -29,6 +29,21 @@ pub(crate) enum Refetch {
     Always,
 }
 
+impl Refetch {
+    fn due(self, now: i64, current: Option<&ModelListVersion>, backoff_until: Option<i64>) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::OlderThan(max_age) => {
+                backoff_until.is_none_or(|until| now >= until)
+                    && current.is_none_or(|version| {
+                        now.saturating_sub(version.fetched_at) >= millis(max_age)
+                    })
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SyncRequest {
     max_age: Duration,
@@ -67,13 +82,33 @@ pub(crate) struct ModelListSync {
 #[derive(Default)]
 struct SyncState {
     installed: BTreeMap<ProviderId, ModelListVersion>,
-    backoff_until: BTreeMap<ProviderId, i64>,
+    backoff: BTreeMap<ProviderId, Backoff>,
+    recheck_versions: bool,
     loads: BTreeMap<ProviderId, broadcast::Sender<RuntimeResult<()>>>,
     generation: u64,
     requested: Option<SyncRequest>,
 }
 
+#[derive(Clone)]
+struct Backoff {
+    source: String,
+    until: i64,
+}
+
 impl SyncState {
+    fn can_skip_poll(&self, providers: &ProviderManager, now: i64) -> bool {
+        !self.recheck_versions
+            && self.loads.is_empty()
+            && providers.providers().all(|(id, provider)| {
+                let Some(source) = provider.model_list_source() else {
+                    return true;
+                };
+                let current = self.installed.get(id).filter(|v| v.source == source);
+                let backoff = self.backoff.get(id).filter(|b| b.source == source);
+                !Refetch::OlderThan(MAX_AGE).due(now, current, backoff.map(|b| b.until))
+            })
+    }
+
     fn finish_load(&mut self, provider: &ProviderId, result: RuntimeResult<()>) {
         if let Some(load) = self.loads.remove(provider) {
             let _ = load.send(result);
@@ -90,7 +125,8 @@ pub(crate) struct SyncOutcome {
 #[derive(Default)]
 struct ProviderSync {
     installed: Option<ModelListVersion>,
-    backoff_until: Option<i64>,
+    backoff: Option<Backoff>,
+    retry_stored: bool,
     failure: Option<String>,
 }
 
@@ -118,7 +154,7 @@ impl ModelListSync {
         let mut state = self.state();
         state.loads.clear();
         state.installed.clear();
-        state.backoff_until.clear();
+        state.backoff.clear();
         state.generation = state.generation.wrapping_add(1);
     }
 
@@ -145,14 +181,19 @@ impl ModelListSync {
         now: i64,
         refetch: Refetch,
     ) -> Result<SyncOutcome> {
-        let (installed, backoff_until) = {
-            let state = self.state();
+        let (installed, backoff) = {
+            let mut state = self.state();
             if state.generation != generation {
                 return Ok(SyncOutcome::default());
             }
-            (state.installed.clone(), state.backoff_until.clone())
+            if only.is_none() {
+                state.recheck_versions = false;
+            }
+            (state.installed.clone(), state.backoff.clone())
         };
-        let stored = self.store.versions().await?;
+        let stored = self.store.versions().await.inspect_err(|_| {
+            self.state().recheck_versions = true;
+        })?;
         let mut pending = providers.providers().filter_map(|(id, provider)| {
             if only.is_some_and(|only| only != id) {
                 return None;
@@ -162,10 +203,13 @@ impl ModelListSync {
                 store: self.store.clone(),
                 id: id.clone(),
                 provider: provider.clone(),
-                source,
                 stored: stored.get(id).cloned(),
-                installed: installed.get(id).cloned(),
-                backoff_until: backoff_until.get(id).copied(),
+                installed: installed.get(id).filter(|v| v.source == source).cloned(),
+                backoff_until: backoff
+                    .get(id)
+                    .filter(|b| b.source == source)
+                    .map(|b| b.until),
+                source,
                 now,
                 refetch,
             })
@@ -184,11 +228,13 @@ impl ModelListSync {
             };
             let mut state = self.state();
             if state.generation != generation {
+                state.recheck_versions = true;
                 continue;
             }
             let (provider_id, result) = match joined {
                 Ok(joined) => joined,
                 Err(error) => {
+                    state.recheck_versions = true;
                     let message = format!("Model list sync task failed: {error}");
                     if let Some(id) = only {
                         state.finish_load(id, Err(RuntimeError::unavailable(&message)));
@@ -205,12 +251,18 @@ impl ModelListSync {
             };
             if let Some(version) = result.installed {
                 outcome.changed = true;
-                state.installed.insert(provider_id.clone(), version);
-                state.backoff_until.remove(&provider_id);
+                let fetched_at = version.fetched_at;
+                let previous = state.installed.insert(provider_id.clone(), version);
+                if previous.is_some_and(|v| v.fetched_at > fetched_at) {
+                    state.recheck_versions = true;
+                }
+                state.backoff.remove(&provider_id);
                 state.finish_load(&provider_id, Ok(()));
+            } else if result.retry_stored {
+                state.recheck_versions = true;
             }
-            if let Some(until) = result.backoff_until {
-                state.backoff_until.insert(provider_id.clone(), until);
+            if let Some(backoff) = result.backoff {
+                state.backoff.insert(provider_id.clone(), backoff);
             }
             if let Some(message) = result.failure {
                 state.finish_load(&provider_id, Err(RuntimeError::unavailable(&message)));
@@ -240,10 +292,7 @@ struct ProviderSyncTask {
 impl ProviderSyncTask {
     async fn run(self) -> (ProviderId, ProviderSync) {
         let mut result = ProviderSync::default();
-        let mut current = self
-            .installed
-            .clone()
-            .filter(|version| version.source == self.source);
+        let mut current = self.installed.clone();
         let mut seen = self.stored.clone();
         if let Some(stored) = &self.stored
             && stored.source == self.source
@@ -258,23 +307,16 @@ impl ProviderSyncTask {
                     result.installed = Some(version);
                 }
                 Err(error) => {
+                    result.retry_stored = true;
                     tracing::warn!(id = %self.id, error = %format!("{error:#}"), "Ignoring unusable stored model list");
                 }
             }
         }
 
-        let due = match self.refetch {
-            Refetch::Never => false,
-            Refetch::Always => true,
-            Refetch::OlderThan(max_age) => {
-                let max_age = i64::try_from(max_age.as_millis()).unwrap_or(i64::MAX);
-                self.backoff_until.is_none_or(|until| self.now >= until)
-                    && current.is_none_or(|version| {
-                        self.now.saturating_sub(version.fetched_at) >= max_age
-                    })
-            }
-        };
-        if !due {
+        if !self
+            .refetch
+            .due(self.now, current.as_ref(), self.backoff_until)
+        {
             return (self.id, result);
         }
         let now = unix_millis().max(self.now);
@@ -340,7 +382,10 @@ impl ProviderSyncTask {
         }
         if let Err(error) = saved {
             let failed_at = unix_millis().max(self.now);
-            result.backoff_until = Some(failed_at.saturating_add(millis(FAILURE_BACKOFF)));
+            result.backoff = Some(Backoff {
+                source: self.source,
+                until: failed_at.saturating_add(millis(FAILURE_BACKOFF)),
+            });
             result.failure = Some(format!("{error:#}"));
         }
         (self.id, result)
@@ -404,6 +449,15 @@ impl RuntimeCore {
 
     pub(crate) async fn poll_model_lists(&self, now: i64, request: SyncRequest) {
         let reload = self.config_reload.lock().await;
+        if request == SyncRequest::POLL
+            && self.session_store.exclusive()
+            && self
+                .model_lists
+                .state()
+                .can_skip_poll(&self.agent_manager.cloned_provider_manager(), now)
+        {
+            return;
+        }
         let outcome = self
             .sync_model_lists(now, Refetch::OlderThan(request.max_age))
             .await;

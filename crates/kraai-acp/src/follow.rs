@@ -75,7 +75,7 @@ enum Step {
 
 pub(crate) struct Follower {
     runtime: RuntimeHandle,
-    events: broadcast::Receiver<RuntimeEvent>,
+    events: kraai_runtime::RuntimeEventReceiver,
     render: Renderer,
     config_refresh: Arc<SessionRefresh>,
     pending: Option<PendingScriptInfo>,
@@ -88,7 +88,7 @@ pub(crate) struct Follower {
 impl Follower {
     pub(crate) fn new(
         runtime: RuntimeHandle,
-        events: broadcast::Receiver<RuntimeEvent>,
+        events: kraai_runtime::RuntimeEventReceiver,
         render: Renderer,
         config_refresh: Arc<SessionRefresh>,
         pending: Option<PendingScriptInfo>,

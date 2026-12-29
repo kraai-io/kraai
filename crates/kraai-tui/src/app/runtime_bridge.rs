@@ -45,7 +45,7 @@ pub(super) fn spawn_event_bridge(runtime: RuntimeHandle) -> Receiver<RuntimeEven
 }
 
 async fn forward_runtime_events(
-    mut runtime_events: broadcast::Receiver<RuntimeEvent>,
+    mut runtime_events: kraai_runtime::RuntimeEventReceiver,
     event_tx: Sender<RuntimeEventBridgeMessage>,
     startup: impl Future<Output = kraai_runtime::RuntimeResult<kraai_runtime::RuntimeStartupState>>,
 ) {
@@ -81,7 +81,7 @@ async fn forward_runtime_events(
 }
 
 fn drain_startup_events(
-    runtime_events: &mut broadcast::Receiver<RuntimeEvent>,
+    runtime_events: &mut kraai_runtime::RuntimeEventReceiver,
     mut forward: impl FnMut(Result<RuntimeEvent, broadcast::error::RecvError>) -> bool,
 ) -> bool {
     let mut remaining = runtime_events.len();

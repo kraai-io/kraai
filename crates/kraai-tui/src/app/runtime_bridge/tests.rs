@@ -15,11 +15,11 @@ async fn poll_pending(future: Pin<&mut impl Future<Output = ()>>) {
     .await;
 }
 
-fn config_event(sequence: u64) -> RuntimeEvent {
-    RuntimeEvent {
+fn config_event(sequence: u64) -> Arc<RuntimeEvent> {
+    Arc::new(RuntimeEvent {
         sequence,
         event: Event::ConfigLoaded,
-    }
+    })
 }
 
 #[tokio::test]
@@ -28,7 +28,7 @@ async fn buffered_config_events_precede_startup_and_later_reloads_are_forwarded(
     let (sender, messages) = unbounded();
     updates.send(config_event(1)).unwrap();
     let mut forwarding = Box::pin(forward_runtime_events(
-        receiver,
+        receiver.into(),
         sender,
         ready(Ok(RuntimeStartupState::ready())),
     ));
@@ -63,7 +63,7 @@ async fn retained_startup_result_covers_late_subscribers_and_failure() {
         let _ = updates.send(config_event(1));
         let (sender, messages) = unbounded();
         let mut forwarding = Box::pin(forward_runtime_events(
-            updates.subscribe(),
+            updates.subscribe().into(),
             sender,
             ready(Ok(state.clone())),
         ));
@@ -86,7 +86,7 @@ async fn startup_lag_is_reported_before_the_completion_marker() {
         updates.send(config_event(sequence)).unwrap();
     }
     let mut forwarding = Box::pin(forward_runtime_events(
-        receiver,
+        receiver.into(),
         sender,
         ready(Ok(RuntimeStartupState::ready())),
     ));
@@ -114,7 +114,7 @@ async fn closed_events_cannot_leave_startup_waiting_forever() {
     let (updates, receiver) = broadcast::channel(2);
     drop(updates);
     let (sender, messages) = unbounded();
-    forward_runtime_events(receiver, sender, std::future::pending()).await;
+    forward_runtime_events(receiver.into(), sender, std::future::pending()).await;
     assert!(matches!(
         messages.try_recv().unwrap(),
         RuntimeEventBridgeMessage::StartupComplete(Err(_))
@@ -126,11 +126,15 @@ async fn runtime_events_remain_live_while_startup_is_pending() {
     let (updates, receiver) = broadcast::channel(8);
     let (sender, messages) = unbounded();
     let (started, startup) = tokio::sync::oneshot::channel();
-    let mut forwarding = Box::pin(forward_runtime_events(receiver, sender, async move {
-        startup
-            .await
-            .map_err(|error| RuntimeError::unavailable(error.to_string()))
-    }));
+    let mut forwarding = Box::pin(forward_runtime_events(
+        receiver.into(),
+        sender,
+        async move {
+            startup
+                .await
+                .map_err(|error| RuntimeError::unavailable(error.to_string()))
+        },
+    ));
     poll_pending(forwarding.as_mut()).await;
     assert!(messages.is_empty());
     updates.send(config_event(1)).unwrap();
@@ -152,7 +156,8 @@ async fn runtime_events_remain_live_while_startup_is_pending() {
 
 #[test]
 fn startup_drain_finishes_even_when_every_forwarded_event_is_replaced() {
-    let (updates, mut receiver) = broadcast::channel(2);
+    let (updates, receiver) = broadcast::channel(2);
+    let mut receiver = kraai_runtime::RuntimeEventReceiver::from(receiver);
     updates.send(config_event(1)).unwrap();
     let mut forwarded = 0;
     let drained = drain_startup_events(&mut receiver, |event| {
@@ -168,7 +173,8 @@ fn startup_drain_finishes_even_when_every_forwarded_event_is_replaced() {
 
 #[test]
 fn startup_drain_counts_overwritten_messages_against_the_original_backlog() {
-    let (updates, mut receiver) = broadcast::channel(2);
+    let (updates, receiver) = broadcast::channel(2);
+    let mut receiver = kraai_runtime::RuntimeEventReceiver::from(receiver);
     for sequence in 1..=3 {
         updates.send(config_event(sequence)).unwrap();
     }
