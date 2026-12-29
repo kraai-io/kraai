@@ -2,23 +2,127 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kraai_types::SessionId;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{Interest, Outgoing};
 use crate::{Event, RuntimeEvent};
 
+const QUEUE_BUDGET: usize = 32 * 1024 * 1024;
+const FRAME_COST: usize = QUEUE_BUDGET / 1024;
+
+pub(super) struct Queued {
+    pub(super) message: Outgoing,
+    _credit: Credit,
+}
+
+struct Credit {
+    available: Arc<AtomicUsize>,
+    cost: usize,
+}
+
+impl Drop for Credit {
+    fn drop(&mut self) {
+        self.available.fetch_add(self.cost, Ordering::Relaxed);
+    }
+}
+
+fn queue_cost(message: &Outgoing) -> usize {
+    let Outgoing::Event(event) = message else {
+        return FRAME_COST;
+    };
+    let payload = match &event.event {
+        Event::ItemDelta {
+            message_id, delta, ..
+        }
+        | Event::ItemStarted {
+            message_id,
+            item: kraai_types::AssistantItem::Text { text: delta, .. },
+            ..
+        } => message_id.capacity() + delta.capacity(),
+        Event::ReasoningDelta {
+            message_id,
+            item_id,
+            delta,
+            ..
+        } => message_id.capacity() + item_id.capacity() + delta.capacity(),
+        Event::StreamStart { message_id, .. }
+        | Event::StreamComplete { message_id, .. }
+        | Event::StreamCancelled { message_id, .. } => message_id.capacity(),
+        Event::TurnTimingChanged { .. }
+        | Event::TurnCompleted { .. }
+        | Event::SessionStateChanged { .. }
+        | Event::HistoryUpdated { .. }
+        | Event::ConfigLoaded
+        | Event::ModelsUpdated => 0,
+        Event::ItemStarted { .. }
+        | Event::MessageUpserted { .. }
+        | Event::RequestUsageUpdated { .. }
+        | Event::MessagesRemoved { .. }
+        | Event::ContextStateChanged { .. }
+        | Event::ScriptStarted { .. }
+        | Event::ScriptPrepared { .. }
+        | Event::ScriptApprovalRequested { .. }
+        | Event::ScriptOutputTail { .. }
+        | Event::ScriptResultReady { .. }
+        | Event::ProviderRetryScheduled { .. }
+        | Event::ProviderAuthUpdated { .. }
+        | Event::McpAuthUpdated { .. }
+        | Event::ContinuationFailed { .. }
+        | Event::StreamRestarted { .. }
+        | Event::StreamError { .. }
+        | Event::SessionError { .. }
+        | Event::ServiceError { .. } => return FRAME_COST,
+    };
+    let session = event.event.session_id().map_or(0, |id| id.as_str().len());
+    (size_of::<Queued>() + size_of::<RuntimeEvent>() + session + payload).min(QUEUE_BUDGET / 2)
+}
+
 pub(crate) struct Sink {
     pub(super) open_sessions_only: bool,
-    pub(super) output: mpsc::Sender<Outgoing>,
+    output: mpsc::Sender<Queued>,
+    credit: Arc<AtomicUsize>,
     pub(super) closed: CancellationToken,
 }
 
 impl Sink {
+    pub(super) fn channel(open_sessions_only: bool) -> (Arc<Self>, mpsc::Receiver<Queued>) {
+        let (output, messages) = mpsc::channel(32 * 1024);
+        let sink = Self {
+            open_sessions_only,
+            output,
+            credit: Arc::new(AtomicUsize::new(QUEUE_BUDGET)),
+            closed: CancellationToken::new(),
+        };
+        (Arc::new(sink), messages)
+    }
+
+    pub(super) fn enqueue(&self, message: Outgoing) -> bool {
+        let cost = queue_cost(&message);
+        if self
+            .credit
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                remaining.checked_sub(cost)
+            })
+            .is_err()
+        {
+            return false;
+        }
+        let credit = Credit {
+            available: self.credit.clone(),
+            cost,
+        };
+        self.output
+            .try_send(Queued {
+                message,
+                _credit: credit,
+            })
+            .is_ok()
+    }
+
     fn send(&self, event: &Arc<RuntimeEvent>) {
-        if let Ok(permit) = self.output.try_reserve() {
-            permit.send(Outgoing::Event(Arc::clone(event)));
-        } else {
+        if !self.enqueue(Outgoing::Event(Arc::clone(event))) {
             self.closed.cancel();
         }
     }
@@ -153,3 +257,6 @@ impl Routes {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

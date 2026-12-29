@@ -17,7 +17,7 @@ use super::{
     CONNECT_TIMEOUT, Configuration, Hello, Incoming, Outgoing,
     auth::Key,
     directory,
-    events::Sink,
+    events::{Queued, Sink},
     platform::{Listener, Stream},
     read_frame, write_frame,
 };
@@ -122,7 +122,7 @@ fn response_charge(message: &Outgoing) -> usize {
 
 async fn send_output(
     writer: &mut (impl AsyncWrite + Unpin),
-    messages: &mut mpsc::Receiver<Outgoing>,
+    messages: &mut mpsc::Receiver<Queued>,
     budget: &Semaphore,
 ) -> Result<()> {
     const MAX_BATCH: usize = 64 * 1024;
@@ -131,7 +131,7 @@ async fn send_output(
         data.clear();
         let mut charge = 0;
         let mut next = Some(first);
-        while let Some(message) = next {
+        while let Some(Queued { message, .. }) = next {
             super::append_frame(&mut data, &message)?;
             charge += response_charge(&message);
             if data.len() >= MAX_BATCH {
@@ -194,13 +194,8 @@ impl Server {
         };
         write_frame(stream, &Outgoing::Started(RuntimeStartupState::ready())).await?;
         let (mut reader, mut writer) = tokio::io::split(stream);
-        let (output, mut messages) = mpsc::channel(1024);
-        let closed = CancellationToken::new();
-        let sink = Arc::new(Sink {
-            open_sessions_only,
-            output,
-            closed: closed.clone(),
-        });
+        let (sink, mut messages) = Sink::channel(open_sessions_only);
+        let closed = sink.closed.clone();
         let budget = Arc::new(Semaphore::new(super::MAX_FRAME));
         let writer_loop = send_output(&mut writer, &mut messages, &budget);
         tokio::pin!(writer_loop);
@@ -293,9 +288,7 @@ impl Host {
             budget
                 .try_acquire_many(u32::try_from(response_charge(&message))?)?
                 .forget();
-            sink.output
-                .try_send(message)
-                .map_err(|_full| color_eyre::eyre::eyre!("Runtime output queue full"))?;
+            ensure!(sink.enqueue(message), "Runtime output queue full");
             Ok(())
         };
         let mut result = async {

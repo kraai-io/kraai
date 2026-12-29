@@ -16,12 +16,7 @@ async fn image_pressure_and_disconnect_preserve_accepted_writes() {
     let host = Host::start(root.path(), &config, Some(br#"{"openai":{"models":{}}}"#))
         .await
         .unwrap();
-    let (output, mut replies) = mpsc::channel(8);
-    let sink = Arc::new(Sink {
-        open_sessions_only: false,
-        output,
-        closed: CancellationToken::new(),
-    });
+    let (sink, mut replies) = Sink::channel(false);
     let budget = Arc::new(Semaphore::new(0));
     let mut requests = Vec::new();
     for frame in [
@@ -51,27 +46,28 @@ async fn image_pressure_and_disconnect_preserve_accepted_writes() {
     .unwrap()
     .unwrap();
     assert!(
-        matches!(replies.recv().await, Some(Outgoing::Response(1, Err(error))) if error.message == "Too many image requests")
+        matches!(replies.recv().await.map(|frame| frame.message), Some(Outgoing::Response(1, Err(error))) if error.message == "Too many image requests")
     );
-    let Some(Outgoing::Response(2, Ok(session))) = replies.recv().await else {
+    let Some(Outgoing::Response(2, Ok(session))) = replies.recv().await.map(|frame| frame.message)
+    else {
         panic!("missing committed session");
     };
     let id = serde_json::from_str(session.get()).unwrap();
     assert!(host.runtime.load_session(id).await.unwrap());
-    assert!(replies.recv().await.is_none());
+    assert!(replies.recv().await.map(|frame| frame.message).is_none());
     host.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn batched_output_preserves_frames_and_returns_exact_response_credit() {
-    let (output, mut messages) = mpsc::channel(16);
+    let (output, mut messages) = Sink::channel(false);
     let sizes = [4, 200, 70_000, 3, 8_000];
     let mut charged = 0;
     for (id, size) in sizes.into_iter().enumerate() {
         let reply = serde_json::value::to_raw_value(&"x".repeat(size)).unwrap();
         let frame = Outgoing::Response(id as u64, Ok(reply));
         charged += response_charge(&frame);
-        output.try_send(frame).unwrap();
+        assert!(output.enqueue(frame));
     }
     drop(output);
     let mut bytes = Vec::new();
@@ -123,18 +119,14 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
 
     let events = RuntimeEventSender::new(1);
     let attach = |id, open_sessions_only| {
-        let (output, rx) = mpsc::channel(8);
+        let (sink, rx) = Sink::channel(open_sessions_only);
         events.register(
             id,
             super::super::Interest {
                 global: true,
                 ..Default::default()
             },
-            Arc::new(Sink {
-                open_sessions_only,
-                output,
-                closed: CancellationToken::new(),
-            }),
+            sink,
         );
         rx
     };
@@ -155,7 +147,10 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
     };
     emit();
     assert!(ui.try_recv().is_err());
-    assert!(matches!(global.try_recv(), Ok(Outgoing::Event(_))));
+    assert!(matches!(
+        global.try_recv().map(|frame| frame.message),
+        Ok(Outgoing::Event(_))
+    ));
     events
         .reserve(
             &Request::LoadSession {
@@ -166,7 +161,10 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
         )
         .unwrap();
     emit();
-    assert!(matches!(ui.try_recv(), Ok(Outgoing::Event(_))));
+    assert!(matches!(
+        ui.try_recv().map(|frame| frame.message),
+        Ok(Outgoing::Event(_))
+    ));
     events.reserve(&close, 1, &env).unwrap();
     emit();
     assert!(ui.try_recv().is_err());
@@ -186,18 +184,21 @@ fn open_session_routes_include_observers_and_closed_but_active_turns() {
         events.settle(reservation, accepted);
         assert_eq!(events.read_only(&session_id, Some(2)), accepted);
         assert!(
-            matches!(global.try_recv(), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
+            matches!(global.try_recv().map(|frame| frame.message), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
         );
     }
     let reservation = events.reserve(&close, 1, &env).unwrap().unwrap();
     events.settle(reservation, true);
     emit();
-    assert!(matches!(ui.try_recv(), Ok(Outgoing::Event(_))));
+    assert!(matches!(
+        ui.try_recv().map(|frame| frame.message),
+        Ok(Outgoing::Event(_))
+    ));
     events.release_closed(&session_id, || Some(()));
     emit();
     assert!(ui.try_recv().is_err());
     events.notify_observers(session_id.clone(), 2);
     assert!(
-        matches!(ui.try_recv(), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
+        matches!(ui.try_recv().map(|frame| frame.message), Ok(Outgoing::Event(update)) if matches!(update.event, crate::Event::HistoryUpdated { .. }))
     );
 }
