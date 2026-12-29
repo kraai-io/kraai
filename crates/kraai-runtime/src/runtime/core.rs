@@ -135,10 +135,7 @@ impl RuntimeCore {
             return Ok(());
         }
         for session in self.session_store.resume_unfinished_turns().await? {
-            self.recover_session_executions(&session).await?;
-            self.agent_manager
-                .recover_interrupted_session(&session)
-                .await?;
+            self.recover_turn(&session).await?;
             self.session_store.release_turn(&session).await?;
         }
         Ok(())
@@ -232,11 +229,7 @@ impl RuntimeCore {
         match self.session_store.owns_turn(session).await {
             Ok(true) => {
                 self.agent_manager.discard_streaming_state(session).await;
-                if let Err(error) = self
-                    .agent_manager
-                    .recover_interrupted_session(session)
-                    .await
-                {
+                if let Err(error) = self.recover_turn(session).await {
                     self.send_session_report_error(session, error);
                 }
                 self.finish_turn(session).await;

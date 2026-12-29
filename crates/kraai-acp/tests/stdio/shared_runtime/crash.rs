@@ -7,6 +7,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 
 use super::{Client, assert_reply, server_lock, server_pid, wait_for_exit};
+use crate::recovery::assert_one_cancelled_approval;
 use crate::support::{Harness, Reply, text_prompt};
 
 fn turn_state(harness: &Harness, session: &str) -> (bool, String) {
@@ -80,27 +81,6 @@ async fn server_crash_discards_the_partial_stream_before_load() {
     assert!(!history.iter().any(|message| message["role"] == "assistant"));
     drop(payloads);
     harness.stop().await;
-}
-
-fn assert_one_cancelled_approval(replay: &[Value]) {
-    assert!(
-        !replay
-            .iter()
-            .any(|message| message["method"] == "session/request_permission")
-    );
-    let mut results = replay
-        .iter()
-        .filter(|message| message["params"]["update"]["sessionUpdate"] == "tool_call_update");
-    let result = results.next().expect("missing recovered tool result");
-    assert!(results.next().is_none(), "{replay:?}");
-    assert_eq!(result["params"]["update"]["status"], "failed");
-    assert!(
-        result
-            .pointer("/params/update/content/0/content/text")
-            .and_then(Value::as_str)
-            .is_some_and(|text| text.contains("status=\"cancelled\"")),
-        "{result}"
-    );
 }
 
 #[tokio::test]

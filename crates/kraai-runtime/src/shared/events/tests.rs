@@ -116,3 +116,64 @@ async fn concurrent_sessions_keep_per_session_order_and_return_all_queue_credit(
     assert!(!closed.is_cancelled());
     assert_eq!(credit.load(Ordering::Relaxed), QUEUE_BUDGET);
 }
+
+#[test]
+fn large_messages_and_scripts_consume_queue_credit_by_retained_capacity() {
+    use kraai_execution_types::{ScriptExecutionOutcome, ScriptExecutionStatus};
+    use kraai_types::{
+        AssistantItem, AssistantPhase, ConversationItem, Message, MessageId, MessageStatus,
+    };
+
+    const MIB: usize = 1024 * 1024;
+    let session_id = SessionId::new("test");
+    let upsert = |content| Event::MessageUpserted {
+        session_id: session_id.clone(),
+        message: Box::new(Message {
+            id: MessageId::new("message"),
+            parent_id: None,
+            content,
+            status: MessageStatus::Complete,
+            agent_profile_id: None,
+            generation: None,
+        }),
+    };
+    for event in [
+        upsert(ConversationItem::User {
+            content: "x".repeat(MIB).into(),
+        }),
+        upsert(ConversationItem::Assistant {
+            items: vec![AssistantItem::Text {
+                phase: AssistantPhase::FinalAnswer,
+                text: String::with_capacity(MIB),
+            }],
+        }),
+        Event::ScriptPrepared {
+            session_id: session_id.clone(),
+            execution_id: "execution".into(),
+            call_id: "call".into(),
+            source: "x".repeat(MIB),
+        },
+        Event::ScriptResultReady {
+            session_id: session_id.clone(),
+            execution_id: "execution".into(),
+            call_id: "call".into(),
+            output: "x".repeat(MIB).into(),
+            outcome: ScriptExecutionOutcome {
+                status: ScriptExecutionStatus::Completed,
+                exit_code: Some(0),
+            },
+        },
+    ] {
+        let (sink, mut reader) = Sink::channel(false);
+        let event = Arc::new(RuntimeEvent { sequence: 1, event });
+        sink.send(&event);
+        assert!(sink.credit.load(Ordering::Relaxed) <= QUEUE_BUDGET - MIB);
+        for _ in 1..=QUEUE_BUDGET / MIB {
+            sink.send(&event);
+        }
+        assert!(sink.closed.is_cancelled());
+        assert!(reader.len() <= QUEUE_BUDGET / MIB);
+        while reader.try_recv().is_ok() {}
+        assert_eq!(sink.credit.load(Ordering::Relaxed), QUEUE_BUDGET);
+    }
+}

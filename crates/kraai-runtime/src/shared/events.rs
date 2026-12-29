@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kraai_types::SessionId;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -28,56 +28,8 @@ impl Drop for Credit {
     }
 }
 
-fn queue_cost(message: &Outgoing) -> usize {
-    let Outgoing::Event(event) = message else {
-        return FRAME_COST;
-    };
-    let payload = match &event.event {
-        Event::ItemDelta {
-            message_id, delta, ..
-        }
-        | Event::ItemStarted {
-            message_id,
-            item: kraai_types::AssistantItem::Text { text: delta, .. },
-            ..
-        } => message_id.capacity() + delta.capacity(),
-        Event::ReasoningDelta {
-            message_id,
-            item_id,
-            delta,
-            ..
-        } => message_id.capacity() + item_id.capacity() + delta.capacity(),
-        Event::StreamStart { message_id, .. }
-        | Event::StreamComplete { message_id, .. }
-        | Event::StreamCancelled { message_id, .. } => message_id.capacity(),
-        Event::TurnTimingChanged { .. }
-        | Event::TurnCompleted { .. }
-        | Event::SessionStateChanged { .. }
-        | Event::HistoryUpdated { .. }
-        | Event::ConfigLoaded
-        | Event::ModelsUpdated => 0,
-        Event::ItemStarted { .. }
-        | Event::MessageUpserted { .. }
-        | Event::RequestUsageUpdated { .. }
-        | Event::MessagesRemoved { .. }
-        | Event::ContextStateChanged { .. }
-        | Event::ScriptStarted { .. }
-        | Event::ScriptPrepared { .. }
-        | Event::ScriptApprovalRequested { .. }
-        | Event::ScriptOutputTail { .. }
-        | Event::ScriptResultReady { .. }
-        | Event::ProviderRetryScheduled { .. }
-        | Event::ProviderAuthUpdated { .. }
-        | Event::McpAuthUpdated { .. }
-        | Event::ContinuationFailed { .. }
-        | Event::StreamRestarted { .. }
-        | Event::StreamError { .. }
-        | Event::SessionError { .. }
-        | Event::ServiceError { .. } => return FRAME_COST,
-    };
-    let session = event.event.session_id().map_or(0, |id| id.as_str().len());
-    (size_of::<Queued>() + size_of::<RuntimeEvent>() + session + payload).min(QUEUE_BUDGET / 2)
-}
+mod cost;
+use cost::queue_cost;
 
 pub(crate) struct Sink {
     pub(super) open_sessions_only: bool,
@@ -100,6 +52,10 @@ impl Sink {
 
     pub(super) fn enqueue(&self, message: Outgoing) -> bool {
         let cost = queue_cost(&message);
+        self.enqueue_with_cost(message, cost)
+    }
+
+    fn enqueue_with_cost(&self, message: Outgoing, cost: usize) -> bool {
         if self
             .credit
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
@@ -122,7 +78,11 @@ impl Sink {
     }
 
     fn send(&self, event: &Arc<RuntimeEvent>) {
-        if !self.enqueue(Outgoing::Event(Arc::clone(event))) {
+        self.send_with_cost(event, cost::event_cost(event));
+    }
+
+    fn send_with_cost(&self, event: &Arc<RuntimeEvent>, cost: usize) {
+        if !self.enqueue_with_cost(Outgoing::Event(Arc::clone(event)), cost) {
             self.closed.cancel();
         }
     }
@@ -220,6 +180,7 @@ impl Routes {
         if self.clients.is_empty() {
             return;
         }
+        let cost = std::cell::LazyCell::new(|| cost::event_cost(event));
         for (id, sink) in &self.global {
             if Some(*id) == except {
                 continue;
@@ -241,7 +202,7 @@ impl Routes {
             {
                 continue;
             }
-            sink.send(event);
+            sink.send_with_cost(event, *cost);
         }
         let targets = if matches!(event.event, Event::ConfigLoaded | Event::ModelsUpdated) {
             Some(&self.config)
@@ -251,7 +212,7 @@ impl Routes {
         if let Some(targets) = targets {
             for (id, sink) in targets {
                 if Some(*id) != except {
-                    sink.send(event);
+                    sink.send_with_cost(event, *cost);
                 }
             }
         }

@@ -201,6 +201,19 @@ async fn observer_cannot_answer_another_clients_approval_and_can_resume_after_di
     harness.stop().await;
     observer.activate(&mut harness);
     assert_eq!(server_pid(&harness), pid);
+    let updates = harness
+        .until(|value| {
+            value["params"]["update"]["sessionUpdate"] == "tool_call_update"
+                && value["params"]["update"]["status"] == "failed"
+        })
+        .await;
+    crate::recovery::assert_one_cancelled_approval(&updates);
+    assert_eq!(
+        harness
+            .model_requests
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
     assert_reply(&mut harness, &session, "New owner").await;
     assert_eq!(
         harness

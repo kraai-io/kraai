@@ -314,18 +314,19 @@ impl RuntimeCore {
         }
     }
 
+    pub(super) async fn recover_turn(&self, session_id: &SessionId) -> color_eyre::Result<()> {
+        self.recover_session_executions(session_id).await?;
+        self.agent_manager
+            .recover_interrupted_session(session_id)
+            .await?;
+        Ok(())
+    }
+
     async fn recover_expired_session(&self, session_id: SessionId) {
         if self.session_store.claim_turn(&session_id).await.is_err() {
             return;
         }
-        let recovered = async {
-            self.recover_session_executions(&session_id).await?;
-            self.agent_manager
-                .recover_interrupted_session(&session_id)
-                .await
-        }
-        .await;
-        if let Err(error) = recovered {
+        if let Err(error) = self.recover_turn(&session_id).await {
             self.send_session_report_error(&session_id, error);
         }
         self.release_turn(&session_id).await;

@@ -16,6 +16,16 @@ impl Key {
         Ok(key)
     }
 
+    async fn load(root: &Path) -> Result<Self> {
+        let file = tokio::fs::File::open(directory(root).join("key")).await?;
+        let bytes = kraai_io::read::read_bounded_async(file, 32).await?;
+        Ok(Self(
+            bytes
+                .try_into()
+                .map_err(|_bytes| eyre!("Invalid runtime key length"))?,
+        ))
+    }
+
     fn proof(&self, side: &[u8], client: &[u8; 32], server: &[u8; 32]) -> Result<Hmac<Sha256>> {
         Ok(Hmac::new_from_slice(&self.0)
             .map_err(|_error| eyre!("Invalid runtime key"))?
@@ -54,11 +64,7 @@ pub(super) async fn authenticate(root: &Path, stream: &mut Stream) -> Result<()>
         version == PROTOCOL,
         "Incompatible Kraai server. Close all Kraai clients and restart."
     );
-    let mut key = Key([0; 32]);
-    tokio::fs::File::open(directory(root).join("key"))
-        .await?
-        .read_exact(&mut key.0)
-        .await?;
+    let key = Key::load(root).await?;
     let mut server = [0; 32];
     stream.read_exact(&mut server).await?;
     let client: [u8; 32] = rand::random();
@@ -76,3 +82,6 @@ pub(super) async fn authenticate(root: &Path, stream: &mut Stream) -> Result<()>
         .verify_slice(&proof)
         .map_err(|_error| eyre!("Invalid runtime server"))
 }
+
+#[cfg(test)]
+mod tests;
