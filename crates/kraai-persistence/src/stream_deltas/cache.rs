@@ -41,14 +41,14 @@ impl StreamCache {
         self.lock().retain(|entry| !finished(&entry.message.id));
     }
 
-    fn take(&self, id: &MessageId, stamp: Option<Stamp>, base: &str) -> Option<Prefix> {
+    fn take(&self, id: &MessageId, stamp: Stamp, base: &str) -> Option<Prefix> {
         let mut entries = self.lock();
-        let index = entries.iter().position(|entry| {
-            entry.message.id == *id && stamp.is_none_or(|stamp| entry.stamp <= stamp)
-        })?;
+        let index = entries
+            .iter()
+            .position(|entry| entry.message.id == *id && entry.stamp <= stamp)?;
         let prefix = entries.remove(index)?;
         drop(entries);
-        (prefix.stamp.epoch == stamp?.epoch && prefix.base.as_ref() == base).then_some(prefix)
+        (prefix.stamp.epoch == stamp.epoch && prefix.base.as_ref() == base).then_some(prefix)
     }
 
     fn store(&self, prefix: Prefix) {
@@ -98,10 +98,10 @@ pub(crate) fn read_message(
         let mut usage_bytes = 0;
         let mut after = None;
         let mut stored_base = None;
-        if let Some(cache) = cache
+        if let (Some(cache), Some(stamp)) = (cache, stamp)
             && let Some(prefix) = cache.take(&message.id, stamp, base)
         {
-            if Some(prefix.stamp) == stamp {
+            if prefix.stamp == stamp {
                 let snapshot = prefix.message.clone();
                 cache.store(prefix);
                 return Ok(snapshot);

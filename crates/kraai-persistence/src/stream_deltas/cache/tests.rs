@@ -46,7 +46,7 @@ fn write(connection: &Connection, id: &str, sequence: i64, delta: StreamDelta) {
         .unwrap();
 }
 
-fn start(connection: &Connection, id: &str) {
+fn start_without_deltas(connection: &Connection, id: &str) {
     save(
         connection,
         id,
@@ -54,6 +54,10 @@ fn start(connection: &Connection, id: &str) {
             stream_id: StreamId::new(id),
         },
     );
+}
+
+fn start(connection: &Connection, id: &str) {
+    start_without_deltas(connection, id);
     write(connection, id, 0, text("first"));
 }
 
@@ -103,11 +107,19 @@ fn old_snapshots_cannot_reuse_or_replace_a_newer_prefix() {
     writer
         .execute_batch(include_str!("../../schema.sql"))
         .unwrap();
-    start(&writer, "stream");
+    start_without_deltas(&writer, "stream");
     let cache = StreamCache::default();
     let mut reader = Connection::open(path).unwrap();
+    {
+        let unstamped = reader.transaction().unwrap();
+        check(&unstamped, "stream", &cache, 0);
+        write(&writer, "stream", 0, text("first"));
+        check(&writer, "stream", &cache, 1);
+        check(&unstamped, "stream", &cache, 0);
+        check(&writer, "stream", &cache, 0);
+    }
     let old = reader.transaction().unwrap();
-    check(&old, "stream", &cache, 1);
+    check(&old, "stream", &cache, 0);
     write(&writer, "stream", 1, text("second"));
     check(&writer, "stream", &cache, 1);
     check(&old, "stream", &cache, 1);
