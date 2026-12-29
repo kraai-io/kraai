@@ -2710,12 +2710,23 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -3348,6 +3359,7 @@ dependencies = [
  "miette 7.6.0",
  "nix 0.32.0",
  "nu-cli",
+ "nu-cmd-extra",
  "nu-cmd-lang",
  "nu-command",
  "nu-config",
@@ -3355,6 +3367,7 @@ dependencies = [
  "nu-experimental",
  "nu-parser",
  "nu-protocol",
+ "nu-std",
  "rand 0.10.5",
  "rmp-serde",
  "rustix 1.1.6",
@@ -4489,6 +4502,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "nu-cmd-extra"
+version = "0.118.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4914c2a4b033aa5753403ee05955215965676e34837019f8b7e577a9e15f85d"
+dependencies = [
+ "fancy-regex 0.21.0",
+ "heck",
+ "itertools 0.15.0",
+ "mime",
+ "nu-ansi-term",
+ "nu-cmd-base",
+ "nu-engine",
+ "nu-heavy-utils",
+ "nu-pretty-hex",
+ "nu-protocol",
+ "nu-utils",
+ "num-traits",
+ "quote",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "v_htmlescape",
+]
+
+[[package]]
 name = "nu-cmd-lang"
 version = "0.118.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4810,6 +4848,18 @@ dependencies = [
  "unicode-segmentation",
  "windows 0.62.2",
  "winnow 1.0.4",
+]
+
+[[package]]
+name = "nu-std"
+version = "0.118.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3f6ecfbd7ed6a24c795b690fc32298526d21f0f56cd06d80aa7014ffde9dbde"
+dependencies = [
+ "log",
+ "miette 7.6.0",
+ "nu-parser",
+ "nu-protocol",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@ use kraai_execution_types::{
 const BINARY_OUTPUT_MESSAGE: &str = "Binary output was preserved by Kraai. Decode an existing output file if available. Rerun only if repeating the command's effects is safe, decoding its output with the appropriate encoding before returning text.";
 
 pub const CHANNEL_DISPLAY_LIMIT: usize = 16 * 1024;
+const BINARY_DISPLAY_LIMIT: u64 = 1024;
 
 #[must_use]
 pub fn channel_needs_output_file(bytes: &[u8], total: u64) -> bool {
@@ -165,11 +166,27 @@ fn render_channel(
     match text {
         Some(text) if truncated => push_excerpt(rendered, text, total),
         Some(text) => rendered.push_str(text),
+        None if total <= BINARY_DISPLAY_LIMIT => push_escaped(rendered, bytes),
         None => rendered.push_str(BINARY_OUTPUT_MESSAGE),
     }
     rendered.push_str("</");
     rendered.push_str(name);
     rendered.push_str(">\n");
+}
+
+fn push_escaped(rendered: &mut String, bytes: &[u8]) {
+    for chunk in bytes.utf8_chunks() {
+        for character in chunk.valid().chars() {
+            if character.is_ascii_control() && !matches!(character, '\n' | '\r' | '\t') {
+                rendered.push_str(&format!("\\x{:02x}", u32::from(character)));
+            } else {
+                rendered.push(character);
+            }
+        }
+        for byte in chunk.invalid() {
+            rendered.push_str(&format!("\\x{byte:02x}"));
+        }
+    }
 }
 
 fn push_sandbox_notice(rendered: &mut String, granted: &SandboxCapabilities) {

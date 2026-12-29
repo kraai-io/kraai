@@ -1,3 +1,4 @@
+use kraai_execution_types::image::ImageBounds;
 use kraai_execution_types::{ImageAttachment, ScriptExecutionId};
 use kraai_persistence::{FileImageStore, ScriptExecutionStore};
 use kraai_types::SessionId;
@@ -7,8 +8,15 @@ pub(super) struct StoredImageResolver(pub(super) FileImageStore);
 
 #[async_trait::async_trait]
 impl kraai_provider_core::ImageResolver for StoredImageResolver {
-    async fn resolve(&self, image: &ImageAttachment) -> color_eyre::Result<Vec<u8>> {
-        self.0.read(image).await
+    async fn resolve(
+        &self,
+        image: &ImageAttachment,
+        bounds: Option<ImageBounds>,
+    ) -> color_eyre::Result<Vec<u8>> {
+        match bounds {
+            Some(bounds) => self.0.read_within(image, bounds).await,
+            None => self.0.read(image).await,
+        }
     }
 }
 
@@ -47,7 +55,7 @@ impl kraai_nushell_runtime::ImageAttachmentHandler for DurableImageAttachments {
                     .map(|image| image.byte_length)
                     .try_fold(bytes.len() as u64, u64::checked_add);
                 if total.is_none_or(|total| {
-                    total > kraai_execution_types::image::MAX_REQUEST_IMAGE_BYTES
+                    total > kraai_execution_types::image::MAX_IMAGE_ATTACHMENT_BYTES
                 }) {
                     return Err("Image attachments exceed the execution byte limit".into());
                 }

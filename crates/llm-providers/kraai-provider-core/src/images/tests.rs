@@ -9,7 +9,11 @@ struct Resolver(AtomicUsize);
 
 #[async_trait::async_trait]
 impl ImageResolver for Resolver {
-    async fn resolve(&self, _image: &ImageAttachment) -> Result<Vec<u8>> {
+    async fn resolve(
+        &self,
+        _image: &ImageAttachment,
+        _: Option<kraai_execution_types::image::ImageBounds>,
+    ) -> Result<Vec<u8>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(vec![1, 2, 3])
     }
@@ -40,13 +44,15 @@ fn message(images: Vec<ImageAttachment>) -> ConversationItem {
 async fn resolution_requires_resolver_and_preserves_deduplication() {
     let messages = vec![message(vec![image(), image()])];
     assert!(
-        ResolvedImages::resolve(&messages, &ProviderRequestContext::default())
+        ResolvedImages::resolve(&messages, None, &ProviderRequestContext::default())
             .await
             .is_err()
     );
     let resolver = Arc::new(Resolver(AtomicUsize::new(0)));
     let context = ProviderRequestContext::default().with_image_resolver(resolver.clone());
-    let resolved = ResolvedImages::resolve(&messages, &context).await.unwrap();
+    let resolved = ResolvedImages::resolve(&messages, None, &context)
+        .await
+        .unwrap();
     assert_eq!(
         resolved.data_url(&image()).unwrap(),
         "data:image/png;base64,AQID"
@@ -55,39 +61,16 @@ async fn resolution_requires_resolver_and_preserves_deduplication() {
 }
 
 #[tokio::test]
-async fn conflicting_metadata_and_request_limits_fail() {
+async fn conflicting_metadata_fails() {
     let resolver = Arc::new(Resolver(AtomicUsize::new(0)));
     let context = ProviderRequestContext::default().with_image_resolver(resolver);
     let mut conflicting = image();
     conflicting.width = 2;
-    for images in [vec![image(), conflicting], vec![image(); 33]] {
-        assert!(
-            ResolvedImages::resolve(&[message(images)], &context)
-                .await
-                .is_err()
-        );
-    }
-    let mut large = image();
-    large.byte_length = MAX_REQUEST_IMAGE_BYTES + 1;
     assert!(
-        ResolvedImages::resolve(&[message(vec![large])], &context)
+        ResolvedImages::resolve(&[message(vec![image(), conflicting])], None, &context)
             .await
             .is_err()
     );
-}
-
-#[tokio::test]
-async fn aggregate_limits_reject_before_loading_any_image() {
-    let resolver = Arc::new(Resolver(AtomicUsize::new(0)));
-    let context = ProviderRequestContext::default().with_image_resolver(resolver.clone());
-    let mut large = image();
-    large.byte_length = kraai_execution_types::image::MAX_IMAGE_BYTES as u64;
-    assert!(
-        ResolvedImages::resolve(&[message(vec![large; 4])], &context)
-            .await
-            .is_err()
-    );
-    assert_eq!(resolver.0.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -115,7 +98,11 @@ struct Overlapping {
 
 #[async_trait::async_trait]
 impl ImageResolver for Overlapping {
-    async fn resolve(&self, image: &ImageAttachment) -> Result<Vec<u8>> {
+    async fn resolve(
+        &self,
+        image: &ImageAttachment,
+        _: Option<kraai_execution_types::image::ImageBounds>,
+    ) -> Result<Vec<u8>> {
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(active, Ordering::SeqCst);
         let index = u8::from_str_radix(&image.id[62..], 16)?;
@@ -145,7 +132,7 @@ async fn overlapping_reads_are_bounded_and_keep_each_image_with_its_bytes() {
     let images = numbered(32);
     let mut reversed = images.clone();
     reversed.reverse();
-    let resolved = ResolvedImages::resolve(&[message(reversed)], &context)
+    let resolved = ResolvedImages::resolve(&[message(reversed)], None, &context)
         .await
         .unwrap();
     for (index, image) in images.iter().enumerate() {
@@ -166,7 +153,7 @@ async fn overlapping_failures_report_the_first_image() {
     for index in [1, 2, 7] {
         images[index].width = 2;
     }
-    let error = ResolvedImages::resolve(&[message(images)], &context)
+    let error = ResolvedImages::resolve(&[message(images)], None, &context)
         .await
         .err()
         .unwrap();

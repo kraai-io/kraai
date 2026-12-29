@@ -231,6 +231,8 @@ pub(super) fn configure(engine: &mut EngineState, stack: &mut Stack) {
     config.error_style = nu_protocol::ErrorStyle::Plain;
     config.use_ansi_coloring = nu_protocol::UseAnsiColoring::False;
     config.display_errors.exit_code = true;
+    config.table.mode = nu_protocol::TableMode::None;
+    config.table.index_mode = nu_protocol::TableIndexMode::Never;
     config.color_config.extend(
         nu_protocol::default_color_config()
             .into_keys()

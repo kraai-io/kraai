@@ -3,6 +3,7 @@ use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use color_eyre::eyre::{Result, eyre};
+use kraai_execution_types::image::ImageBounds;
 use kraai_provider_core::{
     Model, ProviderError, ProviderRequest, ProviderRequestContext, ResolvedImages,
     ScriptToolDefinition,
@@ -19,6 +20,13 @@ pub(crate) const API_VERSION: &str = "2026-10-21";
 pub(crate) const COMPACTION_BETA: &str = "compact-2026-09-04";
 pub(crate) const BETA_HEADER: &str = "anthropic-beta";
 pub(crate) const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
+
+/// A request with more than 20 images may not hold any over 3,000 pixels, and every image is limited
+/// to 10 MB of base64. Claude scales images down further itself, so this loses no detail.
+const IMAGE_BOUNDS: ImageBounds = ImageBounds {
+    side: 3000,
+    bytes: 10_000_000 / 4 * 3,
+};
 
 pub(crate) struct Prepared {
     pub body: Value,
@@ -53,9 +61,14 @@ pub(crate) async fn prepare(
             ));
         }
     };
-    let images =
-        ResolvedImages::for_model(&request.messages, &model.id, model.supports_images, context)
-            .await?;
+    let images = ResolvedImages::for_model(
+        &request.messages,
+        &model.id,
+        model.supports_images,
+        Some(IMAGE_BOUNDS),
+        context,
+    )
+    .await?;
     let conversation = normalize_conversation(&request.messages, provider_id, &images)?;
     let tool_name = request.script_tool.as_ref().map(|tool| tool.name.clone());
     let (tool, choice) = match request.script_tool {

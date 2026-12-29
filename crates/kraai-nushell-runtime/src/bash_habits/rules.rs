@@ -405,6 +405,10 @@ impl Scan<'_> {
             }
             return;
         }
+        if matches!(error, ParseError::Expected("operator", _)) {
+            self.repair_bare_pi(start, end);
+            return;
+        }
         #[expect(
             clippy::wildcard_enum_match_arm,
             reason = "only flag and positional errors hint at a shadowed external program"
@@ -414,9 +418,6 @@ impl Scan<'_> {
             ParseError::ExtraPositional(..) => None,
             _ => return,
         };
-        if cfg!(windows) {
-            return;
-        }
         let Some(command) = self
             .commands
             .iter()
@@ -430,9 +431,42 @@ impl Scan<'_> {
             .iter()
             .any(|program| program.as_bytes() == head);
         if shadowed && !command.subcommand && flag_owner.is_none_or(|owner| owner == head) {
+            if cfg!(windows) {
+                return;
+            }
             let at = command.head.start;
             let name = String::from_utf8_lossy(head).into_owned();
             self.edit(at, at, "^", change(&name, &format!("^{name}")));
+        } else if flag_owner.is_some() {
+            self.repair_negative_number(start);
+        }
+    }
+
+    /// Nushell reports `-2` as an unknown flag only when the command has no such flag.
+    fn repair_negative_number(&mut self, first_digit: usize) {
+        let start = first_digit.saturating_sub(1);
+        let end = self.word_end(first_digit);
+        let word = self
+            .source
+            .get(start..end)
+            .and_then(|word| std::str::from_utf8(word).ok())
+            .filter(|word| {
+                word.starts_with('-')
+                    && word.ends_with(|last: char| last.is_ascii_digit())
+                    && word.parse::<f64>().is_ok()
+            });
+        if let Some(word) = word {
+            let number = format!("({word})");
+            let label = change(word, &number);
+            self.edit(start, end, number, label);
+        }
+    }
+
+    fn repair_bare_pi(&mut self, start: usize, end: usize) {
+        const PI: &[u8] = b"math pi";
+        let start = end.saturating_sub(PI.len()).min(start);
+        if self.source.get(start..end) == Some(PI) {
+            self.edit(start, end, "(math pi)", change("math pi", "(math pi)"));
         }
     }
 }

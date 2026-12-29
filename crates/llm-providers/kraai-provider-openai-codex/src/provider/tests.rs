@@ -49,6 +49,7 @@ fn provider(base_url: String) -> OpenAiCodexProvider {
         model_configs: BTreeMap::new(),
         base_url,
         proxy_token: Some("test-token".into()),
+        image_limits: ConfiguredImageLimits::default(),
     }
 }
 

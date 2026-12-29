@@ -22,6 +22,7 @@ from kraai_harbor.state import (
     progress,
     run_lock,
     sort_trials,
+    ungraded_trials,
     write_json,
 )
 
@@ -127,6 +128,18 @@ def build_command(
     return command
 
 
+def regrade_command(args: argparse.Namespace) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "kraai_harbor.regrade",
+        "--job-dir",
+        str(args.job_dir.resolve()),
+        "--concurrency",
+        str(args.concurrency),
+    ]
+
+
 def run_harbor(command: list[str], lock) -> tuple[int, bool]:
     child = subprocess.Popen(command, pass_fds=(lock.fileno(),), start_new_session=True)
     stopped = []
@@ -194,7 +207,15 @@ def main() -> None:
                 return
             try:
                 while True:
+                    if ungraded_trials(args.job_dir):
+                        code, stopped = run_harbor(regrade_command(args), lock)
+                        if code or stopped:
+                            break
                     discard_trials(args.job_dir, args.max_reruns)
+                    if not progress(
+                        args.job_dir, args.dataset, tasks, args.attempts, args.max_reruns
+                    )["remaining"]:
+                        break
                     if (args.job_dir / "config.json").exists():
                         asyncio.run(reconcile_job(args, tasks))
                         command = [

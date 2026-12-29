@@ -5,11 +5,12 @@ use color_eyre::eyre::{Result, WrapErr, eyre};
 use futures::stream::BoxStream;
 use kraai_io::http::{HttpTimeouts, LazyClient, client_builder, finite_request};
 use kraai_provider_core::{
-    ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
-    FieldDefinition, FieldValueKind, Model, ModelCatalog, ModelConfig, ModelMetadataCache,
-    Provider, ProviderDefinition, ProviderFactory, ProviderPricingCatalog, ProviderPricingPolicy,
-    ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ValidationError, base_url,
-    base_url_field, checked_base_url, send_with_retry, stream_sse_data, validate_base_url,
+    ApiKeyAuth, ApiKeyHeader, ConfiguredImageLimits, ConfiguredModelMetadata,
+    DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, FieldDefinition, FieldValueKind, ImageLimits, Model,
+    ModelCatalog, ModelConfig, ModelMetadataCache, Provider, ProviderDefinition, ProviderFactory,
+    ProviderPricingCatalog, ProviderPricingPolicy, ProviderRequest, ProviderRequestContext,
+    ProviderStreamEvent, ValidationError, base_url, base_url_field, checked_base_url,
+    send_with_retry, stream_sse_data, validate_base_url,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
@@ -29,6 +30,8 @@ const MODEL_PAGE_LIMIT: &str = "1000";
 const MAX_MODEL_PAGES: usize = 20;
 const MAX_REDIRECTS: usize = 10;
 const WORKSPACE_FIELD: &str = "workspace_id";
+const REQUEST_MEGABYTES: u64 = 128;
+const SMALL_CONTEXT: usize = 200_000;
 
 #[cfg(test)]
 mod tests;
@@ -47,6 +50,7 @@ impl ProviderFactory for AnthropicFactory {
             provider_fields: [base_url_field(DEFAULT_BASE_URL), workspace_field()]
                 .into_iter()
                 .chain(ApiKeyAuth::fields("ANTHROPIC_API_KEY"))
+                .chain(ConfiguredImageLimits::fields())
                 .collect(),
             model_fields: ConfiguredModelMetadata::fields(),
             supports_model_discovery: true,
@@ -73,6 +77,7 @@ impl ProviderFactory for AnthropicFactory {
                 message: error.to_string(),
             });
         }
+        errors.extend(ConfiguredImageLimits::validate(config));
         errors
     }
 
@@ -135,6 +140,7 @@ pub struct AnthropicProvider {
     base_url: String,
     auth: ApiKeyAuth,
     workspace_id: Option<HeaderValue>,
+    image_limits: ConfiguredImageLimits,
     cached_models: ModelMetadataCache<Vec<ModelInfo>>,
     listed_compaction: RwLock<HashMap<ModelId, bool>>,
     stale_thinking: StaleThinking,
@@ -152,6 +158,7 @@ impl AnthropicProvider {
             base_url: checked_base_url(config, DEFAULT_BASE_URL)?,
             auth: ApiKeyAuth::resolve(config, ApiKeyHeader::XApiKey)?,
             workspace_id: workspace_id(config)?,
+            image_limits: ConfiguredImageLimits::from_config(config)?,
             cached_models: ModelMetadataCache::default(),
             listed_compaction: RwLock::default(),
             stale_thinking: StaleThinking::default(),
@@ -370,6 +377,17 @@ impl Provider for AnthropicProvider {
                     .copied()
             })
             .unwrap_or(true)
+    }
+
+    async fn image_limits(&self, model_id: &ModelId) -> ImageLimits {
+        let large_context = self
+            .get_model(model_id)
+            .await
+            .and_then(|model| model.max_context)
+            .is_some_and(|context| context > SMALL_CONTEXT);
+        let count = if large_context { 600 } else { 100 };
+        self.image_limits
+            .or(ImageLimits::within_request(count, REQUEST_MEGABYTES))
     }
 
     fn reasoning_is_opaque(&self, payload: &Value) -> bool {

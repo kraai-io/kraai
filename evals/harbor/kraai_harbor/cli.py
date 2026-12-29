@@ -2,7 +2,9 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 import shlex
+import subprocess
 
+from harbor.environments.docker.docker import DockerEnvironment
 from harbor.environments.docker.docker_unix import UnixOps
 
 
@@ -36,10 +38,32 @@ def preserve_download_permissions():
         UnixOps.download_dir = original
 
 
+@contextmanager
+def detect_rootless_engine():
+    options = subprocess.run(
+        ["docker", "info", "--format", "{{json .SecurityOptions}}"],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=60,
+    ).stdout
+    original = DockerEnvironment._rootless_docker
+    DockerEnvironment._rootless_docker = b"rootless" in options
+    try:
+        yield
+    finally:
+        DockerEnvironment._rootless_docker = original
+
+
+@contextmanager
+def patch_harbor():
+    with detect_rootless_engine(), preserve_download_permissions():
+        yield
+
+
 def main():
     from harbor.cli.main import app
 
-    with preserve_download_permissions():
+    with patch_harbor():
         app()
 
 

@@ -8,6 +8,7 @@ use nu_protocol::{PipelineData, ShellError, Span};
 
 use super::HostError;
 use crate::request::HostRequest;
+use crate::std_library;
 
 pub(super) fn load_startup_files(
     request: &HostRequest,
@@ -48,7 +49,13 @@ fn evaluate_startup(
 ) -> Result<(), String> {
     let (block, delta) = {
         let mut working_set = StateWorkingSet::new(engine_state);
-        let block = nu_parser::parse(&mut working_set, Some(filename), contents, false);
+        let mut block = nu_parser::parse(&mut working_set, Some(filename), contents, false);
+        if std_library::is_missing(&working_set) {
+            drop(working_set);
+            std_library::load(engine_state)?;
+            working_set = StateWorkingSet::new(engine_state);
+            block = nu_parser::parse(&mut working_set, Some(filename), contents, false);
+        }
         if let Some(error) = working_set.parse_errors.first() {
             return Err(format_cli_error(Some(stack), &working_set, error, None));
         }

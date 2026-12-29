@@ -179,7 +179,11 @@ fn cut_off_call_replays_as_a_json_object() {
 struct Resolver;
 #[async_trait::async_trait]
 impl ImageResolver for Resolver {
-    async fn resolve(&self, _image: &ImageAttachment) -> Result<Vec<u8>> {
+    async fn resolve(
+        &self,
+        _image: &ImageAttachment,
+        _: Option<kraai_execution_types::image::ImageBounds>,
+    ) -> Result<Vec<u8>> {
         Ok(vec![1])
     }
 }
@@ -218,7 +222,9 @@ async fn preserves_user_and_script_image_order() {
         },
     ];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
-    let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
+    let images = ResolvedImages::resolve(&messages, None, &context)
+        .await
+        .unwrap();
     let wire = wire(&messages, &images, "fixture");
     let expected = json!({ "role": "user", "content": [
         { "type": "text", "text": "before" },

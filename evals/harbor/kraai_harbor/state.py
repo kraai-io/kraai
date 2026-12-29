@@ -94,15 +94,33 @@ def provider_failed(trial: Path) -> bool:
     return isinstance(metrics, dict) and metrics.get("ended_on_provider_failure") is True
 
 
+def phases(result: dict) -> list[dict]:
+    return [result, *(result.get("step_results") or [])]
+
+
 def interrupted(result: dict) -> bool:
     exception = result.get("exception_info") or {}
-    return not result.get("finished_at") or exception.get("exception_type") == "CancelledError"
+    return (
+        not result.get("finished_at")
+        or exception.get("exception_type") == "CancelledError"
+        or not any(
+            phase.get(field) is not None
+            for phase in phases(result)
+            for field in ("exception_info", "verifier_result")
+        )
+    )
+
+
+def agent_completed(trial: Path) -> bool:
+    try:
+        metrics = json.loads((trial / "kraai-controller" / "runner-metrics.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(metrics, dict) and metrics.get("completed") is True
 
 
 def agent_ran(result: dict) -> bool:
-    return any(
-        phase.get("agent_execution") for phase in [result, *(result.get("step_results") or [])]
-    )
+    return any(phase.get("agent_execution") for phase in phases(result))
 
 
 def ended_with_exception(result: dict) -> bool:
@@ -151,6 +169,14 @@ def sort_trials(job: Path, max_reruns: int) -> tuple[list[dict], list[Path], lis
         else:
             completed.append(result)
     return completed, unfinished, discarded
+
+
+def ungraded_trials(job: Path) -> list[Path]:
+    return [
+        trial
+        for trial in sort_trials(job, 0)[1]
+        if (trial / "result.json").exists() and agent_completed(trial)
+    ]
 
 
 def completed_trials(job: Path, max_reruns: int) -> list[dict]:

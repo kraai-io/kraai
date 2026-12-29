@@ -3,6 +3,7 @@ mod error;
 pub use error::{AgentError, AgentResult};
 mod context_plan;
 mod context_state;
+mod image_budget;
 mod manager;
 mod profiles;
 mod request_usage;

@@ -205,7 +205,11 @@ fn script_results_borrow_plain_text_and_join_multipart_output() {
 struct Resolver;
 #[async_trait::async_trait]
 impl ImageResolver for Resolver {
-    async fn resolve(&self, _image: &ImageAttachment) -> Result<Vec<u8>> {
+    async fn resolve(
+        &self,
+        _image: &ImageAttachment,
+        _: Option<kraai_execution_types::image::ImageBounds>,
+    ) -> Result<Vec<u8>> {
         Ok(vec![1])
     }
 }
@@ -245,7 +249,9 @@ async fn ordered_images_and_script_results_use_distinct_wire_messages() {
         },
     ];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Resolver));
-    let images = ResolvedImages::resolve(&messages, &context).await.unwrap();
+    let images = ResolvedImages::resolve(&messages, None, &context)
+        .await
+        .unwrap();
     let wire = wire(&messages, &ProviderId::new("codex"), &images);
     let parts = json!([
         { "type": "input_text", "text": "before" },

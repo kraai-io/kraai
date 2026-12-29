@@ -14,6 +14,8 @@ DISABLED_TASKS = {
         "protein-autointerp-disulfide": "Temporarily disabled: the reference solution's RCSB download (12GC.pdb) returns 404",
         "live-database-cutover": "Temporarily disabled: the reference solution fails stage A with transport errors under rootless Podman",
         "wal-recovery-ordering": "Temporarily disabled: the reference solution's worker gets connection refused under rootless Podman",
+        "cumulative-layout-shift": "Disabled: the verifier picks user IDs up to 2^30, beyond the usual rootless Podman range",
+        "vba-userform-port": "Disabled: the verifier picks user IDs up to 1,000,000,000, beyond the usual rootless Podman range",
     }
 }
 

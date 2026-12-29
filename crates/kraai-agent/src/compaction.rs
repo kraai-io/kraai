@@ -6,10 +6,11 @@ use kraai_persistence::{
     CompactionCheckpoint, ContextEntry, ContextStateStore, DroppedRead, RequestUsageStore,
     SqliteCompactionStore,
 };
-use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest, RequestItem};
+use kraai_provider_core::{
+    ImageLimits, MeasuredInput, ProviderManager, ProviderRequest, RequestItem,
+};
 use kraai_types::{
-    ContentPart, ConversationItem, MessageContent, MessageId, MessageStatus, ModelId, ProviderId,
-    RequestUsage, SessionId,
+    ConversationItem, MessageId, MessageStatus, ModelId, ProviderId, RequestUsage, SessionId,
 };
 
 use crate::turn_history::HistoryMessage;
@@ -37,6 +38,7 @@ pub struct ContextCompaction {
     /// the usage of the response that followed it.
     pub(crate) measured_through: Vec<Option<usize>>,
     pub(crate) tail_start: usize,
+    pub(crate) image_limits: ImageLimits,
     pub(crate) previous_boundary: Option<MessageId>,
     pub(crate) on_usage: Option<Arc<dyn Fn(RequestUsage) + Send + Sync>>,
     pub(crate) image_resolver: Option<Arc<dyn kraai_provider_core::ImageResolver>>,
@@ -74,6 +76,8 @@ pub(crate) struct Assembled {
     pub(crate) leading: usize,
     /// The request item of each history message.
     pub(crate) indices: Vec<usize>,
+    /// The request items that had images left out.
+    pub(crate) without_images: Vec<usize>,
 }
 
 pub(crate) struct AssemblyBase<'a> {
@@ -82,6 +86,7 @@ pub(crate) struct AssemblyBase<'a> {
     pub(crate) pinned_user: Option<&'a ConversationItem>,
     pub(crate) tool: Option<&'a kraai_provider_core::ScriptToolDefinition>,
     pub(crate) options: &'a kraai_types::ModelOptionValues,
+    pub(crate) image_limits: ImageLimits,
 }
 
 /// `entries` must be in request order: unanchored ones first, then by anchor position.
@@ -143,12 +148,13 @@ pub(crate) fn assemble(
         options: base.options.clone(),
         measured: None,
     };
-    limit_request_images(&mut request);
+    let without_images = crate::image_budget::omit_old_images(&mut request, base.image_limits);
     Assembled {
         request,
         slots,
         leading,
         indices,
+        without_images,
     }
 }
 
@@ -349,6 +355,7 @@ impl ContextCompaction {
                     pinned_user: None,
                     tool: original.script_tool.as_ref(),
                     options: &original.options,
+                    image_limits: self.image_limits,
                 },
                 &self.entries,
                 kept,
@@ -462,61 +469,4 @@ fn retained_users(
     }
     retained.reverse();
     retained
-}
-
-pub(crate) fn limit_request_images(request: &mut ProviderRequest) {
-    let mut count = 0usize;
-    let mut bytes = 0u64;
-    for message in request.messages.iter_mut().rev() {
-        let Some(content) = image_content(message) else {
-            continue;
-        };
-        let omitted: Vec<_> = content
-            .parts()
-            .iter()
-            .enumerate()
-            .rev()
-            .filter_map(|(index, part)| {
-                let ContentPart::Image { image } = part else {
-                    return None;
-                };
-                if count < kraai_execution_types::image::MAX_REQUEST_IMAGES
-                    && bytes.saturating_add(image.byte_length)
-                        <= kraai_execution_types::image::MAX_REQUEST_IMAGE_BYTES
-                {
-                    count += 1;
-                    bytes += image.byte_length;
-                    return None;
-                }
-                Some((index, ContentPart::omitted_image(image)))
-            })
-            .collect();
-        if omitted.is_empty() {
-            continue;
-        }
-        let mut item = ConversationItem::clone(message);
-        if let ConversationItem::User { content }
-        | ConversationItem::ScriptResult {
-            output: content, ..
-        } = &mut item
-        {
-            for (index, part) in omitted {
-                if let Some(shown) = content.0.get_mut(index) {
-                    *shown = part;
-                }
-            }
-        }
-        *message = item.into();
-    }
-}
-
-fn image_content(item: &ConversationItem) -> Option<&MessageContent> {
-    match item {
-        ConversationItem::User { content } => Some(content),
-        ConversationItem::ScriptResult { output, .. } => Some(output),
-        ConversationItem::FileContext { .. }
-        | ConversationItem::Compaction { .. }
-        | ConversationItem::System { .. }
-        | ConversationItem::Assistant { .. } => None,
-    }
 }

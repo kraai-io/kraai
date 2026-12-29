@@ -1,4 +1,6 @@
+mod help;
 mod line_input;
+mod math_pi;
 mod output;
 mod report;
 mod script;
@@ -76,6 +78,7 @@ fn build_engine(
         request.nushell_startup,
         &nu_config::SystemEnv,
     )?;
+    engine_state.generate_nu_constant();
     nu_cli::gather_parent_env_vars(&mut engine_state, &request.workspace_root);
     for (name, value) in &request.deferred_environment {
         engine_state.add_env_var(
@@ -86,6 +89,7 @@ fn build_engine(
 
     let mut working_set = StateWorkingSet::new(&engine_state);
     output::register(&mut working_set, sink)?;
+    help::register(&mut working_set)?;
     line_input::register(&mut working_set)?;
     statement_output::register(&mut working_set, sink)?;
     for command in commands {
@@ -103,14 +107,22 @@ fn build_engine(
 }
 
 pub(crate) fn default_engine() -> EngineState {
-    let mut engine_state = nu_cli::add_cli_context(nu_command::add_shell_command_context(
-        nu_cmd_lang::create_default_context(),
+    let mut engine_state = nu_cli::add_cli_context(nu_cmd_extra::add_extra_command_context(
+        nu_command::add_shell_command_context(nu_cmd_lang::create_default_context()),
     ));
     for (_, overlay) in &mut Arc::make_mut(&mut engine_state.scope).overlays {
         overlay.decls = std::mem::take(&mut overlay.decls)
             .into_iter()
             .filter(|(name, _)| !is_job_command(name))
             .collect();
+    }
+    let delta = {
+        let mut working_set = StateWorkingSet::new(&engine_state);
+        working_set.add_decl(Box::new(math_pi::MathPi));
+        working_set.render()
+    };
+    if let Err(error) = engine_state.merge_delta(delta) {
+        tracing::error!("unable to register Nushell commands: {error}");
     }
     engine_state
 }

@@ -171,7 +171,11 @@ struct Pixels;
 
 #[async_trait::async_trait]
 impl ImageResolver for Pixels {
-    async fn resolve(&self, _: &ImageAttachment) -> Result<Vec<u8>> {
+    async fn resolve(
+        &self,
+        _: &ImageAttachment,
+        _: Option<kraai_execution_types::image::ImageBounds>,
+    ) -> Result<Vec<u8>> {
         Ok(vec![1, 2, 3])
     }
 }
@@ -194,7 +198,9 @@ async fn images_become_base64_blocks() {
         ]),
     }];
     let context = ProviderRequestContext::default().with_image_resolver(Arc::new(Pixels));
-    let images = ResolvedImages::resolve(&items, &context).await.unwrap();
+    let images = ResolvedImages::resolve(&items, None, &context)
+        .await
+        .unwrap();
     let conversation = normalize_conversation(&items, &provider(), &images).unwrap();
     assert_eq!(
         conversation.messages,

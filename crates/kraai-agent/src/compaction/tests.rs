@@ -58,7 +58,7 @@ impl Provider for Summarizer {
         context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         ensure!(self.native);
-        kraai_provider_core::ResolvedImages::resolve(&request.messages, context).await?;
+        kraai_provider_core::ResolvedImages::resolve(&request.messages, None, context).await?;
         self.respond(request)
     }
     async fn generate_reply_stream(
@@ -71,7 +71,7 @@ impl Provider for Summarizer {
             !self.native,
             "Native compaction must not use text summarization"
         );
-        kraai_provider_core::ResolvedImages::resolve(&request.messages, context).await?;
+        kraai_provider_core::ResolvedImages::resolve(&request.messages, None, context).await?;
         self.respond(request)
     }
 }
@@ -178,6 +178,7 @@ fn base<'a>(
         pinned_user: None,
         tool,
         options: &OPTIONS,
+        image_limits: ImageLimits::OPENAI,
     }
 }
 
@@ -294,6 +295,7 @@ fn prepare(
             message_indices: assembled.indices,
             measured_through,
             tail_start,
+            image_limits: ImageLimits::OPENAI,
             previous_boundary: None,
             on_usage: None,
             usage_barrier: None,
@@ -1094,53 +1096,6 @@ fn empty_user_messages_do_not_discard_older_requests() {
     assert_eq!(retained_users(&messages, 10), messages);
 }
 
-#[test]
-fn image_request_budget_keeps_recent_images_and_reopenable_references() {
-    let image = |index: usize| kraai_types::ContentPart::Image {
-        image: kraai_execution_types::ImageAttachment {
-            id: format!("{index:064x}"),
-            mime_type: "image/png".into(),
-            width: 1,
-            height: 1,
-            byte_length: 100,
-        },
-    };
-    let mut request = ProviderRequest {
-        measured: None,
-        options: Default::default(),
-        messages: (0..40)
-            .map(|index| {
-                ConversationItem::User {
-                    content: kraai_types::MessageContent(vec![image(index)]),
-                }
-                .into()
-            })
-            .collect(),
-        script_tool: None,
-    };
-    limit_request_images(&mut request);
-    let count = request
-        .messages
-        .iter()
-        .filter_map(|message| {
-            if let ConversationItem::User { content } = &**message {
-                Some(content.images().count())
-            } else {
-                None
-            }
-        })
-        .sum::<usize>();
-    assert_eq!(count, kraai_execution_types::image::MAX_REQUEST_IMAGES);
-    assert!(request.messages.first().is_some_and(|message| {
-        message
-            .display_text()
-            .contains("kraai-view-image --attachment")
-    }));
-    assert!(
-        matches!(request.messages.last().map(|item| &**item), Some(ConversationItem::User { content }) if content.has_images())
-    );
-}
-
 #[tokio::test]
 async fn compaction_preserves_options_for_summary_and_following_generation() {
     for native in [false, true] {
@@ -1184,7 +1139,11 @@ struct TestImageResolver;
 
 #[async_trait::async_trait]
 impl kraai_provider_core::ImageResolver for TestImageResolver {
-    async fn resolve(&self, _: &kraai_execution_types::ImageAttachment) -> Result<Vec<u8>> {
+    async fn resolve(
+        &self,
+        _: &kraai_execution_types::ImageAttachment,
+        _: Option<kraai_execution_types::image::ImageBounds>,
+    ) -> Result<Vec<u8>> {
         Ok(vec![1, 2, 3])
     }
 }

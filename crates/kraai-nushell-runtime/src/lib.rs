@@ -8,8 +8,10 @@ mod rendering;
 pub mod request;
 mod sandbox_hints;
 mod startup_files;
+mod std_library;
 mod transport;
 mod wire;
+mod written_files;
 
 pub use bash_habits::{BashRewrite, rewrite_bash_habits};
 pub use effects::{RejectStateEffects, StateEffectHandler};

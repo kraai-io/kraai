@@ -316,3 +316,57 @@ async fn the_off_level_disables_thinking_without_sending_an_effort() {
     assert_eq!(prepared.body.get("output_config"), None);
     assert_eq!(prepared.headers.get(BETA_HEADER), None);
 }
+
+#[derive(Default)]
+struct RecordedBounds(std::sync::Mutex<Vec<Option<ImageBounds>>>);
+
+#[async_trait::async_trait]
+impl kraai_provider_core::ImageResolver for RecordedBounds {
+    async fn resolve(
+        &self,
+        _: &kraai_execution_types::ImageAttachment,
+        bounds: Option<ImageBounds>,
+    ) -> Result<Vec<u8>> {
+        self.0.lock().unwrap().push(bounds);
+        Ok(vec![1, 2, 3])
+    }
+}
+
+#[tokio::test]
+async fn a_single_large_image_is_already_sent_within_the_many_image_limit() {
+    let resolver = Arc::new(RecordedBounds::default());
+    let message = ConversationItem::User {
+        content: kraai_types::MessageContent(vec![kraai_types::ContentPart::Image {
+            image: kraai_execution_types::ImageAttachment {
+                id: "a".repeat(64),
+                mime_type: "image/png".into(),
+                width: 3840,
+                height: 2160,
+                byte_length: 5_000_000,
+            },
+        }]),
+    };
+    let prepared = prepare(
+        &ProviderId::new("anthropic"),
+        &Model {
+            supports_images: true,
+            ..model(Some(64_000))
+        },
+        request(vec![message], false, ModelOptionValues::default()),
+        &ProviderRequestContext::default().with_image_resolver(resolver.clone()),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        prepared.body.pointer("/messages/0/content/0/source/data"),
+        Some(&json!("AQID"))
+    );
+    assert_eq!(
+        *resolver.0.lock().unwrap(),
+        [Some(ImageBounds {
+            side: 3000,
+            bytes: 7_500_000
+        })]
+    );
+}

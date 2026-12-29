@@ -159,6 +159,7 @@ async fn generate_reply_stream_forwards_retry_observer_to_http_retry_layer() {
         .unwrap(),
         only_listed_models: false,
         cache_hints: CacheHints::default(),
+        image_limits: ConfiguredImageLimits::default(),
         cached_models: ModelMetadataCache::default(),
         model_configs: BTreeMap::new(),
         model_catalog: None,
@@ -222,6 +223,7 @@ async fn successful_http_status_does_not_hide_a_streamed_provider_failure() {
         .unwrap(),
         only_listed_models: false,
         cache_hints: CacheHints::default(),
+        image_limits: ConfiguredImageLimits::default(),
         cached_models: ModelMetadataCache::default(),
         model_configs: BTreeMap::new(),
         model_catalog: None,
@@ -305,6 +307,7 @@ async fn model_cache_replacement_preserves_selection_metadata_and_failed_refresh
             .unwrap(),
             only_listed_models,
             cache_hints: CacheHints::default(),
+            image_limits: ConfiguredImageLimits::default(),
             cached_models,
             model_configs: BTreeMap::from([(
                 ModelId::new("alpha"),

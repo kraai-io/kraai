@@ -169,7 +169,7 @@ impl SessionActor {
         if message
             .images()
             .try_fold(0u64, |total, image| total.checked_add(image.byte_length))
-            .is_none_or(|total| total > kraai_execution_types::image::MAX_REQUEST_IMAGE_BYTES)
+            .is_none_or(|total| total > kraai_execution_types::image::MAX_IMAGE_ATTACHMENT_BYTES)
         {
             return Err(RuntimeError::invalid_argument(
                 "Image attachments exceed the request byte limit",

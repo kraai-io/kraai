@@ -5,10 +5,10 @@ use std::sync::Arc;
 use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
-    ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue,
-    FieldDefinition, FieldValueKind, Model, ModelConfig, Provider, ProviderDefinition,
-    ProviderPricingPolicy, ProviderRequest, ProviderRequestContext, ProviderStreamEvent,
-    ValidationError, send_with_retry as send_http_with_retry,
+    ConfiguredImageLimits, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
+    DynamicValue, FieldDefinition, FieldValueKind, ImageLimits, Model, ModelConfig, Provider,
+    ProviderDefinition, ProviderPricingPolicy, ProviderRequest, ProviderRequestContext,
+    ProviderStreamEvent, ValidationError, send_with_retry as send_http_with_retry,
 };
 use kraai_provider_openai_responses::{Responses, ResponsesTransport};
 use kraai_types::{ModelId, ProviderId};
@@ -73,7 +73,7 @@ impl OpenAiCodexFactory {
             display_name: "OpenAI Codex".to_string(),
             protocol_family: "openai-responses".to_string(),
             description: "OpenAI Codex provider using ChatGPT/Codex subscription auth".to_string(),
-            provider_fields: vec![
+            provider_fields: [
                 FieldDefinition {
                     key: "base_url".to_string(),
                     label: "Backend URL".to_string(),
@@ -97,7 +97,10 @@ impl OpenAiCodexFactory {
                     ),
                     default_value: None,
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(ConfiguredImageLimits::fields())
+            .collect(),
             model_fields: ConfiguredModelMetadata::fields(),
             supports_model_discovery: true,
             default_provider_id_prefix: "openai-codex".to_string(),
@@ -127,6 +130,7 @@ impl OpenAiCodexFactory {
                 message: "Proxy token environment variable name must not be empty".to_string(),
             });
         }
+        errors.extend(ConfiguredImageLimits::validate(config));
         errors
     }
 
@@ -167,6 +171,7 @@ impl OpenAiCodexFactory {
             model_configs: BTreeMap::new(),
             base_url,
             proxy_token,
+            image_limits: ConfiguredImageLimits::from_config(&config)?,
         }))
     }
 }
@@ -180,6 +185,7 @@ pub struct OpenAiCodexProvider {
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     base_url: String,
     proxy_token: Option<String>,
+    image_limits: ConfiguredImageLimits,
 }
 
 #[async_trait::async_trait]
@@ -241,6 +247,10 @@ impl Provider for OpenAiCodexProvider {
             .get(model_id)
             .and_then(|config| config.native_compaction)
             .unwrap_or(true)
+    }
+
+    async fn image_limits(&self, _model_id: &ModelId) -> ImageLimits {
+        self.image_limits.or(ImageLimits::OPENAI)
     }
 
     fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {

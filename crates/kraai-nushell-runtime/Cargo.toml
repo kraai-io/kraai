@@ -18,6 +18,7 @@ kraai-script-protocol = { workspace = true }
 kraai-web.workspace = true
 miette = { workspace = true }
 nu-cli = { workspace = true }
+nu-cmd-extra = { workspace = true }
 nu-cmd-lang = { workspace = true }
 nu-command = { workspace = true }
 nu-config = { workspace = true }
@@ -25,6 +26,7 @@ nu-engine = { workspace = true }
 nu-experimental = { workspace = true }
 nu-parser = { workspace = true }
 nu-protocol = { workspace = true }
+nu-std = { workspace = true }
 rand = { workspace = true }
 rmp-serde = { workspace = true }
 serde = { workspace = true }

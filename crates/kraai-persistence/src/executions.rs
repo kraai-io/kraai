@@ -396,7 +396,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                 .try_fold(image.byte_length, u64::checked_add);
             ensure!(
                 total.is_some_and(
-                    |total| total <= kraai_execution_types::image::MAX_REQUEST_IMAGE_BYTES
+                    |total| total <= kraai_execution_types::image::MAX_IMAGE_ATTACHMENT_BYTES
                 ),
                 "Image attachments exceed the execution byte limit"
             );

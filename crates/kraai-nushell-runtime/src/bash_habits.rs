@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use nu_protocol::engine::{EngineState, StateWorkingSet};
 
-use crate::StartupFile;
+use crate::{StartupFile, std_library, written_files};
 
 /// Each round re-parses the script, so later rounds only fix what earlier edits exposed.
 const MAX_ROUNDS: usize = 4;
@@ -25,18 +25,24 @@ pub fn rewrite_bash_habits(
     active_commands: &[String],
     startup_files: &[StartupFile],
 ) -> Option<BashRewrite> {
-    let engine = parse_engine(active_commands, startup_files)?;
+    let mut engine = parse_engine(active_commands, startup_files)?;
     let edit_file = StateWorkingSet::new(&engine)
         .find_decl(kraai_commands::edit_file::METADATA.name.as_bytes())
         .is_some();
     let (mut current, mut changes) = heredoc::rewrite(source, edit_file)?;
     for _ in 0..MAX_ROUNDS {
-        let edits = {
+        let (edits, std_missing) = {
             let mut working_set = StateWorkingSet::new(&engine);
             let offset = working_set.next_span_start();
             nu_parser::parse(&mut working_set, None, current.as_bytes(), false);
-            rules::edits(&working_set, &current, offset)
+            (
+                rules::edits(&working_set, &current, offset),
+                std_library::is_missing(&working_set),
+            )
         };
+        if std_missing {
+            std_library::load(Arc::make_mut(&mut engine)).ok()?;
+        }
         if edits.is_empty() {
             break;
         }
@@ -61,7 +67,11 @@ pub fn rewrite_bash_habits(
 fn parses_cleanly(engine: &EngineState, source: &str) -> bool {
     let mut working_set = StateWorkingSet::new(engine);
     nu_parser::parse(&mut working_set, None, source.as_bytes(), false);
-    working_set.parse_errors.is_empty() && working_set.compile_errors.is_empty()
+    working_set
+        .parse_errors
+        .iter()
+        .all(|error| written_files::missing_file(error).is_some())
+        && working_set.compile_errors.is_empty()
 }
 
 #[derive(PartialEq, Eq)]
@@ -112,10 +122,16 @@ fn build_parse_engine(
     engine.merge_delta(delta).ok()?;
     for file in startup_files {
         let previous_file = engine.file.replace(file.path.clone());
+        let name = file.path.to_string_lossy();
         let delta = {
             let mut working_set = StateWorkingSet::new(&engine);
-            let name = file.path.to_string_lossy();
             nu_parser::parse(&mut working_set, Some(&name), &file.contents, false);
+            if std_library::is_missing(&working_set) {
+                drop(working_set);
+                std_library::load(&mut engine).ok()?;
+                working_set = StateWorkingSet::new(&engine);
+                nu_parser::parse(&mut working_set, Some(&name), &file.contents, false);
+            }
             working_set
                 .parse_errors
                 .is_empty()

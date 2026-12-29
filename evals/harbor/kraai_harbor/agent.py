@@ -50,6 +50,7 @@ class ProfileAgent(BaseInstalledAgent):
         controller_dir = self.logs_dir.parent / "kraai-controller"
         proxy = TrialProxy(self.spec.proxy_command, controller_dir)
         started = None
+        completed = False
         try:
             ready = await proxy.start()
             remote_config = ""
@@ -121,6 +122,7 @@ class ProfileAgent(BaseInstalledAgent):
             )
             started = time.monotonic_ns()
             await self.exec_as_agent(environment, command=command, env=environment_vars)
+            completed = True
         finally:
             finished = time.monotonic_ns()
             try:
@@ -138,6 +140,7 @@ class ProfileAgent(BaseInstalledAgent):
                             if started is not None
                             else None,
                             "wall_clock_reliable": False,
+                            "completed": completed,
                         },
                         indent=2,
                     )

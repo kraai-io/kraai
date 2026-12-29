@@ -629,11 +629,13 @@ async fn inherited_pipe_delivers_authenticated_effects_without_network_access() 
 }
 
 mod web_search;
+mod written_files;
 
 mod mcp;
 
 mod images;
 
+mod standard_nushell;
 mod startup;
 
 mod http;

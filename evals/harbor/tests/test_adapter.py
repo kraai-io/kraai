@@ -150,6 +150,11 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
                 agent.logs_dir.parent / "kraai-controller" / "proxy-metrics.json"
             ).is_file()
         )
+        self.assertTrue(
+            json.loads(
+                (agent.logs_dir.parent / "kraai-controller/runner-metrics.json").read_text()
+            )["completed"]
+        )
         self.assertEqual(context.n_input_tokens, 120)
         self.assertEqual(context.n_cache_tokens, 50)
         self.assertIsNone(context.cost_usd)
@@ -222,6 +227,7 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
             ).read_text()
         )
         self.assertIsNotNone(metrics["execution_ms"])
+        self.assertFalse(metrics["completed"])
 
 
 if __name__ == "__main__":

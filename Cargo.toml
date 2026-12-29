@@ -162,6 +162,7 @@ httpdate = "1.0.3"
 image = { version = "0.25.10", default-features = false, features = [
   "jpeg",
   "png",
+  "webp",
 ] }
 jiff = "1.0.2"
 libc = "0.2.186"
@@ -169,6 +170,7 @@ miette = "7.6.0"
 nix = { version = "0.32.0", features = ["process", "resource", "signal"] }
 notify = "9.0.1"
 nu-cli = "=0.118.0"
+nu-cmd-extra = "=0.118.0"
 nu-cmd-lang = "=0.118.0"
 nu-command = "=0.118.0"
 nu-config = "=0.118.0"
@@ -176,6 +178,7 @@ nu-engine = "=0.118.0"
 nu-experimental = "=0.118.0"
 nu-parser = "=0.118.0"
 nu-protocol = "=0.118.0"
+nu-std = "=0.118.0"
 object = { version = "0.41.0", default-features = false, features = [
   "elf",
   "read_core",

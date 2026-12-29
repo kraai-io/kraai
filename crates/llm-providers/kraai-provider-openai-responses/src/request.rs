@@ -101,6 +101,7 @@ impl Responses {
             &provider_request.messages,
             &model.id,
             model.supports_images,
+            None,
             request_context,
         )
         .await?;

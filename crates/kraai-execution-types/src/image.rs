@@ -3,8 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_IMAGE_PIXELS: u64 = 16_000_000;
 pub const MAX_IMAGE_ATTACHMENTS: usize = 8;
-pub const MAX_REQUEST_IMAGES: usize = 32;
-pub const MAX_REQUEST_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_IMAGE_ATTACHMENT_BYTES: u64 = 32 * 1024 * 1024;
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]
@@ -35,6 +34,21 @@ impl ImageAttachment {
             return Err(format!("Image must contain 1 to {MAX_IMAGE_BYTES} bytes"));
         }
         Ok(())
+    }
+}
+
+/// The largest image a provider accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageBounds {
+    /// Pixels along the longer side.
+    pub side: u32,
+    /// File size before base64 encoding.
+    pub bytes: u64,
+}
+
+impl ImageBounds {
+    pub fn allow(&self, image: &ImageAttachment) -> bool {
+        image.width.max(image.height) <= self.side && image.byte_length <= self.bytes
     }
 }
 
