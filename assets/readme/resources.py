@@ -10,7 +10,6 @@ first, so first-run setup doesn't count. The last lines of each agent's screen
 are printed after each run, to confirm it reached its prompt.
 """
 
-import errno
 import json
 import os
 import pwd
@@ -19,9 +18,11 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
+
+from task_clock import child_clock
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "docs" / "resources.json"
@@ -39,7 +40,6 @@ LAUNCH_INTERVAL = 1
 KEYS = "abcdefghijklmnopqrstuvwxyz0123" * 2
 KEY_INTERVAL = 0.05
 SOCKET = ".resources.sock"
-TICK = os.sysconf("SC_CLK_TCK")
 OPENAI_KEY = "dummy-openai-key"
 ANTHROPIC_KEY = "dummy-anthropic-key"
 
@@ -72,15 +72,6 @@ def kraai_version() -> str:
 GIT_DIR = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=ROOT))
 
 
-def read_stat(pid: int) -> tuple[int, int] | None:
-    try:
-        raw = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return None
-    fields = raw[raw.rindex(")") + 2 :].split()
-    return int(fields[1]), int(fields[13]) + int(fields[14])
-
-
 def pss_mib(pid: int) -> float:
     try:
         for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
@@ -91,47 +82,31 @@ def pss_mib(pid: int) -> float:
     raise RuntimeError(f"Cannot measure proportional memory for process {pid}")
 
 
-def process_cpu_ns(pid: int) -> int:
-    # Linux MAKE_PROCESS_CPUCLOCK(pid, CPUCLOCK_SCHED) includes exited threads.
-    return time.clock_gettime_ns((~pid << 3) | 2)
-
-
-@dataclass
-class Snapshot:
-    processes: dict[int, int]
-    reaped_ticks: int
-
-    @property
-    def cpu_s(self) -> float:
-        return sum(self.processes.values()) / 1e9 + self.reaped_ticks / TICK
-
-
-def snapshot(root: int, excluded: set[str]) -> Snapshot:
-    stats = {}
+def processes(root: int) -> dict[int, str]:
     children: dict[int, list[int]] = {}
     for entry in Path("/proc").iterdir():
-        if entry.name.isdigit() and (stat := read_stat(int(entry.name))):
-            pid = int(entry.name)
-            stats[pid] = stat
-            children.setdefault(stat[0], []).append(pid)
-    result = Snapshot({}, 0)
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "stat").read_text()
+        except OSError:
+            continue
+        parent = int(raw[raw.rindex(")") + 2 :].split()[1])
+        children.setdefault(parent, []).append(int(entry.name))
+    result = {}
     pending = [root]
     while pending:
         pid = pending.pop()
         pending.extend(children.get(pid, []))
-        _, reaped_ticks = stats[pid]
-        result.reaped_ticks += reaped_ticks
         try:
-            if os.readlink(f"/proc/{pid}/exe") not in excluded:
-                result.processes[pid] = process_cpu_ns(pid)
+            result[pid] = os.readlink(f"/proc/{pid}/exe")
         except (FileNotFoundError, ProcessLookupError):
             continue
-        except OSError as error:
-            if error.errno != errno.EINVAL or Path(f"/proc/{pid}/exe").exists():
-                raise
-    if not result.processes:
-        raise RuntimeError("No agent processes left")
     return result
+
+
+def memory_mib(root: int, excluded: set[str]) -> float:
+    return sum(pss_mib(pid) for pid, exe in processes(root).items() if exe not in excluded)
 
 
 def sandbox(bwrap: Path, home: Path, program: Path) -> list[str]:
@@ -209,7 +184,7 @@ def launch(tmux: list[str], program: Path, index: int = 0) -> None:
     )
 
 
-def typing(tmux: list[str], root: int, excluded: set[str]) -> dict:
+def typing(tmux: list[str], seconds: Callable[[], float]) -> dict:
     control = subprocess.Popen(
         [*tmux, "-C", "attach-session", "-f", "ignore-size,no-output", "-t", "ui0"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -247,13 +222,13 @@ def typing(tmux: list[str], root: int, excluded: set[str]) -> dict:
         for index in range(PANES):
             type_and_wait(index, draft, draft)
         time.sleep(1)
-        before = snapshot(root, excluded).cpu_s
+        before = seconds()
         samples = []
         for key in KEYS:
             time.sleep(KEY_INTERVAL)
             draft += key
             samples.append(type_and_wait(0, key, draft))
-        after = snapshot(root, excluded).cpu_s
+        after = seconds()
         return {
             "typing_cpu_s": round(after - before, 6),
             "key_p50_ms": round(sorted(samples)[(len(samples) - 1) // 2], 2),
@@ -264,40 +239,40 @@ def typing(tmux: list[str], root: int, excluded: set[str]) -> dict:
         control.wait(timeout=5)
 
 
-def measure(tmux: list[str], program: Path, root: int, excluded: set[str]) -> dict:
+def measure(tmux: list[str], program: Path, root: int, excluded: set[str], seconds: Callable[[], float]) -> dict:
     start = time.monotonic()
     launch(tmux, program)
     time.sleep(max(0.0, start + STARTUP_SECONDS - time.monotonic()))
-    startup = snapshot(root, excluded)
+    startup = seconds()
     idle_start = time.monotonic()
     idle = startup
     minutes = []
     for minute in range(1, IDLE_MINUTES + 1):
         time.sleep(max(0.0, idle_start + minute * 60 - time.monotonic()))
         previous = idle
-        idle = snapshot(root, excluded)
-        minutes.append(round(1000 * (idle.cpu_s - previous.cpu_s), 3))
+        idle = seconds()
+        if idle < previous:
+            raise RuntimeError("Task clock decreased during idle")
+        minutes.append(round(1000 * (idle - previous), 3))
     elapsed = time.monotonic() - idle_start
-    idle_cpu = idle.cpu_s - startup.cpu_s
-    memory = sum(pss_mib(pid) for pid in idle.processes)
+    idle_cpu = idle - startup
+    memory = memory_mib(root, excluded)
     print("\n".join(run(*tmux, "capture-pane", "-p").splitlines()[-5:]), flush=True)
     for index in range(1, PANES):
         time.sleep(LAUNCH_INTERVAL)
         launch(tmux, program, index)
     time.sleep(STARTUP_SECONDS)
-    group = snapshot(root, excluded)
-    total = sum(pss_mib(pid) for pid in group.processes)
-    edits = typing(tmux, root, excluded)
-    if min(memory, total) <= 0 or idle_cpu < 0 or edits["typing_cpu_s"] < 0:
+    total = memory_mib(root, excluded)
+    edits = typing(tmux, seconds)
+    if min(memory, total, startup) <= 0 or edits["typing_cpu_s"] < 0:
         raise RuntimeError("Invalid process measurements")
     return {
         "memory_mib": round(memory, 1),
-        "startup_cpu_s": round(startup.cpu_s, 6),
+        "startup_cpu_s": round(startup, 6),
         "idle_cpu_percent": round(100 * idle_cpu / elapsed, 6),
         "idle_cpu_ms": round(idle_cpu * 1000, 3),
         "idle_minute_cpu_ms": minutes,
         "idle_elapsed_s": round(elapsed, 6),
-        "idle_reaped_ticks": idle.reaped_ticks - startup.reaped_ticks,
         "total_memory_mib": round(total, 1),
         **edits,
     }
@@ -329,7 +304,9 @@ def main() -> None:
                 print(f"--- {agent}, run {index + 1} of {RUNS}", flush=True)
                 env = environment(programs[agent], tools)
                 with terminal(binary, bwrap, Path(homes) / agent, env) as (tmux, root):
-                    result = measure(tmux, programs[agent], root, excluded)
+                    server, = (pid for pid, exe in processes(root).items() if exe == str(binary.resolve()))
+                    with child_clock(server) as seconds:
+                        result = measure(tmux, programs[agent], root, excluded, seconds)
                 print(result, flush=True)
                 runs[agent].append(result)
     OUTPUT.write_text(
@@ -343,8 +320,7 @@ def main() -> None:
                 "key_interval_seconds": KEY_INTERVAL,
                 "startup_seconds": STARTUP_SECONDS,
                 "idle_seconds": IDLE_MINUTES * 60,
-                "process_cpu_clock": "Linux CPUCLOCK_SCHED",
-                "reaped_tick_seconds": 1 / TICK,
+                "process_cpu_clock": "Linux inherited task-clock",
                 "versions": versions,
                 "runs": runs,
             },

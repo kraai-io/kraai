@@ -51,10 +51,10 @@ Each agent gets a fresh home directory and one warm-up launch. All its
 dummy API keys and no external network access. No prompts go to a model.
 
 The top row covers one terminal. We measure CPU time for the first 30 seconds,
-then for three idle minutes. Linux scheduler clocks count CPU time across
-threads. We also count CPU time from reaped child processes in 10 ms ticks.
-Memory is the proportional set size of all agent processes at the end of
-the idle period, including background servers.
+then for three idle minutes. An inherited Linux `perf` task clock counts
+CPU time across threads and child processes, including those that exit
+between samples. Memory is the proportional set size of all agent processes
+at the end of the idle period, including background servers.
 
 The idle window matters. In all three runs, Pi used less than 1 ms of CPU
 in the first and third minutes, but 122 to 134 ms in the second. A separate
