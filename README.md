@@ -34,23 +34,33 @@ Current priorities, in order:
 
 ---
 
-## CPU and memory
+## CPU, memory and typing latency
 
-Each agent's terminal UI, started fresh in the same repo and left idle:
+How much does it cost to keep one terminal open? What about eight in the
+same repo, and how long does a keystroke take to appear?
 
 <!-- Remeasure with `just resources`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Idle terminal UI memory and CPU for Kraai, Codex, Claude Code, Pi, OpenCode. 5.7× less memory: Kraai at 23.0 MB, Codex 0.175.0 at 218.2 MB, Claude Code 2.1.345 at 150.2 MB, Pi 1.10.0 at 131.5 MB, OpenCode 2.5.0 at 355.3 MB. 7.7× less CPU at startup: Kraai at 0.10 s, Codex 0.175.0 at 1.10 s, Claude Code 2.1.345 at 0.79 s, Pi 1.10.0 at 0.77 s, OpenCode 2.5.0 at 5.65 s. 0.03% CPU at idle: Kraai at 0.03%, Codex 0.175.0 at 0.13%, Claude Code 2.1.345 at 0.17%, Pi 1.10.0 at &lt;0.02%, OpenCode 2.5.0 at 1.08%." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Terminal memory, CPU and typing latency for Kraai, Codex, Claude Code, Pi, OpenCode. 80% less memory with 1 UI: Kraai at 28.1 MiB, Codex 0.175.0 at 209.2 MiB, Claude Code 2.1.345 at 139.1 MiB, Pi 1.10.0 at 137.4 MiB, OpenCode 2.5.0 at 350.0 MiB. 0.01 s CPU at startup: Kraai at 0.01 s, Codex 0.175.0 at 1.25 s, Claude Code 2.1.345 at 1.10 s, Pi 1.10.0 at 0.83 s, OpenCode 2.5.0 at 5.55 s. 0.05% CPU at idle: Kraai at 0.05%, Codex 0.175.0 at 0.12%, Claude Code 2.1.345 at 0.18%, Pi 1.10.0 at &lt;0.02%, OpenCode 2.5.0 at 0.98%. 86% less memory with 8 UIs: Kraai at 50.1 MiB, Codex 0.175.0 at 564.6 MiB, Claude Code 2.1.345 at 352.1 MiB, Pi 1.10.0 at 697.0 MiB, OpenCode 2.5.0 at 1003.4 MiB. 73% less CPU for 60 keys: Kraai at 0.04 s, Codex 0.175.0 at 0.33 s, Claude Code 2.1.345 at 0.32 s, Pi 1.10.0 at 0.15 s, OpenCode 2.5.0 at 1.05 s. 2.08 ms key latency at p95: Kraai at 2.08 ms, Codex 0.175.0 at 18.57 ms, Claude Code 2.1.345 at 3.84 ms, Pi 1.10.0 at 3.85 ms, OpenCode 2.5.0 at 11.03 ms." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
-Each number is the median of three runs on Linux in a 200×50 tmux pane.
-Startup CPU covers the first 30 seconds, idle CPU the 60 seconds after that, and
-memory is the proportional set size at the end. Each agent runs in a sandbox
-with a fresh home directory and a dummy API key, so it has no logins, plugins,
-or MCP servers. An unmeasured launch comes first, so first-run setup doesn't
-count. Every process an agent starts counts, including OpenCode's background
-server. Each multiple compares Kraai with the closest other agent.
+Each number is the median of [three runs](docs/resources.json) on Linux.
+Each agent gets a fresh home directory and one warm-up launch. All its
+200×50 tmux panes share that home and the same checkout. The sandbox has
+dummy API keys and no external network access. No prompts go to a model.
+
+The top row covers one terminal. We count CPU time over the first 30 seconds
+and idle CPU as a percentage of one core over the next 60. We then measure
+proportional set size across the agent's processes, including background
+servers. CPU counters have 10 ms resolution.
+
+For the bottom row, we open seven more terminals and wait 30 seconds before
+measuring total memory. We verify that all eight accept text, then type 60
+characters into the first. Key latency runs from sending a key until tmux
+shows it, including a 1 ms polling interval. We wait 50 ms after each visible
+character before sending the next. Typing CPU covers all eight terminals.
+Each reduction compares Kraai with the next lowest result.
 
 ---
 
