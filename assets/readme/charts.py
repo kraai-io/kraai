@@ -377,11 +377,11 @@ def resources() -> Figure:
     data = json.loads((DOCS / "resources.json").read_text(encoding="utf-8"))
     tools = list(TOOL_NAMES)
 
-    def panel(metric: str, caption: str, label, compare=False) -> Panel:
+    def panel(metric: str, caption: str, label) -> Panel:
         values = {tool: statistics.median(run[metric] for run in data["runs"][tool]) for tool in tools}
         closest = min(value for tool, value in values.items() if tool != "kraai")
         headline = None
-        if compare and 0 < values["kraai"] < closest:
+        if 0 < values["kraai"] < closest:
             headline = f"{1 - values['kraai'] / closest:.0%}"
         return Panel(
             headline or label(values["kraai"]),
@@ -389,21 +389,16 @@ def resources() -> Figure:
             [Bar(tool, values[tool], label(values[tool])) for tool in tools],
         )
 
-    idle_resolution = 100 * data["cpu_tick_seconds"] / data["idle_seconds"]
-
-    def idle_label(value: float) -> str:
-        return f"<{idle_resolution:.2f}%" if value == 0 else f"{value:.2f}%"
-
     return Figure(
         name="resources",
         title="Terminal memory, CPU and typing latency for " + ", ".join(TOOL_NAMES.values()),
         columns=3,
         panels=[
-            panel("memory_mib", "memory with 1 UI", lambda value: f"{value:.1f} MiB", compare=True),
-            panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.2f} s"),
-            panel("idle_cpu_percent", "CPU at idle", idle_label),
-            panel("total_memory_mib", f"memory with {data['terminals']} UIs", lambda value: f"{value:.1f} MiB", compare=True),
-            panel("typing_cpu_s", f"CPU for {data['keys']} keys", lambda value: f"{value:.2f} s", compare=True),
+            panel("memory_mib", "memory with 1 UI", lambda value: f"{value:.1f} MiB"),
+            panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.3f} s"),
+            panel("idle_cpu_ms", f"CPU in {data['idle_seconds']} s idle", lambda value: f"{value:.2f} ms"),
+            panel("total_memory_mib", f"memory with {data['terminals']} UIs", lambda value: f"{value:.1f} MiB"),
+            panel("typing_cpu_s", f"CPU for {data['keys']} keys", lambda value: f"{value:.3f} s"),
             panel("key_p95_ms", "key latency at p95", lambda value: f"{value:.2f} ms"),
         ],
         tool_names={
