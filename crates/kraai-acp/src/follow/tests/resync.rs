@@ -1,4 +1,4 @@
-use kraai_types::{AssistantPhase, MessageStatus, ProviderId, StreamId};
+use kraai_types::{AssistantPhase, MessageId, MessageStatus, ProviderId, StreamId};
 
 use super::*;
 

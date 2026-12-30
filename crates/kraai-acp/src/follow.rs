@@ -6,9 +6,10 @@ use kraai_runtime::{
     Event, PendingScriptInfo, RuntimeErrorKind, RuntimeEvent, RuntimeHandle, RuntimeResult,
     SessionSnapshot, SubmitMessageOutcome, TurnOutcome,
 };
-use kraai_types::{ConversationItem, MessageContent, MessageId, SessionId};
+use kraai_types::{ConversationItem, MessageContent, SessionId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+use ulid::Ulid;
 
 use crate::config_updates::SessionRefresh;
 use crate::render::Renderer;
@@ -337,10 +338,10 @@ impl Follower {
             .into(),
             SubmitMessageOutcome::Started { message_id } => {
                 let missed = if self.finish_ended_turn().await? {
+                    let reply = Ulid::from_string(&message_id)
+                        .map_err(|error| error::internal(error.to_string()))?;
                     let snapshot = snapshot(&self.runtime, &self.render.session_id).await?;
-                    self.render
-                        .usage
-                        .restore_before(&snapshot.requests, &MessageId::new(&message_id));
+                    self.render.usage.restore_before(&snapshot.requests, reply);
                     Some(snapshot)
                 } else {
                     None

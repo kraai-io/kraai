@@ -79,18 +79,40 @@ fn usage_that_arrives_after_a_turn_was_steered_counts_for_the_next_one() {
 
 #[test]
 fn usage_missed_before_a_steered_turn_counts_for_the_turn_that_ended() {
+    let reply = Ulid::from_parts(2_000, 5);
+    let started = |id: String, started_at| RequestUsage {
+        started_at,
+        ..request(&id, None)
+    };
+    let auxiliary = |started_at| {
+        let id = Ulid::from_parts(started_at, 0);
+        started(format!("compaction-{id}"), started_at)
+    };
+    let ended = [
+        started(Ulid::from_parts(1_000, 9).to_string(), 0),
+        auxiliary(1_500),
+    ];
+    let steered = [
+        auxiliary(2_000),
+        started(reply.to_string(), 0),
+        started(Ulid::from_parts(2_000, 6).to_string(), 2_000),
+        started(Ulid::from_parts(3_000, 0).to_string(), 3_000),
+    ];
+    let stored: BTreeMap<_, _> = ended
+        .into_iter()
+        .chain(steered)
+        .map(|request| (request.message_id.clone(), request))
+        .collect();
+
     let mut usage = Usage::default();
     usage.begin_turn();
-    let stored: BTreeMap<_, _> = ["ended", "next"]
-        .map(|id| (MessageId::new(id), request(id, None)))
-        .into();
-    usage.restore_before(&stored, &MessageId::new("next"));
-    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(10));
+    usage.restore_before(&stored, reply);
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(20));
 
     usage.begin_turn();
     assert!(usage.turn().is_none());
     for request in stored.into_values() {
         usage.record(request);
     }
-    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(10));
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(40));
 }

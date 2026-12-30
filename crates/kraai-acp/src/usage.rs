@@ -5,6 +5,7 @@ use kraai_runtime::{SessionContextUsage, SessionSnapshot};
 use kraai_types::{
     ConversationItem, CostSummary, Message, MessageId, MessageStatus, RequestUsage, TokenUsage,
 };
+use ulid::Ulid;
 
 #[cfg(test)]
 mod tests;
@@ -28,10 +29,16 @@ impl Usage {
     pub(crate) fn restore_before(
         &mut self,
         requests: &BTreeMap<MessageId, RequestUsage>,
-        reply: &MessageId,
+        reply: Ulid,
     ) {
-        self.requests = requests.clone();
-        self.requests.remove(reply);
+        self.requests = requests
+            .iter()
+            .filter(|(id, request)| match Ulid::from_string(id.as_str()) {
+                Ok(id) => id < reply,
+                Err(_auxiliary) => request.started_at < reply.timestamp_ms(),
+            })
+            .map(|(id, request)| (id.clone(), request.clone()))
+            .collect();
     }
 
     pub(crate) fn record(&mut self, request: RequestUsage) {
