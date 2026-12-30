@@ -4,9 +4,9 @@ use std::sync::Arc;
 use agent_client_protocol::{Error, Result, v1::schema as acp};
 use kraai_runtime::{
     Event, PendingScriptInfo, RuntimeErrorKind, RuntimeEvent, RuntimeHandle, RuntimeResult,
-    SubmitMessageOutcome, TurnOutcome,
+    SessionSnapshot, SubmitMessageOutcome, TurnOutcome,
 };
-use kraai_types::{ConversationItem, MessageContent, SessionId};
+use kraai_types::{ConversationItem, MessageContent, MessageId, SessionId};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -69,6 +69,17 @@ type Compaction = Pin<Box<dyn Future<Output = RuntimeResult<bool>> + Send>>;
 enum Work {
     Turn { stream: String, started: bool },
     Compaction(Compaction),
+}
+
+struct Started {
+    work: Work,
+    missed: Option<SessionSnapshot>,
+}
+
+impl From<Work> for Started {
+    fn from(work: Work) -> Self {
+        Self { work, missed: None }
+    }
 }
 
 struct Own {
@@ -235,20 +246,26 @@ impl Follower {
                     runtime
                         .compact_session(id, model.model, model.provider, model.options)
                         .await
-                })))
+                }))
+                .into())
             }
             (Task::Compact, Some(_)) | (Task::Message(_), Some(false)) => {
                 Err(error::invalid("A prompt is already active in this session"))
             }
         };
         match started {
-            Ok(work) => {
+            Ok(Started { work, missed }) => {
                 self.own = Some(Own {
                     work,
                     token,
                     done,
                     forced: None,
                 });
+                if let Some(snapshot) = missed
+                    && let Err(error) = self.apply(snapshot).await
+                {
+                    self.fail(error).await;
+                }
             }
             Err(_) if token.is_cancelled() => {
                 let _ = done.send(Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)));
@@ -264,7 +281,7 @@ impl Follower {
         message: MessageContent,
         model: Model,
         token: &CancellationToken,
-    ) -> Result<Work> {
+    ) -> Result<Started> {
         let started = self
             .runtime
             .start_content_cancellable(
@@ -290,7 +307,8 @@ impl Follower {
         Ok(Work::Turn {
             stream,
             started: false,
-        })
+        }
+        .into())
     }
 
     async fn steer(
@@ -298,7 +316,7 @@ impl Follower {
         message: MessageContent,
         model: Model,
         token: &CancellationToken,
-    ) -> Result<Work> {
+    ) -> Result<Started> {
         let outcome = self
             .runtime
             .send_content_cancellable(
@@ -311,16 +329,28 @@ impl Follower {
             )
             .await
             .map_err(error::runtime)?;
-        let work = match outcome {
+        let started = match outcome {
             SubmitMessageOutcome::Queued { .. } => Work::Turn {
                 stream: String::new(),
                 started: true,
-            },
+            }
+            .into(),
             SubmitMessageOutcome::Started { message_id } => {
-                self.finish_ended_turn().await?;
-                Work::Turn {
-                    stream: message_id,
-                    started: false,
+                let missed = if self.finish_ended_turn().await? {
+                    let snapshot = snapshot(&self.runtime, &self.render.session_id).await?;
+                    self.render
+                        .usage
+                        .restore_before(&snapshot.requests, &MessageId::new(&message_id));
+                    Some(snapshot)
+                } else {
+                    None
+                };
+                Started {
+                    work: Work::Turn {
+                        stream: message_id,
+                        started: false,
+                    },
+                    missed,
                 }
             }
         };
@@ -329,20 +359,24 @@ impl Follower {
         self.render.usage.begin_turn();
         sent.push(message);
         self.sent = sent;
-        Ok(work)
+        Ok(started)
     }
 
     /// The turn ended before the steering message arrived, so its last events are waiting.
-    async fn finish_ended_turn(&mut self) -> Result<()> {
+    async fn finish_ended_turn(&mut self) -> Result<bool> {
         while self.own.is_some() {
             match self.events.try_recv() {
+                Ok(RuntimeEvent {
+                    event: Event::HistoryUpdated { .. },
+                    ..
+                })
+                | Err(broadcast::error::TryRecvError::Lagged(_)) => return Ok(true),
                 Ok(event) => self.event(event).await?,
-                Err(broadcast::error::TryRecvError::Lagged(_)) => return self.sync().await,
-                Err(broadcast::error::TryRecvError::Empty) => return Ok(()),
+                Err(broadcast::error::TryRecvError::Empty) => return Ok(false),
                 Err(broadcast::error::TryRecvError::Closed) => return Err(closed()),
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     async fn compacted(&mut self, result: RuntimeResult<bool>) -> Result<()> {
@@ -452,9 +486,16 @@ impl Follower {
                 self.end(own, Err(error::internal(error)), stopped)
             }
             Event::SessionError { error, .. } => {
-                if own {
-                    self.abort = Some(error::runtime(error));
+                if !own {
+                    return Ok(());
                 }
+                let error = error::runtime(error);
+                if !self.sent.is_empty()
+                    && queue_stopped(&self.runtime, &self.render.session_id).await?
+                {
+                    return self.end(own, Err(error), true);
+                }
+                self.abort = Some(error);
                 Ok(())
             }
             Event::HistoryUpdated { .. } => self.sync().await,
@@ -543,11 +584,11 @@ impl Follower {
     }
 
     async fn sync(&mut self) -> Result<()> {
-        let mut snapshot = self
-            .runtime
-            .get_session_snapshot(self.render.session_id.clone())
-            .await
-            .map_err(error::runtime)?;
+        let snapshot = snapshot(&self.runtime, &self.render.session_id).await?;
+        self.apply(snapshot).await
+    }
+
+    async fn apply(&mut self, mut snapshot: SessionSnapshot) -> Result<()> {
         self.config_refresh.request();
         self.render
             .sync(&self.runtime, &mut snapshot, &mut self.sent)
@@ -667,11 +708,15 @@ impl Follower {
     }
 }
 
-async fn queue_stopped(runtime: &RuntimeHandle, id: &SessionId) -> Result<bool> {
-    let snapshot = runtime
+async fn snapshot(runtime: &RuntimeHandle, id: &SessionId) -> Result<SessionSnapshot> {
+    runtime
         .get_session_snapshot(id.clone())
         .await
-        .map_err(error::runtime)?;
+        .map_err(error::runtime)
+}
+
+async fn queue_stopped(runtime: &RuntimeHandle, id: &SessionId) -> Result<bool> {
+    let snapshot = snapshot(runtime, id).await?;
     Ok(snapshot.queued_messages > 0 && !snapshot.session.is_running)
 }
 

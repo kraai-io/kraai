@@ -215,12 +215,16 @@ provider_id = "mock"
     }
 
     fn follow_with(&self, events: kraai_runtime::RuntimeEventReceiver) {
+        self.follow_rendering(events, Renderer::new(self.id.clone(), self.connection(), 0));
+    }
+
+    fn follow_rendering(&self, events: kraai_runtime::RuntimeEventReceiver, render: Renderer) {
         let (release, released) = oneshot::channel();
         self.session.install_follower(
             Follower::new(
                 self.runtime.clone(),
                 events,
-                Renderer::new(self.id.clone(), self.connection(), 0),
+                render,
                 self.session.config_refresh.clone(),
                 None,
             )
@@ -232,6 +236,21 @@ provider_id = "mock"
 
     fn follow(&self) {
         self.follow_with(self.runtime.subscribe_session(&self.id));
+    }
+
+    async fn reload(&self) {
+        self.session.take_follower().unwrap().stop().await;
+        let events = self.runtime.subscribe_session(&self.id);
+        let snapshot = self
+            .runtime
+            .get_session_snapshot(self.id.clone())
+            .await
+            .unwrap();
+        let mut render = Renderer::new(self.id.clone(), self.connection(), snapshot.event_sequence);
+        for message in snapshot.history.values() {
+            render.absorb(message);
+        }
+        self.follow_rendering(events, render);
     }
 
     async fn other_client(&self) -> RuntimeHandle {
@@ -725,7 +744,12 @@ async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes(
             let session_id = fixture.id.clone();
             async move {
                 while let Ok(mut event) = received.recv().await {
-                    if lagged && matches!(event.event, Event::ContinuationFailed { .. }) {
+                    if lagged
+                        && matches!(
+                            event.event,
+                            Event::ContinuationFailed { .. } | Event::SessionError { .. }
+                        )
+                    {
                         event.event = Event::HistoryUpdated {
                             session_id: session_id.clone(),
                         };
@@ -767,9 +791,13 @@ async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes(
         assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
         fixture.prompt("/compact").await.unwrap_err();
         if reloaded {
-            fixture.session.take_follower().unwrap().stop().await;
-            fixture.follow();
+            fixture.reload().await;
         }
+        kraai_test_support::hang_guard(fixture.prompt("retry"))
+            .await
+            .unwrap()
+            .unwrap_err();
+        fixture.queued(2).await;
 
         tokio::fs::remove_file(&instructions).await.unwrap();
         let response = kraai_test_support::hang_guard(fixture.prompt("next"))
@@ -778,9 +806,99 @@ async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes(
             .unwrap();
         assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
         assert_eq!(fixture.updates("agent_message_chunk", "resumed"), 1);
-        for (own, shown) in [("first", 0), ("steer", usize::from(reloaded)), ("next", 0)] {
+        for (own, shown) in [
+            ("first", 0),
+            ("steer", usize::from(reloaded)),
+            ("retry", 0),
+            ("next", 0),
+        ] {
             assert_eq!(fixture.updates("user_message_chunk", own), shown);
         }
+        fixture.runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_steering_prompt_that_starts_a_turn_ends_with_it_after_missed_events() {
+    for lagged in [false, true] {
+        let release = Arc::new(Notify::new());
+        let fixture = Fixture::new(vec![
+            Reply::Text("first-reply"),
+            Reply::Held("steered-start", "steered-tail", release.clone()),
+        ])
+        .await;
+        let mut received = fixture.runtime.subscribe_session(&fixture.id);
+        let (events, forwarded) = broadcast::channel(256);
+        fixture.follow_with(forwarded.into());
+        let _forward = AbortOnDropHandle::new(tokio::spawn({
+            let session_id = fixture.id.clone();
+            async move {
+                let mut held = Vec::new();
+                while let Ok(mut event) = received.recv().await {
+                    if matches!(event.event, Event::TurnCompleted { .. }) && held.is_empty() {
+                        event.event = Event::HistoryUpdated {
+                            session_id: session_id.clone(),
+                        };
+                        held.push(event);
+                        continue;
+                    }
+                    if held.is_empty() {
+                        let _ = events.send(Arc::new(event));
+                        continue;
+                    }
+                    let steered = matches!(event.event, Event::StreamStart { .. });
+                    held.push(event);
+                    if steered {
+                        break;
+                    }
+                }
+                for event in held {
+                    let _ = events.send(Arc::new(event));
+                }
+                if lagged {
+                    for _ in 0..512 {
+                        let _ = events.send(Arc::new(RuntimeEvent {
+                            sequence: 0,
+                            event: Event::ConfigLoaded,
+                        }));
+                    }
+                }
+                while !events.is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                while let Ok(event) = received.recv().await {
+                    if !matches!(event.event, Event::HistoryUpdated { .. }) {
+                        let _ = events.send(Arc::new(event));
+                    }
+                }
+            }
+        }));
+        let first = fixture.spawn_prompt("first");
+        fixture
+            .until_update("agent_message_chunk", "first-reply")
+            .await;
+        fixture.idle(&fixture.runtime).await;
+
+        let steer = fixture.spawn_prompt("steer");
+        let response = kraai_test_support::hang_guard(first)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+        fixture
+            .until_update("agent_message_chunk", "steered-start")
+            .await;
+        assert!(!steer.is_finished());
+        release.notify_one();
+        let response = kraai_test_support::hang_guard(steer)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+        assert_eq!(fixture.updates("agent_message_chunk", "steered-tail"), 1);
+        assert_eq!(fixture.updates("user_message_chunk", "steer"), 0);
         fixture.runtime.shutdown().await.unwrap();
     }
 }

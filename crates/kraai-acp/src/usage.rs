@@ -25,6 +25,15 @@ impl Usage {
         self.context(snapshot.context_usage.take())
     }
 
+    pub(crate) fn restore_before(
+        &mut self,
+        requests: &BTreeMap<MessageId, RequestUsage>,
+        reply: &MessageId,
+    ) {
+        self.requests = requests.clone();
+        self.requests.remove(reply);
+    }
+
     pub(crate) fn record(&mut self, request: RequestUsage) {
         self.requests.insert(request.message_id.clone(), request);
     }

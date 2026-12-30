@@ -76,3 +76,21 @@ fn usage_that_arrives_after_a_turn_was_steered_counts_for_the_next_one() {
     usage.record(finished);
     assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(15));
 }
+
+#[test]
+fn usage_missed_before_a_steered_turn_counts_for_the_turn_that_ended() {
+    let mut usage = Usage::default();
+    usage.begin_turn();
+    let stored: BTreeMap<_, _> = ["ended", "next"]
+        .map(|id| (MessageId::new(id), request(id, None)))
+        .into();
+    usage.restore_before(&stored, &MessageId::new("next"));
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(10));
+
+    usage.begin_turn();
+    assert!(usage.turn().is_none());
+    for request in stored.into_values() {
+        usage.record(request);
+    }
+    assert_eq!(usage.turn().map(|turn| turn.input_tokens), Some(10));
+}

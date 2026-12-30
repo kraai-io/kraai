@@ -2,7 +2,7 @@ pub mod fixture;
 
 use serde_json::{Value, json};
 
-use crate::support::{Harness, Reply, updates};
+use crate::support::{Harness, Reply, text_prompt, updates};
 use fixture::{HttpFixture, execute, load, session, tool_status};
 
 fn script(value: &str) -> Reply {
@@ -80,7 +80,18 @@ async fn a_prompt_after_loading_resumes_the_stored_queue_with_the_supplied_serve
             json!([])
         };
         load(&mut harness, &id, servers).await;
+        let instructions = harness.root.path().join("AGENTS.md");
+        tokio::fs::write(&instructions, [0xff]).await.unwrap();
+        let failed = harness
+            .request(50, "session/prompt", text_prompt(&id, "retry"))
+            .await;
+        assert!(failed.last().unwrap().get("error").is_some(), "{failed:?}");
+        tokio::fs::remove_file(&instructions).await.unwrap();
         let values = execute(&mut harness, &id).await;
+        let sent = harness.provider_payloads.lock().await[0].to_string();
+        for message in ["left in the queue", "retry"] {
+            assert!(sent.contains(message), "{sent}");
+        }
         let status = if attached { "completed" } else { "failed" };
         assert!(tool_status(&values, status), "{values:?}");
         assert_eq!(fixture.calls.lock().await.len(), usize::from(attached));
