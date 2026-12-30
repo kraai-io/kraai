@@ -4,7 +4,7 @@ const { tmpdir } = require('node:os');
 const { join, toNamespacedPath } = require('node:path');
 const { test } = require('node:test');
 const { HANG_TIMEOUT, localProvider, unwrap, readRecord } = require('./fixtures.cjs');
-const { createRuntime } = require('..');
+const { createRuntime, EventSubscription } = require('..');
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'kraai-node-test-'));
@@ -22,6 +22,18 @@ function fixture(t) {
     },
   };
 }
+
+test('subscriptions require a native handle from the runtime', { timeout: HANG_TIMEOUT }, async t => {
+  const runtime = fixture(t).create();
+  assert.throws(() => new EventSubscription(), TypeError);
+  for (const subscription of [runtime.subscribe(), runtime.subscribeSession('session')]) {
+    assert.ok(subscription instanceof EventSubscription);
+    assert.throws(() => subscription.next.call({}), TypeError);
+    assert.throws(() => subscription.close.call({}), TypeError);
+    subscription.close();
+    assert.deepEqual(await subscription.next(), { type: 'closed' });
+  }
+});
 
 test('sessions, settings, structured errors, subscriptions and shutdown', { timeout: HANG_TIMEOUT }, async (t) => {
   const { directory, create } = fixture(t);

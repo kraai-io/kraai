@@ -1,6 +1,42 @@
 const { join } = require('node:path');
-const { Runtime, EventSubscription } = require('./dist/kraai-runtime.node');
+const native = require('./dist/kraai-runtime.node');
 const host = require('./dist/host.json');
+const { Runtime } = native;
+
+function bindSubscriptions() {
+  const { nextEvent, closeSubscription } = native;
+  const { subscribe, subscribeSession } = Runtime.prototype;
+  const subscriptionKey = Symbol();
+
+  class EventSubscription {
+    #handle;
+
+    constructor(key, handle) {
+      if (key !== subscriptionKey) throw new TypeError('Use subscribe() or subscribeSession()');
+      this.#handle = handle;
+    }
+
+    next() {
+      return nextEvent(this.#handle);
+    }
+
+    close() {
+      closeSubscription(this.#handle);
+    }
+  }
+
+  Runtime.prototype.subscribe = function () {
+    return new EventSubscription(subscriptionKey, subscribe.call(this));
+  };
+
+  Runtime.prototype.subscribeSession = function (sessionId) {
+    return new EventSubscription(subscriptionKey, subscribeSession.call(this, sessionId));
+  };
+
+  return EventSubscription;
+}
+
+native.EventSubscription ??= bindSubscriptions();
 
 function createRuntime(options = {}) {
   const definedOptions = Object.fromEntries(
@@ -16,4 +52,4 @@ function createRuntime(options = {}) {
   });
 }
 
-module.exports = { Runtime, EventSubscription, createRuntime };
+module.exports = { Runtime, EventSubscription: native.EventSubscription, createRuntime };

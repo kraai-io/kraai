@@ -5,13 +5,14 @@ mod wire;
 use std::path::{Path, PathBuf};
 
 use kraai_runtime::{RuntimeClient, RuntimeHandle};
+use napi::bindgen_prelude::External;
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
-pub use events::EventSubscription;
+pub use events::{EventSubscription, close_subscription, next_event};
 
 #[derive(Deserialize, Serialize, TS)]
 #[ts(export_to = "types.d.ts")]
@@ -71,18 +72,19 @@ impl Runtime {
         })
     }
 
-    #[napi]
-    pub fn subscribe(&self) -> EventSubscription {
-        EventSubscription::new(self.handle.subscribe(), self.closed.child_token())
+    #[napi(skip_typescript)]
+    pub fn subscribe(&self) -> External<EventSubscription> {
+        EventSubscription::new(self.handle.subscribe(), self.closed.child_token()).into()
     }
 
     #[napi(skip_typescript)]
-    pub fn subscribe_session(&self, session_id: String) -> EventSubscription {
+    pub fn subscribe_session(&self, session_id: String) -> External<EventSubscription> {
         EventSubscription::new(
             self.handle
                 .subscribe_session(&kraai_types::SessionId::new(session_id)),
             self.closed.child_token(),
         )
+        .into()
     }
 
     #[napi(skip_typescript)]

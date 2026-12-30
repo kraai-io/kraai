@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use kraai_runtime::RuntimeEvent;
 use napi::Env;
-use napi::bindgen_prelude::{AsyncBlock, AsyncBlockBuilder};
+use napi::bindgen_prelude::{AsyncBlock, AsyncBlockBuilder, External};
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
@@ -20,7 +20,6 @@ pub(crate) enum EventRead {
     Closed,
 }
 
-#[napi]
 pub struct EventSubscription {
     state: Arc<SubscriptionState>,
 }
@@ -98,9 +97,7 @@ impl SubscriptionState {
     }
 }
 
-#[napi]
 impl EventSubscription {
-    #[napi(skip_typescript)]
     pub fn next(&self, env: Env) -> napi::Result<AsyncBlock<Value>> {
         let pending = self.begin_read();
         AsyncBlockBuilder::build_with_map(
@@ -114,11 +111,23 @@ impl EventSubscription {
         )
     }
 
-    #[napi]
     pub fn close(&self) {
         self.state.closed.cancel();
         self.state.release_receiver();
     }
+}
+
+#[napi(skip_typescript)]
+pub fn next_event(
+    subscription: &External<EventSubscription>,
+    env: Env,
+) -> napi::Result<AsyncBlock<Value>> {
+    subscription.next(env)
+}
+
+#[napi(skip_typescript)]
+pub fn close_subscription(subscription: &External<EventSubscription>) {
+    subscription.close();
 }
 
 #[cfg(test)]
