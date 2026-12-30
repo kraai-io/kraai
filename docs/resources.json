@@ -6,10 +6,11 @@
   "keys": 60,
   "key_interval_seconds": 0.05,
   "startup_seconds": 30,
-  "idle_seconds": 60,
-  "cpu_tick_seconds": 0.01,
+  "idle_seconds": 180,
+  "process_cpu_clock": "Linux CPUCLOCK_SCHED",
+  "reaped_tick_seconds": 0.01,
   "versions": {
-    "kraai": "3853c116",
+    "kraai": "39f4f8fd",
     "codex": "0.175.0",
     "claude": "2.1.345",
     "pi": "1.10.0",
@@ -18,132 +19,267 @@
   "runs": {
     "kraai": [
       {
-        "memory_mib": 28.1,
-        "startup_cpu_s": 0.01,
-        "idle_cpu_percent": 0.0667,
-        "total_memory_mib": 50.1,
-        "typing_cpu_s": 0.05,
-        "key_p95_ms": 2.08
+        "memory_mib": 28.8,
+        "startup_cpu_s": 0.050656,
+        "idle_cpu_percent": 0.031912,
+        "idle_cpu_ms": 57.448,
+        "idle_minute_cpu_ms": [
+          22.782,
+          16.035,
+          18.631
+        ],
+        "idle_elapsed_s": 180.020279,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 49.9,
+        "typing_cpu_s": 0.045396,
+        "key_p50_ms": 1.91,
+        "key_p95_ms": 2.09
       },
       {
         "memory_mib": 28.3,
-        "startup_cpu_s": 0.01,
-        "idle_cpu_percent": 0.05,
-        "total_memory_mib": 50.0,
-        "typing_cpu_s": 0.04,
-        "key_p95_ms": 2.04
+        "startup_cpu_s": 0.027869,
+        "idle_cpu_percent": 0.031199,
+        "idle_cpu_ms": 56.165,
+        "idle_minute_cpu_ms": [
+          22.831,
+          16.294,
+          17.04
+        ],
+        "idle_elapsed_s": 180.020566,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 49.4,
+        "typing_cpu_s": 0.044835,
+        "key_p50_ms": 1.88,
+        "key_p95_ms": 2.0
       },
       {
-        "memory_mib": 28.0,
-        "startup_cpu_s": 0.02,
-        "idle_cpu_percent": 0.0333,
-        "total_memory_mib": 50.3,
-        "typing_cpu_s": 0.03,
-        "key_p95_ms": 2.11
+        "memory_mib": 27.8,
+        "startup_cpu_s": 0.029389,
+        "idle_cpu_percent": 0.032985,
+        "idle_cpu_ms": 59.379,
+        "idle_minute_cpu_ms": [
+          23.04,
+          17.563,
+          18.776
+        ],
+        "idle_elapsed_s": 180.020109,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 49.8,
+        "typing_cpu_s": 0.04513,
+        "key_p50_ms": 1.9,
+        "key_p95_ms": 2.09
       }
     ],
     "codex": [
       {
-        "memory_mib": 206.2,
-        "startup_cpu_s": 1.23,
-        "idle_cpu_percent": 0.1167,
-        "total_memory_mib": 559.9,
-        "typing_cpu_s": 0.35,
-        "key_p95_ms": 18.58
+        "memory_mib": 209.8,
+        "startup_cpu_s": 1.2213,
+        "idle_cpu_percent": 0.067227,
+        "idle_cpu_ms": 121.022,
+        "idle_minute_cpu_ms": [
+          76.064,
+          24.795,
+          20.163
+        ],
+        "idle_elapsed_s": 180.021397,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 554.4,
+        "typing_cpu_s": 0.311449,
+        "key_p50_ms": 17.22,
+        "key_p95_ms": 18.29
       },
       {
-        "memory_mib": 211.0,
-        "startup_cpu_s": 1.25,
-        "idle_cpu_percent": 0.1333,
-        "total_memory_mib": 564.6,
-        "typing_cpu_s": 0.31,
-        "key_p95_ms": 18.57
+        "memory_mib": 207.0,
+        "startup_cpu_s": 1.291248,
+        "idle_cpu_percent": 0.067276,
+        "idle_cpu_ms": 121.109,
+        "idle_minute_cpu_ms": [
+          76.185,
+          22.296,
+          22.628
+        ],
+        "idle_elapsed_s": 180.019491,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 564.4,
+        "typing_cpu_s": 0.364024,
+        "key_p50_ms": 17.47,
+        "key_p95_ms": 18.53
       },
       {
-        "memory_mib": 209.2,
-        "startup_cpu_s": 1.27,
-        "idle_cpu_percent": 0.1167,
-        "total_memory_mib": 580.0,
-        "typing_cpu_s": 0.33,
-        "key_p95_ms": 18.39
+        "memory_mib": 214.0,
+        "startup_cpu_s": 1.258759,
+        "idle_cpu_percent": 0.066304,
+        "idle_cpu_ms": 119.36,
+        "idle_minute_cpu_ms": [
+          72.268,
+          24.724,
+          22.369
+        ],
+        "idle_elapsed_s": 180.020466,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 583.8,
+        "typing_cpu_s": 0.462386,
+        "key_p50_ms": 17.77,
+        "key_p95_ms": 19.08
       }
     ],
     "claude": [
       {
-        "memory_mib": 138.4,
-        "startup_cpu_s": 1.05,
-        "idle_cpu_percent": 0.1833,
-        "total_memory_mib": 351.7,
-        "typing_cpu_s": 0.34,
-        "key_p95_ms": 4.82
+        "memory_mib": 137.4,
+        "startup_cpu_s": 1.077627,
+        "idle_cpu_percent": 0.141332,
+        "idle_cpu_ms": 254.428,
+        "idle_minute_cpu_ms": [
+          113.845,
+          89.504,
+          51.08
+        ],
+        "idle_elapsed_s": 180.02176,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 349.8,
+        "typing_cpu_s": 0.317064,
+        "key_p50_ms": 3.45,
+        "key_p95_ms": 4.75
       },
       {
-        "memory_mib": 139.1,
-        "startup_cpu_s": 1.1,
-        "idle_cpu_percent": 0.1833,
-        "total_memory_mib": 352.1,
-        "typing_cpu_s": 0.31,
-        "key_p95_ms": 3.84
+        "memory_mib": 137.8,
+        "startup_cpu_s": 1.065889,
+        "idle_cpu_percent": 0.141123,
+        "idle_cpu_ms": 254.05,
+        "idle_minute_cpu_ms": [
+          114.506,
+          88.664,
+          50.881
+        ],
+        "idle_elapsed_s": 180.019939,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 349.2,
+        "typing_cpu_s": 0.311688,
+        "key_p50_ms": 3.44,
+        "key_p95_ms": 3.67
       },
       {
-        "memory_mib": 139.7,
-        "startup_cpu_s": 1.11,
-        "idle_cpu_percent": 0.1833,
-        "total_memory_mib": 352.2,
-        "typing_cpu_s": 0.32,
-        "key_p95_ms": 3.68
+        "memory_mib": 137.7,
+        "startup_cpu_s": 1.082984,
+        "idle_cpu_percent": 0.145485,
+        "idle_cpu_ms": 261.903,
+        "idle_minute_cpu_ms": [
+          122.967,
+          89.387,
+          49.549
+        ],
+        "idle_elapsed_s": 180.020895,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 349.9,
+        "typing_cpu_s": 0.316464,
+        "key_p50_ms": 3.41,
+        "key_p95_ms": 3.75
       }
     ],
     "pi": [
       {
-        "memory_mib": 135.9,
-        "startup_cpu_s": 0.85,
-        "idle_cpu_percent": 0.0,
-        "total_memory_mib": 694.2,
-        "typing_cpu_s": 0.14,
-        "key_p95_ms": 3.85
+        "memory_mib": 122.6,
+        "startup_cpu_s": 0.887363,
+        "idle_cpu_percent": 0.068606,
+        "idle_cpu_ms": 123.504,
+        "idle_minute_cpu_ms": [
+          0.798,
+          122.033,
+          0.673
+        ],
+        "idle_elapsed_s": 180.020458,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 697.2,
+        "typing_cpu_s": 0.15241,
+        "key_p50_ms": 3.41,
+        "key_p95_ms": 3.87
       },
       {
-        "memory_mib": 137.9,
-        "startup_cpu_s": 0.83,
-        "idle_cpu_percent": 0.0,
-        "total_memory_mib": 698.0,
-        "typing_cpu_s": 0.15,
-        "key_p95_ms": 3.92
+        "memory_mib": 121.1,
+        "startup_cpu_s": 0.871586,
+        "idle_cpu_percent": 0.07092,
+        "idle_cpu_ms": 127.67,
+        "idle_minute_cpu_ms": [
+          0.785,
+          126.195,
+          0.691
+        ],
+        "idle_elapsed_s": 180.019617,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 694.5,
+        "typing_cpu_s": 0.139068,
+        "key_p50_ms": 2.32,
+        "key_p95_ms": 3.95
       },
       {
-        "memory_mib": 137.4,
-        "startup_cpu_s": 0.82,
-        "idle_cpu_percent": 0.0,
-        "total_memory_mib": 697.0,
-        "typing_cpu_s": 0.15,
-        "key_p95_ms": 3.84
+        "memory_mib": 121.3,
+        "startup_cpu_s": 0.900943,
+        "idle_cpu_percent": 0.075329,
+        "idle_cpu_ms": 135.609,
+        "idle_minute_cpu_ms": [
+          0.769,
+          134.191,
+          0.65
+        ],
+        "idle_elapsed_s": 180.022234,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 693.9,
+        "typing_cpu_s": 0.153335,
+        "key_p50_ms": 3.39,
+        "key_p95_ms": 3.88
       }
     ],
     "opencode": [
       {
-        "memory_mib": 350.0,
-        "startup_cpu_s": 5.59,
-        "idle_cpu_percent": 1.0167,
-        "total_memory_mib": 1002.2,
-        "typing_cpu_s": 1.05,
-        "key_p95_ms": 10.93
+        "memory_mib": 327.1,
+        "startup_cpu_s": 5.62279,
+        "idle_cpu_percent": 0.969276,
+        "idle_cpu_ms": 1744.913,
+        "idle_minute_cpu_ms": [
+          583.155,
+          773.62,
+          388.138
+        ],
+        "idle_elapsed_s": 180.022342,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 1002.8,
+        "typing_cpu_s": 1.15706,
+        "key_p50_ms": 8.92,
+        "key_p95_ms": 11.96
       },
       {
-        "memory_mib": 350.2,
-        "startup_cpu_s": 5.55,
-        "idle_cpu_percent": 0.9833,
-        "total_memory_mib": 1003.7,
-        "typing_cpu_s": 1.06,
-        "key_p95_ms": 11.95
+        "memory_mib": 328.8,
+        "startup_cpu_s": 5.51295,
+        "idle_cpu_percent": 1.006247,
+        "idle_cpu_ms": 1811.471,
+        "idle_minute_cpu_ms": [
+          598.576,
+          786.325,
+          426.571
+        ],
+        "idle_elapsed_s": 180.022456,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 998.9,
+        "typing_cpu_s": 1.149883,
+        "key_p50_ms": 8.93,
+        "key_p95_ms": 10.94
       },
       {
-        "memory_mib": 350.0,
-        "startup_cpu_s": 5.48,
-        "idle_cpu_percent": 0.9667,
-        "total_memory_mib": 1003.4,
-        "typing_cpu_s": 1.04,
-        "key_p95_ms": 11.03
+        "memory_mib": 327.7,
+        "startup_cpu_s": 5.448084,
+        "idle_cpu_percent": 1.013197,
+        "idle_cpu_ms": 1823.988,
+        "idle_minute_cpu_ms": [
+          570.915,
+          812.087,
+          440.986
+        ],
+        "idle_elapsed_s": 180.023075,
+        "idle_reaped_ticks": 0,
+        "total_memory_mib": 997.8,
+        "typing_cpu_s": 1.141616,
+        "key_p50_ms": 8.92,
+        "key_p95_ms": 11.93
       }
     ]
   }
