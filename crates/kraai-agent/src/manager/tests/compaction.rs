@@ -954,15 +954,40 @@ async fn the_context_size_after_a_compaction_outlives_the_recent_history() {
         exchange(&manager, &session, reported).await;
         let boundary = exchange(&manager, &session, reported).await;
         assert_eq!(used(&manager, &session).await, reported);
-        compact_at(&store, &session, &boundary, &[], 7).await;
+        let kept = exchange(&manager, &session, reported).await;
+        compact_at(&store, &session, &boundary, &[&kept], 7).await;
         assert_eq!(used(&manager, &session).await, Some(7));
-        for _ in 0..SNAPSHOT_HISTORY_LIMIT / 2 + 1 {
-            exchange(&manager, &session, None).await;
-        }
+        unreported_exchanges(&manager, &session).await;
         assert_eq!(used(&manager, &session).await, Some(7));
         exchange(&manager, &session, Some(50)).await;
         assert_eq!(used(&manager, &session).await, Some(50));
+        unreported_exchanges(&manager, &session).await;
+        assert_eq!(used(&manager, &session).await, Some(50));
     }
+    cleanup_dir(data_dir).await;
+}
+
+async fn unreported_exchanges(manager: &AgentManager, session: &SessionId) {
+    for _ in 0..SNAPSHOT_HISTORY_LIMIT / 2 + 1 {
+        exchange(manager, session, None).await;
+    }
+}
+
+#[tokio::test]
+async fn a_captured_snapshot_outlives_the_session() {
+    let (manager, data_dir) = test_manager().await;
+    let store = SqliteCompactionStore::new(&data_dir);
+    let session = manager.create_session().await.unwrap();
+    let boundary = exchange(&manager, &session, Some(100)).await;
+    compact_at(&store, &session, &boundary, &[], 7).await;
+    unreported_exchanges(&manager, &session).await;
+    let snapshot = manager.capture_session_snapshot(&session).await.unwrap();
+    manager.delete_session(&session).await.unwrap();
+    let usage = snapshot.load().await.unwrap().context_usage;
+    assert_eq!(
+        usage.map(|usage| usage.usage.used_context_tokens()),
+        Some(7)
+    );
     cleanup_dir(data_dir).await;
 }
 

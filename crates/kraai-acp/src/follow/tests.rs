@@ -712,7 +712,7 @@ async fn a_failed_turn_reports_the_error_and_goes_on_with_the_steering_message()
 
 #[tokio::test]
 async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes() {
-    for lagged in [false, true] {
+    for (lagged, reloaded) in [(false, false), (true, false), (false, true)] {
         let fixture = Fixture::new(vec![
             Reply::Script("# timeout=10min permissions=no-sandbox\nprint 'must-not-run'"),
             Reply::Text("resumed"),
@@ -766,6 +766,10 @@ async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes(
         fixture.queued(1).await;
         assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
         fixture.prompt("/compact").await.unwrap_err();
+        if reloaded {
+            fixture.session.take_follower().unwrap().stop().await;
+            fixture.follow();
+        }
 
         tokio::fs::remove_file(&instructions).await.unwrap();
         let response = kraai_test_support::hang_guard(fixture.prompt("next"))
@@ -774,8 +778,8 @@ async fn a_steering_prompt_ends_when_the_runtime_stops_and_the_next_one_resumes(
             .unwrap();
         assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
         assert_eq!(fixture.updates("agent_message_chunk", "resumed"), 1);
-        for own in ["first", "steer", "next"] {
-            assert_eq!(fixture.updates("user_message_chunk", own), 0);
+        for (own, shown) in [("first", 0), ("steer", usize::from(reloaded)), ("next", 0)] {
+            assert_eq!(fixture.updates("user_message_chunk", own), shown);
         }
         fixture.runtime.shutdown().await.unwrap();
     }

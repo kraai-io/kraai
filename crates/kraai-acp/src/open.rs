@@ -193,7 +193,7 @@ impl Server {
                 .map_err(error::runtime)?;
         }
         let config = config::options(&self.runtime, &id).await?;
-        if snapshot.read_only || snapshot.session.is_running || snapshot.queued_messages > 0 {
+        if snapshot.read_only || snapshot.session.is_running {
             session.defer_mcp(Some(mcp));
         } else {
             self.runtime

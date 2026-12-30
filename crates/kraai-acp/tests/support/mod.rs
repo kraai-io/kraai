@@ -315,6 +315,19 @@ supports_images = true
         options: &[&str],
     ) {
         self.stop().await;
+        self.start_with_options(provider, model, options);
+    }
+
+    pub fn start(&mut self) {
+        self.start_with_options(Some("mock"), Some("mock-model"), &[]);
+    }
+
+    fn start_with_options(
+        &mut self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        options: &[&str],
+    ) {
         let (child, input, output) = Self::spawn(self.root.path(), provider, model, options, &[]);
         self.child = child;
         self.input = Some(input);

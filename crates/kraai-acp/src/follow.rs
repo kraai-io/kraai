@@ -265,18 +265,27 @@ impl Follower {
         model: Model,
         token: &CancellationToken,
     ) -> Result<Work> {
-        let stream = self
+        let started = self
             .runtime
             .start_content_cancellable(
                 self.render.session_id.clone(),
                 message.clone(),
-                model.model,
-                model.provider,
-                model.options,
+                model.model.clone(),
+                model.provider.clone(),
+                model.options.clone(),
                 token.clone(),
             )
-            .await
-            .map_err(error::runtime)?;
+            .await;
+        let stream = match started {
+            Ok(stream) => stream,
+            Err(error)
+                if error.kind == RuntimeErrorKind::Conflict
+                    && queue_stopped(&self.runtime, &self.render.session_id).await? =>
+            {
+                return self.steer(message, model, token).await;
+            }
+            Err(error) => return Err(error::runtime(error)),
+        };
         self.sent.push(message);
         Ok(Work::Turn {
             stream,

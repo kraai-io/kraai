@@ -184,16 +184,18 @@ impl SessionSnapshotReader {
             cursor.clone_from(&message.parent_id);
         }
         if context_usage.is_none() {
-            let sized = self
-                .compacted
-                .as_ref()
-                .is_some_and(|compacted| compacted.context_tokens.is_some());
-            context_usage = if sized {
-                let mut older = HistoryCursor::new(self.messages.as_ref(), cursor);
-                latest_usage(&mut older, self.compacted.as_ref()).await?
-            } else {
-                self.older.iter().find_map(outline_context_usage)
-            };
+            let reported = self
+                .older
+                .iter()
+                .find_map(|message| Some((&message.id, outline_context_usage(message)?)));
+            let compacted = self.compacted.as_ref().filter(|compacted| {
+                reported.as_ref().is_none_or(|(id, _)| {
+                    **id <= compacted.covered_through || compacted.superseded_usage.contains(id)
+                })
+            });
+            context_usage = compacted
+                .and_then(compacted_usage)
+                .or_else(|| reported.map(|(_, usage)| usage));
         }
 
         let mut requests = self.requests;
@@ -277,24 +279,28 @@ fn usage_at(
     compacted: Option<&CompactedContext>,
 ) -> Option<SessionContextUsage> {
     if let Some(compacted) = compacted
-        && let Some(input_tokens) = compacted.context_tokens
+        && let Some(usage) = compacted_usage(compacted)
     {
         if compacted.covered_through == message.id {
-            return Some(SessionContextUsage {
-                provider_id: compacted.provider_id.clone(),
-                model_id: compacted.model_id.clone(),
-                max_context: compacted.max_context,
-                usage: TokenUsage {
-                    input_tokens,
-                    ..Default::default()
-                },
-            });
+            return Some(usage);
         }
         if compacted.superseded_usage.contains(&message.id) {
             return None;
         }
     }
     message_context_usage(message)
+}
+
+fn compacted_usage(compacted: &CompactedContext) -> Option<SessionContextUsage> {
+    Some(SessionContextUsage {
+        provider_id: compacted.provider_id.clone(),
+        model_id: compacted.model_id.clone(),
+        max_context: compacted.max_context,
+        usage: TokenUsage {
+            input_tokens: compacted.context_tokens?,
+            ..Default::default()
+        },
+    })
 }
 
 pub(super) fn message_context_usage(message: &Message) -> Option<SessionContextUsage> {

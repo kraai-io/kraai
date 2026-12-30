@@ -235,15 +235,9 @@ impl SessionActor {
     }
 
     pub(super) async fn set_mcp_servers(&mut self, config: kraai_mcp::McpConfig) -> Result<()> {
-        if !matches!(self.state, TurnState::Idle)
-            || self
-                .runtime
-                .session_store
-                .has_queued_messages(&self.session_id)
-                .await?
-        {
+        if !matches!(self.state, TurnState::Idle) {
             return Err(eyre!(DomainError::conflict(
-                "Cannot change MCP servers while the session has pending work"
+                "Cannot change MCP servers while the session is running a turn"
             )));
         }
         let environment = self.runtime.event_tx.client_environment(&self.session_id);
