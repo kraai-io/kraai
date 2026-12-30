@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +21,7 @@ mod server;
 pub(crate) const ARGUMENT: &str = "--internal-kraai-server";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FRAME: usize = 256 * 1024 * 1024;
-const PROTOCOL: u32 = 5;
+const PROTOCOL: u32 = 6;
 
 pub(crate) struct ClientOptions {
     pub(crate) open_sessions_only: bool,
@@ -50,16 +50,16 @@ struct Hello {
     environment: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct Interest {
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SubscriptionUpdate {
     pub(crate) global: bool,
     pub(crate) config: bool,
-    pub(crate) sessions: BTreeSet<SessionId>,
+    pub(crate) session_changes: BTreeMap<SessionId, bool>,
 }
 
 #[derive(Serialize, Deserialize)]
 enum Incoming {
-    Subscribe(Interest),
+    Subscribe(SubscriptionUpdate),
     Request(u64, Request),
     Cancel(u64),
     Disconnect,

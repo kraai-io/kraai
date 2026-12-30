@@ -90,3 +90,20 @@ fn no_key_and_no_environment_variable_sends_no_authorization() {
         assert_eq!(authorization(config(entries)), None);
     }
 }
+
+#[test]
+fn model_list_sources_distinguish_accounts_workspaces_and_endpoints() {
+    let source = |key: &str, workspace: &str, url: &str| {
+        let auth =
+            ApiKeyAuth::resolve(&config(&[("api_key", key)]), ApiKeyHeader::XApiKey).unwrap();
+        let workspace = HeaderValue::from_str(workspace).unwrap();
+        auth.model_list_source("mock", url, Some(&workspace))
+    };
+    let original = source("fixture-key", "work", "one");
+    assert_eq!(original, source("fixture-key", "work", "one"));
+    assert_ne!(original, source("rotated", "work", "one"));
+    assert_ne!(original, source("fixture-key", "home", "one"));
+    assert_ne!(original, source("fixture-key", "work", "two"));
+    assert!(!original.contains("fixture-key"));
+    assert!(!original.contains("work"));
+}

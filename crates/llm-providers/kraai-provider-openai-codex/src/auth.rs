@@ -366,6 +366,25 @@ impl OpenAiCodexAuthController {
         Err(io::Error::other(SIGN_IN_REQUIRED_MESSAGE))
     }
 
+    pub(crate) async fn check_attempt(
+        &self,
+        expected: &mut OpenAiCodexRequestAuth,
+    ) -> io::Result<()> {
+        let state = self.inner.state.lock().await;
+        let current = state
+            .auth
+            .as_ref()
+            .ok_or_else(|| io::Error::other(SIGN_IN_REQUIRED_MESSAGE))?;
+        if current.tokens.account_id != expected.account_id {
+            return Err(io::Error::other("OpenAI account changed during request"));
+        }
+        if current.generation != expected.generation {
+            *expected = request_auth(current);
+        }
+        drop(state);
+        Ok(())
+    }
+
     pub async fn refresh_request_auth(
         &self,
         expected_auth: &OpenAiCodexRequestAuth,

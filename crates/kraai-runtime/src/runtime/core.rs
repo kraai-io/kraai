@@ -233,6 +233,7 @@ impl RuntimeCore {
                     self.send_session_report_error(session, error);
                 }
                 self.finish_turn(session).await;
+                self.sessions.refresh_activity(session);
             }
             Err(error) => self.send_session_error(session, error),
             Ok(false) => {}

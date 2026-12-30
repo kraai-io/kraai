@@ -21,6 +21,17 @@ fn respond<T, E: Into<RuntimeError>>(
     let _ = response.send(result.map_err(Into::into));
 }
 
+pub(super) async fn respond_read<T, E: Into<RuntimeError>>(
+    mut response: oneshot::Sender<RuntimeResult<T>>,
+    read: impl Future<Output = std::result::Result<T, E>>,
+) {
+    tokio::select! {
+        biased;
+        () = response.closed() => {}
+        result = read => respond(response, result),
+    }
+}
+
 impl RuntimeCore {
     fn provider_auth(
         &self,
@@ -400,7 +411,7 @@ impl RuntimeCore {
                 let _ = response.send(result);
             }
             Command::ReadImage { image, response } => {
-                respond(response, self.image_store.read(&image).await);
+                respond_read(response, self.image_store.read(&image)).await;
             }
             Command::LoadSession {
                 session_id,
@@ -444,7 +455,7 @@ impl RuntimeCore {
                 respond(response, closed);
             }
             Command::ListSessions { response } => {
-                let result = async {
+                respond_read(response, async {
                     let agent = &self.agent_manager;
                     let sessions = agent.list_sessions().await?;
                     let streaming_sessions = agent.streaming_session_ids().await;
@@ -480,13 +491,11 @@ impl RuntimeCore {
                             || session.waiting_for_approval
                     });
                     Ok::<_, RuntimeError>(sessions)
-                }
+                })
                 .await;
-                respond(response, result);
             }
             Command::ListUserInputHistory { limit, response } => {
-                let history = self.agent_manager.list_user_input_history(limit).await;
-                respond(response, history);
+                respond_read(response, self.agent_manager.list_user_input_history(limit)).await;
             }
             Command::GetWorkspaceState {
                 session_id,
@@ -534,7 +543,7 @@ impl RuntimeCore {
                 from,
                 limit,
                 response,
-            } => respond(response, self.history_page(&session_id, from, limit).await),
+            } => respond_read(response, self.history_page(&session_id, from, limit)).await,
             Command::GetSessionContextUsage {
                 session_id,
                 response,

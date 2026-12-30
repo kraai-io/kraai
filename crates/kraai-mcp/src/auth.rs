@@ -46,19 +46,14 @@ struct Attempt {
     task: tokio::task::JoinHandle<()>,
 }
 
-#[derive(Default)]
-struct Control {
-    attempt: Option<Attempt>,
-    stopped: bool,
-}
-
 pub(crate) struct Auth {
     url: String,
     config: OAuthConfig,
     root: Option<Arc<Storage>>,
     filename: String,
     server: Weak<Server>,
-    control: Mutex<Control>,
+    attempt: Mutex<Option<Attempt>>,
+    stopping: CancellationToken,
     status: Mutex<McpAuthStatus>,
     events: broadcast::Sender<McpAuthStatus>,
     token_tasks: tokio_util::task::TaskTracker,
@@ -88,7 +83,8 @@ impl Auth {
             root,
             filename: format!("{key}.json"),
             server,
-            control: Mutex::default(),
+            attempt: Mutex::default(),
+            stopping: CancellationToken::new(),
             status: Mutex::new(McpAuthStatus {
                 server: name,
                 sequence: 0,
@@ -106,8 +102,12 @@ impl Auth {
             .root
             .as_ref()
             .ok_or("MCP OAuth credential storage is not configured")?;
-        FileStore::current(root.path().join(&self.filename), root.clone())
-            .map_err(|error| error.to_string())
+        FileStore::current(
+            root.path().join(&self.filename),
+            root.clone(),
+            self.stopping.clone(),
+        )
+        .map_err(|error| error.to_string())
     }
 
     async fn publish(&self, state: McpAuthState, error: Option<String>) -> McpAuthStatus {
@@ -138,8 +138,8 @@ impl Auth {
         status.clone()
     }
 
-    async fn stop_attempt(control: &mut Control) {
-        if let Some(attempt) = control.attempt.take() {
+    async fn stop_attempt(attempt: &mut Option<Attempt>) {
+        if let Some(attempt) = attempt.take() {
             attempt.cancellation.cancel();
             let _ = attempt.task.await;
         }
@@ -151,11 +151,11 @@ impl Auth {
                 "MCP OAuth credential storage is not configured",
             ));
         }
-        let mut control = self.control.lock().await;
-        if control.stopped {
+        let mut attempt = self.attempt.lock().await;
+        if self.stopping.is_cancelled() {
             return Err(String::from("MCP manager is shutting down"));
         }
-        Self::stop_attempt(&mut control).await;
+        Self::stop_attempt(&mut attempt).await;
         let status = self.publish(McpAuthState::Starting, None).await;
         let cancellation = CancellationToken::new();
         let signal = cancellation.clone();
@@ -183,8 +183,8 @@ impl Auth {
                 () = work => {},
             }
         });
-        control.attempt = Some(Attempt { cancellation, task });
-        drop(control);
+        *attempt = Some(Attempt { cancellation, task });
+        drop(attempt);
         Ok(status)
     }
 
@@ -214,12 +214,11 @@ impl Auth {
     }
 
     pub(crate) async fn cancel(&self, logout: bool) -> Result<McpAuthStatus, String> {
-        let mut control = self.control.lock().await;
-        let pending = control
-            .attempt
+        let mut attempt = self.attempt.lock().await;
+        let pending = attempt
             .as_ref()
             .is_some_and(|attempt| !attempt.task.is_finished());
-        Self::stop_attempt(&mut control).await;
+        Self::stop_attempt(&mut attempt).await;
         let status = if logout || pending {
             self.store()?
                 .reset()
@@ -232,19 +231,20 @@ impl Auth {
         } else {
             self.status().await
         };
-        drop(control);
+        drop(attempt);
         Ok(status)
     }
 
-    pub(crate) async fn shutdown(&self) {
-        let mut control = self.control.lock().await;
-        control.stopped = true;
-        Self::stop_attempt(&mut control).await;
+    pub(crate) async fn shutdown(&self, close: impl Future<Output = ()> + Send) {
+        self.stopping.cancel();
+        let mut attempt = self.attempt.lock().await;
+        Self::stop_attempt(&mut attempt).await;
+        close.await;
         if let Ok(mut stopped) = self.token_gate.lock() {
             *stopped = true;
         }
         self.token_tasks.close();
-        drop(control);
+        drop(attempt);
         self.token_tasks.wait().await;
     }
 

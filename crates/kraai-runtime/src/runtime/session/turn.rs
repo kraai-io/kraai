@@ -24,7 +24,7 @@ enum PrepareRequest {
 }
 
 impl SessionActor {
-    pub(super) async fn send(
+    pub(in crate::runtime) async fn send(
         &mut self,
         message: MessageContent,
         selection: ModelSelection,
@@ -103,10 +103,11 @@ impl SessionActor {
             match position {
                 Ok(position) => {
                     self.runtime.event_tx.clear_outcome(&self.session_id);
-                    let _ = response.send(Ok(SubmitMessageOutcome::Queued { position }));
                     if !busy {
                         self.drain().await;
+                        self.publish_state();
                     }
+                    let _ = response.send(Ok(SubmitMessageOutcome::Queued { position }));
                 }
                 Err(error) => {
                     let _ = response.send(Err(RuntimeError::from(error)));

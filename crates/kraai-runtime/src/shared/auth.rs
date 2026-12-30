@@ -62,7 +62,7 @@ pub(super) async fn authenticate(root: &Path, stream: &mut Stream) -> Result<()>
     let version = stream.read_u32().await?;
     ensure!(
         version == PROTOCOL,
-        "Incompatible Kraai server. Close all Kraai clients and restart."
+        "Incompatible Kraai server protocol {version}, expected {PROTOCOL}. Finish active turns, then close all Kraai clients and restart with the same version."
     );
     let key = Key::load(root).await?;
     let mut server = [0; 32];

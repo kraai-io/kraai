@@ -18,6 +18,13 @@ async fn loads_registered_provider_config() {
         ProviderId::new("active"),
         Box::new(MockProvider::new("active")),
     );
+    let old = Arc::downgrade(
+        &manager
+            .providers
+            .get(&ProviderId::new("active"))
+            .unwrap()
+            .cooldown,
+    );
     let snapshot = manager.clone();
     manager
         .load_config(
@@ -36,6 +43,8 @@ async fn loads_registered_provider_config() {
 
     assert_eq!(manager.list_providers(), vec![ProviderId::new("mock")]);
     assert_eq!(snapshot.list_providers(), vec![ProviderId::new("active")]);
+    drop(snapshot);
+    assert!(old.upgrade().is_none());
 }
 
 #[test]
@@ -297,4 +306,23 @@ async fn reloading_providers_keeps_the_settled_model_catalog() {
         );
         assert!(manager.model_catalog_ready().now_or_never().is_some());
     }
+}
+
+#[test]
+fn cooldowns_follow_the_provider_source_across_reload() {
+    let id = ProviderId::new("shared");
+    let mut manager = ProviderManager::new();
+    manager.register_provider(id.clone(), Box::new(MockProvider::new("original")));
+    let before = manager.clone();
+    let previous = &before.providers.get(&id).unwrap().cooldown;
+    manager.register_provider(id.clone(), Box::new(MockProvider::new("original")));
+    assert!(Arc::ptr_eq(
+        previous,
+        &manager.providers.get(&id).unwrap().cooldown
+    ));
+    manager.register_provider(id.clone(), Box::new(MockProvider::new("replacement")));
+    assert!(!Arc::ptr_eq(
+        previous,
+        &manager.providers.get(&id).unwrap().cooldown
+    ));
 }

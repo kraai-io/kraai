@@ -100,8 +100,20 @@ async fn large_saves_keep_their_place_between_stream_deltas() {
 
 #[tokio::test]
 async fn a_linked_batch_rolls_back_when_an_id_conflicts_with_replayed_content() {
-    let directory = tempfile::tempdir().unwrap();
-    let (writer, message) = start(directory.path()).await;
+    for exclusive in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (writer, message) = start(directory.path()).await;
+        if exclusive {
+            writer.sessions().sqlite_database().close().await.unwrap();
+            let writer = Persistence::open_exclusive(directory.path()).await.unwrap();
+            conflicting_batch(&writer, message).await;
+        } else {
+            conflicting_batch(&writer, message).await;
+        }
+    }
+}
+
+async fn conflicting_batch(writer: &Persistence, message: Message) {
     let messages = writer.messages();
     messages
         .append_stream_deltas(&message.id, 0, &[text("streamed")])
@@ -342,4 +354,52 @@ async fn existing_streams_get_a_prefix_on_upgrade() {
         .await
         .unwrap();
     check(&reader, &message, 1).await;
+}
+
+#[tokio::test]
+async fn exclusive_appends_count_every_record_and_tip_updates_clear_older_deltas() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Persistence::open_exclusive(directory.path()).await.unwrap();
+    let seed = crate::tests::session("chat");
+    let id = &seed.id;
+    store.sessions().save(&seed).await.unwrap();
+    let revision = async || {
+        store
+            .sessions()
+            .observe(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision
+    };
+    let before = revision().await;
+    let messages = (0..3)
+        .map(|index| crate::NewMessage {
+            id: MessageId::new(format!("m{index}")),
+            content: ConversationItem::Assistant { items: Vec::new() },
+            status: MessageStatus::Streaming {
+                stream_id: StreamId::new("stream"),
+            },
+            agent_profile_id: None,
+            generation: None,
+        })
+        .collect();
+    let mut batch = store
+        .conversations()
+        .append_messages(id, None, messages, None, None)
+        .await
+        .unwrap();
+    assert_eq!(revision().await, before + 4);
+    let mut tip = batch.messages.pop().unwrap();
+    store
+        .messages()
+        .append_stream_deltas(&tip.id, 0, &[text("partial")])
+        .await
+        .unwrap();
+    let before = revision().await;
+    text("new").apply(&mut tip).unwrap();
+    store.messages().save(&tip).await.unwrap();
+    assert_eq!(revision().await, before + 1);
+    let saved = store.messages().get(&tip.id).await.unwrap().unwrap();
+    assert_eq!(saved.display_text(), "new");
 }

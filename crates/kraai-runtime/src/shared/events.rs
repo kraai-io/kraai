@@ -6,7 +6,7 @@ use kraai_types::SessionId;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::{Interest, Outgoing};
+use super::{Outgoing, SubscriptionUpdate};
 use crate::{Event, RuntimeEvent};
 
 const QUEUE_BUDGET: usize = 32 * 1024 * 1024;
@@ -100,23 +100,21 @@ pub(crate) struct Routes {
     opened: BTreeMap<u64, BTreeSet<SessionId>>,
     config: Targets,
     scoped: BTreeMap<SessionId, Targets>,
-    clients: BTreeMap<u64, (Interest, Arc<Sink>)>,
+    sessions: BTreeMap<u64, BTreeSet<SessionId>>,
 }
 
 impl Routes {
     pub(crate) fn is_empty(&self) -> bool {
-        self.clients.is_empty()
+        self.global.is_empty() && self.config.is_empty() && self.scoped.is_empty()
     }
 
     pub(crate) fn remove(&mut self, id: u64) {
         self.opened.remove(&id);
         self.global.remove(&id);
         self.config.remove(&id);
-        if let Some((previous, _)) = self.clients.remove(&id)
-            && !previous.global
-        {
-            for session in previous.sessions {
-                self.remove_scope(id, &session);
+        if let Some(sessions) = self.sessions.remove(&id) {
+            for session in sessions {
+                Self::remove_scope(&mut self.scoped, id, &session);
             }
         }
     }
@@ -131,72 +129,56 @@ impl Routes {
         }
     }
 
-    fn remove_scope(&mut self, id: u64, session: &SessionId) {
-        if let Some(targets) = self.scoped.get_mut(session) {
+    fn remove_scope(scoped: &mut BTreeMap<SessionId, Targets>, id: u64, session: &SessionId) {
+        if let Some(targets) = scoped.get_mut(session) {
             targets.remove(&id);
             if targets.is_empty() {
-                self.scoped.remove(session);
+                scoped.remove(session);
             }
         }
     }
 
-    pub(crate) fn register(&mut self, id: u64, interest: Interest, sink: Arc<Sink>) {
+    pub(crate) fn register(&mut self, id: u64, update: SubscriptionUpdate, sink: &Arc<Sink>) {
         if sink.open_sessions_only {
             self.opened.entry(id).or_default();
         }
-        let previous = self.clients.remove(&id);
-        if interest.global {
+        if update.global {
             self.global.insert(id, sink.clone());
         } else {
             self.global.remove(&id);
         }
-        if interest.config && !interest.global {
+        if update.config && !update.global {
             self.config.insert(id, sink.clone());
         } else {
             self.config.remove(&id);
         }
-        let empty = BTreeSet::new();
-        let old = match &previous {
-            Some((old, _)) if !old.global => &old.sessions,
-            _ => &empty,
-        };
-        let new = if interest.global {
-            &empty
-        } else {
-            &interest.sessions
-        };
-        for session in old.difference(new) {
-            self.remove_scope(id, session);
+        let sessions = self.sessions.entry(id).or_default();
+        for (session, subscribed) in update.session_changes {
+            if subscribed {
+                sessions.insert(session.clone());
+                self.scoped
+                    .entry(session)
+                    .or_default()
+                    .insert(id, sink.clone());
+            } else {
+                sessions.remove(&session);
+                Self::remove_scope(&mut self.scoped, id, &session);
+            }
         }
-        let retained = if previous
-            .as_ref()
-            .is_some_and(|(_, old)| Arc::ptr_eq(old, &sink))
-        {
-            old
-        } else {
-            &empty
-        };
-        for session in new.difference(retained) {
-            self.scoped
-                .entry(session.clone())
-                .or_default()
-                .insert(id, sink.clone());
-        }
-        self.clients.insert(id, (interest, sink));
     }
 
     pub(crate) fn watches(&self, session: &SessionId) -> bool {
-        self.scoped.contains_key(session)
+        self.scoped
+            .get(session)
+            .is_some_and(|targets| targets.keys().any(|id| !self.global.contains_key(id)))
     }
 
     pub(crate) fn approval(&self, owner: u64, event: &Arc<RuntimeEvent>) {
-        if let Some((interest, sink)) = self.clients.get(&owner)
-            && (interest.global
-                || event
-                    .event
-                    .session_id()
-                    .is_some_and(|id| interest.sessions.contains(id)))
-        {
+        let target = self.global.get(&owner).or_else(|| {
+            let session = event.event.session_id()?;
+            self.scoped.get(session)?.get(&owner)
+        });
+        if let Some(sink) = target {
             sink.send(event);
         }
     }
@@ -207,7 +189,7 @@ impl Routes {
         except: Option<u64>,
         is_owner: impl Fn(u64, &SessionId) -> bool,
     ) {
-        if self.clients.is_empty() {
+        if self.is_empty() {
             return;
         }
         let cost = std::cell::LazyCell::new(|| cost::event_cost(event));
@@ -226,9 +208,9 @@ impl Routes {
                 && !opened.contains(session)
                 && !is_owner(*id, session)
                 && !self
-                    .clients
+                    .sessions
                     .get(id)
-                    .is_some_and(|(interest, _)| interest.sessions.contains(session))
+                    .is_some_and(|sessions| sessions.contains(session))
             {
                 continue;
             }
@@ -241,7 +223,7 @@ impl Routes {
         };
         if let Some(targets) = targets {
             for (id, sink) in targets {
-                if Some(*id) != except {
+                if Some(*id) != except && !self.global.contains_key(id) {
                     sink.send_with_cost(event, *cost);
                 }
             }

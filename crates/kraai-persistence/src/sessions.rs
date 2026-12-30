@@ -146,7 +146,7 @@ impl SqliteSessionStore {
                 ensure!(crate::database::read_record::<Message>(transaction, "message", tip.as_str())?.is_some(),
                     "Cannot link missing message {tip}");
             }
-            save_session(transaction, &session)?;
+            save_session(transaction, &session, 0)?;
             if !require_message && current.is_some_and(|current| current.tip_id != session.tip_id) {
                 crate::compaction::delete_outside_history(transaction, &session.id)?;
             }
@@ -193,10 +193,14 @@ pub(crate) fn read_session(connection: &Connection, id: &SessionId) -> Result<Op
     .transpose()
 }
 
-pub(crate) fn save_session(connection: &Connection, session: &SessionMeta) -> Result<()> {
+pub(crate) fn save_session(
+    connection: &Connection,
+    session: &SessionMeta,
+    fresh_messages: i64,
+) -> Result<()> {
     connection.prepare_cached("INSERT INTO sessions(id, data, tip_id, revision, metadata_revision) VALUES (?1, ?2, ?3, 1, 1)
-        ON CONFLICT(id) DO UPDATE SET data = excluded.data, tip_id = excluded.tip_id, revision = sessions.revision + 1, metadata_revision = sessions.metadata_revision + 1")?
-        .execute(params![session.id.as_str(), serde_json::to_string(session)?, session.tip_id.as_ref().map(MessageId::as_str)])?;
+        ON CONFLICT(id) DO UPDATE SET data = excluded.data, tip_id = excluded.tip_id, revision = sessions.revision + 1 + ?4, metadata_revision = sessions.metadata_revision + 1")?
+        .execute(params![session.id.as_str(), serde_json::to_string(session)?, session.tip_id.as_ref().map(MessageId::as_str), fresh_messages])?;
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -10,6 +10,7 @@ use kraai_provider_core::{
 use kraai_types::ProviderId;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use tracing::{error, info, warn};
 
 use crate::messages::normalize_conversation;
@@ -145,9 +146,9 @@ pub(crate) fn reasoning_is_opaque(payload: &Value) -> bool {
 /// A replayed thinking block, identified by its signature and a digest of the system prompt,
 /// tools and non-thinking content before it. Thinking blocks stay out of the digest so that
 /// removing one leaves the digests of the blocks after it unchanged.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct BoundThinking {
-    signature: String,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct BoundThinking {
+    signature_digest: [u8; 32],
     prefix: u64,
 }
 
@@ -209,7 +210,7 @@ fn thinking_blocks(body: &Value) -> Vec<(usize, usize, BoundThinking)> {
                     index,
                     position,
                     BoundThinking {
-                        signature: signature.to_owned(),
+                        signature_digest: Sha256::digest(signature.as_bytes()).into(),
                         prefix: digest.0.finish(),
                     },
                 )),
@@ -249,20 +250,28 @@ fn remove_blocks(body: &mut Value, positions: &HashSet<(usize, usize)>) {
     });
 }
 
+const STALE_THINKING_CAPACITY: usize = 4096;
+
+#[derive(Default)]
+struct ThinkingCache {
+    blocks: HashSet<BoundThinking>,
+    order: VecDeque<BoundThinking>,
+}
+
 /// Thinking blocks Anthropic discarded, which stay out of requests that put the same content
 /// before them.
 #[derive(Clone, Default)]
-pub(crate) struct StaleThinking(Arc<RwLock<HashSet<BoundThinking>>>);
+pub(crate) struct StaleThinking(Arc<RwLock<ThinkingCache>>);
 
 impl StaleThinking {
     pub fn remove_from(&self, body: &mut Value) {
         let stale = self.0.read().unwrap_or_else(PoisonError::into_inner);
-        if stale.is_empty() {
+        if stale.blocks.is_empty() {
             return;
         }
         let positions = thinking_blocks(body)
             .into_iter()
-            .filter(|(.., block)| stale.contains(block))
+            .filter(|(.., block)| stale.blocks.contains(block))
             .map(|(index, position, _)| (index, position))
             .collect();
         drop(stale);
@@ -285,10 +294,17 @@ impl StaleThinking {
     }
 
     fn extend(&self, blocks: impl IntoIterator<Item = BoundThinking>) {
-        self.0
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(blocks);
+        let mut stale = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        for block in blocks {
+            if stale.blocks.insert(block) {
+                stale.order.push_back(block);
+                if stale.order.len() > STALE_THINKING_CAPACITY
+                    && let Some(oldest) = stale.order.pop_front()
+                {
+                    stale.blocks.remove(&oldest);
+                }
+            }
+        }
     }
 }
 
@@ -317,7 +333,7 @@ impl ThinkingDrops {
                     && entry.get("reason").and_then(Value::as_str)
                         == Some("prefix_binding_mismatch")
             })
-            .filter_map(|entry| self.sent.get(entry.get("path")?.as_str()?).cloned())
+            .filter_map(|entry| self.sent.get(entry.get("path")?.as_str()?).copied())
             .collect::<Vec<_>>();
         if !dropped.is_empty() {
             info!(

@@ -1,13 +1,18 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use color_eyre::eyre::Result;
-use kraai_types::{MessageId, MessageStatus, RequestUsage, SessionId};
+use kraai_types::{
+    MessageId, MessageStatus, ModelOptionValue, RequestUsage, SessionId, TokenUsage,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::database::read_record;
 use crate::history::HistoryChain;
 use crate::outline::MessageOutline;
+
+const MAX_SESSIONS: usize = 16;
+const MAX_ESTIMATED_BYTES: usize = 8 * 1024 * 1024;
 
 const USAGE_AFTER: &str = "SELECT rowid, id, data FROM records
     WHERE session_id = ?1 AND kind = 'usage' AND rowid > ?2 ORDER BY rowid";
@@ -16,6 +21,8 @@ const USAGE_AFTER: &str = "SELECT rowid, id, data FROM records
 /// that stopped streaming, or the usage record of its request, so this stays right for as long as
 /// `through` is in the chat.
 struct SettledHistory {
+    session: SessionId,
+    estimated_bytes: usize,
     through: MessageId,
     relevant: Vec<MessageOutline>,
     requests: BTreeMap<MessageId, RequestUsage>,
@@ -33,7 +40,7 @@ struct UsageRow {
 }
 
 #[derive(Default)]
-pub(crate) struct SettledHistories(Mutex<HashMap<SessionId, Arc<SettledHistory>>>);
+pub(crate) struct SettledHistories(Mutex<VecDeque<Arc<SettledHistory>>>);
 
 impl SettledHistories {
     /// Reads the rest of `chain` and the requests of the session, except for what an earlier call
@@ -45,15 +52,19 @@ impl SettledHistories {
         mut chain: HistoryChain<'_>,
     ) -> Result<(Vec<MessageOutline>, BTreeMap<MessageId, RequestUsage>)> {
         let newest = chain.next_id().cloned();
-        let settled = self.current(connection, session)?;
-        let through = settled.as_ref().map(|settled| &settled.through);
+        let cached = self.retained(session);
+        let settled = match cached.as_ref() {
+            Some(entry) if entry.is_current(connection)? => Some(entry),
+            _ => None,
+        };
+        let through = settled.map(|settled| &settled.through);
         let mut older = chain.outlines_before(through)?;
         let settled = settled.filter(|_| chain.next_id().is_some());
 
         let mut requests: BTreeMap<MessageId, RequestUsage> = BTreeMap::new();
         let mut records = HashMap::new();
         let mut last_usage = None;
-        if let Some(settled) = &settled
+        if let Some(settled) = settled
             && let Some(row) = &settled.last_usage
         {
             requests.clone_from(&settled.requests);
@@ -80,7 +91,7 @@ impl SettledHistories {
         }
 
         let newly_older: HashSet<_> = older.iter().map(|message| message.id.clone()).collect();
-        if let Some(settled) = &settled {
+        if let Some(settled) = settled {
             older.extend(settled.relevant.iter().cloned());
         }
         let mut reported = false;
@@ -90,57 +101,164 @@ impl SettledHistories {
                 || is_streaming(message)
                 || (message.generation.is_some() && !requests.contains_key(&message.id))
         });
-        if !newly_older.is_empty()
+        let next = if !newly_older.is_empty()
             && !older.iter().any(is_streaming)
             && let Some(through) = newest
         {
-            let is_settled = |id: &MessageId| {
-                newly_older.contains(id)
-                    || settled
-                        .as_ref()
-                        .is_some_and(|settled| settled.requests.contains_key(id))
-            };
-            let (settled, unsettled): (BTreeMap<_, _>, BTreeMap<_, _>) = requests
-                .iter()
-                .map(|(id, request)| (id.clone(), request.clone()))
-                .partition(|(id, _)| is_settled(id));
-            self.lock().insert(
-                session.clone(),
-                Arc::new(SettledHistory {
-                    through,
-                    relevant: older.clone(),
-                    requests: settled,
-                    unsettled: unsettled
-                        .keys()
-                        .filter_map(|id| records.remove(id))
-                        .collect(),
-                    last_usage,
-                }),
-            );
-        }
+            SettledHistory::for_cache(
+                session,
+                through,
+                &older,
+                &requests,
+                records,
+                last_usage,
+                |id| {
+                    newly_older.contains(id)
+                        || settled.is_some_and(|settled| settled.requests.contains_key(id))
+                },
+            )
+            .map(Arc::new)
+        } else {
+            settled.cloned()
+        };
+        self.update(cached.as_ref(), next);
         Ok((older, requests))
     }
 
-    /// Another reader may have seen newer usage than `connection` does, and left out the messages
-    /// it belongs to.
-    fn current(
-        &self,
-        connection: &Connection,
-        session: &SessionId,
-    ) -> Result<Option<Arc<SettledHistory>>> {
-        let settled = self.lock().get(session).cloned();
-        if let Some(settled) = &settled
-            && let Some(row) = &settled.last_usage
-            && !row.is_current(connection)?
-        {
-            return Ok(None);
-        }
-        Ok(settled)
+    fn retained(&self, session: &SessionId) -> Option<Arc<SettledHistory>> {
+        self.lock()
+            .iter()
+            .rev()
+            .find(|entry| &entry.session == session)
+            .cloned()
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<SettledHistory>>> {
+    fn update(&self, cached: Option<&Arc<SettledHistory>>, next: Option<Arc<SettledHistory>>) {
+        if cached.is_none() && next.is_none() {
+            return;
+        }
+        let mut evicted = Vec::new();
+        let mut entries = self.lock();
+        if let Some(previous) = cached {
+            let Some(index) = entries
+                .iter()
+                .rposition(|entry| Arc::ptr_eq(entry, previous))
+            else {
+                return;
+            };
+            entries.remove(index);
+        } else if let Some(next) = &next
+            && entries.iter().any(|entry| entry.session == next.session)
+        {
+            return;
+        }
+        let Some(next) = next else {
+            return;
+        };
+        let mut bytes = next.estimated_bytes
+            + entries
+                .iter()
+                .map(|entry| entry.estimated_bytes)
+                .sum::<usize>();
+        while (entries.len() >= MAX_SESSIONS || bytes > MAX_ESTIMATED_BYTES)
+            && let Some(oldest) = entries.pop_front()
+        {
+            bytes -= oldest.estimated_bytes;
+            evicted.push(oldest);
+        }
+        entries.push_back(next);
+        drop(entries);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, VecDeque<Arc<SettledHistory>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+impl SettledHistory {
+    /// Another reader may have seen newer usage than `connection` does, and left out the messages
+    /// it belongs to.
+    fn is_current(&self, connection: &Connection) -> Result<bool> {
+        match &self.last_usage {
+            Some(row) => row.is_current(connection),
+            None => Ok(true),
+        }
+    }
+
+    fn for_cache(
+        session: &SessionId,
+        through: MessageId,
+        relevant: &[MessageOutline],
+        requests: &BTreeMap<MessageId, RequestUsage>,
+        mut records: HashMap<MessageId, String>,
+        last_usage: Option<UsageRow>,
+        is_settled: impl Fn(&MessageId) -> bool,
+    ) -> Option<Self> {
+        let mut estimated_bytes = size_of::<Self>()
+            + session.as_str().len()
+            + through.as_str().len()
+            + last_usage.as_ref().map_or(0, |row| row.id.len())
+            + relevant.iter().map(outline_bytes).sum::<usize>();
+        if estimated_bytes > MAX_ESTIMATED_BYTES {
+            return None;
+        }
+        let mut settled = BTreeMap::new();
+        let mut unsettled = Vec::new();
+        for (id, request) in requests {
+            if is_settled(id) {
+                estimated_bytes += size_of::<MessageId>()
+                    + id.as_str().len()
+                    + size_of::<RequestUsage>()
+                    + request.provider_id.as_str().len()
+                    + request.model_id.as_str().len()
+                    + usage_bytes(request.usage.as_ref());
+                if estimated_bytes > MAX_ESTIMATED_BYTES {
+                    return None;
+                }
+                settled.insert(id.clone(), request.clone());
+            } else {
+                let record_id = records.remove(id)?;
+                estimated_bytes += size_of::<String>() + record_id.len();
+                if estimated_bytes > MAX_ESTIMATED_BYTES {
+                    return None;
+                }
+                unsettled.push(record_id);
+            }
+        }
+        Some(Self {
+            session: session.clone(),
+            estimated_bytes,
+            through,
+            relevant: relevant.to_vec(),
+            requests: settled,
+            unsettled,
+            last_usage,
+        })
+    }
+}
+
+fn outline_bytes(message: &MessageOutline) -> usize {
+    let mut bytes = size_of::<MessageOutline>()
+        + message.id.as_str().len()
+        + message.parent_id.as_ref().map_or(0, |id| id.as_str().len());
+    if let Some(generation) = &message.generation {
+        bytes += generation.provider_id.as_str().len()
+            + generation.model_id.as_str().len()
+            + usage_bytes(generation.usage.as_ref());
+        for (key, value) in &generation.options {
+            bytes += size_of::<(String, ModelOptionValue)>() + key.len();
+            if let ModelOptionValue::Choice(value) = value {
+                bytes += value.len();
+            }
+        }
+    }
+    bytes
+}
+
+fn usage_bytes(usage: Option<&TokenUsage>) -> usize {
+    usage
+        .and_then(|usage| usage.cost.as_ref())
+        .map_or(0, |cost| cost.source.len())
 }
 
 impl UsageRow {

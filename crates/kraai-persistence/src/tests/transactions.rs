@@ -814,3 +814,84 @@ async fn schema_upgrade_waits_for_older_active_runtimes() {
         [session.id]
     );
 }
+
+#[tokio::test]
+async fn cancelled_preparation_cannot_consume_new_messages_after_queue_clear() {
+    for exclusive in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let store = if exclusive {
+            Persistence::open_exclusive(directory.path()).await.unwrap()
+        } else {
+            open_persistence(directory.path()).await.unwrap()
+        };
+        let meta = session("session");
+        let id = &meta.id;
+        let sessions = store.sessions();
+        sessions.save(&meta).await.unwrap();
+        sessions.claim_turn(id).await.unwrap();
+        let queued = |text: &str| QueuedMessage {
+            content: text.into(),
+            selection: kraai_types::ModelSelection {
+                provider_id: kraai_types::ProviderId::new("provider"),
+                model_id: kraai_types::ModelId::new("model"),
+                options: Default::default(),
+            },
+        };
+        sessions.enqueue_message(id, &queued("old")).await.unwrap();
+        sessions
+            .sqlite_database()
+            .transaction(|tx, _| {
+                tx.execute("UPDATE queued_messages SET sequence = 100", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let batch = sessions.queued_messages(id).await.unwrap();
+        let through = batch.last().unwrap().sequence;
+        assert!(sessions.clear_queued_messages(id).await.unwrap());
+        let new = queued("new");
+        assert_eq!(sessions.enqueue_message(id, &new).await.unwrap(), 1);
+        let old = request("session", "old");
+        store
+            .conversations()
+            .append_messages(
+                id,
+                None,
+                vec![NewMessage {
+                    id: MessageId::new("old"),
+                    content: old.content,
+                    status: old.status,
+                    generation: None,
+                    agent_profile_id: None,
+                }],
+                None,
+                Some(through),
+            )
+            .await
+            .unwrap();
+        let remaining = sessions.queued_messages(id).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        let entry = remaining.first().unwrap();
+        assert!(entry.sequence > through);
+        assert_eq!(entry.message, new);
+        sessions
+            .remove_queued_messages(id, entry.sequence)
+            .await
+            .unwrap();
+        sessions.enqueue_message(id, &queued("next")).await.unwrap();
+        sessions
+            .remove_queued_messages(id, entry.sequence)
+            .await
+            .unwrap();
+        assert_eq!(
+            sessions
+                .queued_messages(id)
+                .await
+                .unwrap()
+                .first()
+                .unwrap()
+                .message,
+            queued("next")
+        );
+    }
+}

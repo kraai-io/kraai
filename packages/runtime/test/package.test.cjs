@@ -11,7 +11,7 @@ function packageFactory(runtimeRoots) {
     module,
     require(id) {
       if (id === './dist/kraai-runtime.node') {
-        return { Runtime: { create: options => options } };
+        return { Runtime: class { static create(options) { return options; } } };
       }
       if (id === './dist/host.json') {
         return { runtime_executable: 'bundled-acp', runtime_roots: runtimeRoots };

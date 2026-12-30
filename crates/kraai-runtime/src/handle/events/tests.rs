@@ -70,8 +70,8 @@ fn scoped_channels_preserve_order_and_release_detached_sessions() {
         item_index: 0,
         delta: "text".into(),
     });
-    let scoped_event = first.0.try_recv().unwrap();
-    let global_event = global.0.try_recv().unwrap();
+    let scoped_event = first.try_recv_shared().unwrap();
+    let global_event = global.try_recv_shared().unwrap();
     assert!(Arc::ptr_eq(&scoped_event, &global_event));
     assert!(sender.state.lock().unwrap().timer_updates.is_none());
     let other = first.resubscribe();
@@ -87,6 +87,59 @@ fn scoped_channels_preserve_order_and_release_detached_sessions() {
     assert!(!state.sessions.contains_key(&SessionId::new("first")));
     assert!(state.sessions.contains_key(&SessionId::new("second")));
     drop(state);
+}
+
+#[test]
+fn replacing_a_scoped_receiver_before_or_after_cleanup_keeps_one_subscription() {
+    let sender = RuntimeEventSender::new(1);
+    let session = SessionId::new("session");
+    let mut changed = sender.watch_interest();
+    let RuntimeEventReceiver(receiver, cleanup) = sender.subscribe_session(&session);
+    drop(receiver);
+    let replacement = sender.subscribe_session(&session);
+    drop(cleanup);
+    assert_eq!(
+        sender.take_interest(&mut changed).0.session_changes,
+        [(session.clone(), true)].into()
+    );
+
+    drop(replacement);
+    let replacement = sender.subscribe_session(&session);
+    let other = replacement.resubscribe();
+    drop(replacement);
+    assert!(
+        sender
+            .take_interest(&mut changed)
+            .0
+            .session_changes
+            .is_empty()
+    );
+    drop(other);
+    assert_eq!(
+        sender.take_interest(&mut changed).0.session_changes,
+        [(session, false)].into()
+    );
+}
+
+#[test]
+fn reconnect_discards_pending_changes_and_starts_with_live_sessions() {
+    let sender = RuntimeEventSender::new(1);
+    let closed = sender.subscribe_session(&SessionId::new("closed"));
+    let mut changed = sender.watch_interest();
+    assert_eq!(
+        sender.take_interest(&mut changed).0.session_changes.len(),
+        1
+    );
+    drop(closed);
+    let live = SessionId::new("live");
+    let _receiver = sender.subscribe_session(&live);
+    sender.unwatch_interest(&changed);
+    assert!(sender.state.lock().unwrap().session_changes.is_empty());
+    let mut reconnected = sender.watch_interest();
+    assert_eq!(
+        sender.take_interest(&mut reconnected).0.session_changes,
+        [(live, true)].into()
+    );
 }
 
 #[test]
@@ -321,4 +374,29 @@ fn remote_service_warnings_only_reach_global_subscribers() {
         error: crate::RuntimeError::unavailable("Connection lost"),
     });
     assert_eq!(scoped.try_recv().unwrap().sequence, 2);
+}
+
+#[tokio::test]
+async fn scoped_backlogs_yield_to_other_sessions_before_draining() {
+    let sender = RuntimeEventSender::new(1024);
+    let session = SessionId::new("busy");
+    let mut receiver = sender.subscribe_session(&session);
+    for _ in 0..1024 {
+        sender.send(Event::HistoryUpdated {
+            session_id: session.clone(),
+        });
+    }
+    let progress = std::cell::Cell::new(0);
+    let (_, observed) = tokio::join!(
+        biased;
+        async {
+            while !receiver.is_empty() {
+                receiver.recv().await.unwrap();
+                progress.set(progress.get() + 1);
+            }
+        },
+        async { progress.get() },
+    );
+    assert_eq!(progress.get(), 1024);
+    assert!(observed < progress.get());
 }

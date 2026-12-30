@@ -1,5 +1,6 @@
 use super::*;
 use crate::turn_history::HistoryMessage;
+use kraai_types::ModelSelection;
 use model_context::ModelHistory;
 
 pub(super) struct TurnInput {
@@ -32,29 +33,25 @@ impl AgentManager {
         &self,
         session_id: &SessionId,
     ) -> AgentResult<Option<PendingStreamRequest>> {
-        self.prepare_turn_stream(session_id, Vec::new(), None).await
-    }
-
-    pub(super) async fn prepare_turn_stream(
-        &self,
-        session_id: &SessionId,
-        users: Vec<kraai_types::MessageContent>,
-        consumed_queue_through: Option<i64>,
-    ) -> AgentResult<Option<PendingStreamRequest>> {
         let selection = lock(&self.session_states)
             .get(session_id)
             .and_then(|state| {
-                Some((
-                    state.last_model.clone()?,
-                    state.last_provider.clone()?,
-                    state.last_options.clone(),
-                ))
+                Some(ModelSelection {
+                    model_id: state.last_model.clone()?,
+                    provider_id: state.last_provider.clone()?,
+                    options: state.last_options.clone(),
+                })
             });
-        let Some((model_id, provider_id, options)) = selection else {
+        let Some(selection) = selection else {
             return Ok(None);
         };
-        self.validate_model_options(&provider_id, &model_id, &options, true)
-            .await?;
+        self.validate_model_options(
+            &selection.provider_id,
+            &selection.model_id,
+            &selection.options,
+            true,
+        )
+        .await?;
         let session = self
             .recover_interrupted_stream(self.require_session(session_id).await?)
             .await?;
@@ -65,11 +62,43 @@ impl AgentManager {
                 (profile, state.active_workspace_dir.clone())
             });
 
-        if self.session_has_active_stream(session_id).await {
+        if self.session_has_active_stream(session_id).await || session.tip_id.is_none() {
             return Ok(None);
         }
+        self.persist_turn_model(&session, &selection).await?;
+        self.prepare_turn_stream(
+            session,
+            selection,
+            &profile,
+            &workspace_dir,
+            Vec::new(),
+            None,
+        )
+        .await
+        .map(Some)
+    }
 
-        let tip = self.get_tip(session_id).await?;
+    pub(super) async fn persist_turn_model(
+        &self,
+        session: &SessionMeta,
+        selection: &ModelSelection,
+    ) -> AgentResult<()> {
+        if session.selected_model.as_ref() != Some(selection) {
+            self.persist_model_selection(&session.id, selection).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn prepare_turn_stream(
+        &self,
+        session: SessionMeta,
+        selection: ModelSelection,
+        profile: &AgentProfile,
+        workspace_dir: &Path,
+        users: Vec<kraai_types::MessageContent>,
+        consumed_queue_through: Option<i64>,
+    ) -> AgentResult<PendingStreamRequest> {
+        let session_id = &session.id;
         let input = TurnInput {
             title: users
                 .first()
@@ -84,7 +113,7 @@ impl AgentManager {
                     generation: None,
                 })
                 .collect(),
-            tip,
+            tip: session.tip_id.clone(),
             consumed_queue_through,
         };
         let mut parent_id = input.tip.clone();
@@ -103,15 +132,7 @@ impl AgentManager {
                 .into()
             })
             .collect();
-        if parent_id.is_none() {
-            return Ok(None);
-        }
 
-        let selection = kraai_types::ModelSelection {
-            provider_id: provider_id.clone(),
-            model_id: model_id.clone(),
-            options: options.clone(),
-        };
         let providers = self.cloned_provider_manager();
         let TurnContext {
             context:
@@ -130,7 +151,7 @@ impl AgentManager {
                 &session,
                 input.tip.as_ref(),
                 pending_users,
-                (&profile, &workspace_dir),
+                (profile, workspace_dir),
                 model_context::ModelTarget {
                     selection: &selection,
                     providers: &providers,
@@ -138,6 +159,11 @@ impl AgentManager {
             )
             .await?;
 
+        let ModelSelection {
+            provider_id,
+            model_id,
+            options,
+        } = selection;
         let stream_id = StreamId::new(Ulid::generate());
         let generation = Some(MessageGeneration {
             provider_id: provider_id.clone(),
@@ -165,7 +191,7 @@ impl AgentManager {
             None => warnings,
         };
         context_notifications.extend(notifications);
-        Ok(Some(PendingStreamRequest {
+        Ok(PendingStreamRequest {
             message_id: assistant_msg_id,
             providers,
             provider_id,
@@ -176,8 +202,9 @@ impl AgentManager {
             compact_first,
             context_notifications,
             saved_context,
-        }))
+        })
     }
+
     /// Prepares to compact the conversation outside a turn. The caller ends the turn this starts.
     pub async fn prepare_compaction(
         &self,
@@ -206,6 +233,7 @@ impl AgentManager {
                 let profile = state.active_turn_profile_or_start(selected_profile);
                 (profile, state.active_workspace_dir.clone())
             });
+        self.persist_turn_model(&session, &selection).await?;
         let providers = self.cloned_provider_manager();
         let TurnContext { context, .. } = self
             .turn_context(
@@ -244,7 +272,6 @@ impl AgentManager {
         let session_id = &session.id;
         let (selection, providers) = (target.selection, target.providers);
         let (provider_id, model_id) = (&selection.provider_id, &selection.model_id);
-        self.persist_model_selection(session_id, selection).await?;
         let provider_type = providers.provider_type(provider_id).ok();
         let mut history = match tip {
             Some(tip) => {

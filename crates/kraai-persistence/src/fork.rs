@@ -48,7 +48,7 @@ impl SqliteSessionStore {
                     updated_at: created_at,
                     ..session
                 };
-                save_session(transaction, &fork)?;
+                save_session(transaction, &fork, 0)?;
                 crate::context::fork(transaction, &source, &fork.id)?;
                 crate::compaction::fork(transaction, &source, &fork.id)?;
                 copy_usage(transaction, &source, &fork.id)?;

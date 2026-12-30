@@ -12,7 +12,7 @@ async fn next(server: &mut DuplexStream) -> Incoming {
     hang_guard(read_frame(server)).await.unwrap().unwrap()
 }
 
-async fn subscription(server: &mut DuplexStream) -> Interest {
+async fn subscription(server: &mut DuplexStream) -> SubscriptionUpdate {
     let Incoming::Subscribe(interest) = next(server).await else {
         panic!("expected subscription");
     };
@@ -42,7 +42,10 @@ async fn client_with_exit(exit: Option<ServerExit>) -> (RuntimeHandle, DuplexStr
             startup.send_replace(RuntimeStartupState::Failed(error.to_string()));
         }
     }));
-    assert!(subscription(&mut server).await == Interest::default());
+    assert_eq!(
+        subscription(&mut server).await,
+        SubscriptionUpdate::default()
+    );
     assert_eq!(
         handle.wait_for_startup().await.unwrap(),
         RuntimeStartupState::ready()
@@ -128,9 +131,13 @@ async fn missing_disconnect_acknowledgement_fails_shutdown() {
 async fn subscription_after_pending_poll_precedes_request() {
     let (mut writer, mut server) = tokio::io::duplex(256);
     let events = RuntimeEventSender::new(1);
-    let mut subscriptions = Subscriptions::new(&events);
+    let _existing: Vec<_> = (0..128)
+        .map(|index| events.subscribe_session(&SessionId::new(index.to_string())))
+        .collect();
+    let (mut subscriptions, initial) = Subscriptions::new(&events);
+    assert_eq!(initial.session_changes.len(), 128);
     {
-        let mut added = std::pin::pin!(subscriptions.added.changed());
+        let mut added = std::pin::pin!(subscriptions.changed.changed());
         assert!(futures::poll!(&mut added).is_pending());
     }
 
@@ -141,8 +148,43 @@ async fn subscription_after_pending_poll_precedes_request() {
         .await
         .unwrap();
 
-    assert_eq!(subscription(&mut server).await.sessions, [id].into());
+    assert_eq!(
+        subscription(&mut server).await.session_changes,
+        [(id, true)].into()
+    );
     assert!(matches!(next(&mut server).await, Incoming::Request(1, _)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn resubscribing_during_a_pending_removal_restores_the_route_before_the_request() {
+    let (mut writer, mut server) = tokio::io::duplex(16);
+    let events = RuntimeEventSender::new(1);
+    let id = SessionId::new("session");
+    let first = events.subscribe_session(&id);
+    let (mut subscriptions, initial) = Subscriptions::new(&events);
+    assert_eq!(initial.session_changes, [(id.clone(), true)].into());
+    drop(first);
+    let _replacement = {
+        let mut removal = std::pin::pin!(subscriptions.refresh(&mut writer));
+        assert!(futures::poll!(&mut removal).is_pending());
+        let replacement = events.subscribe_session(&id);
+        let (result, removed) = tokio::join!(removal, subscription(&mut server));
+        result.unwrap();
+        assert_eq!(removed.session_changes, [(id.clone(), false)].into());
+        replacement
+    };
+
+    let (result, ()) = tokio::join!(
+        subscriptions.send_request(&mut writer, 1, Request::ListSessions {}),
+        async {
+            assert_eq!(
+                subscription(&mut server).await.session_changes,
+                [(id, true)].into()
+            );
+            assert!(matches!(next(&mut server).await, Incoming::Request(1, _)));
+        }
+    );
+    result.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -153,22 +195,26 @@ async fn dropping_last_receivers_updates_idle_subscriptions() {
     let other = global.resubscribe();
     let config = handle.subscribe_config();
     let session = handle.subscribe_session(&id);
-    let mut expected = Interest {
+    let mut expected = SubscriptionUpdate {
         global: true,
         config: true,
-        sessions: [id].into(),
+        session_changes: [(id.clone(), true)].into(),
     };
-    assert!(subscription(&mut server).await == expected);
+    assert_eq!(subscription(&mut server).await, expected);
 
     drop(global);
     drop(session);
-    expected.sessions.clear();
-    assert!(subscription(&mut server).await == expected);
+    expected.session_changes = [(id, false)].into();
+    assert_eq!(subscription(&mut server).await, expected);
     drop(other);
+    expected.session_changes.clear();
     expected.global = false;
-    assert!(subscription(&mut server).await == expected);
+    assert_eq!(subscription(&mut server).await, expected);
     drop(config);
-    assert!(subscription(&mut server).await == Interest::default());
+    assert_eq!(
+        subscription(&mut server).await,
+        SubscriptionUpdate::default()
+    );
 }
 
 #[test]
@@ -270,4 +316,42 @@ async fn startup_rejection_leaves_a_server_with_other_clients_running() {
         .unwrap()
         .unwrap();
     assert!(exit.is_closed());
+}
+
+#[tokio::test]
+async fn a_protocol_upgrade_rejects_attachment_without_launching_a_second_server() {
+    use tokio::io::AsyncWriteExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    kraai_io::fs::create_private_dir_all_in(&root, &directory(&root)).unwrap();
+    let mut listener = platform::Listener::bind(&root).await.unwrap();
+    let options = ClientOptions {
+        program: root.join("must-not-launch"),
+        storage_root: Some(root.clone()),
+        provider_config: None,
+        mcp_config: None,
+        script_roots: None,
+        nushell_host: None,
+        open_sessions_only: false,
+    };
+    let old = crate::shared::PROTOCOL - 1;
+    let result = hang_guard(async {
+        let server = async {
+            let mut peer = listener.accept().await.unwrap();
+            peer.write_u32(old).await.unwrap();
+            peer
+        };
+        let (result, _peer) = tokio::join!(connect(options), server);
+        result
+    })
+    .await
+    .unwrap();
+    let Err(error) = result else {
+        panic!("connected to an incompatible runtime");
+    };
+    assert!(error.to_string().contains(&format!(
+        "protocol {old}, expected {}",
+        crate::shared::PROTOCOL
+    )));
 }

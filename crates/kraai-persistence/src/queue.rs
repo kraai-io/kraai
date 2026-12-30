@@ -18,11 +18,24 @@ pub struct QueuedEntry {
     pub message: QueuedMessage,
 }
 
+fn advance_sequence(connection: &Connection, session: &SessionId) -> Result<i64> {
+    // A cancelled preparation may still consume its prefix after the queue was emptied.
+    // Older databases numbered queue entries independently of the session revision.
+    Ok(connection
+        .prepare_cached(
+            "UPDATE sessions SET revision = MAX(revision,
+                COALESCE((SELECT MAX(sequence) FROM queued_messages WHERE session_id = ?1), 0)
+             ) + 1 WHERE id = ?1 RETURNING revision",
+        )?
+        .query_row([session.as_str()], |row| row.get(0))?)
+}
+
 pub(crate) fn consume_queued_messages(
     connection: &Connection,
     session: &SessionId,
     through: i64,
 ) -> Result<()> {
+    advance_sequence(connection, session)?;
     connection
         .prepare_cached("DELETE FROM queued_messages WHERE session_id = ?1 AND sequence <= ?2")?
         .execute(params![session.as_str(), through])?;
@@ -46,11 +59,10 @@ impl SqliteSessionStore {
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
-                transaction.execute(
-                    "INSERT INTO queued_messages(session_id, sequence, data) VALUES (?1,
-                     (SELECT COALESCE(MAX(sequence) + 1, 0) FROM queued_messages WHERE session_id = ?1), ?2)",
-                    params![session.as_str(), data],
-                )?;
+                let sequence = advance_sequence(transaction, &session)?;
+                transaction.prepare_cached(
+                    "INSERT INTO queued_messages(session_id, sequence, data) VALUES (?1, ?2, ?3)",
+                )?.execute(params![session.as_str(), sequence, data])?;
                 queue_count(transaction, &session)
             })
             .await
@@ -96,10 +108,11 @@ impl SqliteSessionStore {
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
-                Ok(transaction.execute(
-                    "DELETE FROM queued_messages WHERE session_id = ?1",
-                    [session.as_str()],
-                )? > 0)
+                if queue_count(transaction, &session)? == 0 {
+                    return Ok(false);
+                }
+                consume_queued_messages(transaction, &session, i64::MAX)?;
+                Ok(true)
             })
             .await
     }

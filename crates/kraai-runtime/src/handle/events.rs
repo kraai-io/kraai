@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, hash_map::Entry};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::{FutureExt, future::BoxFuture, stream::FuturesUnordered};
@@ -6,15 +6,19 @@ use kraai_types::SessionId;
 use tokio::sync::{broadcast, watch};
 
 use crate::shared::{
-    Interest,
+    SubscriptionUpdate,
     events::{Routes, Sink},
 };
 use crate::{Event, RuntimeEvent};
 
-pub struct RuntimeEventReceiver(
-    broadcast::Receiver<Arc<RuntimeEvent>>,
-    Option<SessionSubscription>,
-);
+mod scoped;
+
+pub struct RuntimeEventReceiver(Receiver, Option<SessionSubscription>);
+
+enum Receiver {
+    Global(broadcast::Receiver<Arc<RuntimeEvent>>),
+    Session(scoped::Receiver),
+}
 
 #[derive(Clone)]
 struct SessionSubscription {
@@ -34,9 +38,7 @@ impl Drop for SessionSubscription {
             .is_some_and(|tx| tx.receiver_count() == 0)
         {
             state.sessions.remove(&self.session);
-            if let Some(changed) = &state.interest_changed {
-                changed.send_replace(());
-            }
+            state.session_changed(&self.session, false);
         }
         drop(state);
     }
@@ -44,29 +46,47 @@ impl Drop for SessionSubscription {
 
 impl From<broadcast::Receiver<Arc<RuntimeEvent>>> for RuntimeEventReceiver {
     fn from(receiver: broadcast::Receiver<Arc<RuntimeEvent>>) -> Self {
-        Self(receiver, None)
+        Self(Receiver::Global(receiver), None)
     }
 }
 
 impl RuntimeEventReceiver {
     pub async fn recv(&mut self) -> Result<RuntimeEvent, broadcast::error::RecvError> {
-        self.0.recv().await.map(Arc::unwrap_or_clone)
+        match &mut self.0 {
+            Receiver::Global(rx) => rx.recv().await,
+            Receiver::Session(rx) => tokio::task::coop::cooperative(rx.recv()).await,
+        }
+        .map(Arc::unwrap_or_clone)
     }
 
     pub fn try_recv(&mut self) -> Result<RuntimeEvent, broadcast::error::TryRecvError> {
-        self.0.try_recv().map(Arc::unwrap_or_clone)
+        self.try_recv_shared().map(Arc::unwrap_or_clone)
+    }
+
+    fn try_recv_shared(&mut self) -> Result<Arc<RuntimeEvent>, broadcast::error::TryRecvError> {
+        match &mut self.0 {
+            Receiver::Global(rx) => rx.try_recv(),
+            Receiver::Session(rx) => rx.try_recv(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        match &self.0 {
+            Receiver::Global(rx) => rx.len(),
+            Receiver::Session(rx) => rx.len(),
+        }
     }
 
     pub fn resubscribe(&self) -> Self {
-        Self(self.0.resubscribe(), self.1.clone())
+        let receiver = match &self.0 {
+            Receiver::Global(rx) => Receiver::Global(rx.resubscribe()),
+            Receiver::Session(rx) => Receiver::Session(rx.resubscribe()),
+        };
+        Self(receiver, self.1.clone())
     }
 }
 
@@ -91,10 +111,11 @@ type ReceiverDrops = FuturesUnordered<BoxFuture<'static, ()>>;
 struct EventState {
     routes: Routes,
     interest_changed: Option<watch::Sender<()>>,
+    session_changes: BTreeMap<SessionId, bool>,
     tx: Option<broadcast::Sender<Arc<RuntimeEvent>>>,
     config_updates: broadcast::Sender<()>,
     timer_updates: Option<broadcast::Sender<SessionId>>,
-    sessions: std::collections::HashMap<SessionId, broadcast::Sender<Arc<RuntimeEvent>>>,
+    sessions: std::collections::HashMap<SessionId, scoped::Sender>,
     capacity: usize,
     sequence: u64,
     timers: std::collections::HashMap<SessionId, crate::TurnTimer>,
@@ -103,12 +124,28 @@ struct EventState {
     controllers: BTreeMap<SessionId, Controller>,
 }
 
+impl EventState {
+    fn session_changed(&mut self, session: &SessionId, subscribed: bool) {
+        let Some(changed) = &self.interest_changed else {
+            return;
+        };
+        if self.session_changes.remove(session).is_some() {
+            return;
+        }
+        self.session_changes.insert(session.clone(), subscribed);
+        if self.session_changes.len() == 1 {
+            changed.send_replace(());
+        }
+    }
+}
+
 impl RuntimeEventSender {
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
             state: Arc::new(Mutex::new(EventState {
                 routes: Routes::default(),
                 interest_changed: None,
+                session_changes: BTreeMap::new(),
                 tx: None,
                 config_updates: broadcast::channel(1).0,
                 timer_updates: None,
@@ -256,16 +293,16 @@ impl RuntimeEventSender {
         if let Some(session_id) = event.event.session_id() {
             if let Some(sender) = state.sessions.get(session_id) {
                 if global.is_none() {
-                    let _ = sender.send(event);
+                    sender.send(event);
                     return;
                 }
                 if sender.receiver_count() > 0 {
-                    let _ = sender.send(event.clone());
+                    sender.send(event.clone());
                 }
             }
         } else if matches!(event.event, Event::ServiceError { .. }) {
             for sender in state.sessions.values() {
-                let _ = sender.send(event.clone());
+                sender.send(event.clone());
             }
         }
         if let Some(tx) = global {
@@ -409,15 +446,36 @@ impl RuntimeEventSender {
             .subscribe()
     }
 
-    pub(crate) fn register(&self, id: u64, interest: Interest, sink: Arc<Sink>) {
+    pub(crate) fn register(&self, id: u64, update: SubscriptionUpdate, sink: &Arc<Sink>) {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .routes
-            .register(id, interest, sink);
+            .register(id, update, sink);
     }
 
-    pub(crate) fn interest(&self) -> (Interest, watch::Receiver<()>, ReceiverDrops) {
+    pub(crate) fn watch_interest(&self) -> watch::Receiver<()> {
+        let (changed, receiver) = watch::channel(());
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.interest_changed = Some(changed);
+        state.session_changes = state.sessions.keys().map(|id| (id.clone(), true)).collect();
+        drop(state);
+        receiver
+    }
+
+    pub(crate) fn unwatch_interest(&self, changed: &watch::Receiver<()>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if changed.has_changed().is_ok() {
+            state.interest_changed = None;
+            state.session_changes.clear();
+        }
+        drop(state);
+    }
+
+    pub(crate) fn take_interest(
+        &self,
+        changed: &mut watch::Receiver<()>,
+    ) -> (SubscriptionUpdate, ReceiverDrops) {
         fn watch<T: Send + 'static>(sender: &broadcast::Sender<T>, drops: &ReceiverDrops) -> bool {
             if sender.receiver_count() == 0 {
                 return false;
@@ -428,18 +486,15 @@ impl RuntimeEventSender {
         }
 
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = state
-            .interest_changed
-            .get_or_insert_with(|| watch::channel(()).0)
-            .subscribe();
+        changed.mark_unchanged();
         let drops = FuturesUnordered::new();
-        let interest = Interest {
+        let update = SubscriptionUpdate {
             global: state.tx.as_ref().is_some_and(|tx| watch(tx, &drops)),
             config: watch(&state.config_updates, &drops),
-            sessions: state.sessions.keys().cloned().collect(),
+            session_changes: std::mem::take(&mut state.session_changes),
         };
         drop(state);
-        (interest, changed, drops)
+        (update, drops)
     }
 
     pub(crate) fn subscribe_config(&self) -> broadcast::Receiver<()> {
@@ -475,19 +530,17 @@ impl RuntimeEventSender {
     pub(crate) fn subscribe_session(&self, session_id: &SessionId) -> RuntimeEventReceiver {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let capacity = state.capacity;
-        let tx = state
-            .sessions
-            .entry(session_id.clone())
-            .or_insert_with(|| broadcast::channel(capacity).0);
-        let receiver = tx.subscribe();
-        if tx.receiver_count() == 1
-            && let Some(changed) = &state.interest_changed
-        {
-            changed.send_replace(());
-        }
+        let receiver = match state.sessions.entry(session_id.clone()) {
+            Entry::Occupied(entry) => entry.get().subscribe(),
+            Entry::Vacant(entry) => {
+                let receiver = entry.insert(scoped::Sender::new(capacity)).subscribe();
+                state.session_changed(session_id, true);
+                receiver
+            }
+        };
         drop(state);
         RuntimeEventReceiver(
-            receiver,
+            Receiver::Session(receiver),
             Some(SessionSubscription {
                 events: Arc::downgrade(&self.state),
                 session: session_id.clone(),

@@ -88,6 +88,7 @@ pub(crate) enum SessionMessage {
         result: RuntimeResult<bool>,
     },
     CatalogReady,
+    RefreshActivity,
     #[cfg(test)]
     Hook(ActorHook),
 }
@@ -122,7 +123,8 @@ impl SessionMessage {
             | Self::StreamEnded { .. }
             | Self::ScriptEnded { .. }
             | Self::CompactionEnded { .. }
-            | Self::CatalogReady => {}
+            | Self::CatalogReady
+            | Self::RefreshActivity => {}
             #[cfg(test)]
             Self::Hook(_) => {}
         }
@@ -420,13 +422,14 @@ impl SessionActor {
                     .await;
             }
             SessionMessage::CatalogReady => self.catalog_ready().await,
+            SessionMessage::RefreshActivity => {}
             #[cfg(test)]
             SessionMessage::Hook(hook) => hook(self).await,
         }
         false
     }
 
-    fn publish_state(&mut self) {
+    pub(super) fn publish_state(&mut self) {
         let activity = self.state.kind();
         let (previous, was_running) = self.published;
         if activity != previous {

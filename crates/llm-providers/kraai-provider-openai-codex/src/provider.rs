@@ -337,6 +337,36 @@ impl OpenAiCodexProvider {
             .ok_or_else(|| eyre!("OpenAI Codex model '{model_id}' is unavailable"))
     }
 
+    async fn send_subscription_request<F>(
+        &self,
+        operation: &'static str,
+        request_context: &ProviderRequestContext,
+        auth: &mut OpenAiCodexRequestAuth,
+        build: &F,
+    ) -> Result<Response>
+    where
+        F: Fn(&Client, RequestAuthentication) -> RequestBuilder + Send + Sync,
+    {
+        let client = self.client.get().await?;
+        let attempt = tokio::sync::Mutex::new(auth);
+        kraai_provider_core::send_with_checked_retry(
+            operation,
+            &DEFAULT_HTTP_RETRY_POLICY,
+            request_context,
+            || async {
+                let current = {
+                    let mut auth = attempt.lock().await;
+                    self.auth.check_attempt(&mut auth).await?;
+                    auth.clone()
+                };
+                Ok(build(client, RequestAuthentication::Subscription(current))
+                    .send()
+                    .await)
+            },
+        )
+        .await
+    }
+
     async fn send_authenticated_request<F>(
         &self,
         operation: &'static str,
@@ -358,35 +388,20 @@ impl OpenAiCodexProvider {
             .await?;
             return ensure_success_response(operation, response).await;
         }
-        let auth = self.auth.get_request_auth().await?;
-        let client = self.client.get().await?;
-        let response = send_http_with_retry(
-            operation,
-            &DEFAULT_HTTP_RETRY_POLICY,
-            request_context,
-            || build(client, RequestAuthentication::Subscription(auth.clone())).send(),
-        )
-        .await?;
+        let mut auth = self.auth.get_request_auth().await?;
+        let response = self
+            .send_subscription_request(operation, request_context, &mut auth, &build)
+            .await?;
         if response.status() != StatusCode::UNAUTHORIZED {
             return ensure_success_response(operation, response).await;
         }
 
         log_retryable_auth_failure(operation, response).await;
 
-        let refreshed = self.auth.refresh_request_auth(&auth).await?;
-        let response = send_http_with_retry(
-            operation,
-            &DEFAULT_HTTP_RETRY_POLICY,
-            request_context,
-            || {
-                build(
-                    client,
-                    RequestAuthentication::Subscription(refreshed.clone()),
-                )
-                .send()
-            },
-        )
-        .await?;
+        let mut refreshed = self.auth.refresh_request_auth(&auth).await?;
+        let response = self
+            .send_subscription_request(operation, request_context, &mut refreshed, &build)
+            .await?;
         ensure_success_response(operation, response).await
     }
 }

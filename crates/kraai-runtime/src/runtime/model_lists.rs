@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,8 +10,9 @@ use kraai_provider_core::{
     Provider, ProviderError, ProviderManager, ProviderModelCacheRefreshError,
 };
 use kraai_types::ProviderId;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast};
 use tokio::task::{JoinHandle, JoinSet};
+use tokio_util::sync::CancellationToken;
 
 use super::core::RuntimeCore;
 use crate::{Event, RuntimeError, RuntimeResult};
@@ -25,6 +26,7 @@ const SYNC_CONCURRENCY: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refetch {
     Never,
+    Missing,
     OlderThan(Duration),
     Always,
 }
@@ -33,6 +35,7 @@ impl Refetch {
     fn due(self, now: i64, current: Option<&ModelListVersion>, backoff_until: Option<i64>) -> bool {
         match self {
             Self::Never => false,
+            Self::Missing => current.is_none(),
             Self::Always => true,
             Self::OlderThan(max_age) => {
                 backoff_until.is_none_or(|until| now >= until)
@@ -85,7 +88,9 @@ struct SyncState {
     backoff: BTreeMap<ProviderId, Backoff>,
     recheck_versions: bool,
     loads: BTreeMap<ProviderId, broadcast::Sender<RuntimeResult<()>>>,
-    generation: u64,
+    refetching: BTreeSet<ProviderId>,
+    installers: BTreeMap<ProviderId, Arc<AsyncMutex<()>>>,
+    generation: CancellationToken,
     requested: Option<SyncRequest>,
 }
 
@@ -155,7 +160,9 @@ impl ModelListSync {
         state.loads.clear();
         state.installed.clear();
         state.backoff.clear();
-        state.generation = state.generation.wrapping_add(1);
+        state.refetching.clear();
+        state.installers.clear();
+        std::mem::take(&mut state.generation).cancel();
     }
 
     pub(crate) fn request_sync(&self, request: SyncRequest) {
@@ -177,20 +184,19 @@ impl ModelListSync {
         &self,
         providers: &ProviderManager,
         only: Option<&ProviderId>,
-        generation: u64,
+        generation: &CancellationToken,
         now: i64,
         refetch: Refetch,
     ) -> Result<SyncOutcome> {
-        let (installed, backoff) = {
+        {
             let mut state = self.state();
-            if state.generation != generation {
+            if generation.is_cancelled() {
                 return Ok(SyncOutcome::default());
             }
             if only.is_none() {
                 state.recheck_versions = false;
             }
-            (state.installed.clone(), state.backoff.clone())
-        };
+        }
         let stored = self.store.versions().await.inspect_err(|_| {
             self.state().recheck_versions = true;
         })?;
@@ -199,13 +205,24 @@ impl ModelListSync {
                 return None;
             }
             let source = provider.model_list_source()?;
+            let mut state = self.state();
+            if generation.is_cancelled() {
+                return None;
+            }
             Some(ProviderSyncTask {
+                generation: generation.clone(),
+                installer: state.installers.entry(id.clone()).or_default().clone(),
                 store: self.store.clone(),
                 id: id.clone(),
                 provider: provider.clone(),
                 stored: stored.get(id).cloned(),
-                installed: installed.get(id).filter(|v| v.source == source).cloned(),
-                backoff_until: backoff
+                installed: state
+                    .installed
+                    .get(id)
+                    .filter(|v| v.source == source)
+                    .cloned(),
+                backoff_until: state
+                    .backoff
                     .get(id)
                     .filter(|b| b.source == source)
                     .map(|b| b.until),
@@ -217,7 +234,7 @@ impl ModelListSync {
         let mut tasks = JoinSet::new();
         let mut outcome = SyncOutcome::default();
         loop {
-            while tasks.len() < SYNC_CONCURRENCY {
+            while tasks.len() < SYNC_CONCURRENCY && !generation.is_cancelled() {
                 let Some(task) = pending.next() else {
                     break;
                 };
@@ -227,8 +244,10 @@ impl ModelListSync {
                 break;
             };
             let mut state = self.state();
-            if state.generation != generation {
+            if generation.is_cancelled() {
                 state.recheck_versions = true;
+                drop(state);
+                self.request_sync(SyncRequest::POLL);
                 continue;
             }
             let (provider_id, result) = match joined {
@@ -251,11 +270,13 @@ impl ModelListSync {
             };
             if let Some(version) = result.installed {
                 outcome.changed = true;
-                let fetched_at = version.fetched_at;
-                let previous = state.installed.insert(provider_id.clone(), version);
-                if previous.is_some_and(|v| v.fetched_at > fetched_at) {
+                if state.installed.get(&provider_id).is_some_and(|current| {
+                    current.source == version.source && current.fetched_at > version.fetched_at
+                }) {
                     state.recheck_versions = true;
+                    continue;
                 }
+                state.installed.insert(provider_id.clone(), version);
                 state.backoff.remove(&provider_id);
                 state.finish_load(&provider_id, Ok(()));
             } else if result.retry_stored {
@@ -278,6 +299,8 @@ impl ModelListSync {
 }
 
 struct ProviderSyncTask {
+    generation: CancellationToken,
+    installer: Arc<AsyncMutex<()>>,
     store: SqliteModelListStore,
     id: ProviderId,
     provider: Arc<dyn Provider>,
@@ -300,7 +323,12 @@ impl ProviderSyncTask {
                 .as_ref()
                 .is_none_or(|current| stored.fetched_at > current.fetched_at)
         {
-            match self.install_stored().await {
+            let installed = tokio::select! {
+                biased;
+                () = self.generation.cancelled() => return (self.id, result),
+                installed = self.install_stored() => installed,
+            };
+            match installed {
                 Ok(version) => {
                     seen = Some(version.clone());
                     current = Some(version.clone());
@@ -313,9 +341,10 @@ impl ProviderSyncTask {
             }
         }
 
-        if !self
-            .refetch
-            .due(self.now, current.as_ref(), self.backoff_until)
+        if self.generation.is_cancelled()
+            || !self
+                .refetch
+                .due(self.now, current.as_ref(), self.backoff_until)
         {
             return (self.id, result);
         }
@@ -338,48 +367,17 @@ impl ProviderSyncTask {
                 return (self.id, result);
             }
         }
-        let Some((fetched, claimed_until)) = self.fetch_holding_claim(claimed_until).await else {
-            tracing::warn!(id = %self.id, "Lost the model list claim to another fetch");
+        let Some((fetched, mut claimed_until)) = self.fetch_holding_claim(claimed_until).await
+        else {
+            if !self.generation.is_cancelled() {
+                tracing::warn!(id = %self.id, "Lost the model list claim to another fetch");
+            }
             return (self.id, result);
         };
-        let fetched = match fetched {
-            Ok(list) => self
-                .provider
-                .install_model_list(list.clone())
-                .await
-                .map(|()| list),
-            Err(error) => Err(error),
-        };
-        let saved = match fetched {
-            Ok(list) => {
-                let version = ModelListVersion {
-                    source: self.source.clone(),
-                    fetched_at: unix_millis().max(self.now),
-                };
-                match self
-                    .store
-                    .save(&self.id, claimed_until, &version, &list)
-                    .await
-                {
-                    Ok(Some(saved)) => {
-                        result.installed = Some(saved);
-                        Ok(())
-                    }
-                    Ok(None) => {
-                        tracing::warn!(id = %self.id, "Lost the model list claim before saving");
-                        Ok(())
-                    }
-                    Err(error) => {
-                        result.installed = Some(version);
-                        Err(error)
-                    }
-                }
-            }
-            Err(error) => Err(error),
-        };
-        if let Err(error) = self.store.release(&self.id, claimed_until).await {
-            tracing::warn!(id = %self.id, error = %format!("{error:#}"), "Unable to release model list claim");
-        }
+        let saved = self
+            .install_fetched(fetched, &mut claimed_until, &mut result)
+            .await;
+        self.release(claimed_until).await;
         if let Err(error) = saved {
             let failed_at = unix_millis().max(self.now);
             result.backoff = Some(Backoff {
@@ -389,6 +387,49 @@ impl ProviderSyncTask {
             result.failure = Some(format!("{error:#}"));
         }
         (self.id, result)
+    }
+
+    async fn install_fetched(
+        &self,
+        fetched: Result<serde_json::Value>,
+        claimed_until: &mut i64,
+        result: &mut ProviderSync,
+    ) -> Result<()> {
+        let list = fetched?;
+        let _install = self.installer.lock().await;
+        let now = unix_millis().max(self.now);
+        let until = now.saturating_add(millis(LEASE_DURATION));
+        if !self.store.renew(&self.id, *claimed_until, until).await? {
+            tracing::warn!(id = %self.id, "Lost the model list claim before installing");
+            return Ok(());
+        }
+        *claimed_until = until;
+        tokio::select! {
+            biased;
+            () = self.generation.cancelled() => return Ok(()),
+            installed = self.provider.install_model_list(list.clone()) => installed?,
+        }
+        let version = ModelListVersion {
+            source: self.source.clone(),
+            fetched_at: now,
+        };
+        match self.store.save(&self.id, until, &version, &list).await {
+            Ok(Some(saved)) => result.installed = Some(saved),
+            Ok(None) => {
+                tracing::warn!(id = %self.id, "Lost the model list claim before saving");
+            }
+            Err(error) => {
+                result.installed = Some(version);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    async fn release(&self, claimed_until: i64) {
+        if let Err(error) = self.store.release(&self.id, claimed_until).await {
+            tracing::warn!(id = %self.id, error = %format!("{error:#}"), "Unable to release model list claim");
+        }
     }
 
     async fn fetch_holding_claim(
@@ -404,6 +445,11 @@ impl ProviderSyncTask {
         renewal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                biased;
+                () = self.generation.cancelled() => {
+                    self.release(claimed_until).await;
+                    return None;
+                }
                 fetched = &mut fetch => return Some((fetched, claimed_until)),
                 _ = renewal.tick() => {
                     let until = unix_millis()
@@ -422,6 +468,7 @@ impl ProviderSyncTask {
     }
 
     async fn install_stored(&self) -> Result<ModelListVersion> {
+        let _install = self.installer.lock().await;
         let stored = self
             .store
             .read(&self.id)
@@ -435,12 +482,12 @@ impl ProviderSyncTask {
 
 impl RuntimeCore {
     pub(crate) async fn sync_model_lists(&self, now: i64, refetch: Refetch) -> Result<SyncOutcome> {
-        let generation = self.model_lists.state().generation;
+        let generation = self.model_lists.state().generation.clone();
         self.model_lists
             .sync(
                 &self.agent_manager.cloned_provider_manager(),
                 None,
-                generation,
+                &generation,
                 now,
                 refetch,
             )
@@ -448,21 +495,31 @@ impl RuntimeCore {
     }
 
     pub(crate) async fn poll_model_lists(&self, now: i64, request: SyncRequest) {
-        let reload = self.config_reload.lock().await;
-        if request == SyncRequest::POLL
-            && self.session_store.exclusive()
-            && self
-                .model_lists
-                .state()
-                .can_skip_poll(&self.agent_manager.cloned_provider_manager(), now)
-        {
-            return;
-        }
+        let (providers, generation) = {
+            let _reload = self.config_reload.lock().await;
+            let providers = self.agent_manager.cloned_provider_manager();
+            let state = self.model_lists.state();
+            if request == SyncRequest::POLL
+                && self.session_store.exclusive()
+                && state.can_skip_poll(&providers, now)
+            {
+                return;
+            }
+            (providers, state.generation.clone())
+        };
         let outcome = self
-            .sync_model_lists(now, Refetch::OlderThan(request.max_age))
+            .model_lists
+            .sync(
+                &providers,
+                None,
+                &generation,
+                now,
+                Refetch::OlderThan(request.max_age),
+            )
             .await;
-        drop(reload);
-        self.report_model_list_sync(outcome, request.report_failures);
+        if !generation.is_cancelled() {
+            self.report_model_list_sync(outcome, request.report_failures);
+        }
     }
 
     pub(crate) fn check_lists_models(&self, provider: &ProviderId) -> RuntimeResult<()> {
@@ -484,6 +541,7 @@ impl RuntimeCore {
 
     pub(crate) async fn load_model_list(&self, provider: ProviderId) -> RuntimeResult<()> {
         let mut finished = {
+            let _reload = self.config_reload.lock().await;
             let mut state = self.model_lists.state();
             if self.is_stopping() {
                 return Err(RuntimeError::unavailable("Runtime is stopping"));
@@ -497,12 +555,16 @@ impl RuntimeCore {
             } else {
                 let (load, finished) = broadcast::channel(1);
                 state.loads.insert(provider.clone(), load);
-                let generation = state.generation;
-                drop(state);
-                let runtime = self.clone();
-                self.spawn_refetch(async move {
-                    runtime.fetch_model_list(&provider, generation, false).await;
-                });
+                if !state.refetching.contains(&provider) {
+                    let generation = state.generation.clone();
+                    drop(state);
+                    let runtime = self.clone();
+                    self.spawn_refetch(async move {
+                        runtime
+                            .fetch_model_list(&provider, generation, Refetch::Missing)
+                            .await;
+                    });
+                }
                 finished
             }
         };
@@ -516,8 +578,9 @@ impl RuntimeCore {
     }
 
     pub(crate) fn spawn_model_list_refetch(&self, provider: ProviderId) {
-        let runtime = self.clone();
-        self.spawn_refetch(async move { runtime.refetch_model_list(&provider).await });
+        if let Some(refetch) = self.model_list_refetch(provider) {
+            self.spawn_refetch(refetch);
+        }
     }
 
     fn spawn_refetch(&self, task: impl Future<Output = ()> + Send + 'static) {
@@ -535,38 +598,87 @@ impl RuntimeCore {
         refetches.shutdown().await;
     }
 
+    #[cfg(test)]
     pub(crate) async fn refetch_model_list(&self, provider: &ProviderId) {
-        let generation = self.model_lists.state().generation;
-        self.fetch_model_list(provider, generation, true).await;
+        if let Some(refetch) = self.model_list_refetch(provider.clone()) {
+            refetch.await;
+        }
+    }
+
+    fn model_list_refetch(
+        &self,
+        provider: ProviderId,
+    ) -> Option<impl Future<Output = ()> + Send + 'static> {
+        let mut state = self.model_lists.state();
+        if self.is_stopping()
+            || state.loads.contains_key(&provider)
+            || !state.refetching.insert(provider.clone())
+        {
+            return None;
+        }
+        let generation = state.generation.clone();
+        drop(state);
+        let runtime = self.clone();
+        Some(async move {
+            runtime
+                .fetch_model_list(&provider, generation, Refetch::Always)
+                .await;
+        })
     }
 
     async fn fetch_model_list(
         &self,
         provider: &ProviderId,
-        generation: u64,
-        report_failures: bool,
+        generation: CancellationToken,
+        mut refetch: Refetch,
     ) {
-        let outcome = self
-            .model_lists
-            .sync(
-                &self.agent_manager.cloned_provider_manager(),
-                Some(provider),
-                generation,
-                unix_millis(),
-                Refetch::Always,
-            )
-            .await;
-        if let Err(error) = &outcome {
-            let mut state = self.model_lists.state();
-            if state.generation == generation {
-                state.finish_load(
-                    provider,
-                    Err(RuntimeError::unavailable(format!("{error:#}"))),
-                );
+        let providers = {
+            let _reload = self.config_reload.lock().await;
+            self.agent_manager.cloned_provider_manager()
+        };
+        let mut delay = Duration::from_millis(100);
+        loop {
+            if refetch == Refetch::Missing && !self.model_lists.state().loads.contains_key(provider)
+            {
+                return;
             }
-            drop(state);
+            let outcome = self
+                .model_lists
+                .sync(
+                    &providers,
+                    Some(provider),
+                    &generation,
+                    unix_millis(),
+                    refetch,
+                )
+                .await;
+            let retry = {
+                let mut state = self.model_lists.state();
+                if generation.is_cancelled() {
+                    return;
+                }
+                if let Err(error) = &outcome {
+                    state.finish_load(
+                        provider,
+                        Err(RuntimeError::unavailable(format!("{error:#}"))),
+                    );
+                }
+                if refetch == Refetch::Always {
+                    state.refetching.remove(provider);
+                }
+                state.loads.contains_key(provider)
+            };
+            self.report_model_list_sync(outcome, refetch == Refetch::Always);
+            if !retry {
+                break;
+            }
+            refetch = Refetch::Missing;
+            tokio::select! {
+                () = generation.cancelled() => break,
+                () = tokio::time::sleep(delay) => {}
+            }
+            delay = (delay * 2).min(Duration::from_secs(1));
         }
-        self.report_model_list_sync(outcome, report_failures);
     }
 
     fn report_model_list_sync(&self, outcome: Result<SyncOutcome>, report_failures: bool) {

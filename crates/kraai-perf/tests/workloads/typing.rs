@@ -1,5 +1,6 @@
+use std::ops::Range;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use baseline_perf::section;
 use color_eyre::eyre::{self, OptionExt, Result, bail, ensure};
@@ -21,6 +22,7 @@ const REPLY_BYTES: usize = 64 * 1024;
 const DRAFT_BYTES: usize = 100 * 1024;
 const DRAFT_LINE: &str = "The parser reads the input and keeps the offset of every token in it.\n";
 const SHOWN: char = '◆';
+const TARGET_SENDS_PER_SECOND: u32 = 40;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn during_markdown_reply() -> Result<()> {
@@ -83,11 +85,16 @@ async fn type_with_background_agents() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "streams 64 background sessions, run alone with --ignored --nocapture"]
 async fn while_many_background_agents_stream() -> Result<()> {
-    hang_guard(measure_loaded_typing()).await?
+    hang_guard(measure_loaded_typing::<64>(false)).await?
 }
 
-async fn measure_loaded_typing() -> Result<()> {
-    const AGENTS: usize = 64;
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "types for ten seconds with 256 streams producing 40 small deltas per second each"]
+async fn sustained_typing() -> Result<()> {
+    hang_guard(measure_loaded_typing::<256>(true)).await?
+}
+
+async fn measure_loaded_typing<const AGENTS: usize>(paced: bool) -> Result<()> {
     const SAMPLES: usize = 256;
 
     let directory = fixtures::directory()?;
@@ -100,15 +107,30 @@ async fn measure_loaded_typing() -> Result<()> {
         let stop = stop.clone();
         let mut notify = Some(ready.clone());
         streams.spawn(async move {
-            let chunk = text::markdown(256);
+            let chunk = if paced {
+                String::new()
+            } else {
+                text::markdown(256)
+            };
+            let interval = Duration::from_secs(1) / TARGET_SENDS_PER_SECOND;
+            let mut ticks = tokio::time::interval_at(
+                tokio::time::Instant::now() + interval * index as u32 / AGENTS as u32,
+                interval,
+            );
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut expected = SHOWN.to_string();
             let mut markers = Vec::new();
             while !stop.is_cancelled() {
+                if paced {
+                    ticks.tick().await;
+                }
                 let marker = conversation::mark(markers.len() * AGENTS + index);
                 let delta = format!("{chunk}{marker}");
-                agent.send.try_send(Delta::new(&delta))?;
+                let payload = Delta::new(&delta);
+                let sent = Instant::now();
+                agent.send.try_send(payload)?;
                 agent.wait_for(marker).await?;
-                markers.push(Instant::now());
+                markers.push((sent, Instant::now()));
                 expected.push_str(&delta);
                 if let Some(ready) = notify.take() {
                     ready.try_send(())?;
@@ -126,26 +148,27 @@ async fn measure_loaded_typing() -> Result<()> {
     }
 
     let mut latency = Vec::with_capacity(SAMPLES);
-    let (start, end) = section(|| {
-        let start = Instant::now();
-        for key in (FIRST_KEY..).take(SAMPLES) {
-            ensure!(start.elapsed() < HANG_TIMEOUT, "Typing timed out");
-            let pressed = Instant::now();
-            terminal.type_and_wait(key)?;
-            latency.push(pressed.elapsed().as_micros());
+    let start = Instant::now();
+    for key in (FIRST_KEY..).take(SAMPLES) {
+        ensure!(start.elapsed() < HANG_TIMEOUT, "Typing timed out");
+        if paced {
+            tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        eyre::Ok((start, Instant::now()))
-    })?;
+        let pressed = Instant::now();
+        section(|| terminal.type_and_wait(key))?;
+        latency.push(pressed.elapsed().as_micros());
+    }
+    let end = Instant::now();
     stop.cancel();
     terminal.terminate()?;
 
     let mut progress = Vec::with_capacity(AGENTS);
+    let mut min_sends = usize::MAX;
+    let mut delivery = Vec::new();
     while let Some(result) = streams.join_next().await {
         let (agent, expected, markers) = result??;
-        let observed = markers
-            .into_iter()
-            .filter(|at| (start..end).contains(at))
-            .count();
+        let (sent, observed) = record_markers(markers, start..end, &mut delivery);
+        min_sends = min_sends.min(sent);
         ensure!(
             observed > 0,
             "Session {} stalled during typing",
@@ -155,6 +178,11 @@ async fn measure_loaded_typing() -> Result<()> {
         agent.verify(&handle, &expected).await?;
     }
     runtime::shutdown(handle).await?;
+    let elapsed = end.duration_since(start);
+    let min_rate = min_sends as f64 / elapsed.as_secs_f64();
+    let mean_rate = delivery.len() as f64 / AGENTS as f64 / elapsed.as_secs_f64();
+    ensure!(!delivery.is_empty(), "No markers sent during typing");
+    delivery.sort_unstable();
     latency.sort_unstable();
     let percentile = |p: usize| latency[(latency.len() * p).div_ceil(100) - 1];
     println!(
@@ -163,14 +191,71 @@ async fn measure_loaded_typing() -> Result<()> {
             "agents": progress.len(),
             "markers_during_typing": progress.iter().sum::<usize>(),
             "min_markers_per_agent": progress.iter().min(),
-            "typing_ms": end.duration_since(start).as_millis(),
+            "sends_per_second_per_agent": mean_rate,
+            "min_sends_per_second_per_agent": min_rate,
+            "delivery_p95_us": delivery[(delivery.len() * 95).div_ceil(100) - 1],
+            "typing_ms": elapsed.as_millis(),
             "key_us": {
                 "n": latency.len(), "p50": percentile(50), "p95": percentile(95),
                 "p99": percentile(99), "max": latency.last(),
             },
         })
     );
+    if paced {
+        check_paced_load(min_rate)?;
+    }
     Ok(())
+}
+
+fn record_markers(
+    markers: Vec<(Instant, Instant)>,
+    window: Range<Instant>,
+    delivery: &mut Vec<u128>,
+) -> (usize, usize) {
+    let previous = delivery.len();
+    let mut observed = 0;
+    for (sent, received) in markers {
+        if window.contains(&sent) {
+            delivery.push(received.duration_since(sent).as_micros());
+        }
+        if window.contains(&received) {
+            observed += 1;
+        }
+    }
+    (delivery.len() - previous, observed)
+}
+
+fn check_paced_load(min_rate: f64) -> Result<()> {
+    let minimum = f64::from(TARGET_SENDS_PER_SECOND) * 0.9;
+    ensure!(
+        min_rate >= minimum,
+        "Underloaded run: slowest agent sent {min_rate:.2} markers/s, \
+         minimum {minimum}, target {TARGET_SENDS_PER_SECOND}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "fixture check, not a timed workload"]
+fn delivery_tracks_sends_and_progress_tracks_completions() {
+    let origin = Instant::now();
+    let at = |us| origin + Duration::from_micros(us);
+    let mut delivery = Vec::new();
+    let first = vec![(at(0), at(10)), (at(10), at(12)), (at(19), at(25))];
+    let second = vec![(at(13), at(20)), (at(20), at(26))];
+    assert_eq!(record_markers(first, at(10)..at(20), &mut delivery), (2, 2));
+    assert_eq!(
+        record_markers(second, at(10)..at(20), &mut delivery),
+        (1, 0)
+    );
+    assert_eq!(delivery, [2, 6, 7]);
+}
+
+#[test]
+#[ignore = "fixture check, not a timed workload"]
+fn paced_load_tolerates_jitter_but_rejects_underload() {
+    assert!(check_paced_load(36.0).is_ok());
+    assert!(check_paced_load(35.9).is_err());
 }
 
 struct BackgroundAgent {

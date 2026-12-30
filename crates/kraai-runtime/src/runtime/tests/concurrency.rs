@@ -747,3 +747,48 @@ impl MessageStore for PausedMessageStore {
         self.inner.list_ids().await
     }
 }
+
+#[tokio::test]
+async fn abandoning_a_snapshot_releases_the_actor_even_while_the_barrier_is_held() {
+    use crate::runtime::session::SessionMessage;
+    use tokio::sync::oneshot;
+
+    let harness = RuntimeTestHarness::new(Vec::new()).await;
+    let id = create_session_with_profile(&harness.handle, "test-profile").await;
+    let barrier = harness.runtime.sessions.barrier(&id);
+    let guard = barrier.read().await;
+    let (reply, request) = oneshot::channel();
+    let (next, mut pending) = oneshot::channel();
+    harness
+        .runtime
+        .with_session_actor(&id, move |actor| {
+            Box::pin(async move {
+                let mailbox = actor.test_mailbox();
+                mailbox
+                    .send(SessionMessage::Snapshot {
+                        connection: None,
+                        response: reply,
+                    })
+                    .unwrap();
+                mailbox
+                    .send(SessionMessage::PendingScript {
+                        connection: None,
+                        response: next,
+                    })
+                    .unwrap();
+            })
+        })
+        .await;
+    assert!(poll!(&mut pending).is_pending());
+    drop(request);
+    assert!(
+        hang_guard(pending)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
+    drop(guard);
+    harness.shutdown().await;
+}

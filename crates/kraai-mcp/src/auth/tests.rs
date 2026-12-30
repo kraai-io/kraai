@@ -16,6 +16,7 @@ async fn logout_invalidates_old_stores_and_atomic_writes_are_private() {
             ),
             HANG_TIMEOUT,
         )),
+        tokio_util::sync::CancellationToken::new(),
     )
     .unwrap()
     .reset()

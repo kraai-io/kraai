@@ -1,4 +1,4 @@
-use crate::database::{Database, assert_owner, bump_revision, list_records, write_record};
+use crate::database::{Database, assert_owner, bump_revision, list_records, write_record_json};
 use color_eyre::eyre::Result;
 use kraai_types::{MessageId, RequestUsage, SessionId};
 use std::collections::BTreeMap;
@@ -27,17 +27,12 @@ impl SqliteRequestUsageStore {
 impl RequestUsageStore for SqliteRequestUsageStore {
     async fn save(&self, session_id: &SessionId, request: &RequestUsage) -> Result<()> {
         let session = session_id.clone();
-        let request = request.clone();
+        let id = request.message_id.clone();
+        let json = serde_json::to_string(request);
         self.database
             .transaction(move |transaction, leases| {
                 assert_owner(transaction, leases, &session)?;
-                write_record(
-                    transaction,
-                    "usage",
-                    request.message_id.as_str(),
-                    Some(&session),
-                    &request,
-                )
+                write_record_json(transaction, "usage", id.as_str(), Some(&session), &json?)
             })
             .await
     }

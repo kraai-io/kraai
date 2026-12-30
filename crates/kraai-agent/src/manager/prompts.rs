@@ -72,7 +72,11 @@ impl AgentManager {
             prefix_sections.push(&command_prompt);
         }
         let prefix = prefix_sections.join("\n\n");
-        let mut instructions = Vec::new();
+        let workspace_dir = workspace_dir.to_path_buf();
+        let user_agents_path = self.user_agents_path.clone();
+        let discovery = tokio::task::spawn_blocking(move || {
+            discover_local_prompt(prefix, workspace_dir, user_agents_path.as_deref())
+        });
 
         let mcp = if commands
             .iter()
@@ -82,58 +86,68 @@ impl AgentManager {
         } else {
             kraai_mcp::McpPrompt::default()
         };
+        let mut prompt = discovery.await??;
         if let Some(text) = mcp.text {
-            instructions.push(InstructionSection {
-                key: "mcp",
-                label: String::from("MCP server instructions"),
-                text,
-            });
+            prompt.instructions.insert(
+                0,
+                InstructionSection {
+                    key: "mcp",
+                    label: String::from("MCP server instructions"),
+                    text,
+                },
+            );
         }
-
-        if let Some(path) = &self.user_agents_path
-            && let Some(text) = load_agents_md_prompt(path, "User").await?
-        {
-            instructions.push(InstructionSection {
-                key: "user-agents-md",
-                label: format!("User instructions ({})", path.display()),
-                text,
-            });
-        }
-        let workspace_agents = workspace_dir.join(AGENTS_MD_FILE_NAME);
-        if let Some(text) = load_agents_md_prompt(&workspace_agents, "Workspace").await? {
-            instructions.push(InstructionSection {
-                key: "workspace-agents-md",
-                label: format!("Workspace instructions ({})", workspace_agents.display()),
-                text,
-            });
-        }
-
-        let skills_workspace = workspace_dir.to_path_buf();
-        let skills =
-            tokio::task::spawn_blocking(move || crate::skills::discover(&skills_workspace)).await?;
-        if let Some(text) = skills.prompt() {
-            instructions.push(InstructionSection {
-                key: "skills",
-                label: String::from("The skills list"),
-                text,
-            });
-        }
+        prompt.discovery_warnings.extend(mcp.warnings);
 
         #[cfg(debug_assertions)]
         tracing::info!(session_id = %session_id, profile_id = %profile.id,
-            "Compiled system instructions:\n{}", prefix);
-        Ok(TurnSystemPrompt {
-            prefix,
-            instructions,
-            discovery_warnings: skills.warnings.into_iter().chain(mcp.warnings).collect(),
-            workspace_dir: workspace_dir.to_path_buf(),
-        })
+            "Compiled system instructions:\n{}", prompt.prefix);
+        Ok(prompt)
     }
 }
 
-async fn load_agents_md_prompt(path: &Path, scope: &str) -> Result<Option<String>> {
-    let Some(contents) = kraai_io::fs::read_optional_text_async(path)
-        .await
+fn discover_local_prompt(
+    prefix: String,
+    workspace_dir: PathBuf,
+    user_agents_path: Option<&Path>,
+) -> Result<TurnSystemPrompt> {
+    let mut instructions = Vec::new();
+    if let Some(path) = user_agents_path
+        && let Some(text) = load_agents_md_prompt(path, "User")?
+    {
+        instructions.push(InstructionSection {
+            key: "user-agents-md",
+            label: format!("User instructions ({})", path.display()),
+            text,
+        });
+    }
+    let workspace_agents = workspace_dir.join(AGENTS_MD_FILE_NAME);
+    if let Some(text) = load_agents_md_prompt(&workspace_agents, "Workspace")? {
+        instructions.push(InstructionSection {
+            key: "workspace-agents-md",
+            label: format!("Workspace instructions ({})", workspace_agents.display()),
+            text,
+        });
+    }
+
+    let skills = crate::skills::discover(&workspace_dir);
+    if let Some(text) = skills.prompt() {
+        instructions.push(InstructionSection {
+            key: "skills",
+            label: String::from("The skills list"),
+            text,
+        });
+    }
+    Ok(TurnSystemPrompt {
+        prefix,
+        instructions,
+        discovery_warnings: skills.warnings,
+        workspace_dir,
+    })
+}
+
+fn load_agents_md_prompt(path: &Path, scope: &str) -> Result<Option<String>> {
+    let Some(contents) = kraai_io::fs::read_optional_text(path)
         .map_err(|error| eyre!("Failed reading {}: {error}", path.display()))?
     else {
         return Ok(None);

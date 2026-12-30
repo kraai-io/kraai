@@ -33,6 +33,7 @@ impl Delta {
 
 pub(crate) enum Reply {
     Text(String),
+    MeteredText(String),
     Script(String),
     Unfinished {
         text: String,
@@ -72,7 +73,7 @@ impl ModelServer {
     fn listen(replies: impl FnMut(&str) -> Option<Rendered> + Send + 'static) -> Result<Self> {
         let socket = tokio::net::TcpSocket::new_v4()?;
         socket.bind((std::net::Ipv4Addr::LOCALHOST, 0).into())?;
-        let mut listener = Listener::from_listener(socket.listen(1024)?, PATH);
+        let mut listener = Listener::from_listener(socket.listen(4096)?, PATH);
         let url = listener.url()?;
         let replies = Arc::new(Mutex::new(replies));
         let prompts = Arc::new(Mutex::new(Vec::new()));
@@ -123,6 +124,16 @@ impl Rendered {
             Reply::Text(text) => {
                 push_text(&mut events, &text, chunk_size);
                 push_end(&mut events, "stop");
+            }
+            Reply::MeteredText(text) => {
+                push_text(&mut events, &text, chunk_size);
+                push_event(&mut events, &json!({}), Some("stop"));
+                let usage = json!({
+                    "choices": [],
+                    "usage": {"prompt_tokens": 2048, "completion_tokens": 32,
+                              "prompt_tokens_details": {"cached_tokens": 1024}}
+                });
+                events.push_str(&format!("data: {usage}\n\ndata: [DONE]\n\n"));
             }
             Reply::Script(input) => {
                 let arguments = json!({"input": input}).to_string();

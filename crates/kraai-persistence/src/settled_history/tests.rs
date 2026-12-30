@@ -4,6 +4,8 @@ use kraai_types::{
     MessageId, MessageStatus, ModelId, ProviderId, RequestUsage, SessionId, StreamId, TokenUsage,
 };
 
+mod retention;
+
 const LIMIT: usize = 3;
 
 #[derive(Clone, Copy)]

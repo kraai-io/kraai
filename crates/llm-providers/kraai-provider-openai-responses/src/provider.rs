@@ -157,7 +157,10 @@ impl Provider for OpenAiResponsesProvider {
     }
 
     fn model_list_source(&self) -> Option<String> {
-        Some(self.base_url.clone())
+        Some(
+            self.auth
+                .model_list_source(self.provider_type(), &self.base_url, None),
+        )
     }
 
     async fn fetch_model_list(&self) -> Result<serde_json::Value> {

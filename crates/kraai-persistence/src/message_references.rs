@@ -127,6 +127,47 @@ pub(crate) fn message_session_for_save(
     Ok(session)
 }
 
+pub(crate) fn insert_fresh_message(
+    connection: &Connection,
+    id: &str,
+    session: &SessionId,
+    json: &str,
+) -> Result<bool> {
+    let inserted = connection
+        .prepare_cached(
+            "INSERT INTO records(kind, id, session_id, data)
+         SELECT 'message', ?1, ?2, ?3
+         WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE tip_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
+                           AND json_extract(data, '$.parent_id') = ?1)
+           AND NOT EXISTS (SELECT 1 FROM stream_deltas WHERE message_id = ?1)
+         ON CONFLICT(kind, id) DO NOTHING",
+        )?
+        .execute(params![id, session.as_str(), json])?;
+    Ok(inserted == 1)
+}
+
+pub(crate) fn update_local_tip(connection: &Connection, id: &str, json: &str) -> Result<bool> {
+    let session = connection
+        .prepare_cached(
+            "UPDATE records AS target SET data = ?2
+         WHERE kind = 'message' AND id = ?1
+           AND EXISTS (SELECT 1 FROM sessions WHERE id = target.session_id AND tip_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM sessions WHERE tip_id = ?1 AND id != target.session_id)
+           AND NOT EXISTS (SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
+                           AND json_extract(data, '$.parent_id') = ?1)
+         RETURNING session_id",
+        )?
+        .query_row(params![id, json], |row| row.get::<_, String>(0))
+        .optional()?;
+    let Some(session) = session else {
+        return Ok(false);
+    };
+    bump_revision(connection, &parse_session_id(session)?)?;
+    crate::stream_deltas::clear_stream_deltas(connection, id)?;
+    Ok(true)
+}
+
 fn only_associated_session(connection: &Connection, id: &str, session: &SessionId) -> Result<bool> {
     let only_session = connection
         .prepare_cached(

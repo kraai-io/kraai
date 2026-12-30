@@ -116,6 +116,13 @@ impl SessionActors {
         true
     }
 
+    pub(super) fn refresh_activity(&self, session: &SessionId) {
+        let actors = lock(&self.actors);
+        if let Some(sender) = actors.senders.get(session) {
+            let _ = sender.send(SessionMessage::RefreshActivity);
+        }
+    }
+
     pub(crate) async fn stop_one(&self, session: &SessionId) {
         let done = {
             let actors = lock(&self.actors);

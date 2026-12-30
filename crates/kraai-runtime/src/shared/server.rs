@@ -306,7 +306,7 @@ impl Host {
                     }
                     Some(frame) = frames.next() => match frame? {
                         Incoming::Disconnect => return Ok(()),
-                        Incoming::Subscribe(interest) => self.core.event_tx.register(id, interest, sink.clone()),
+                        Incoming::Subscribe(update) => self.core.event_tx.register(id, update, &sink),
                         Incoming::Cancel(serial) => {
                             if let Some(token) = cancels.get(&serial) {
                                 token.cancel();

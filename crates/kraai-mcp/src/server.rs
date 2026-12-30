@@ -134,6 +134,24 @@ impl Server {
         }
     }
 
+    fn bearer_token(&self, name: &str) -> Result<String, String> {
+        let token = match self.environment.as_deref() {
+            Some(environment) if cfg!(windows) => environment
+                .iter()
+                .rfind(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.clone()),
+            Some(environment) => environment.get(name).cloned(),
+            None => std::env::var(name).ok(),
+        }
+        .ok_or_else(|| format!("Missing MCP credential environment variable {name}"))?;
+        if token.trim().is_empty() {
+            return Err(format!(
+                "MCP credential environment variable {name} is empty"
+            ));
+        }
+        Ok(token)
+    }
+
     async fn connect(&self) -> Result<RunningService<RoleClient, Handler>, String> {
         let handler = Handler {
             generation: self.generation.clone(),
@@ -178,15 +196,7 @@ impl Server {
             } => {
                 let mut config = StreamableHttpClientTransportConfig::with_uri(url.clone());
                 if let Some(name) = bearer_token_env {
-                    let token = std::env::var(name).map_err(|_error| {
-                        format!("Missing MCP credential environment variable {name}")
-                    })?;
-                    if token.trim().is_empty() {
-                        return Err(format!(
-                            "MCP credential environment variable {name} is empty"
-                        ));
-                    }
-                    config = config.auth_header(token);
+                    config = config.auth_header(self.bearer_token(name)?);
                 }
                 let client = kraai_io::http::client_builder(
                     kraai_io::http::HttpTimeouts::default(),
@@ -293,11 +303,15 @@ impl Server {
     }
 
     pub(crate) async fn shutdown(&self) {
+        let close = async {
+            if let Some(mut connection) = self.disconnect().await {
+                connection.close().await;
+            }
+        };
         if let Some(auth) = &self.auth {
-            auth.shutdown().await;
-        }
-        if let Some(mut connection) = self.disconnect().await {
-            connection.close().await;
+            auth.shutdown(close).await;
+        } else {
+            close.await;
         }
     }
 

@@ -288,7 +288,11 @@ impl Provider for AnthropicProvider {
     }
 
     fn model_list_source(&self) -> Option<String> {
-        Some(self.base_url.clone())
+        Some(self.auth.model_list_source(
+            self.provider_type(),
+            &self.base_url,
+            self.workspace_id.as_ref(),
+        ))
     }
 
     async fn fetch_model_list(&self) -> Result<Value> {

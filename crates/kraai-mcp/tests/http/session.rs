@@ -63,6 +63,79 @@ async fn headers_are_forwarded_without_oauth_and_redirects_remain_disabled() {
 }
 
 #[tokio::test]
+async fn bearer_tokens_use_only_the_owning_environment() {
+    const NAME: &str = "KRAAI_MCP_FIXTURE_BEARER";
+    if !matches!(std::env::var(NAME).as_deref(), Ok("process-fixture")) {
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "session::bearer_tokens_use_only_the_owning_environment",
+                "--nocapture",
+            ])
+            .env(NAME, "process-fixture")
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let bearer = |alias: &str, state: &Fixture| McpConfig {
+        servers: [(
+            alias.into(),
+            ServerConfig::new(TransportConfig::Http {
+                url: state.url.clone(),
+                headers: BTreeMap::new(),
+                bearer_token_env: Some(NAME.into()),
+                oauth: None,
+            }),
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let (unused, global, global_task) =
+        fixture_with_headers([("Authorization".into(), "Bearer process-fixture".into())].into())
+            .await;
+    let (unused_session, attached, session_task) =
+        fixture_with_headers([("Authorization".into(), "Bearer client-fixture".into())].into())
+            .await;
+    let base = McpManager::new(bearer("global", &global)).unwrap();
+    let config = bearer("attached", &attached);
+    let key = if cfg!(windows) {
+        NAME.to_ascii_lowercase()
+    } else {
+        NAME.to_owned()
+    };
+    let session = base
+        .with_session_servers(
+            config.clone(),
+            Some(Arc::new([(key, "client-fixture".into())].into())),
+        )
+        .unwrap();
+    let prompt = session.prompt().await;
+    assert!(prompt.warnings.is_empty(), "{:?}", prompt.warnings);
+    assert_eq!(global.discoveries.load(Ordering::SeqCst), 1);
+    assert_eq!(attached.discoveries.load(Ordering::SeqCst), 1);
+
+    let sibling = base
+        .with_session_servers(config, Some(Arc::default()))
+        .unwrap();
+    assert_eq!(
+        sibling.prompt().await.warnings,
+        [format!(
+            "MCP server attached: Missing MCP credential environment variable {NAME}"
+        )]
+    );
+    sibling.shutdown().await;
+    session.shutdown().await;
+    base.shutdown().await;
+    unused.shutdown().await;
+    unused_session.shutdown().await;
+    global_task.abort();
+    session_task.abort();
+}
+
+#[tokio::test]
 async fn overlay_shutdown_preserves_shared_and_sibling_connections() {
     let (base, base_state, base_task) = fixture().await;
     let (unused_first, first_state, first_task) = fixture().await;
