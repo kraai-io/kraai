@@ -42,7 +42,7 @@ same repo, and how long does a keystroke take to appear?
 <!-- Remeasure with `just resources`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Terminal memory, CPU and typing latency for Kraai, Codex, Claude Code, Pi, OpenCode. 77% less memory with 1 UI: Kraai at 28.3 MiB, Codex 0.175.0 at 209.8 MiB, Claude Code 2.1.345 at 137.7 MiB, Pi 1.10.0 at 121.3 MiB, OpenCode 2.5.0 at 327.7 MiB. 97% less CPU at startup: Kraai at 0.029 s, Codex 0.175.0 at 1.259 s, Claude Code 2.1.345 at 1.078 s, Pi 1.10.0 at 0.887 s, OpenCode 2.5.0 at 5.513 s. 53% less CPU in 180 s idle: Kraai at 57.45 ms, Codex 0.175.0 at 121.02 ms, Claude Code 2.1.345 at 254.43 ms, Pi 1.10.0 at 127.67 ms, OpenCode 2.5.0 at 1811.47 ms. 86% less memory with 8 UIs: Kraai at 49.8 MiB, Codex 0.175.0 at 564.4 MiB, Claude Code 2.1.345 at 349.8 MiB, Pi 1.10.0 at 694.5 MiB, OpenCode 2.5.0 at 998.9 MiB. 70% less CPU for 60 keys: Kraai at 0.045 s, Codex 0.175.0 at 0.364 s, Claude Code 2.1.345 at 0.316 s, Pi 1.10.0 at 0.152 s, OpenCode 2.5.0 at 1.150 s. 44% less key latency at p95: Kraai at 2.09 ms, Codex 0.175.0 at 18.53 ms, Claude Code 2.1.345 at 3.75 ms, Pi 1.10.0 at 3.88 ms, OpenCode 2.5.0 at 11.93 ms." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Terminal memory, CPU and typing latency for Kraai, Codex, Claude Code, Pi, OpenCode. 78% less memory with 1 UI: Kraai at 26.7 MiB, Codex 0.175.0 at 212.9 MiB, Claude Code 2.1.345 at 135.3 MiB, Pi 1.10.0 at 120.7 MiB, OpenCode 2.5.0 at 327.0 MiB. 97% less CPU at startup: Kraai at 0.030 s, Codex 0.175.0 at 1.258 s, Claude Code 2.1.345 at 1.128 s, Pi 1.10.0 at 0.888 s, OpenCode 2.5.0 at 5.652 s. 53% less CPU in 180 s idle: Kraai at 58.14 ms, Codex 0.175.0 at 124.13 ms, Claude Code 2.1.345 at 269.41 ms, Pi 1.10.0 at 124.03 ms, OpenCode 2.5.0 at 1839.42 ms. 86% less memory with 8 UIs: Kraai at 48.4 MiB, Codex 0.175.0 at 573.3 MiB, Claude Code 2.1.345 at 346.4 MiB, Pi 1.10.0 at 692.8 MiB, OpenCode 2.5.0 at 998.3 MiB. 72% less CPU for 60 keys: Kraai at 0.044 s, Codex 0.175.0 at 0.314 s, Claude Code 2.1.345 at 0.331 s, Pi 1.10.0 at 0.160 s, OpenCode 2.5.0 at 1.160 s. 46% less key latency at p95: Kraai at 2.14 ms, Codex 0.175.0 at 18.61 ms, Claude Code 2.1.345 at 4.95 ms, Pi 1.10.0 at 3.95 ms, OpenCode 2.5.0 at 10.95 ms." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
 Each number is the median of [three runs](docs/resources.json) on Linux.
@@ -57,7 +57,7 @@ between samples. Memory is the proportional set size of all agent processes
 at the end of the idle period, including background servers.
 
 The idle window matters. In all three runs, Pi used less than 1 ms of CPU
-in the first and third minutes, but 122 to 134 ms in the second. A separate
+in the first and third minutes, but 119 to 136 ms in the second. A separate
 trace showed V8 compacting its heap about 106 seconds after launch.
 
 For the bottom row, we open seven more terminals and wait 30 seconds before
