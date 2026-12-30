@@ -103,6 +103,7 @@ impl AgentManager {
             } else {
                 store
                     .compatible_checkpoints(
+                        session_id,
                         page.iter().map(|message| &message.id),
                         identity.0,
                         provider_type,
@@ -488,6 +489,7 @@ impl AgentManager {
             usage_store: self.usage_store.clone(),
             context_store: self.context_state_store.clone(),
             session_id: session_id.clone(),
+            prompt_cache_key: session_id.to_string(),
             prefix: prompt.prefix.clone(),
             entries: context_plan::compacted(
                 saved.entries,
@@ -700,6 +702,14 @@ impl Measurements {
             .iter()
             .rposition(|message| snapshot::message_context_usage(message).is_some())
             .filter(|index| *index > 0)
+            .or_else(|| {
+                history
+                    .iter()
+                    .rposition(|message| {
+                        matches!(message.content, ConversationItem::Assistant { .. })
+                    })
+                    .filter(|index| *index > 0)
+            })
             .unwrap_or(history.len());
         Self {
             reported,

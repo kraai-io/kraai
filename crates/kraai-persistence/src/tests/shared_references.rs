@@ -91,19 +91,6 @@ async fn shared_records_fence_and_notify_every_surviving_fork() {
         .append_message(request("original", "original"))
         .await
         .unwrap();
-    let checkpoint = CompactionCheckpoint {
-        covered_through: root.message.id.clone(),
-        superseded_usage: Vec::new(),
-        previous_boundary: None,
-        replacement: vec![ConversationItem::User {
-            content: "summary".into(),
-        }],
-        model_id: kraai_types::ModelId::new("model"),
-        provider_id: kraai_types::ProviderId::new("provider"),
-        prompt_version: 1,
-        usage: None,
-    };
-    a.compactions().save(&checkpoint).await.unwrap();
     for id in ["fork-a", "fork-b"] {
         let mut fork = session(id);
         fork.tip_id = Some(root.message.id.clone());
@@ -136,11 +123,8 @@ async fn shared_records_fence_and_notify_every_surviving_fork() {
     };
     assert!(observer.messages().save(&changed).await.is_err());
     assert!(observer.messages().delete(&changed.id).await.is_err());
-    assert!(observer.compactions().save(&checkpoint).await.is_err());
-    assert!(observer.compactions().delete(&changed.id).await.is_err());
     assert!(a.messages().save(&changed).await.is_err());
     assert!(b.messages().save(&changed).await.is_err());
-    assert!(b.compactions().save(&checkpoint).await.is_err());
     assert!(revisions(&observer).await == before);
     assert!(
         observer
@@ -149,15 +133,6 @@ async fn shared_records_fence_and_notify_every_surviving_fork() {
             .await
             .unwrap()
             .is_some_and(|message| message.content.text() == Some("original"))
-    );
-    assert!(
-        observer
-            .compactions()
-            .get(&changed.id)
-            .await
-            .unwrap()
-            .as_ref()
-            == Some(&checkpoint)
     );
     for id in ["fork-a", "fork-b"] {
         assert!(
@@ -176,24 +151,12 @@ async fn shared_records_fence_and_notify_every_surviving_fork() {
     let before = revisions(&observer).await;
     b.messages().save(&changed).await.unwrap();
     ensure_revisions_advanced(&observer, before).await;
-    let before = revisions(&observer).await;
-    b.compactions().save(&checkpoint).await.unwrap();
-    ensure_revisions_advanced(&observer, before).await;
-    let before = revisions(&observer).await;
-    b.compactions().delete(&changed.id).await.unwrap();
-    ensure_revisions_advanced(&observer, before).await;
     b.sessions()
         .release_turn(&SessionId::new("fork-a"))
         .await
         .unwrap();
     let before = revisions(&observer).await;
     observer.messages().save(&changed).await.unwrap();
-    ensure_revisions_advanced(&observer, before).await;
-    let before = revisions(&observer).await;
-    observer.compactions().save(&checkpoint).await.unwrap();
-    ensure_revisions_advanced(&observer, before).await;
-    let before = revisions(&observer).await;
-    observer.compactions().delete(&changed.id).await.unwrap();
     ensure_revisions_advanced(&observer, before).await;
 }
 

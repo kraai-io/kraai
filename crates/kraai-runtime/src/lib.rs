@@ -7,11 +7,12 @@ mod timing;
 pub use timing::TurnTimer;
 
 pub use api::{
-    AgentProfileCatalog, CreateSessionRequest, Event, EventCallback, FieldViolation, HistoryPage,
-    LoginMethod, Model, PROTOCOL_VERSION, PendingBrowserLogin, PendingDeviceCodeLogin,
-    PendingScriptInfo, ProviderAuthStatus, ProviderLoginState, RuntimeError, RuntimeErrorKind,
-    RuntimeEvent, RuntimeResult, RuntimeStartupState, ScriptOutputLine, Session, SessionActivity,
-    SessionContextUsage, SessionSnapshot, SubmitMessageOutcome, TurnOutcome, WorkspaceState,
+    AgentProfileCatalog, ContextCompactionState, CreateSessionRequest, Event, EventCallback,
+    FieldViolation, HistoryPage, LoginMethod, Model, PROTOCOL_VERSION, PendingBrowserLogin,
+    PendingDeviceCodeLogin, PendingScriptInfo, ProviderAuthStatus, ProviderLoginState,
+    RuntimeError, RuntimeErrorKind, RuntimeEvent, RuntimeResult, RuntimeStartupState,
+    ScriptOutputLine, Session, SessionActivity, SessionContextUsage, SessionSnapshot,
+    SubmitMessageOutcome, TurnOutcome, WorkspaceState,
 };
 pub use handle::{RuntimeEventReceiver, RuntimeHandle};
 pub use kraai_mcp::{McpAuthState, McpAuthStatus, McpConfig};

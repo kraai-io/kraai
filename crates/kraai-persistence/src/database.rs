@@ -17,7 +17,7 @@ use tokio::sync::Semaphore;
 
 mod writer;
 
-pub(crate) const SCHEMA_VERSION: i64 = 11;
+pub(crate) const SCHEMA_VERSION: i64 = 12;
 const RECORDS_OF_SESSION: &str = "SELECT data FROM records INDEXED BY records_session
     WHERE kind = ?1 AND session_id = ?2 ORDER BY id";
 const READER_CONNECTIONS: usize = 4;
@@ -132,6 +132,9 @@ impl Database {
     fn update_schema(&self, connection: &mut Connection) -> Result<()> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = ensure_schema_not_newer(&transaction)?;
+        if version == SCHEMA_VERSION {
+            return Ok(());
+        }
         ensure!(
             matches!(version, 0 | 3..=SCHEMA_VERSION),
             "Database {} has schema version {version}, but this build needs version \
@@ -139,7 +142,7 @@ impl Database {
             self.path.display()
         );
         transaction.execute_batch(include_str!("schema.sql"))?;
-        if version > 0 && version < 11 {
+        if version > 0 {
             let active: bool = transaction.query_row(
                 "SELECT EXISTS (SELECT 1 FROM sessions WHERE lease_active AND lease_expires_at >= ?1)",
                 [now_nanos()?],
@@ -165,6 +168,9 @@ impl Database {
                  SELECT message_id, MAX(sequence) FROM stream_deltas GROUP BY message_id",
                 [],
             )?;
+        }
+        if matches!(version, 3..=11) {
+            crate::compaction::migrate_to_v12(&transaction)?;
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;

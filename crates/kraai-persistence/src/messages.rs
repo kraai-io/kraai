@@ -228,14 +228,7 @@ impl MessageStore for SqliteMessageStore {
         self.database
             .transaction(move |transaction, leases| {
                 let session = message_session_for_save(transaction, leases, &id, parent.as_ref())?;
-                write_message_json(
-                    transaction,
-                    leases,
-                    "message",
-                    id.as_str(),
-                    session.as_ref(),
-                    json,
-                )
+                write_message_json(transaction, leases, id.as_str(), session.as_ref(), json)
             })
             .await
     }
@@ -270,7 +263,6 @@ impl MessageStore for SqliteMessageStore {
                     write_message_json(
                         transaction,
                         leases,
-                        "message",
                         message.id.as_str(),
                         Some(&session.id),
                         json,
@@ -289,9 +281,7 @@ impl MessageStore for SqliteMessageStore {
     async fn delete(&self, id: &MessageId) -> Result<()> {
         let id = id.to_string();
         self.database
-            .transaction(move |transaction, leases| {
-                delete_message_record(transaction, leases, "message", &id)
-            })
+            .transaction(move |transaction, leases| delete_message_record(transaction, leases, &id))
             .await
     }
 

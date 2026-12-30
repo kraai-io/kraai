@@ -348,7 +348,7 @@ impl RuntimeCore {
         Ok(())
     }
 
-    async fn recover_expired_session(&self, session_id: SessionId) {
+    pub(super) async fn recover_expired_session(&self, session_id: SessionId) {
         if self.session_store.claim_turn(&session_id).await.is_err() {
             return;
         }

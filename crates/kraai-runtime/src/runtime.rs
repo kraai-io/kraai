@@ -2,6 +2,7 @@ mod bash_habits;
 mod builder;
 mod by_session;
 mod client_view;
+mod compaction;
 mod config;
 pub(crate) mod core;
 mod dispatch;

@@ -272,6 +272,17 @@ pub enum SessionActivity {
 #[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ContextCompactionState {
+    Running,
+    Completed,
+    Failed { error: String },
+    Cancelled,
+}
+
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export_to = "types.d.ts"))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TurnOutcome {
     Completed,
     Cancelled,
@@ -426,6 +437,11 @@ pub enum Event {
         session_id: SessionId,
         notifications: Vec<String>,
     },
+    ContextCompactionChanged {
+        session_id: SessionId,
+        compaction_id: String,
+        state: ContextCompactionState,
+    },
     ContinuationFailed {
         session_id: SessionId,
         error: String,
@@ -478,6 +494,7 @@ impl Event {
             | Self::ScriptApprovalRequested { session_id, .. }
             | Self::ScriptResultReady { session_id, .. }
             | Self::ContextStateChanged { session_id, .. }
+            | Self::ContextCompactionChanged { session_id, .. }
             | Self::ContinuationFailed { session_id, .. }
             | Self::SessionStateChanged { session_id, .. }
             | Self::MessageUpserted { session_id, .. }

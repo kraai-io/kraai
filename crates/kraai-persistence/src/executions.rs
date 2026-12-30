@@ -271,7 +271,7 @@ impl ScriptExecutionStore for SqliteScriptExecutionStore {
                     )?.query_row(params![execution.session_id.as_str(), source], |row| row.get(0))?;
                     ensure!(current, "Script source is not the active streaming tip");
                     crate::message_references::write_message_json(
-                        transaction, leases, "message", source, Some(&execution.session_id), Ok(json),
+                        transaction, leases, source, Some(&execution.session_id), Ok(json),
                     )?;
                 }
                 let timestamp = now_millis();

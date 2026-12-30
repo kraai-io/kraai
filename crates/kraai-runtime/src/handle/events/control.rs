@@ -38,8 +38,10 @@ impl RuntimeEventSender {
         let Some(session) = request.session_id() else {
             return Ok(None);
         };
-        let establish = matches!(request, Request::SendMessage { .. })
-            || matches!(request, Request::SetSessionMcpServers { config, .. } if !config.servers.is_empty());
+        let establish = matches!(
+            request,
+            Request::SendMessage { .. } | Request::CompactSession { .. }
+        ) || matches!(request, Request::SetSessionMcpServers { config, .. } if !config.servers.is_empty());
         let approval = matches!(
             request,
             Request::ApproveScript { .. } | Request::DenyScript { .. }
@@ -52,6 +54,7 @@ impl RuntimeEventSender {
             && !matches!(
                 request,
                 Request::SendMessage { .. }
+                    | Request::CompactSession { .. }
                     | Request::SetSessionMcpServers { .. }
                     | Request::CancelStream { .. }
                     | Request::CancelTurn { .. }

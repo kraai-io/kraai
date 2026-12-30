@@ -9,7 +9,7 @@ use crate::database::read_record;
 use crate::history::HistoryChain;
 use crate::outline::MessageOutline;
 
-const USAGE_AFTER: &str = "SELECT rowid, data FROM records
+const USAGE_AFTER: &str = "SELECT rowid, id, data FROM records
     WHERE session_id = ?1 AND kind = 'usage' AND rowid > ?2 ORDER BY rowid";
 
 /// `through` and the messages before it, none of which is streaming. Nothing rewrites a message
@@ -19,8 +19,8 @@ struct SettledHistory {
     through: MessageId,
     relevant: Vec<MessageOutline>,
     requests: BTreeMap<MessageId, RequestUsage>,
-    /// Requests that were read but do not belong to these messages, so they can still change.
-    unsettled: Vec<MessageId>,
+    /// Records of requests that do not belong to these messages, so they can still change.
+    unsettled: Vec<String>,
     last_usage: Option<UsageRow>,
 }
 
@@ -29,7 +29,7 @@ struct SettledHistory {
 #[derive(Clone)]
 struct UsageRow {
     number: i64,
-    id: MessageId,
+    id: String,
 }
 
 #[derive(Default)]
@@ -50,15 +50,17 @@ impl SettledHistories {
         let mut older = chain.outlines_before(through)?;
         let settled = settled.filter(|_| chain.next_id().is_some());
 
-        let mut requests = BTreeMap::new();
+        let mut requests: BTreeMap<MessageId, RequestUsage> = BTreeMap::new();
+        let mut records = HashMap::new();
         let mut last_usage = None;
         if let Some(settled) = &settled
             && let Some(row) = &settled.last_usage
         {
             requests.clone_from(&settled.requests);
             for id in &settled.unsettled {
-                if let Some(request) = read_record(connection, "usage", id.as_str())? {
-                    requests.insert(id.clone(), request);
+                if let Some(request) = read_record::<RequestUsage>(connection, "usage", id)? {
+                    records.insert(request.message_id.clone(), id.clone());
+                    requests.insert(request.message_id.clone(), request);
                 }
             }
             last_usage = Some(row.clone());
@@ -67,10 +69,12 @@ impl SettledHistories {
         let mut statement = connection.prepare_cached(USAGE_AFTER)?;
         let mut rows = statement.query(params![session.as_str(), after])?;
         while let Some(row) = rows.next()? {
-            let request: RequestUsage = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let request: RequestUsage = serde_json::from_str(&row.get::<_, String>(2)?)?;
+            let id: String = row.get(1)?;
+            records.insert(request.message_id.clone(), id.clone());
             last_usage = Some(UsageRow {
                 number: row.get(0)?,
-                id: request.message_id.clone(),
+                id,
             });
             requests.insert(request.message_id.clone(), request);
         }
@@ -106,7 +110,10 @@ impl SettledHistories {
                     through,
                     relevant: older.clone(),
                     requests: settled,
-                    unsettled: unsettled.into_keys().collect(),
+                    unsettled: unsettled
+                        .keys()
+                        .filter_map(|id| records.remove(id))
+                        .collect(),
                     last_usage,
                 }),
             );
@@ -142,7 +149,7 @@ impl UsageRow {
             .prepare_cached("SELECT id FROM records WHERE rowid = ?1 AND kind = 'usage'")?
             .query_row([self.number], |row| row.get(0))
             .optional()?;
-        Ok(id.as_deref() == Some(self.id.as_str()))
+        Ok(id.as_ref() == Some(&self.id))
     }
 }
 

@@ -6,19 +6,21 @@ mod error;
 mod follow;
 mod history;
 mod mcp;
+mod open;
 mod prompt;
 mod render;
 mod session;
 mod transport;
+mod usage;
 
 use std::collections::BTreeMap;
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
 use agent_client_protocol::{Agent, Result, schema::ProtocolVersion, v1::schema as acp};
-use config_updates::{ConfigUpdates, PreparedSession};
+use config_updates::ConfigUpdates;
 use kraai_runtime::RuntimeHandle;
 use kraai_types::SessionId;
 use tokio::sync::Mutex;
@@ -28,6 +30,7 @@ pub use transport::Stdio;
 
 struct Server {
     budget: transport::Budget,
+    client: Arc<OnceLock<transport::ClientFeatures>>,
     runtime: RuntimeHandle,
     options: Options,
     initialized: AtomicBool,
@@ -36,6 +39,14 @@ struct Server {
 }
 
 impl Server {
+    fn connection(
+        &self,
+        inner: &agent_client_protocol::v1::ConnectionTo<agent_client_protocol::Client>,
+    ) -> transport::Connection {
+        let client = self.client.get().copied().unwrap_or_default();
+        transport::Connection::new(inner.clone(), self.budget.clone(), client)
+    }
+
     fn require_initialized(&self) -> Result<()> {
         if self.initialized.load(Ordering::Acquire) {
             Ok(())
@@ -54,107 +65,6 @@ impl Server {
             .filter(|session| session.ready.load(Ordering::Acquire))
             .cloned()
             .ok_or_else(|| error::invalid("Unknown session"))
-    }
-
-    async fn load(
-        &self,
-        request: acp::LoadSessionRequest,
-        connection: &transport::Connection,
-    ) -> Result<PreparedSession<acp::LoadSessionResponse>> {
-        self.require_initialized()?;
-        if !request.cwd.is_absolute() {
-            return Err(error::invalid("Session cwd must be absolute"));
-        }
-        let cwd = tokio::fs::canonicalize(&request.cwd)
-            .await
-            .map_err(|error| error::invalid(error.to_string()))?;
-        let mcp = mcp::config(request.mcp_servers, &cwd)?;
-        let id = session::runtime_id(&request.session_id)?;
-        let existing = self
-            .runtime
-            .get_workspace_state(id.clone())
-            .await
-            .map_err(error::runtime)?
-            .ok_or_else(|| error::invalid("Unknown session"))?;
-        if std::path::Path::new(&existing.workspace_dir) != cwd {
-            return Err(error::invalid(
-                "cwd does not match the stored session workspace",
-            ));
-        }
-        let session = self
-            .sessions
-            .lock()
-            .await
-            .entry(id.clone())
-            .or_insert_with(|| Arc::new(session::Session::new(self.config_updated.clone())))
-            .clone();
-        let turn = session
-            .turn
-            .clone()
-            .try_lock_owned()
-            .map_err(|_busy| error::invalid("Session has an active prompt"))?;
-        let mut publication = config_updates::lock(&session).await;
-        if let Some(follower) = session.take_follower() {
-            follower.stop().await;
-        }
-        let events = self.runtime.subscribe_session(&id);
-        self.runtime
-            .load_session(id.clone())
-            .await
-            .map_err(error::runtime)?;
-        let mut snapshot = self
-            .runtime
-            .get_session_snapshot(id.clone())
-            .await
-            .map_err(error::runtime)?;
-        let messages = history::read(&self.runtime, &mut snapshot, &Default::default()).await?;
-        if !snapshot.read_only
-            && !snapshot.session.is_running
-            && !session.ready.load(Ordering::Acquire)
-        {
-            let saved = self
-                .runtime
-                .get_session_model(id.clone())
-                .await
-                .map_err(error::runtime)?;
-            let model = session::select_model(&self.runtime, &self.options, saved).await?;
-            self.runtime
-                .set_session_model(id.clone(), model.selection()?)
-                .await
-                .map_err(error::runtime)?;
-        }
-        let config = config::options(&self.runtime, &id).await?;
-        if snapshot.read_only || snapshot.session.is_running || snapshot.queued_messages > 0 {
-            session.defer_mcp(Some(mcp));
-        } else {
-            self.runtime
-                .set_session_mcp_servers(id.clone(), mcp)
-                .await
-                .map_err(error::runtime)?;
-            session.defer_mcp(None);
-        }
-        let mut render = render::Renderer::new(id, connection.clone(), snapshot.event_sequence);
-        history::replay(&self.runtime, messages, &mut render).await?;
-        commands::advertise(connection, request.session_id).await?;
-        let (release, released) = tokio::sync::oneshot::channel();
-        session.install_follower(
-            follow::Follower::new(
-                self.runtime.clone(),
-                events,
-                render,
-                session.config_refresh.clone(),
-                snapshot.pending_script,
-            )
-            .spawn(released)?,
-        );
-        *publication.current = Some(config.clone());
-        Ok(PreparedSession {
-            response: acp::LoadSessionResponse::new().config_options(config),
-            session,
-            release,
-            _turn: turn,
-            _publication: publication,
-        })
     }
 }
 
@@ -197,6 +107,7 @@ pub async fn run_stdio(runtime: RuntimeHandle, options: Options) -> color_eyre::
 pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -> Result<()> {
     let server = Arc::new(Server {
         budget: transport.budget.clone(),
+        client: transport.client.clone(),
         runtime,
         options,
         initialized: AtomicBool::new(false),
@@ -207,6 +118,9 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
     let create = server.clone();
     let prompt = server.clone();
     let load = server.clone();
+    let fork = server.clone();
+    let list = server.clone();
+    let delete = server.clone();
     let configure = server.clone();
     let close = server.clone();
     let cancel = server.clone();
@@ -226,7 +140,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                         .respond_with_error(error::invalid("Connection is already initialized"));
                 }
                 let server = initialize.clone();
-                let connection = transport::Connection::new(cx.clone(), server.budget.clone());
+                let connection = server.connection(&cx);
                 let updates = server.runtime.subscribe_config();
                 cx.spawn(async move {
                     tokio::select! {
@@ -241,6 +155,12 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                         .agent_capabilities(
                             acp::AgentCapabilities::new()
                                 .load_session(true)
+                                .session_capabilities(
+                                    acp::SessionCapabilities::new()
+                                        .list(acp::SessionListCapabilities::new())
+                                        .delete(acp::SessionDeleteCapabilities::new())
+                                        .fork(acp::SessionForkCapabilities::new()),
+                                )
                                 .mcp_capabilities(acp::McpCapabilities::new().http(true))
                                 .prompt_capabilities(acp::PromptCapabilities::new().image(true)),
                         ),
@@ -251,51 +171,9 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
         .on_receive_request(
             async move |request: acp::NewSessionRequest, responder, cx| {
                 let server = create.clone();
-                let connection = transport::Connection::new(cx.clone(), server.budget.clone());
+                let connection = server.connection(&cx);
                 cx.spawn(async move {
-                    let result = async {
-                        server.require_initialized()?;
-                        let (id, session) = session::create(
-                            &server.runtime,
-                            &server.options,
-                            request,
-                            server.config_updated.clone(),
-                        )
-                        .await?;
-                        let events = server.runtime.subscribe_session(&id);
-                        let turn = session.turn.clone().lock_owned().await;
-                        let mut publication = config_updates::lock(&session).await;
-                        let config = config::options(&server.runtime, &id).await?;
-                        commands::advertise(&connection, acp::SessionId::new(id.to_string()))
-                            .await?;
-                        let (release, released) = tokio::sync::oneshot::channel();
-                        session.install_follower(
-                            follow::Follower::new(
-                                server.runtime.clone(),
-                                events,
-                                render::Renderer::new(id.clone(), connection.clone(), 0),
-                                session.config_refresh.clone(),
-                                None,
-                            )
-                            .spawn(released)?,
-                        );
-                        *publication.current = Some(config.clone());
-                        server
-                            .sessions
-                            .lock()
-                            .await
-                            .insert(id.clone(), session.clone());
-                        Ok(PreparedSession {
-                            response: acp::NewSessionResponse::new(id.to_string())
-                                .config_options(config),
-                            session,
-                            release,
-                            _turn: turn,
-                            _publication: publication,
-                        })
-                    }
-                    .await;
-                    match result {
+                    match server.create(request, &connection).await {
                         Ok(prepared) => prepared.respond(|response| responder.respond(response)),
                         Err(error) => responder.respond_with_error(error),
                     }
@@ -306,7 +184,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
         .on_receive_request(
             async move |request: acp::LoadSessionRequest, responder, cx| {
                 let server = load.clone();
-                let connection = transport::Connection::new(cx.clone(), server.budget.clone());
+                let connection = server.connection(&cx);
                 cx.spawn(async move {
                     match server.load(request, &connection).await {
                         Ok(prepared) => prepared.respond(|response| responder.respond(response)),
@@ -317,15 +195,42 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            async move |request: acp::ForkSessionRequest, responder, cx| {
+                let server = fork.clone();
+                let connection = server.connection(&cx);
+                cx.spawn(async move {
+                    match server.fork(request, &connection).await {
+                        Ok(prepared) => prepared.respond(|response| responder.respond(response)),
+                        Err(error) => responder.respond_with_error(error),
+                    }
+                })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: acp::ListSessionsRequest, responder, cx| {
+                let server = list.clone();
+                cx.spawn(async move { responder.respond_with_result(server.list(request).await) })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: acp::DeleteSessionRequest, responder, cx| {
+                let server = delete.clone();
+                cx.spawn(async move { responder.respond_with_result(server.delete(request).await) })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             async move |request: acp::SetSessionConfigOptionRequest, responder, cx| {
                 let server = configure.clone();
-                let connection = transport::Connection::new(cx.clone(), server.budget.clone());
+                let connection = server.connection(&cx);
                 cx.spawn(async move {
                     let session = match server.session(&request.session_id).await {
                         Ok(session) => session,
                         Err(error) => return responder.respond_with_error(error),
                     };
-                    let _turn = match session.turn.try_lock() {
+                    let _turn = match session.turn.try_write() {
                         Ok(turn) => turn,
                         Err(_busy) => {
                             return responder.respond_with_error(error::invalid(
@@ -363,7 +268,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                     Ok(turn) => turn,
                     Err(error) => return responder.respond_with_error(error),
                 };
-                let connection = transport::Connection::new(cx.clone(), server.budget.clone());
+                let connection = server.connection(&cx);
                 cx.spawn(async move {
                     let result = prompt::run(&server.runtime, turn, request, connection).await;
                     responder.respond_with_result(result)

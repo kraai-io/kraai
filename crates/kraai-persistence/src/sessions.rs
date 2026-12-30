@@ -24,6 +24,15 @@ pub struct SessionMeta {
     pub selected_profile_id: Option<String>,
     #[serde(default)]
     pub selected_model: Option<kraai_types::ModelSelection>,
+    /// The sessions whose history this one starts with, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forked_from: Vec<SessionId>,
+}
+
+impl SessionMeta {
+    pub fn prompt_cache_key(&self) -> String {
+        self.forked_from.first().unwrap_or(&self.id).to_string()
+    }
 }
 
 #[async_trait::async_trait]
@@ -138,6 +147,9 @@ impl SqliteSessionStore {
                     "Cannot link missing message {tip}");
             }
             save_session(transaction, &session)?;
+            if !require_message && current.is_some_and(|current| current.tip_id != session.tip_id) {
+                crate::compaction::delete_outside_history(transaction, &session.id)?;
+            }
             if let Some(tip) = &session.tip_id {
                 transaction
                     .prepare_cached("UPDATE records SET session_id = COALESCE(session_id, ?1) WHERE kind = 'message' AND id = ?2")?
@@ -202,7 +214,7 @@ fn delete_message_records(connection: &Connection, leases: &LeaseTokens, id: &st
         assert_owner(connection, leases, &session)?;
     }
     connection.execute(
-        "DELETE FROM records WHERE kind IN ('message', 'compaction') AND id = ?1",
+        "DELETE FROM records WHERE kind = 'message' AND id = ?1",
         [id],
     )?;
     crate::stream_deltas::clear_stream_deltas(connection, id)?;
@@ -277,7 +289,7 @@ impl SessionStore for SqliteSessionStore {
             transaction.execute("DELETE FROM execution_output WHERE execution_id IN (SELECT id FROM records WHERE kind = 'execution' AND session_id = ?1)", [id])?;
             transaction.execute("DELETE FROM execution_sources WHERE execution_id IN (SELECT id FROM records WHERE kind = 'execution' AND session_id = ?1)", [id])?;
             transaction.execute("DELETE FROM context_texts WHERE session_id = ?1", [id])?;
-            transaction.execute("DELETE FROM records WHERE session_id = ?1 AND kind NOT IN ('message', 'compaction')", [id])?;
+            transaction.execute("DELETE FROM records WHERE session_id = ?1 AND kind != 'message'", [id])?;
             Ok(())
         }).await
     }

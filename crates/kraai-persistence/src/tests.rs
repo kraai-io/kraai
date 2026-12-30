@@ -25,6 +25,7 @@ pub(crate) fn session(id: &str) -> SessionMeta {
         title: None,
         selected_profile_id: None,
         selected_model: None,
+        forked_from: Vec::new(),
     }
 }
 fn request(session: &str, text: &str) -> AppendMessageRequest {

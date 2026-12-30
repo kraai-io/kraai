@@ -93,7 +93,7 @@ pub struct ReplyUsage {
 #[serde(transparent)]
 pub struct SessionLayouts(pub Vec<ModelLayouts>);
 
-const LAYOUTS: &str = "context_layouts";
+pub(super) const LAYOUTS: &str = "context_layouts";
 const OBSERVATIONS: &str = "cache_observation";
 
 pub(super) fn read_layouts(connection: &Connection, session: &SessionId) -> Result<SessionLayouts> {

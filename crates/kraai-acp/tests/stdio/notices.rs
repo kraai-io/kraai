@@ -2,14 +2,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
-use crate::support::{Harness, Reply, text_prompt};
-
-fn updates<'a>(response: &'a [Value], kind: &'a str) -> impl Iterator<Item = &'a Value> {
-    response
-        .iter()
-        .filter_map(|value| value.pointer("/params/update"))
-        .filter(move |update| update.get("sessionUpdate") == Some(&json!(kind)))
-}
+use crate::support::{Harness, Reply, text_prompt, updates};
 
 fn notice<'a>(response: &'a [Value], text: &str) -> Option<&'a Value> {
     updates(response, "tool_call").find(|update| {
@@ -44,8 +37,7 @@ async fn output_limit_stop_is_shown_as_a_completed_notice() {
     harness.stop().await
 }
 
-#[tokio::test]
-async fn compaction_is_shown_as_notices() {
+async fn compacting_turn(t3_code: bool) -> (Harness, Vec<Value>) {
     let mut harness = Harness::new(vec!["First".into(), "Summary".into(), "Second".into()]).await;
     harness.initialize().await;
     let session = harness.session().await;
@@ -61,15 +53,15 @@ async fn compaction_is_shown_as_notices() {
         .to_string()
         .len()
         / 4;
-    let config = harness.root.path().join("providers.toml");
-    let providers = tokio::fs::read_to_string(&config).await.unwrap().replacen(
-        "id = \"mock-model\"\n",
-        &format!("id = \"mock-model\"\nmax_context = {}\n", tokens * 4),
-        1,
-    );
-    tokio::fs::write(&config, providers).await.unwrap();
+    harness
+        .configure_model(&format!("max_context = {}", tokens * 4))
+        .await;
     harness.restart().await;
-    harness.initialize().await;
+    if t3_code {
+        harness.initialize_like_t3_code().await;
+    } else {
+        harness.initialize().await;
+    }
     harness.load_session(&session, 3).await;
 
     let response = harness
@@ -84,6 +76,13 @@ async fn compaction_is_shown_as_notices() {
         updates(&response, "agent_message_chunk")
             .any(|update| update.pointer("/content/text") == Some(&json!("Second")))
     );
+    (harness, response)
+}
+
+#[tokio::test]
+async fn compaction_is_shown_as_notices_without_client_support() {
+    let (mut harness, response) = compacting_turn(false).await;
+    assert_eq!(updates(&response, "compaction_update").count(), 0);
     for text in ["Compacting", "compacted"] {
         notice(&response, text).unwrap_or_else(|| panic!("missing notice: {text}"));
     }
@@ -123,5 +122,43 @@ async fn rate_limit_retries_show_one_row_that_completes_when_the_reply_starts() 
     let reply = position(&|update| update.pointer("/content/text") == Some(&json!("Done")))
         .expect("missing reply");
     assert!(completed < reply);
+    harness.stop().await
+}
+
+#[tokio::test]
+async fn t3_code_gets_compaction_as_one_updating_entry() {
+    let (mut harness, response) = compacting_turn(true).await;
+    let compactions = updates(&response, "compaction_update").collect::<Vec<_>>();
+    let [running, completed] = compactions.as_slice() else {
+        panic!("expected two compaction updates, got {compactions:?}");
+    };
+    assert_eq!(running.get("status"), Some(&json!("in_progress")));
+    assert_eq!(completed.get("status"), Some(&json!("completed")));
+    assert!(running.get("compactionId").is_some_and(Value::is_string));
+    assert_eq!(running.get("compactionId"), completed.get("compactionId"));
+    assert_eq!(updates(&response, "tool_call").count(), 0);
+    harness.stop().await
+}
+
+#[tokio::test]
+async fn t3_code_gets_notices_instead_of_tool_calls() {
+    let mut harness = Harness::new(vec![Reply::Truncated("Cut off".into())]).await;
+    harness.initialize_like_t3_code().await;
+    let session = harness.session().await;
+    let response = harness
+        .request(2, "session/prompt", text_prompt(&session, "Run the task"))
+        .await;
+    let notices = updates(&response, "notice").collect::<Vec<_>>();
+    let [notice] = notices.as_slice() else {
+        panic!("expected one notice, got {notices:?}");
+    };
+    assert_eq!(notice.get("severity"), Some(&json!("info")));
+    assert!(
+        notice
+            .get("title")
+            .and_then(Value::as_str)
+            .is_some_and(|title| title.contains("output token limit"))
+    );
+    assert_eq!(updates(&response, "tool_call").count(), 0);
     harness.stop().await
 }
