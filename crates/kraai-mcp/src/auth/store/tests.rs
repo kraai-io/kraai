@@ -2,24 +2,44 @@ use kraai_test_support::HANG_TIMEOUT;
 
 use super::*;
 
-#[tokio::test]
-async fn cancelled_commit_keeps_lock_until_blocking_write_finishes() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("auth/credentials.json");
-    let store = FileStore::current(
-        path.clone(),
+async fn store(directory: &Path) -> FileStore {
+    FileStore::current(
+        directory.join("auth/credentials.json"),
         Arc::new(Storage::new(
-            kraai_io::fs::DirectoryBootstrap::new(
-                directory.path().to_path_buf(),
-                directory.path().join("auth"),
-            ),
+            kraai_io::fs::DirectoryBootstrap::new(directory.to_path_buf(), directory.join("auth")),
             HANG_TIMEOUT,
         )),
+        CancellationToken::new(),
     )
     .unwrap()
     .reset()
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_refresh_waiting_for_the_file_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(directory.path()).await;
+    let guard = store.lock().await.unwrap();
+    let started = store.refresh_started.subscribe();
+    let mut waiting = store.acquire_refresh_guard();
+    assert!(futures::poll!(&mut waiting).is_pending());
+    store.stopping.cancel();
+    assert!(matches!(
+        futures::poll!(&mut waiting),
+        std::task::Poll::Ready(Err(_))
+    ));
+    drop(guard);
+    assert!(store.acquire_refresh_guard().await.is_err());
+    assert!(!started.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn cancelled_commit_keeps_lock_until_blocking_write_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(directory.path()).await;
+    let path = store.path.clone();
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let committing = store.clone();

@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 
 use super::Auth;
 
-const REFRESH_SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Error = StreamableHttpError<reqwest::Error>;
 type Headers = HashMap<HeaderName, HeaderValue>;
@@ -52,18 +52,30 @@ impl OAuthClient {
             }
             let manager = self.manager.clone();
             let stopping = self.auth.stopping.clone();
+            let refresh_started = self.store.refresh_started.clone();
             let task = self.auth.token_tasks.spawn(async move {
-                let grace = async {
-                    stopping.cancelled().await;
-                    tokio::time::sleep(REFRESH_SHUTDOWN_GRACE).await;
-                };
-                tokio::select! {
+                let manager = tokio::select! {
                     biased;
-                    result = async { manager.lock().await.get_access_token().await } => result,
-                    () = grace => Err(AuthError::InternalError(String::from(
-                        "MCP token refresh cancelled during shutdown",
+                    manager = manager.lock() => manager,
+                    () = stopping.cancelled() => return Err(AuthError::InternalError(String::from(
+                        "MCP manager is shutting down",
                     ))),
-                }
+                };
+                let mut started = refresh_started.subscribe();
+                let deadline = async {
+                    let _ = started.changed().await;
+                    let expires = *started.borrow() + REFRESH_TIMEOUT;
+                    tokio::time::sleep_until(expires).await;
+                };
+                let result = tokio::select! {
+                    biased;
+                    result = manager.get_access_token() => result,
+                    () = deadline => Err(AuthError::TokenRefreshFailed(String::from(
+                        "MCP token refresh timed out",
+                    ))),
+                };
+                drop(manager);
+                result
             });
             drop(stopped);
             task

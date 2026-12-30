@@ -353,7 +353,7 @@ async fn shutdown_authenticates_session_deletion_before_returning() {
 }
 
 #[tokio::test]
-async fn shutdown_cancels_a_stalled_refresh_during_discovery() {
+async fn shutdown_waits_only_for_the_remaining_refresh_deadline() {
     let (fixture, task) = fixture().await;
     let directory = tempfile::tempdir().unwrap();
     let manager = Arc::new(manager(&fixture.base, directory.path()));
@@ -366,9 +366,12 @@ async fn shutdown_cancels_a_stalled_refresh_during_discovery() {
     hang_guard(fixture.refresh_started.notified())
         .await
         .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(22)).await;
     tokio::time::timeout(Duration::from_secs(10), manager.shutdown())
         .await
         .unwrap();
+    tokio::time::resume();
     let prompt = hang_guard(discovery).await.unwrap().unwrap();
     assert!(!prompt.warnings.is_empty());
     fixture.release_refresh.notify_one();
@@ -376,7 +379,7 @@ async fn shutdown_cancels_a_stalled_refresh_during_discovery() {
 }
 
 #[tokio::test]
-async fn cancelling_discovery_during_refresh_does_not_lose_rotated_token() {
+async fn shutdown_persists_delayed_rotation_after_discovery_is_cancelled() {
     let (fixture, task) = fixture().await;
     let directory = tempfile::tempdir().unwrap();
     let manager = Arc::new(manager(&fixture.base, directory.path()));
@@ -391,8 +394,17 @@ async fn cancelling_discovery_during_refresh_does_not_lose_rotated_token() {
         .unwrap();
     discovery.abort();
     let _ = discovery.await;
+    tokio::time::pause();
+    let shutdown = manager.shutdown();
+    tokio::pin!(shutdown);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), &mut shutdown)
+            .await
+            .is_err()
+    );
+    tokio::time::resume();
     fixture.release_refresh.notify_one();
-    manager.shutdown().await;
+    hang_guard(shutdown).await.unwrap();
     let restored = self::manager(&fixture.base, directory.path());
     assert!(restored.prompt().await.warnings.is_empty());
     assert_eq!(fixture.refreshes.load(Ordering::SeqCst), 1);

@@ -7,6 +7,9 @@ use rmcp::transport::auth::{
     AuthError, CredentialRefreshGuard, CredentialStore, StoredCredentials,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -33,6 +36,8 @@ pub(super) struct FileStore {
     path: PathBuf,
     storage: Arc<Storage>,
     generation: u64,
+    stopping: CancellationToken,
+    pub(super) refresh_started: watch::Sender<Instant>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -47,11 +52,17 @@ fn error(error: impl std::fmt::Display) -> AuthError {
 }
 
 impl FileStore {
-    pub(super) fn current(path: PathBuf, storage: Arc<Storage>) -> Result<Self, AuthError> {
+    pub(super) fn current(
+        path: PathBuf,
+        storage: Arc<Storage>,
+        stopping: CancellationToken,
+    ) -> Result<Self, AuthError> {
         let mut store = Self {
             path,
             storage,
             generation: 0,
+            stopping,
+            refresh_started: watch::Sender::new(Instant::now()),
         };
         store.generation = store.read()?.generation;
         Ok(store)
@@ -108,9 +119,8 @@ impl FileStore {
                 ..Document::default()
             })?;
             Ok(Self {
-                path: store.path,
-                storage: store.storage,
                 generation,
+                ..store
             })
         })
         .await
@@ -185,7 +195,13 @@ impl CredentialStore for FileStore {
     }
 
     async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
-        Ok(Some(CredentialRefreshGuard::new(self.lock().await?)))
+        let guard = tokio::select! {
+            biased;
+            () = self.stopping.cancelled() => return Err(error("MCP manager is shutting down")),
+            guard = self.lock() => guard?,
+        };
+        let _ = self.refresh_started.send(Instant::now());
+        Ok(Some(CredentialRefreshGuard::new(guard)))
     }
 }
 

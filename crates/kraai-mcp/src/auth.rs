@@ -102,8 +102,12 @@ impl Auth {
             .root
             .as_ref()
             .ok_or("MCP OAuth credential storage is not configured")?;
-        FileStore::current(root.path().join(&self.filename), root.clone())
-            .map_err(|error| error.to_string())
+        FileStore::current(
+            root.path().join(&self.filename),
+            root.clone(),
+            self.stopping.clone(),
+        )
+        .map_err(|error| error.to_string())
     }
 
     async fn publish(&self, state: McpAuthState, error: Option<String>) -> McpAuthStatus {
