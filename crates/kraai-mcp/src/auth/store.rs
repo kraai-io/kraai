@@ -197,7 +197,7 @@ impl CredentialStore for FileStore {
     async fn acquire_refresh_guard(&self) -> Result<Option<CredentialRefreshGuard>, AuthError> {
         let guard = tokio::select! {
             biased;
-            () = self.stopping.cancelled() => return Err(error("MCP manager is shutting down")),
+            () = super::client::wait_cancelled(&self.stopping) => return Err(error("MCP authentication wait cancelled")),
             guard = self.lock() => guard?,
         };
         let _ = self.refresh_started.send(Instant::now());

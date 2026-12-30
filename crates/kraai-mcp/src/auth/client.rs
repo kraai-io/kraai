@@ -10,10 +10,30 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
 };
 use tokio::sync::Mutex;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::Auth;
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+const DELETE_WAIT: Duration = Duration::from_secs(5);
+
+enum TokenUse {
+    Request,
+    DeleteSession,
+}
+
+tokio::task_local! {
+    static DELETE_DEADLINE: Instant;
+}
+
+pub(super) async fn wait_cancelled(stopping: &CancellationToken) {
+    if let Ok(deadline) = DELETE_DEADLINE.try_with(|deadline| *deadline) {
+        tokio::time::sleep_until(deadline).await;
+    } else {
+        stopping.cancelled().await;
+    }
+}
 
 type Error = StreamableHttpError<reqwest::Error>;
 type Headers = HashMap<HeaderName, HeaderValue>;
@@ -42,7 +62,7 @@ impl OAuthClient {
         }
     }
 
-    async fn token(&self) -> Result<Option<String>, Error> {
+    async fn token(&self, purpose: TokenUse) -> Result<Option<String>, Error> {
         let task = {
             let stopped = self.auth.token_gate.lock().map_err(|_poison| {
                 AuthError::InternalError(String::from("MCP auth task lock poisoned"))
@@ -53,13 +73,13 @@ impl OAuthClient {
             let manager = self.manager.clone();
             let stopping = self.auth.stopping.clone();
             let refresh_started = self.store.refresh_started.clone();
-            let task = self.auth.token_tasks.spawn(async move {
+            let fetch = async move {
                 let manager = tokio::select! {
                     biased;
-                    manager = manager.lock() => manager,
-                    () = stopping.cancelled() => return Err(AuthError::InternalError(String::from(
-                        "MCP manager is shutting down",
+                    () = wait_cancelled(&stopping) => return Err(AuthError::InternalError(String::from(
+                        "MCP authentication wait cancelled",
                     ))),
+                    manager = manager.lock() => manager,
                 };
                 let mut started = refresh_started.subscribe();
                 let deadline = async {
@@ -76,7 +96,14 @@ impl OAuthClient {
                 };
                 drop(manager);
                 result
-            });
+            };
+            let tasks = &self.auth.token_tasks;
+            let task = match purpose {
+                TokenUse::Request => tasks.spawn(fetch),
+                TokenUse::DeleteSession => {
+                    tasks.spawn(DELETE_DEADLINE.scope(Instant::now() + DELETE_WAIT, fetch))
+                }
+            };
             drop(stopped);
             task
         };
@@ -131,7 +158,7 @@ impl StreamableHttpClient for OAuthClient {
         _auth: Option<String>,
         headers: Headers,
     ) -> Result<StreamableHttpPostResponse, Error> {
-        let token = self.token().await?;
+        let token = self.token(TokenUse::Request).await?;
         self.checked(
             self.client
                 .post_message(uri, message, session_id, token, headers)
@@ -149,7 +176,7 @@ impl StreamableHttpClient for OAuthClient {
         headers: Headers,
         max_sse_event_size: usize,
     ) -> Result<StreamableHttpPostResponse, Error> {
-        let token = self.token().await?;
+        let token = self.token(TokenUse::Request).await?;
         self.checked(
             self.client
                 .post_message_with_max_sse_event_size(
@@ -172,7 +199,7 @@ impl StreamableHttpClient for OAuthClient {
         _auth: Option<String>,
         headers: Headers,
     ) -> Result<(), Error> {
-        let token = self.token().await?;
+        let token = self.token(TokenUse::DeleteSession).await?;
         self.checked(
             self.client
                 .delete_session(uri, session_id, token, headers)
@@ -189,7 +216,7 @@ impl StreamableHttpClient for OAuthClient {
         _auth: Option<String>,
         headers: Headers,
     ) -> Result<Events, Error> {
-        let token = self.token().await?;
+        let token = self.token(TokenUse::Request).await?;
         self.checked(
             self.client
                 .get_stream(uri, session_id, last_event_id, token, headers)
@@ -207,7 +234,7 @@ impl StreamableHttpClient for OAuthClient {
         headers: Headers,
         max_sse_event_size: usize,
     ) -> Result<Events, Error> {
-        let token = self.token().await?;
+        let token = self.token(TokenUse::Request).await?;
         self.checked(
             self.client
                 .get_stream_with_max_sse_event_size(

@@ -73,13 +73,17 @@ async fn token(State(state): State<Arc<Fixture>>, body: Bytes) -> Json<Value> {
         state.exchanges.fetch_add(1, Ordering::SeqCst);
         ("initial", "refresh-1", 0)
     } else {
-        assert_eq!(params["refresh_token"], "refresh-1");
-        state.refreshes.fetch_add(1, Ordering::SeqCst);
+        let previous = state.refreshes.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(params["refresh_token"], format!("refresh-{}", previous + 1));
         state.refresh_started.notify_one();
         if state.pause_refresh.load(Ordering::SeqCst) {
             state.release_refresh.notified().await;
         }
-        ("renewed", "refresh-2", 3600)
+        if previous == 0 {
+            ("renewed", "refresh-2", 3600)
+        } else {
+            ("cleanup", "refresh-3", 3600)
+        }
     };
     Json(
         json!({"access_token": token, "refresh_token": refresh, "token_type": "Bearer", "expires_in": expiry, "scope": "tools"}),
@@ -88,7 +92,12 @@ async fn token(State(state): State<Arc<Fixture>>, body: Bytes) -> Json<Value> {
 
 async fn delete_session(State(state): State<Arc<Fixture>>, headers: HeaderMap) -> StatusCode {
     assert_eq!(headers["mcp-session-id"], "fixture-session");
-    assert_eq!(headers["authorization"], "Bearer renewed");
+    let expected = if state.refreshes.load(Ordering::SeqCst) == 2 {
+        "Bearer cleanup"
+    } else {
+        "Bearer renewed"
+    };
+    assert_eq!(headers["authorization"], expected);
     state.deletions.fetch_add(1, Ordering::SeqCst);
     StatusCode::NO_CONTENT
 }
@@ -337,6 +346,15 @@ async fn cancelled_discovery_and_callbacks_cannot_restore_login() {
 
 #[tokio::test]
 async fn shutdown_authenticates_session_deletion_before_returning() {
+    check_shutdown_deletion(false).await;
+}
+
+#[tokio::test]
+async fn shutdown_refreshes_expired_credentials_before_session_deletion() {
+    check_shutdown_deletion(true).await;
+}
+
+async fn check_shutdown_deletion(expire: bool) {
     let (fixture, task) = fixture().await;
     fixture.stateful.store(true, Ordering::SeqCst);
     let directory = tempfile::tempdir().unwrap();
@@ -347,8 +365,26 @@ async fn shutdown_authenticates_session_deletion_before_returning() {
     let prompt = manager.prompt().await;
     assert!(prompt.warnings.is_empty(), "{:?}", prompt.warnings);
     assert_eq!(fixture.deletions.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.refreshes.load(Ordering::SeqCst), 1);
+    if expire {
+        let path = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .unwrap();
+        let mut document: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        document["credentials"]["token_received_at"] = json!(0);
+        std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+    }
     manager.shutdown().await;
     assert_eq!(fixture.deletions.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fixture.refreshes.load(Ordering::SeqCst),
+        1 + usize::from(expire)
+    );
     task.abort();
 }
 
