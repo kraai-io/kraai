@@ -407,7 +407,9 @@ impl Host {
         if let Request::GetAgentProfileCatalog { workspace_dir } = request {
             *workspace_dir = Some(resolve(workspace_dir.as_deref().unwrap_or(".")));
         }
-        if let Request::SetWorkspaceDir { workspace_dir, .. } = request {
+        if let Request::SetWorkspaceDir { workspace_dir, .. }
+        | Request::ForkSession { workspace_dir, .. } = request
+        {
             *workspace_dir = resolve(workspace_dir);
         }
     }

@@ -11,6 +11,7 @@ use tokio_util::task::TaskTracker;
 use super::super::core::RuntimeCore;
 use super::super::script_execution::{CompletedScriptExecution, PendingScriptApproval};
 use super::super::stream_driver::StreamDriveResult;
+use super::compact::CompactionJob;
 use super::stream::StreamEvent;
 use crate::api::Event;
 use crate::{
@@ -56,6 +57,10 @@ pub(crate) enum SessionMessage {
     Undo {
         response: Responder<Option<MessageContent>>,
     },
+    Compact {
+        selection: ModelSelection,
+        response: Responder<bool>,
+    },
     Delete {
         response: Responder<()>,
     },
@@ -64,7 +69,7 @@ pub(crate) enum SessionMessage {
     },
     Prepared {
         generation: u64,
-        outcome: kraai_agent::AgentResult<Option<PendingStreamRequest>>,
+        outcome: kraai_agent::AgentResult<Option<Box<PendingStreamRequest>>>,
     },
     Stream {
         generation: u64,
@@ -76,7 +81,11 @@ pub(crate) enum SessionMessage {
     },
     ScriptEnded {
         generation: u64,
-        result: color_eyre::Result<CompletedScriptExecution>,
+        result: color_eyre::Result<Box<CompletedScriptExecution>>,
+    },
+    CompactionEnded {
+        generation: u64,
+        result: RuntimeResult<bool>,
     },
     CatalogReady,
     RefreshActivity,
@@ -105,6 +114,7 @@ impl SessionMessage {
             Self::Snapshot { response, .. } => drop(response.send(Err(error()))),
             Self::SetMcpServers { response, .. } => drop(response.send(Err(error()))),
             Self::Undo { response } => drop(response.send(Err(error()))),
+            Self::Compact { response, .. } => drop(response.send(Err(error()))),
             Self::Delete { response } => drop(response.send(Err(error()))),
             Self::Stop { response } => drop(response.send(())),
             Self::Cancel { response: None, .. }
@@ -112,6 +122,7 @@ impl SessionMessage {
             | Self::Stream { .. }
             | Self::StreamEnded { .. }
             | Self::ScriptEnded { .. }
+            | Self::CompactionEnded { .. }
             | Self::CatalogReady
             | Self::RefreshActivity => {}
             #[cfg(test)]
@@ -124,6 +135,7 @@ impl SessionMessage {
 pub(crate) enum ActivityKind {
     Idle,
     Preparing,
+    Compacting,
     Streaming,
     AwaitingApproval,
     RunningScript,
@@ -192,6 +204,7 @@ pub(super) struct ScriptJob {
 pub(super) enum TurnState {
     Idle,
     Preparing(Preparation),
+    Compacting(CompactionJob),
     Streaming(StreamJob),
     AwaitingApproval(Box<PendingScriptApproval>),
     RunningScript(ScriptJob),
@@ -200,7 +213,7 @@ pub(super) enum TurnState {
 impl From<ActivityKind> for SessionActivity {
     fn from(activity: ActivityKind) -> Self {
         match activity {
-            ActivityKind::Idle | ActivityKind::Preparing => Self::Idle,
+            ActivityKind::Idle | ActivityKind::Preparing | ActivityKind::Compacting => Self::Idle,
             ActivityKind::Streaming => Self::Streaming,
             ActivityKind::AwaitingApproval => Self::AwaitingApproval,
             ActivityKind::RunningScript => Self::ExecutingScript,
@@ -213,6 +226,7 @@ impl TurnState {
         match self {
             Self::Idle => ActivityKind::Idle,
             Self::Preparing(_) => ActivityKind::Preparing,
+            Self::Compacting(_) => ActivityKind::Compacting,
             Self::Streaming(_) => ActivityKind::Streaming,
             Self::AwaitingApproval(_) => ActivityKind::AwaitingApproval,
             Self::RunningScript(_) => ActivityKind::RunningScript,
@@ -381,6 +395,13 @@ impl SessionActor {
                     .await;
                 let _ = response.send(result.map_err(RuntimeError::from));
             }
+            SessionMessage::Compact {
+                selection,
+                response,
+            } => self.compact(selection, response).await,
+            SessionMessage::CompactionEnded { generation, result } => {
+                self.compaction_ended(generation, result).await;
+            }
             SessionMessage::Delete { response } => return self.delete(response).await,
             SessionMessage::Stop { response } => {
                 self.stopped.push(response);
@@ -397,7 +418,8 @@ impl SessionActor {
                 self.stream_ended(generation, result).await;
             }
             SessionMessage::ScriptEnded { generation, result } => {
-                self.script_ended(generation, result).await;
+                self.script_ended(generation, result.map(|completed| *completed))
+                    .await;
             }
             SessionMessage::CatalogReady => self.catalog_ready().await,
             SessionMessage::RefreshActivity => {}
@@ -468,7 +490,10 @@ impl SessionActor {
     fn has_child(&self) -> bool {
         matches!(
             self.state,
-            TurnState::Preparing(_) | TurnState::Streaming(_) | TurnState::RunningScript(_)
+            TurnState::Preparing(_)
+                | TurnState::Compacting(_)
+                | TurnState::Streaming(_)
+                | TurnState::RunningScript(_)
         )
     }
 
@@ -478,6 +503,7 @@ impl SessionActor {
             wait.reject(RuntimeError::unavailable("Runtime is stopping"));
         }
         match &self.state {
+            TurnState::Compacting(job) => job.cancel.cancel(),
             TurnState::Streaming(job) => job.cancel.cancel(),
             TurnState::RunningScript(job) => job.cancel.cancel(),
             TurnState::Idle | TurnState::Preparing(_) | TurnState::AwaitingApproval(_) => {}

@@ -71,3 +71,27 @@ fn close_cannot_release_a_session_once_disconnect_cleanup_has_started() {
     events.release_control(&session, 1);
     assert!(events.reserve(&send(), 2, &env).is_ok());
 }
+
+#[test]
+fn compacting_takes_control_and_forking_does_not() {
+    let events = RuntimeEventSender::new(1);
+    let env = Environment::default();
+    let session_id = SessionId::new("test");
+    let compact = Request::CompactSession {
+        session_id: session_id.clone(),
+        selection: kraai_types::ModelSelection {
+            provider_id: ProviderId::new("provider"),
+            model_id: ModelId::new("model"),
+            options: Default::default(),
+        },
+    };
+    let fork = Request::ForkSession {
+        session_id: session_id.clone(),
+        workspace_dir: "/".into(),
+    };
+    let claim = events.reserve(&compact, 1, &env).unwrap().unwrap();
+    assert!(events.reserve(&compact, 2, &env).is_err());
+    assert!(events.reserve(&fork, 2, &env).unwrap().is_none());
+    events.settle(claim, true);
+    assert_eq!(events.begin_disconnect(1), [session_id]);
+}

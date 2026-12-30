@@ -336,7 +336,7 @@ impl SessionActor {
                 };
                 let _ = mailbox.send(SessionMessage::Prepared {
                     generation,
-                    outcome,
+                    outcome: outcome.map(|request| request.map(Box::new)),
                 });
             });
         self.state = TurnState::Preparing(Preparation {
@@ -352,7 +352,7 @@ impl SessionActor {
     pub(super) async fn prepared(
         &mut self,
         generation: u64,
-        outcome: kraai_agent::AgentResult<Option<PendingStreamRequest>>,
+        outcome: kraai_agent::AgentResult<Option<Box<PendingStreamRequest>>>,
     ) {
         let preparation = match std::mem::replace(&mut self.state, TurnState::Idle) {
             TurnState::Preparing(preparation) if preparation.generation == generation => {
@@ -360,6 +360,7 @@ impl SessionActor {
             }
             state @ (TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::AwaitingApproval(_)
             | TurnState::RunningScript(_)) => {
@@ -380,7 +381,7 @@ impl SessionActor {
                 if !self.stopping && !self.runtime.event_tx.disconnecting(&self.session_id) =>
             {
                 let message_id = request.message_id.to_string();
-                self.start_stream(kind, request);
+                self.start_stream(kind, *request);
                 origin.started(message_id);
                 if let Some(cancel) = cancel
                     && let TurnState::Streaming(job) =

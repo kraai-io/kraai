@@ -172,20 +172,25 @@ async fn compact(manager: &AgentManager, session: &SessionId, summary: &str) {
     manager
         .persistence
         .compactions()
-        .save(&CompactionCheckpoint {
-            covered_through: manager.get_tip(session).await.unwrap().unwrap(),
-            superseded_usage: Vec::new(),
-            previous_boundary: None,
-            replacement: vec![ConversationItem::Compaction {
+        .save(
+            session,
+            &CompactionCheckpoint {
+                covered_through: manager.get_tip(session).await.unwrap().unwrap(),
+                superseded_usage: Vec::new(),
+                context_tokens: None,
+                max_context: None,
+                previous_boundary: None,
+                replacement: vec![ConversationItem::Compaction {
+                    provider_id: ProviderId::new("mock"),
+                    provider_type: "mock".into(),
+                    payload: serde_json::json!({"encrypted_content": summary}),
+                }],
+                model_id: ModelId::new("mock-model"),
                 provider_id: ProviderId::new("mock"),
-                provider_type: "mock".into(),
-                payload: serde_json::json!({"encrypted_content": summary}),
-            }],
-            model_id: ModelId::new("mock-model"),
-            provider_id: ProviderId::new("mock"),
-            prompt_version: 1,
-            usage: None,
-        })
+                prompt_version: 1,
+                usage: None,
+            },
+        )
         .await
         .unwrap();
 }

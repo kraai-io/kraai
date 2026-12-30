@@ -3,7 +3,7 @@ use kraai_execution_types::{
     PermissionResolution, SandboxCapability, ScriptExecutionId, ScriptExecutionStatus,
     ScriptRewrites,
 };
-use kraai_persistence::{NewScriptExecution, ScriptExecutionCompletion};
+use kraai_persistence::{NewScriptExecution, ScriptExecutionCompletion, SessionStore};
 use kraai_script_protocol::{InvalidScriptBlock, ProtocolError};
 use kraai_types::{MessageId, ToolCallId};
 use tokio_util::sync::CancellationToken;
@@ -145,6 +145,13 @@ impl SessionActor {
         let output_dir = self.runtime.config.script_output_dir(&self.session_id);
         kraai_io::fs::create_dir_all_async(&output_dir).await?;
         runtime_roots.push(output_dir);
+        let session = self.runtime.session_store.get(&self.session_id).await?;
+        for source in session.map_or_else(Vec::new, |session| session.forked_from) {
+            let output_dir = self.runtime.config.script_output_dir(&source);
+            if tokio::fs::try_exists(&output_dir).await? {
+                runtime_roots.push(output_dir);
+            }
+        }
         let request = EffectiveScriptRequest {
             id: ScriptExecutionId::new(kraai_persistence::next_id()),
             session_id: self.session_id.clone(),
@@ -383,7 +390,10 @@ impl SessionActor {
             let result = runtime
                 .execute_prepared_script(request, execution_cancel)
                 .await;
-            let _ = mailbox.send(SessionMessage::ScriptEnded { generation, result });
+            let _ = mailbox.send(SessionMessage::ScriptEnded {
+                generation,
+                result: result.map(Box::new),
+            });
         });
         self.state = TurnState::RunningScript(ScriptJob {
             generation,
@@ -401,6 +411,7 @@ impl SessionActor {
             TurnState::RunningScript(job) if job.generation == generation => job,
             state @ (TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::AwaitingApproval(_)
             | TurnState::RunningScript(_)) => {
@@ -428,6 +439,7 @@ impl SessionActor {
             TurnState::AwaitingApproval(pending) => pending.request.id.clone(),
             TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::RunningScript(_) => {
                 return Err(eyre!(kraai_execution_types::DomainError::not_found(
@@ -447,6 +459,7 @@ impl SessionActor {
             TurnState::AwaitingApproval(pending) => Ok(*pending),
             state @ (TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::RunningScript(_)) => {
                 self.state = state;
@@ -496,6 +509,7 @@ impl SessionActor {
             TurnState::AwaitingApproval(pending) => Some(pending_script_info(pending)),
             TurnState::Idle
             | TurnState::Preparing(_)
+            | TurnState::Compacting(_)
             | TurnState::Streaming(_)
             | TurnState::RunningScript(_) => None,
         }

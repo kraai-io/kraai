@@ -2,9 +2,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use color_eyre::eyre::Result;
-use kraai_persistence::{HistoryCursor, MessageOutline, MessageStore, SessionMeta};
+use kraai_persistence::{
+    CompactedContext, HistoryCursor, MessageOutline, MessageStore, SessionMeta,
+};
 use kraai_types::{
     AgentProfilesState, ChatRole, Message, MessageGeneration, MessageId, MessageStatus, SessionId,
+    TokenUsage,
 };
 
 use super::{AgentManager, AgentResult, SessionContextUsage};
@@ -17,6 +20,7 @@ pub struct SessionSnapshotReader {
     profile_locked: bool,
     streaming: bool,
     messages: Arc<dyn MessageStore>,
+    compacted: Option<CompactedContext>,
     storage_root: std::path::PathBuf,
     in_flight: HashMap<MessageId, Arc<Message>>,
     requests: BTreeMap<MessageId, kraai_types::RequestUsage>,
@@ -64,6 +68,11 @@ impl AgentManager {
                     .await?,
             ),
         };
+        let compacted = self
+            .persistence
+            .compactions()
+            .latest_context(session_id)
+            .await?;
         let in_flight = self.capture_in_flight_messages(Some(session_id)).await;
         Ok(SessionSnapshotReader {
             status,
@@ -71,6 +80,7 @@ impl AgentManager {
             profile_locked: self.is_profile_locked(session_id),
             streaming: !in_flight.is_empty(),
             messages: self.message_store.clone(),
+            compacted,
             storage_root: self.storage_root.clone(),
             in_flight,
             requests,
@@ -140,12 +150,12 @@ impl AgentManager {
         let in_flight = self.capture_in_flight_messages(None).await;
         let mut history =
             HistoryCursor::new(self.message_store.as_ref(), Some(tip_id)).with_overlay(&in_flight);
-        while let Some(page) = history.next_page().await? {
-            if let Some(usage) = page.iter().find_map(message_context_usage) {
-                return Ok(Some(usage));
-            }
-        }
-        Ok(None)
+        let compacted = self
+            .persistence
+            .compactions()
+            .latest_context(session_id)
+            .await?;
+        latest_usage(&mut history, compacted.as_ref()).await
     }
 }
 
@@ -167,16 +177,26 @@ impl SessionSnapshotReader {
         );
         let mut context_usage = None;
         let mut cursor = self.session.tip_id.clone();
-        while let Some(message) = cursor.as_ref().and_then(|id| history.get(id)) {
-            if let Some(usage) = message_context_usage(message) {
-                context_usage = Some(usage);
-                break;
-            }
-            cursor = message.parent_id.clone();
+        while context_usage.is_none()
+            && let Some(message) = cursor.as_ref().and_then(|id| history.get(id))
+        {
+            context_usage = usage_at(message, self.compacted.as_ref());
+            cursor.clone_from(&message.parent_id);
         }
-
-        let context_usage =
-            context_usage.or_else(|| self.older.iter().find_map(outline_context_usage));
+        if context_usage.is_none() {
+            let reported = self
+                .older
+                .iter()
+                .find_map(|message| Some((&message.id, outline_context_usage(message)?)));
+            let compacted = self.compacted.as_ref().filter(|compacted| {
+                reported.as_ref().is_none_or(|(id, _)| {
+                    **id <= compacted.covered_through || compacted.superseded_usage.contains(id)
+                })
+            });
+            context_usage = compacted
+                .and_then(compacted_usage)
+                .or_else(|| reported.map(|(_, usage)| usage));
+        }
 
         let mut requests = self.requests;
         let generations = history
@@ -239,6 +259,48 @@ impl SessionSnapshotReader {
             profiles,
         })
     }
+}
+
+async fn latest_usage(
+    history: &mut HistoryCursor<'_>,
+    compacted: Option<&CompactedContext>,
+) -> AgentResult<Option<SessionContextUsage>> {
+    while let Some(page) = history.next_page().await? {
+        if let Some(usage) = page.iter().find_map(|message| usage_at(message, compacted)) {
+            return Ok(Some(usage));
+        }
+    }
+    Ok(None)
+}
+
+/// Usage reported before a compaction says nothing about the context that is left.
+fn usage_at(
+    message: &Message,
+    compacted: Option<&CompactedContext>,
+) -> Option<SessionContextUsage> {
+    if let Some(compacted) = compacted
+        && let Some(usage) = compacted_usage(compacted)
+    {
+        if compacted.covered_through == message.id {
+            return Some(usage);
+        }
+        if compacted.superseded_usage.contains(&message.id) {
+            return None;
+        }
+    }
+    message_context_usage(message)
+}
+
+fn compacted_usage(compacted: &CompactedContext) -> Option<SessionContextUsage> {
+    Some(SessionContextUsage {
+        provider_id: compacted.provider_id.clone(),
+        model_id: compacted.model_id.clone(),
+        max_context: compacted.max_context,
+        usage: TokenUsage {
+            input_tokens: compacted.context_tokens?,
+            ..Default::default()
+        },
+    })
 }
 
 pub(super) fn message_context_usage(message: &Message) -> Option<SessionContextUsage> {

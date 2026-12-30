@@ -68,6 +68,7 @@ pub(crate) async fn create_session(
             title: Some(TITLE.into()),
             selected_profile_id: Some(kraai_perf::PROFILE.into()),
             selected_model: None,
+            forked_from: Vec::new(),
         })
         .await?;
     Ok(session)

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use color_eyre::eyre::Result;
@@ -14,7 +14,7 @@ use crate::outline::MessageOutline;
 const MAX_SESSIONS: usize = 16;
 const MAX_ESTIMATED_BYTES: usize = 8 * 1024 * 1024;
 
-const USAGE_AFTER: &str = "SELECT rowid, data FROM records
+const USAGE_AFTER: &str = "SELECT rowid, id, data FROM records
     WHERE session_id = ?1 AND kind = 'usage' AND rowid > ?2 ORDER BY rowid";
 
 /// `through` and the messages before it, none of which is streaming. Nothing rewrites a message
@@ -26,8 +26,8 @@ struct SettledHistory {
     through: MessageId,
     relevant: Vec<MessageOutline>,
     requests: BTreeMap<MessageId, RequestUsage>,
-    /// Requests that were read but do not belong to these messages, so they can still change.
-    unsettled: Vec<MessageId>,
+    /// Records of requests that do not belong to these messages, so they can still change.
+    unsettled: Vec<String>,
     last_usage: Option<UsageRow>,
 }
 
@@ -36,7 +36,7 @@ struct SettledHistory {
 #[derive(Clone)]
 struct UsageRow {
     number: i64,
-    id: MessageId,
+    id: String,
 }
 
 #[derive(Default)]
@@ -61,15 +61,17 @@ impl SettledHistories {
         let mut older = chain.outlines_before(through)?;
         let settled = settled.filter(|_| chain.next_id().is_some());
 
-        let mut requests = BTreeMap::new();
+        let mut requests: BTreeMap<MessageId, RequestUsage> = BTreeMap::new();
+        let mut records = HashMap::new();
         let mut last_usage = None;
         if let Some(settled) = settled
             && let Some(row) = &settled.last_usage
         {
             requests.clone_from(&settled.requests);
             for id in &settled.unsettled {
-                if let Some(request) = read_record(connection, "usage", id.as_str())? {
-                    requests.insert(id.clone(), request);
+                if let Some(request) = read_record::<RequestUsage>(connection, "usage", id)? {
+                    records.insert(request.message_id.clone(), id.clone());
+                    requests.insert(request.message_id.clone(), request);
                 }
             }
             last_usage = Some(row.clone());
@@ -78,10 +80,12 @@ impl SettledHistories {
         let mut statement = connection.prepare_cached(USAGE_AFTER)?;
         let mut rows = statement.query(params![session.as_str(), after])?;
         while let Some(row) = rows.next()? {
-            let request: RequestUsage = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let request: RequestUsage = serde_json::from_str(&row.get::<_, String>(2)?)?;
+            let id: String = row.get(1)?;
+            records.insert(request.message_id.clone(), id.clone());
             last_usage = Some(UsageRow {
                 number: row.get(0)?,
-                id: request.message_id.clone(),
+                id,
             });
             requests.insert(request.message_id.clone(), request);
         }
@@ -101,10 +105,18 @@ impl SettledHistories {
             && !older.iter().any(is_streaming)
             && let Some(through) = newest
         {
-            SettledHistory::for_cache(session, through, &older, &requests, last_usage, |id| {
-                newly_older.contains(id)
-                    || settled.is_some_and(|settled| settled.requests.contains_key(id))
-            })
+            SettledHistory::for_cache(
+                session,
+                through,
+                &older,
+                &requests,
+                records,
+                last_usage,
+                |id| {
+                    newly_older.contains(id)
+                        || settled.is_some_and(|settled| settled.requests.contains_key(id))
+                },
+            )
             .map(Arc::new)
         } else {
             settled.cloned()
@@ -178,13 +190,14 @@ impl SettledHistory {
         through: MessageId,
         relevant: &[MessageOutline],
         requests: &BTreeMap<MessageId, RequestUsage>,
+        mut records: HashMap<MessageId, String>,
         last_usage: Option<UsageRow>,
         is_settled: impl Fn(&MessageId) -> bool,
     ) -> Option<Self> {
         let mut estimated_bytes = size_of::<Self>()
             + session.as_str().len()
             + through.as_str().len()
-            + last_usage.as_ref().map_or(0, |row| row.id.as_str().len())
+            + last_usage.as_ref().map_or(0, |row| row.id.len())
             + relevant.iter().map(outline_bytes).sum::<usize>();
         if estimated_bytes > MAX_ESTIMATED_BYTES {
             return None;
@@ -192,21 +205,24 @@ impl SettledHistory {
         let mut settled = BTreeMap::new();
         let mut unsettled = Vec::new();
         for (id, request) in requests {
-            estimated_bytes += size_of::<MessageId>() + id.as_str().len();
-            let keep_usage = is_settled(id);
-            if keep_usage {
-                estimated_bytes += size_of::<RequestUsage>()
+            if is_settled(id) {
+                estimated_bytes += size_of::<MessageId>()
+                    + id.as_str().len()
+                    + size_of::<RequestUsage>()
                     + request.provider_id.as_str().len()
                     + request.model_id.as_str().len()
                     + usage_bytes(request.usage.as_ref());
-            }
-            if estimated_bytes > MAX_ESTIMATED_BYTES {
-                return None;
-            }
-            if keep_usage {
+                if estimated_bytes > MAX_ESTIMATED_BYTES {
+                    return None;
+                }
                 settled.insert(id.clone(), request.clone());
             } else {
-                unsettled.push(id.clone());
+                let record_id = records.remove(id)?;
+                estimated_bytes += size_of::<String>() + record_id.len();
+                if estimated_bytes > MAX_ESTIMATED_BYTES {
+                    return None;
+                }
+                unsettled.push(record_id);
             }
         }
         Some(Self {
@@ -251,7 +267,7 @@ impl UsageRow {
             .prepare_cached("SELECT id FROM records WHERE rowid = ?1 AND kind = 'usage'")?
             .query_row([self.number], |row| row.get(0))
             .optional()?;
-        Ok(id.as_deref() == Some(self.id.as_str()))
+        Ok(id.as_ref() == Some(&self.id))
     }
 }
 

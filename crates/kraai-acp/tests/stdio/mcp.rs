@@ -2,7 +2,7 @@ pub mod fixture;
 
 use serde_json::{Value, json};
 
-use crate::support::{Harness, Reply};
+use crate::support::{Harness, Reply, text_prompt, updates};
 use fixture::{HttpFixture, execute, load, session, tool_status};
 
 fn script(value: &str) -> Reply {
@@ -41,6 +41,66 @@ async fn reconnect_attaches_only_the_servers_supplied_by_the_client() {
         Some(&json!("reattached"))
     );
     harness.stop().await
+}
+
+#[tokio::test]
+async fn a_prompt_after_loading_resumes_the_stored_queue_with_the_supplied_servers() {
+    use kraai_types::{ModelId, ModelSelection, ProviderId, SessionId};
+
+    for attached in [false, true] {
+        let fixture = HttpFixture::new("ACP resumed queue HTTP echo").await;
+        let mut harness = Harness::new(vec![script("resumed"), "done".into()]).await;
+        harness.initialize().await;
+        let id = session(&mut harness, json!([])).await;
+        harness.stop().await;
+        let stored = SessionId::new(id.as_str());
+        let persistence =
+            kraai_persistence::Persistence::open(&harness.root.path().join("state/data"))
+                .await
+                .unwrap();
+        let sessions = persistence.sessions();
+        sessions.claim_turn(&stored).await.unwrap();
+        let queued = kraai_persistence::QueuedMessage {
+            content: "left in the queue".into(),
+            selection: ModelSelection {
+                provider_id: ProviderId::new("mock"),
+                model_id: ModelId::new("mock-model"),
+                options: Default::default(),
+            },
+        };
+        sessions.enqueue_message(&stored, &queued).await.unwrap();
+        assert!(sessions.release_turn(&stored).await.unwrap());
+        drop(persistence);
+
+        harness.start();
+        harness.initialize().await;
+        let servers = if attached {
+            json!([fixture.config()])
+        } else {
+            json!([])
+        };
+        load(&mut harness, &id, servers).await;
+        let instructions = harness.root.path().join("AGENTS.md");
+        tokio::fs::write(&instructions, [0xff]).await.unwrap();
+        let failed = harness
+            .request(50, "session/prompt", text_prompt(&id, "retry"))
+            .await;
+        assert!(failed.last().unwrap().get("error").is_some(), "{failed:?}");
+        tokio::fs::remove_file(&instructions).await.unwrap();
+        let values = execute(&mut harness, &id).await;
+        let sent = harness.provider_payloads.lock().await[0].to_string();
+        for message in ["left in the queue", "retry"] {
+            assert!(sent.contains(message), "{sent}");
+        }
+        let status = if attached { "completed" } else { "failed" };
+        assert!(tool_status(&values, status), "{values:?}");
+        assert_eq!(fixture.calls.lock().await.len(), usize::from(attached));
+        let users: Vec<_> = updates(&values, "user_message_chunk")
+            .filter_map(|update| update.pointer("/content/text"))
+            .collect();
+        assert_eq!(users, [&json!("left in the queue")]);
+        harness.stop().await;
+    }
 }
 
 #[tokio::test]

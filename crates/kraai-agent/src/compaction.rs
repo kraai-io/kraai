@@ -8,8 +8,8 @@ use kraai_persistence::{
 };
 use kraai_provider_core::{MeasuredInput, ProviderManager, ProviderRequest, RequestItem};
 use kraai_types::{
-    ContentPart, ConversationItem, MessageContent, MessageId, ModelId, ProviderId, RequestUsage,
-    SessionId,
+    ContentPart, ConversationItem, MessageContent, MessageId, MessageStatus, ModelId, ProviderId,
+    RequestUsage, SessionId,
 };
 
 use crate::turn_history::HistoryMessage;
@@ -24,6 +24,7 @@ pub struct ContextCompaction {
     pub(crate) usage_store: Arc<dyn RequestUsageStore>,
     pub(crate) context_store: Arc<dyn ContextStateStore>,
     pub(crate) session_id: SessionId,
+    pub(crate) prompt_cache_key: String,
     pub(crate) prefix: String,
     /// The entries the compacted request keeps, from [`crate::context_plan::compacted`].
     pub(crate) entries: Vec<ContextEntry>,
@@ -52,7 +53,6 @@ impl std::fmt::Debug for ContextCompaction {
 
 pub struct CompactionOutcome {
     pub request: ProviderRequest,
-    pub notification: String,
     pub requests: Vec<RequestUsage>,
     /// What `request` was built from, or `None` when its entries could not be saved.
     pub saved: Option<SavedContext>,
@@ -161,6 +161,20 @@ impl ContextCompaction {
         self
     }
 
+    pub(crate) fn with_prompt_cache_key(mut self, key: String) -> Self {
+        self.prompt_cache_key = key;
+        self
+    }
+
+    /// Whether more than the reply that would stay verbatim happened since the last compaction.
+    pub(crate) fn is_worthwhile(&self) -> bool {
+        self.history
+            .iter()
+            .filter(|message| matches!(message.content, ConversationItem::Assistant { .. }))
+            .nth(1)
+            .is_some()
+    }
+
     pub fn observe_usage(
         mut self,
         barrier: Arc<tokio::sync::RwLock<()>>,
@@ -197,13 +211,13 @@ impl ContextCompaction {
             return Err(eyre!("Missing compaction boundary"));
         }
         let mut native = providers.supports_native_compaction(provider_id, model_id)?;
-        let mut limit = match providers.get_provider(provider_id) {
-            Some(provider) => provider
-                .get_model(model_id)
-                .await
-                .and_then(|model| model.compaction_point()),
+        let model = match providers.get_provider(provider_id) {
+            Some(provider) => provider.get_model(model_id).await,
             None => None,
         };
+        let mut limit = model
+            .as_ref()
+            .and_then(kraai_provider_core::Model::compaction_point);
         let mut requests = Vec::new();
         let mut previous_boundary = self.previous_boundary.clone();
         let mut rebuilt: Option<(ProviderRequest, Vec<usize>)> = None;
@@ -304,7 +318,7 @@ impl ContextCompaction {
                 .checked_sub(1)
                 .and_then(|index| self.history.get(index))
                 .ok_or_else(|| eyre!("Missing compaction boundary"))?;
-            let checkpoint = CompactionCheckpoint {
+            let mut checkpoint = CompactionCheckpoint {
                 covered_through: covered.id.clone(),
                 superseded_usage: self
                     .history
@@ -313,6 +327,8 @@ impl ContextCompaction {
                     .iter()
                     .map(|message| message.id.clone())
                     .collect(),
+                context_tokens: None,
+                max_context: model.as_ref().and_then(|model| model.max_context),
                 previous_boundary: previous_boundary.clone(),
                 replacement,
                 provider_id: provider_id.clone(),
@@ -320,18 +336,12 @@ impl ContextCompaction {
                 prompt_version: 1,
                 usage: requests.last().and_then(|request| request.usage.clone()),
             };
-            if let Some(barrier) = &self.usage_barrier {
-                self.store
-                    .save_with_barrier(&checkpoint, barrier.clone())
-                    .await?;
-            } else {
-                self.store.save(&checkpoint).await?;
-            }
             let kept_until = if last {
                 self.history.len()
             } else {
                 self.tail_start
             };
+            let kept = self.history.get(end..kept_until).unwrap_or_default();
             let assembled = assemble(
                 &AssemblyBase {
                     prefix: &self.prefix,
@@ -341,13 +351,20 @@ impl ContextCompaction {
                     options: &original.options,
                 },
                 &self.entries,
-                self.history.get(end..kept_until).unwrap_or_default(),
+                kept,
                 &self.dropped,
             );
+            checkpoint.context_tokens = last.then(|| answered_tokens(&assembled, kept));
+            if let Some(barrier) = &self.usage_barrier {
+                self.store
+                    .save_with_barrier(&self.session_id, &checkpoint, barrier.clone())
+                    .await?;
+            } else {
+                self.store.save(&self.session_id, &checkpoint).await?;
+            }
             if last {
                 return Ok(CompactionOutcome {
                     request: assembled.request,
-                    notification: "Conversation context compacted.".into(),
                     requests,
                     saved: self.save_entries().await,
                 });
@@ -387,6 +404,33 @@ impl ContextCompaction {
             }
         }
     }
+}
+
+/// The estimated size of the request before the user messages no reply has answered.
+fn answered_tokens(assembled: &Assembled, kept: &[HistoryMessage]) -> usize {
+    let replied = kept
+        .iter()
+        .rposition(|message| {
+            matches!(message.content, ConversationItem::Assistant { .. })
+                && matches!(message.status, MessageStatus::Complete)
+        })
+        .unwrap_or_default();
+    let answered = kept
+        .iter()
+        .enumerate()
+        .skip(replied)
+        .find(|(_, message)| message.is_user())
+        .map(|(index, _)| index)
+        .and_then(|index| assembled.indices.get(index))
+        .copied()
+        .unwrap_or(assembled.request.messages.len());
+    assembled
+        .request
+        .messages
+        .iter()
+        .take(answered)
+        .map(RequestItem::estimated_tokens)
+        .fold(0, usize::saturating_add)
 }
 
 fn retained_users(

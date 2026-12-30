@@ -162,6 +162,7 @@ pub async fn run(
             | Event::StreamCancelled { .. }
             | Event::ScriptResultReady { .. }
             | Event::ContextStateChanged { .. }
+            | Event::ContextCompactionChanged { .. }
             | Event::SessionStateChanged {
                 is_running: true, ..
             }

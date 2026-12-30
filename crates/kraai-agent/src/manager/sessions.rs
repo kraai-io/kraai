@@ -121,12 +121,32 @@ impl AgentManager {
             title: None,
             selected_profile_id: Some(selected_profile_id.clone()),
             selected_model: None,
+            forked_from: Vec::new(),
         };
 
         self.session_store.save(&session).await?;
         self.with_runtime_state(&session_id, &session.workspace_dir, |_| ());
         *lock(&self.last_used_profile_id) = Some(selected_profile_id);
         Ok(session_id)
+    }
+
+    pub async fn fork_session(
+        &self,
+        source: &SessionId,
+        workspace_dir: PathBuf,
+    ) -> AgentResult<SessionId> {
+        let session = self
+            .persistence
+            .sessions()
+            .fork(kraai_persistence::ForkRequest {
+                source: source.clone(),
+                id: SessionId::new(Ulid::generate()),
+                workspace_dir,
+                created_at: current_unix_timestamp(),
+            })
+            .await?;
+        self.with_runtime_state(&session.id, &session.workspace_dir, |_| ());
+        Ok(session.id)
     }
 
     pub fn list_agent_profiles_for_workspace(

@@ -172,6 +172,8 @@ commands! {
     SetWorkspaceDir { @session_id, workspace_dir: String } -> ();
     GetTip { @session_id } -> Option<String>;
     UndoLastUserMessage { @session_id } -> Option<MessageContent>;
+    CompactSession { @session_id, selection: ModelSelection } -> bool;
+    ForkSession { @session_id, workspace_dir: String } -> SessionId;
     GetHistoryPage { @session_id, from: Option<MessageId>, limit: usize } -> HistoryPage;
     GetSessionSnapshot { @session_id } -> SessionSnapshot;
     GetSessionContextUsage { @session_id } -> Option<SessionContextUsage>;

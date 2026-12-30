@@ -106,7 +106,7 @@ async fn attachments_replace_atomically_and_never_enter_session_storage() {
 }
 
 #[tokio::test]
-async fn attachments_reject_preparing_and_queued_sessions_without_waiting() {
+async fn attachments_reject_preparing_sessions_and_reach_messages_left_in_the_queue() {
     let harness = RuntimeTestHarness::new(Vec::new()).await;
     let session = harness.handle.create_session().await.unwrap();
     super::harness::hold_preparation(&harness.runtime, &session).await;
@@ -129,19 +129,14 @@ async fn attachments_reject_preparing_and_queued_sessions_without_waiting() {
         )],
     )
     .await;
-    let busy = harness
-        .handle
-        .set_session_mcp_servers(session.clone(), config("attached"))
-        .await
-        .unwrap_err();
-    assert_eq!(busy.kind, RuntimeErrorKind::Conflict);
-    super::harness::take_queue(&harness.runtime, &session).await;
     harness
         .handle
         .set_session_mcp_servers(session.clone(), config("attached"))
         .await
         .unwrap();
     assert_eq!(servers(&harness, &session).await, vec![json!("attached")]);
+    let queued = super::harness::take_queue(&harness.runtime, &session).await;
+    assert_eq!(queued.len(), 1);
     harness.shutdown().await;
 }
 

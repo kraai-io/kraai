@@ -187,6 +187,7 @@ impl RuntimeEventSender {
             | Event::StreamRestarted { .. }
             | Event::ScriptResultReady { .. }
             | Event::ContextStateChanged { .. }
+            | Event::ContextCompactionChanged { .. }
             | Event::ContinuationFailed { .. }
             | Event::SessionStateChanged { .. }
             | Event::MessageUpserted { .. }
@@ -345,6 +346,7 @@ impl RuntimeEventSender {
             | Event::ScriptApprovalRequested { .. }
             | Event::ScriptResultReady { .. }
             | Event::ContextStateChanged { .. }
+            | Event::ContextCompactionChanged { .. }
             | Event::SessionStateChanged { .. }
             | Event::MessageUpserted { .. }
             | Event::MessagesRemoved { .. }

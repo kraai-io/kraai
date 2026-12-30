@@ -171,3 +171,31 @@ async fn input_counts_as_closed_once_it_ends_or_is_dropped() {
     drop(input);
     assert!(closed.is_cancelled());
 }
+
+#[test]
+fn initialize_settles_the_client_features_even_without_session_capabilities() {
+    let initialize = |params: serde_json::Value| {
+        client_features(
+            &json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":params}).to_string(),
+        )
+    };
+    assert_eq!(
+        initialize(json!({
+            "protocolVersion":2,
+            "capabilities":{},
+            "clientCapabilities":{"session":{"notices":{},"compaction":{}}}
+        })),
+        Some(ClientFeatures {
+            notices: true,
+            compaction: true,
+        })
+    );
+    assert_eq!(
+        initialize(json!({"protocolVersion":2,"capabilities":{}})),
+        Some(ClientFeatures::default())
+    );
+    assert_eq!(
+        client_features(r#"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}"#),
+        None
+    );
+}

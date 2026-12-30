@@ -4,7 +4,6 @@ use crate::database::{
 use color_eyre::eyre::{Result, ensure};
 use kraai_types::{MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
 
 fn referencing_sessions(connection: &Connection, id: &str) -> Result<BTreeSet<SessionId>> {
@@ -22,7 +21,7 @@ fn referencing_sessions(connection: &Connection, id: &str) -> Result<BTreeSet<Se
         .collect()
 }
 
-fn message_sessions(
+pub(crate) fn message_sessions(
     connection: &Connection,
     id: &str,
     associated_session: Option<&SessionId>,
@@ -128,24 +127,6 @@ pub(crate) fn message_session_for_save(
     Ok(session)
 }
 
-pub(crate) fn write_message_record(
-    connection: &Connection,
-    leases: &LeaseTokens,
-    kind: &str,
-    id: &str,
-    associated_session: Option<&SessionId>,
-    value: &impl Serialize,
-) -> Result<()> {
-    write_message_json(
-        connection,
-        leases,
-        kind,
-        id,
-        associated_session,
-        serde_json::to_string(value),
-    )
-}
-
 pub(crate) fn insert_fresh_message(
     connection: &Connection,
     id: &str,
@@ -215,7 +196,6 @@ fn only_associated_session(connection: &Connection, id: &str, session: &SessionI
 pub(crate) fn write_message_json(
     connection: &Connection,
     leases: &LeaseTokens,
-    kind: &str,
     id: &str,
     associated_session: Option<&SessionId>,
     json: serde_json::Result<String>,
@@ -228,10 +208,8 @@ pub(crate) fn write_message_json(
     } else {
         assert_message_owners(connection, leases, id, associated_session)?
     };
-    write_record_json(connection, kind, id, associated_session, &json?)?;
-    if kind == "message" {
-        crate::stream_deltas::clear_stream_deltas(connection, id)?;
-    }
+    write_record_json(connection, "message", id, associated_session, &json?)?;
+    crate::stream_deltas::clear_stream_deltas(connection, id)?;
     for session in sessions {
         if Some(&session) != associated_session {
             bump_revision(connection, &session)?;
@@ -243,26 +221,23 @@ pub(crate) fn write_message_json(
 pub(crate) fn delete_message_record(
     connection: &Connection,
     leases: &LeaseTokens,
-    kind: &str,
     id: &str,
 ) -> Result<()> {
     let exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM records WHERE kind = ?1 AND id = ?2)",
-        params![kind, id],
+        "SELECT EXISTS(SELECT 1 FROM records WHERE kind = 'message' AND id = ?1)",
+        [id],
         |row| row.get(0),
     )?;
     if !exists {
         return Ok(());
     }
-    let associated_session = record_session(connection, kind, id)?;
+    let associated_session = record_session(connection, "message", id)?;
     let sessions = assert_message_owners(connection, leases, id, associated_session.as_ref())?;
     connection.execute(
-        "DELETE FROM records WHERE kind = ?1 AND id = ?2",
-        params![kind, id],
+        "DELETE FROM records WHERE kind = 'message' AND id = ?1",
+        [id],
     )?;
-    if kind == "message" {
-        crate::stream_deltas::clear_stream_deltas(connection, id)?;
-    }
+    crate::stream_deltas::clear_stream_deltas(connection, id)?;
     for session in sessions {
         bump_revision(connection, &session)?;
     }

@@ -3,18 +3,26 @@ use kraai_runtime::RuntimeHandle;
 
 use crate::{content, error};
 
-pub(crate) fn is_undo(prompt: &[acp::ContentBlock]) -> Result<bool> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    Undo,
+    Compact,
+}
+
+pub(crate) fn parse(prompt: &[acp::ContentBlock]) -> Result<Option<Command>> {
     let Some(acp::ContentBlock::Text(text)) = prompt.first() else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut words = text.text.split_whitespace();
-    if words.next() != Some("/undo") {
-        return Ok(false);
-    }
+    let (command, usage) = match words.next() {
+        Some("/undo") => (Command::Undo, "Usage: /undo"),
+        Some("/compact") => (Command::Compact, "Usage: /compact"),
+        _ => return Ok(None),
+    };
     if words.next().is_some() {
-        return Err(error::invalid("Usage: /undo"));
+        return Err(error::invalid(usage));
     }
-    Ok(true)
+    Ok(Some(command))
 }
 
 pub(crate) async fn advertise(
@@ -29,6 +37,7 @@ pub(crate) async fn advertise(
                     "undo",
                     "Remove the last user turn from conversation context; keep file changes",
                 ),
+                acp::AvailableCommand::new("compact", "Summarize the conversation to free context"),
             ])),
         ))
         .await

@@ -4,6 +4,7 @@ mod cancellation;
 mod catalog_wait;
 mod client_sync;
 mod closed_sessions;
+mod compact_and_fork;
 mod compaction;
 mod concurrency;
 mod continuation;

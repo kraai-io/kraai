@@ -55,6 +55,8 @@ fn assembly_places_entries_after_their_anchors_with_notices_for_what_they_replac
     let previous = CompactionCheckpoint {
         covered_through: MessageId::new("old"),
         superseded_usage: Vec::new(),
+        context_tokens: None,
+        max_context: None,
         previous_boundary: None,
         replacement: vec![replacement.clone()],
         provider_id: ProviderId::new("test"),
@@ -173,7 +175,7 @@ async fn compaction_preserves_current_and_previous_boundaries() {
         .unwrap();
     let saved = context
         .store
-        .get(&MessageId::new("result"))
+        .get(&SessionId::new("session"), &MessageId::new("result"))
         .await
         .unwrap()
         .expect("missing compaction checkpoint");

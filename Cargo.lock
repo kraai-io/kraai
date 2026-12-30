@@ -3156,6 +3156,7 @@ dependencies = [
  "embed-resource",
  "futures",
  "image",
+ "jiff 1.1.1",
  "kraai-execution-types",
  "kraai-mcp",
  "kraai-persistence",

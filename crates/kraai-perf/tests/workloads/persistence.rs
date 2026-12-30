@@ -175,6 +175,7 @@ async fn concurrent_agent_writes() -> Result<()> {
             title: None,
             selected_profile_id: None,
             selected_model: None,
+            forked_from: Vec::new(),
         };
         client.sessions().save(&session).await?;
         client.sessions().claim_turn(&id).await?;

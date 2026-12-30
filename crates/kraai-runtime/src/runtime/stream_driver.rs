@@ -114,6 +114,7 @@ impl StreamReader {
             provider_id,
             model_id,
             provider_request,
+            prompt_cache_key,
             context_notifications: _,
             context_compaction,
             compact_first,
@@ -155,7 +156,7 @@ impl StreamReader {
                 agent_manager: Arc::clone(&self.agent_manager),
                 session_state_barrier: Arc::clone(&self.barrier),
             }),
-            self.session_id.to_string(),
+            prompt_cache_key,
         )
         .with_image_resolver(self.image_resolver());
         self.read(ResponseRequest {
@@ -176,16 +177,6 @@ impl StreamReader {
         ))
     }
 
-    fn notify(&self, notification: String) {
-        emit_event(
-            &self.event_tx,
-            Event::ContextStateChanged {
-                session_id: self.session_id.clone(),
-                notifications: vec![notification],
-            },
-        );
-    }
-
     fn forward(&self, event: StreamEvent) -> bool {
         self.mailbox
             .send(SessionMessage::Stream {
@@ -202,24 +193,20 @@ impl StreamReader {
         provider_id: &ProviderId,
         model_id: &ModelId,
     ) -> Result<(), String> {
-        self.notify(String::from("Compacting conversation context."));
-        match compaction
-            .run(&outgoing.request, &self.providers, provider_id, model_id)
-            .await
-        {
-            Ok(outcome) => {
-                self.notify(outcome.notification);
-                *outgoing = Outgoing {
-                    request: outcome.request,
-                    saved: outcome.saved,
-                };
-                Ok(())
-            }
-            Err(error) => {
-                self.notify(String::from("Conversation context compaction failed."));
-                Err(format!("{error:#}"))
-            }
-        }
+        let outcome = super::compaction::run(
+            &self.event_tx,
+            &self.session_id,
+            compaction,
+            &outgoing.request,
+            &self.providers,
+            (provider_id, model_id),
+        )
+        .await?;
+        *outgoing = Outgoing {
+            request: outcome.request,
+            saved: outcome.saved,
+        };
+        Ok(())
     }
 
     async fn record_request_started(&self, message_id: &MessageId) -> Result<(), String> {

@@ -1,7 +1,7 @@
 use std::io;
 use std::ops::Deref;
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
@@ -82,15 +82,26 @@ impl Budget {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ClientFeatures {
+    pub(crate) notices: bool,
+    pub(crate) compaction: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Connection {
     inner: ConnectionTo<Client>,
     budget: Budget,
+    pub(crate) client: ClientFeatures,
 }
 
 impl Connection {
-    pub(crate) fn new(inner: ConnectionTo<Client>, budget: Budget) -> Self {
-        Self { inner, budget }
+    pub(crate) fn new(inner: ConnectionTo<Client>, budget: Budget, client: ClientFeatures) -> Self {
+        Self {
+            inner,
+            budget,
+            client,
+        }
     }
 
     pub(crate) fn send_notification(
@@ -134,6 +145,7 @@ impl Deref for Connection {
 
 pub struct Stdio {
     pub(crate) budget: Budget,
+    pub(crate) client: Arc<OnceLock<ClientFeatures>>,
 }
 
 impl Stdio {
@@ -141,6 +153,7 @@ impl Stdio {
     pub fn new() -> Self {
         Self {
             budget: Budget::new(OUTPUT_BYTES),
+            client: Arc::default(),
         }
     }
 }
@@ -184,6 +197,24 @@ struct WireFrame<'a> {
     method: Option<&'a str>,
     #[serde(borrow)]
     params: Option<&'a serde_json::value::RawValue>,
+}
+
+// The protocol crate drops `clientCapabilities` from a request for a newer version, but a client
+// that also speaks v1 lists its v1 capabilities there.
+fn client_features(line: &str) -> Option<ClientFeatures> {
+    let frame: WireFrame<'_> = serde_json::from_str(line).ok()?;
+    if frame.method != Some("initialize") {
+        return None;
+    }
+    let session = frame
+        .params
+        .and_then(|params| serde_json::from_str::<acp::InitializeRequest>(params.get()).ok())
+        .and_then(|request| request.client_capabilities.session)
+        .unwrap_or_default();
+    Some(ClientFeatures {
+        notices: session.notices.is_some(),
+        compaction: session.compaction.is_some(),
+    })
 }
 
 async fn write_frame(
@@ -251,7 +282,7 @@ fn unblock<T>(stream: T) -> blocking::Unblock<T> {
 impl<R: Role> ConnectTo<R> for Stdio {
     async fn connect_to(
         self,
-        client: impl ConnectTo<R::Counterpart>,
+        agent: impl ConnectTo<R::Counterpart>,
     ) -> agent_client_protocol::Result<()> {
         let _closed = self.budget.failed.clone().drop_guard();
         #[cfg(unix)]
@@ -270,8 +301,17 @@ impl<R: Role> ConnectTo<R> for Stdio {
                 Ok::<_, io::Error>((writer, budget, closed))
             },
         );
-        let input = cancel_when_finished(BufReader::new(stdin).lines(), closed);
-        let protocol = ConnectTo::<R>::connect_to(Lines::new(sink, input), client);
+        let client = self.client.clone();
+        let lines = BufReader::new(stdin).lines().inspect(move |line| {
+            if client.get().is_none()
+                && let Ok(line) = line
+                && let Some(features) = client_features(line)
+            {
+                let _ = client.set(features);
+            }
+        });
+        let input = cancel_when_finished(lines, closed);
+        let protocol = ConnectTo::<R>::connect_to(Lines::new(sink, input), agent);
         tokio::select! {
             biased;
             () = self.budget.failed.cancelled() => Err(crate::error::internal("ACP output capacity exceeded")),

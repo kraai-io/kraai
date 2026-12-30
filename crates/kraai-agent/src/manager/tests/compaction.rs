@@ -19,6 +19,8 @@ fn checkpoint(
     CompactionCheckpoint {
         covered_through: boundary,
         superseded_usage: Vec::new(),
+        context_tokens: None,
+        max_context: None,
         previous_boundary: previous,
         replacement: vec![ConversationItem::Assistant {
             items: vec![AssistantItem::Text {
@@ -102,11 +104,17 @@ async fn compaction_restart_selects_latest_ancestor_and_refreshes_system_context
     let original = manager.get_chat_history(&session).await.unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
     store
-        .save(&checkpoint(first.clone(), None, "obsolete summary"))
+        .save(
+            &session,
+            &checkpoint(first.clone(), None, "obsolete summary"),
+        )
         .await
         .unwrap();
     store
-        .save(&checkpoint(second, Some(first), "selected summary"))
+        .save(
+            &session,
+            &checkpoint(second, Some(first), "selected summary"),
+        )
         .await
         .unwrap();
     let providers = manager.cloned_provider_manager();
@@ -190,15 +198,17 @@ async fn compaction_undo_past_boundary_excludes_abandoned_branch_checkpoint() {
         .unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
     store
-        .save(&checkpoint(shared.clone(), None, "shared summary"))
+        .save(
+            &session,
+            &checkpoint(shared.clone(), None, "shared summary"),
+        )
         .await
         .unwrap();
     store
-        .save(&checkpoint(
-            abandoned.clone(),
-            Some(shared),
-            "abandoned summary",
-        ))
+        .save(
+            &session,
+            &checkpoint(abandoned.clone(), Some(shared), "abandoned summary"),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -232,7 +242,7 @@ async fn compaction_undo_past_boundary_excludes_abandoned_branch_checkpoint() {
     assert!(serialized.contains("shared summary"));
     assert!(serialized.contains("replacement request"));
     assert!(!serialized.contains("abandoned"));
-    assert!(store.get(&abandoned).await.unwrap().is_none());
+    assert!(store.get(&session, &abandoned).await.unwrap().is_none());
     cleanup_dir(data_dir).await;
 }
 
@@ -251,7 +261,7 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
         .unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
     store
-        .save(&checkpoint(first.clone(), None, "first summary"))
+        .save(&session, &checkpoint(first.clone(), None, "first summary"))
         .await
         .unwrap();
     for iteration in 0..2 {
@@ -301,7 +311,10 @@ async fn compaction_keeps_latest_covered_user_verbatim_across_repeated_checkpoin
                 .await
                 .unwrap();
             store
-                .save(&checkpoint(second, Some(first.clone()), "second summary"))
+                .save(
+                    &session,
+                    &checkpoint(second, Some(first.clone()), "second summary"),
+                )
                 .await
                 .unwrap();
         }
@@ -547,7 +560,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
         .await
         .unwrap();
     saved.superseded_usage = vec![assistant, abandoned];
-    store.save(&saved).await.unwrap();
+    store.save(&session, &saved).await.unwrap();
     assert_eq!(
         manager.undo_last_user_message(&session).await.unwrap(),
         Some("abandoned request".into())
@@ -648,7 +661,7 @@ async fn switching_provider_or_model_rebuilds_history_before_native_checkpoint()
         },
     ];
     SqliteCompactionStore::new(&data_dir)
-        .save(&saved)
+        .save(&session, &saved)
         .await
         .unwrap();
     manager
@@ -797,5 +810,211 @@ async fn compaction_triggers_on_the_projected_size_of_content_without_reported_u
         .await
         .unwrap();
     assert!(projected_compaction(&manager, &reported).await.is_some());
+    cleanup_dir(data_dir).await;
+}
+
+fn selection() -> kraai_types::ModelSelection {
+    kraai_types::ModelSelection {
+        provider_id: ProviderId::new("mock"),
+        model_id: ModelId::new("mock-model"),
+        options: Default::default(),
+    }
+}
+
+async fn exchange(manager: &AgentManager, session: &SessionId, usage: Option<usize>) -> MessageId {
+    manager
+        .add_message(session, ChatRole::User, "question".into(), None)
+        .await
+        .unwrap();
+    let reply = manager
+        .add_message(session, ChatRole::Assistant, "answer".into(), None)
+        .await
+        .unwrap();
+    let mut message = manager.message_store.get(&reply).await.unwrap().unwrap();
+    message.generation = Some(MessageGeneration {
+        options: Default::default(),
+        provider_id: ProviderId::new("mock"),
+        model_id: ModelId::new("mock-model"),
+        max_context: Some(10_000),
+        usage: usage.map(|input_tokens| TokenUsage {
+            input_tokens,
+            ..Default::default()
+        }),
+        request_digest: None,
+    });
+    manager.message_store.save(&message).await.unwrap();
+    reply
+}
+
+#[tokio::test]
+async fn the_last_reply_is_kept_when_the_provider_reports_no_usage() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    exchange(&manager, &session, None).await;
+    let last = exchange(&manager, &session, None).await;
+
+    let prepared = manager
+        .prepare_compaction(&session, selection())
+        .await
+        .unwrap();
+
+    let compaction = prepared.compaction.expect("missing compaction").compaction;
+    assert_eq!(compaction.history[compaction.tail_start].id, last);
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn preparing_a_compaction_reports_files_that_were_closed() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    exchange(&manager, &session, None).await;
+    let missing = data_dir.join("missing");
+    super::file_context::open(&manager, &session, &missing).await;
+
+    let prepared = manager
+        .prepare_compaction(&session, selection())
+        .await
+        .unwrap();
+
+    assert!(prepared.compaction.is_none());
+    assert!(
+        prepared
+            .notifications
+            .iter()
+            .any(|notification| notification.contains("automatically closed"))
+    );
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn a_snapshot_reports_the_context_size_from_when_it_was_captured() {
+    let (manager, data_dir) = test_manager().await;
+    let session = manager.create_session().await.unwrap();
+    let reply = exchange(&manager, &session, Some(100)).await;
+    let later = exchange(&manager, &session, None).await;
+    let used = |snapshot: SessionSnapshotData| {
+        let usage = snapshot.context_usage.expect("missing context usage");
+        usage.usage.used_context_tokens()
+    };
+    let store = SqliteCompactionStore::new(&data_dir);
+    for (boundary, superseded) in [(&reply, vec![later.clone()]), (&later, Vec::new())] {
+        let before = manager.capture_session_snapshot(&session).await.unwrap();
+        let mut saved = checkpoint(boundary.clone(), None, "summary");
+        saved.context_tokens = Some(boundary.as_str().len());
+        saved.superseded_usage = superseded;
+        store.save(&session, &saved).await.unwrap();
+        let after = manager.capture_session_snapshot(&session).await.unwrap();
+
+        let earlier = if boundary == &reply {
+            100
+        } else {
+            reply.as_str().len()
+        };
+        assert_eq!(used(before.load().await.unwrap()), earlier);
+        assert_eq!(used(after.load().await.unwrap()), boundary.as_str().len());
+        let current = manager.get_session_context_usage(&session).await.unwrap();
+        assert_eq!(
+            current.map(|usage| usage.usage.used_context_tokens()),
+            saved.context_tokens
+        );
+    }
+    cleanup_dir(data_dir).await;
+}
+
+async fn used(manager: &AgentManager, session: &SessionId) -> Option<usize> {
+    let snapshot = manager.capture_session_snapshot(session).await.unwrap();
+    let captured = snapshot.load().await.unwrap().context_usage;
+    let current = manager.get_session_context_usage(session).await.unwrap();
+    let [captured, current] = [captured, current]
+        .map(|usage| usage.map(|usage| (usage.usage.used_context_tokens(), usage.max_context)));
+    assert_eq!(captured, current);
+    current.map(|(used, _)| used)
+}
+
+async fn compact_at(
+    store: &SqliteCompactionStore,
+    session: &SessionId,
+    boundary: &MessageId,
+    superseded: &[&MessageId],
+    context_tokens: usize,
+) {
+    let mut saved = checkpoint(boundary.clone(), None, "summary");
+    saved.superseded_usage = superseded.iter().copied().cloned().collect();
+    saved.context_tokens = Some(context_tokens);
+    saved.max_context = Some(10_000);
+    store.save(session, &saved).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_context_size_after_a_compaction_outlives_the_recent_history() {
+    let (manager, data_dir) = test_manager().await;
+    let store = SqliteCompactionStore::new(&data_dir);
+    for reported in [None, Some(100)] {
+        let session = manager.create_session().await.unwrap();
+        exchange(&manager, &session, reported).await;
+        let boundary = exchange(&manager, &session, reported).await;
+        assert_eq!(used(&manager, &session).await, reported);
+        let kept = exchange(&manager, &session, reported).await;
+        compact_at(&store, &session, &boundary, &[&kept], 7).await;
+        assert_eq!(used(&manager, &session).await, Some(7));
+        unreported_exchanges(&manager, &session).await;
+        assert_eq!(used(&manager, &session).await, Some(7));
+        exchange(&manager, &session, Some(50)).await;
+        assert_eq!(used(&manager, &session).await, Some(50));
+        unreported_exchanges(&manager, &session).await;
+        assert_eq!(used(&manager, &session).await, Some(50));
+    }
+    cleanup_dir(data_dir).await;
+}
+
+async fn unreported_exchanges(manager: &AgentManager, session: &SessionId) {
+    for _ in 0..SNAPSHOT_HISTORY_LIMIT / 2 + 1 {
+        exchange(manager, session, None).await;
+    }
+}
+
+#[tokio::test]
+async fn a_captured_snapshot_outlives_the_session() {
+    let (manager, data_dir) = test_manager().await;
+    let store = SqliteCompactionStore::new(&data_dir);
+    let session = manager.create_session().await.unwrap();
+    let boundary = exchange(&manager, &session, Some(100)).await;
+    compact_at(&store, &session, &boundary, &[], 7).await;
+    unreported_exchanges(&manager, &session).await;
+    let snapshot = manager.capture_session_snapshot(&session).await.unwrap();
+    manager.delete_session(&session).await.unwrap();
+    let usage = snapshot.load().await.unwrap().context_usage;
+    assert_eq!(
+        usage.map(|usage| usage.usage.used_context_tokens()),
+        Some(7)
+    );
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
+async fn undoing_in_a_fork_returns_to_the_context_of_the_earlier_compaction() {
+    let (manager, data_dir) = test_manager().await;
+    let store = SqliteCompactionStore::new(&data_dir);
+    let session = manager.create_session().await.unwrap();
+    let first = exchange(&manager, &session, Some(100)).await;
+    let second = exchange(&manager, &session, Some(200)).await;
+    compact_at(&store, &session, &first, &[&second], 7).await;
+    let third = exchange(&manager, &session, Some(300)).await;
+    let fourth = exchange(&manager, &session, Some(400)).await;
+    compact_at(&store, &session, &third, &[&fourth], 9).await;
+    let workspace = manager
+        .get_workspace_dir_state(&session)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let fork = manager.fork_session(&session, workspace).await.unwrap();
+    assert_eq!(used(&manager, &fork).await, Some(9));
+
+    for expected in [9, 7] {
+        manager.undo_last_user_message(&fork).await.unwrap();
+        assert_eq!(used(&manager, &fork).await, Some(expected));
+    }
+    assert_eq!(used(&manager, &session).await, Some(9));
     cleanup_dir(data_dir).await;
 }

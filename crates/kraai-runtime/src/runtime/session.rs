@@ -2,6 +2,7 @@
 
 mod actor;
 mod cancel;
+mod compact;
 mod scripts;
 mod snapshot;
 mod stream;
