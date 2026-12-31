@@ -26,11 +26,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1798673981,
-        "narHash": "sha256-6wyaKaTQ585jxpHQXqaqEWhrnaoMqWBS4Kf1GvDYRjQ=",
+        "lastModified": 1798697982,
+        "narHash": "sha256-emYo4G2JDwPfiqBkpu86jMIUkTmkOLiPKbKeXL3zhfg=",
         "owner": "ominit",
         "repo": "baseline",
-        "rev": "15ded19dd24492ca69f817762adab9740ecf1184",
+        "rev": "693fc8d1140d54dc86de5725ee7524b4982beda1",
         "type": "github"
       },
       "original": {
@@ -62,11 +62,11 @@
     },
     "multiverse": {
       "locked": {
-        "lastModified": 1797580138,
-        "narHash": "sha256-FdemlJDDuA3tn+fOSf1dpMIE3x6Hzg9+dFBV5fVoKgY=",
+        "lastModified": 1798712184,
+        "narHash": "sha256-9X++Ot5n2Se8jOsHodJWy5LBSqpFXBo3SL1O5qIeVsk=",
         "owner": "fzakaria",
         "repo": "nixpkgs-multiverse",
-        "rev": "e75804dd275a0167688e784cfab0f2dc6508a2e9",
+        "rev": "d47f8616ce6f54201ee142ee78d5648b334a6006",
         "type": "github"
       },
       "original": {
