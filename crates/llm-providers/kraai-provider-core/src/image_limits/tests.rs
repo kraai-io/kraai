@@ -23,6 +23,7 @@ fn each_configured_limit_replaces_only_its_own_default() {
             .or(ImageLimits {
                 count: 10,
                 bytes: 100,
+                each: None,
             })
     };
     assert_eq!(limits(&[]).count, 10);

@@ -1,6 +1,8 @@
+use std::ops::ControlFlow;
 use std::path::Path;
 
-use nu_protocol::ast::{Block, Expr, Pipeline};
+use nu_parser::{TokenContents, lex};
+use nu_protocol::ast::{Block, Expr, Expression, Pipeline, Traverse};
 use nu_protocol::engine::StateWorkingSet;
 use nu_protocol::{ParseError, Span};
 
@@ -43,11 +45,7 @@ pub(crate) fn loading<'a>(
             return None;
         }
         let start = span.start.checked_sub(offset)?;
-        let earlier = std::str::from_utf8(source.get(..start)?).ok()?;
-        names
-            .iter()
-            .any(|name| earlier.contains(name))
-            .then_some(start)
+        mentions(source.get(..start)?, &names).then_some(start)
     });
     let Some(split) = split else {
         return Loading::Now;
@@ -85,8 +83,36 @@ fn pipeline_span(pipeline: &Pipeline) -> Option<Span> {
 }
 
 fn is_loader(working_set: &StateWorkingSet<'_>, pipeline: &Pipeline) -> bool {
-    pipeline.elements.first().is_some_and(|element| {
-        matches!(&element.expr.expr, Expr::Call(call)
-            if LOADERS.contains(&working_set.get_decl(call.decl_id).name()))
+    let loader = |expression: &Expression| {
+        if let Expr::Call(call) = &expression.expr
+            && LOADERS.contains(&working_set.get_decl(call.decl_id).name())
+        {
+            return ControlFlow::Break(Some(()));
+        }
+        ControlFlow::Continue(())
+    };
+    pipeline
+        .elements
+        .iter()
+        .any(|element| element.expr.find_map(working_set, &loader).is_some())
+}
+
+/// Whether the code names one of the files, ignoring comments.
+fn mentions(source: &[u8], names: &[&str]) -> bool {
+    let (tokens, _) = lex(source, 0, &[], &[], false);
+    tokens.iter().any(|token| {
+        let bytes = source
+            .get(token.span.start..token.span.end)
+            .unwrap_or_default();
+        if token.contents == TokenContents::Comment {
+            return false;
+        }
+        if let [b'{', inner @ .., b'}'] | [b'(', inner @ .., b')'] | [b'[', inner @ .., b']'] =
+            bytes
+        {
+            return mentions(inner, names);
+        }
+        let text = String::from_utf8_lossy(bytes);
+        names.iter().any(|name| text.contains(name))
     })
 }

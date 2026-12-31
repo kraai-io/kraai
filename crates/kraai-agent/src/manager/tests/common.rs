@@ -41,6 +41,7 @@ impl Provider for MockProvider {
                 100
             },
             bytes: u64::MAX,
+            each: None,
         }
     }
 

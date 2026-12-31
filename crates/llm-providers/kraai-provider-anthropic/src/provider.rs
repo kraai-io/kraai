@@ -386,8 +386,10 @@ impl Provider for AnthropicProvider {
             .and_then(|model| model.max_context)
             .is_some_and(|context| context > SMALL_CONTEXT);
         let count = if large_context { 600 } else { 100 };
-        self.image_limits
-            .or(ImageLimits::within_request(count, REQUEST_MEGABYTES))
+        self.image_limits.or(ImageLimits {
+            each: Some(crate::request::IMAGE_BOUNDS),
+            ..ImageLimits::within_request(count, REQUEST_MEGABYTES)
+        })
     }
 
     fn reasoning_is_opaque(&self, payload: &Value) -> bool {

@@ -422,7 +422,8 @@ async fn image_limits_follow_the_context_size_unless_configured() {
         configured,
         [ImageLimits {
             count: 7,
-            bytes: 5000
+            bytes: 5000,
+            each: Some(crate::request::IMAGE_BOUNDS),
         }; 2]
     );
 }

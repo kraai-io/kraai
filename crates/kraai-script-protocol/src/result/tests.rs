@@ -110,6 +110,12 @@ fn short_binary_output_keeps_its_text_and_escapes_the_other_bytes() {
 }
 
 #[test]
+fn escaped_bytes_differ_from_text_that_looks_like_them() {
+    assert!(render_stdout(b"\xff\\xff", 0, None).contains(">\\xff\\\\xff<"));
+    assert!(render_stdout(b"\\xff\xff", 0, None).contains(">\\\\xff\\xff<"));
+}
+
+#[test]
 fn long_binary_output_is_not_shown() {
     assert!(render_stdout(&[0xff; 1024], 0, None).contains("\\xff"));
     let rendered = render_stdout(&[0xff; 1025], 0, None);

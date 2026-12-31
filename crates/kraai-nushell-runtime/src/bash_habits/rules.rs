@@ -2,6 +2,8 @@ use nu_parser::{Token, TokenContents, lex};
 use nu_protocol::engine::StateWorkingSet;
 use nu_protocol::{ParseError, Span, Type};
 
+use crate::{std_library, written_files};
+
 /// A bash-style call to one of these built-ins fails to parse, so it runs the external program
 /// instead.
 const SHADOWED_PROGRAMS: [&str; 18] = [
@@ -25,6 +27,7 @@ pub(super) fn edits(working_set: &StateWorkingSet<'_>, source: &str, offset: usi
         commands: Vec::new(),
         variables: Vec::new(),
         scope_end: source.len(),
+        missing_file: missing_file(working_set, offset),
     };
     scan.block(0, source.len());
     for error in &working_set.parse_errors {
@@ -71,6 +74,20 @@ struct Scan<'a> {
     commands: Vec<Command>,
     variables: Vec<Variable>,
     scope_end: usize,
+    /// Where the script first loads a file that does not exist yet. The file may define any
+    /// variable used after that.
+    missing_file: usize,
+}
+
+fn missing_file(working_set: &StateWorkingSet<'_>, offset: usize) -> usize {
+    working_set
+        .parse_errors
+        .iter()
+        .filter_map(written_files::missing_file)
+        .filter(|(_, name)| !std_library::contains(name))
+        .filter_map(|(span, _)| span.start.checked_sub(offset))
+        .min()
+        .unwrap_or(usize::MAX)
 }
 
 struct Variable {
@@ -399,7 +416,7 @@ impl Scan<'_> {
             if let Some((replacement, label)) = self
                 .source
                 .get(start..end)
-                .and_then(|bytes| variable_path(bytes, &declared))
+                .and_then(|bytes| variable_path(bytes, &declared, start < self.missing_file))
             {
                 self.edit(start, end, replacement, label);
             }
@@ -520,7 +537,11 @@ fn redirect(operator: &str, target: &str, has_target: bool) -> Option<String> {
     Some(format!("{operator} {target}"))
 }
 
-fn variable_path(bytes: &[u8], declared: &[&str]) -> Option<(String, String)> {
+fn variable_path(
+    bytes: &[u8],
+    declared: &[&str],
+    undeclared_is_env: bool,
+) -> Option<(String, String)> {
     let text = std::str::from_utf8(bytes).ok()?.strip_prefix('$')?;
     let (name, rest) = text.split_at(text.find('/').unwrap_or(text.len()));
     let plain_path = rest
@@ -536,7 +557,8 @@ fn variable_path(bytes: &[u8], declared: &[&str]) -> Option<(String, String)> {
             change(&format!("${name}{rest}"), &replacement),
         ));
     }
-    let is_env_name = name.bytes().any(|byte| byte.is_ascii_uppercase())
+    let is_env_name = undeclared_is_env
+        && name.bytes().any(|byte| byte.is_ascii_uppercase())
         && name
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')

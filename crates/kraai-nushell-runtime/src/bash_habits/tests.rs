@@ -17,7 +17,15 @@ fn rewrite_with_startup(script: &str, config: &str) -> Option<String> {
     rewrite_bash_habits(script, &every_command(), startup.as_slice()).map(|rewrite| rewrite.source)
 }
 
-const REWRITES: [(&str, &str); 36] = [
+const REWRITES: [(&str, &str); 38] = [
+    (
+        "print $HOME; 'const A = 1' | save made.nu; source made.nu",
+        "print $env.HOME; 'const A = 1' | save made.nu; source made.nu",
+    ),
+    (
+        "use std/assert; print $HOME",
+        "use std/assert; print $env.HOME",
+    ),
     (
         "'def f [] { 1 }' | save made.nu; source made.nu; git diff > x.txt",
         "'def f [] { 1 }' | save made.nu; source made.nu; git diff o> x.txt",
@@ -183,6 +191,7 @@ fn leaves_nushell_and_ambiguous_bash_alone() {
         "let dir = 'x'; is-empty $dir && rm -rf build",
         "'x' && make",
         "print $undefined_lowercase",
+        "'const A = 1' | save made.nu; source made.nu; $A",
         "seq 3 -1 1",
         "[1 2] | prepend -x",
         "[1 2] | prepend -inf",

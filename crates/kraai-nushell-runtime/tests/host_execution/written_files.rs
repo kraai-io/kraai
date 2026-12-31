@@ -55,6 +55,14 @@ async fn a_script_loads_files_it_wrote() {
             "'def f [] { 1 }' | save lib.nu\nsource lib.nu\nf\n'def f [] { 2 }' | save -f lib.nu\nsource lib.nu\nf",
             "1\n2",
         ),
+        (
+            "'def f [] { 1 }' | save lib.nu\nsource lib.nu\nf\n'def f [] { 2 }' | save -f lib.nu\nif true { source lib.nu; f }",
+            "1\n2",
+        ),
+        (
+            "if true {\n  # writes the library\n  'def f [] { 7 }' | save lib.nu\n}\nsource lib.nu\nf",
+            "7",
+        ),
     ] {
         assert_prints(script, expected).await;
     }
@@ -89,6 +97,17 @@ async fn nothing_runs_when_a_loaded_file_cannot_appear() {
     let (stdout, stderr) = run("print ran\nsource absent.nu", &workspace).await;
     assert_eq!(stdout, "");
     assert!(stderr.contains("File not found: absent.nu"), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_comment_that_names_a_missing_file_does_not_count_as_writing_it() {
+    for comment in ["# absent.nu", "if true {\n  # absent.nu\n}"] {
+        let workspace = TestWorkspace::new();
+        let script = format!("'marker' | save marker.txt\n{comment}\nsource absent.nu");
+        let (_, stderr) = run(&script, &workspace).await;
+        assert!(stderr.contains("File not found: absent.nu"), "{stderr}");
+        assert!(!workspace.0.join("marker.txt").exists(), "{comment}");
+    }
 }
 
 #[tokio::test]

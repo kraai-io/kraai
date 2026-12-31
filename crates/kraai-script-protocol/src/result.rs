@@ -179,6 +179,8 @@ fn push_escaped(rendered: &mut String, bytes: &[u8]) {
         for character in chunk.valid().chars() {
             if character.is_ascii_control() && !matches!(character, '\n' | '\r' | '\t') {
                 rendered.push_str(&format!("\\x{:02x}", u32::from(character)));
+            } else if character == '\\' {
+                rendered.push_str("\\\\");
             } else {
                 rendered.push(character);
             }

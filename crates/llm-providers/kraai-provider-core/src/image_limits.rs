@@ -1,4 +1,5 @@
 use color_eyre::eyre::{Result, eyre};
+use kraai_execution_types::image::{ImageAttachment, ImageBounds};
 
 use crate::{DynamicConfig, DynamicValue, FieldDefinition, FieldValueKind, ValidationError};
 
@@ -16,6 +17,8 @@ pub struct ImageLimits {
     pub count: usize,
     /// Total size of the image files, before base64 encoding.
     pub bytes: u64,
+    /// Images outside these bounds are sent as resized copies.
+    pub each: Option<ImageBounds>,
 }
 
 impl ImageLimits {
@@ -26,6 +29,16 @@ impl ImageLimits {
         Self {
             count,
             bytes: megabytes.saturating_sub(TEXT_MEGABYTES) * 1_000_000 / 4 * 3,
+            each: None,
+        }
+    }
+
+    /// The most bytes the image can take up in a request. A resized copy can be larger than the
+    /// original, so it counts as the largest copy allowed.
+    pub fn sent_bytes(&self, image: &ImageAttachment) -> u64 {
+        match self.each {
+            Some(bounds) if !bounds.allow(image) => bounds.bytes,
+            _ => image.byte_length,
         }
     }
 }
@@ -53,6 +66,7 @@ impl ConfiguredImageLimits {
         ImageLimits {
             count: self.count.unwrap_or(limits.count),
             bytes: self.bytes.unwrap_or(limits.bytes),
+            each: limits.each,
         }
     }
 

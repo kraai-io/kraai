@@ -1,8 +1,11 @@
+use kraai_execution_types::image::ImageBounds;
+
 use super::*;
 
 const LIMITS: ImageLimits = ImageLimits {
     count: 8,
     bytes: 1000,
+    each: None,
 };
 
 fn message(index: usize, sizes: &[u64]) -> ConversationItem {
@@ -90,6 +93,19 @@ fn total_size_is_limited_too() {
     assert_eq!(changed, [0]);
     let (request, _) = limited(&[&[400], &[100], &[900]], LIMITS);
     assert_eq!(images(&request), [100, 900]);
+}
+
+#[test]
+fn a_resized_image_counts_as_the_largest_copy_it_may_become() {
+    let within = |side| ImageLimits {
+        each: Some(ImageBounds { side, bytes: 400 }),
+        ..LIMITS
+    };
+    let messages = [&[10][..]; 4];
+    assert_eq!(images(&limited(&messages, within(1)).0).len(), 4);
+    let (request, changed) = limited(&messages, within(0));
+    assert_eq!(images(&request).len(), 2);
+    assert_eq!(changed, [0, 1]);
 }
 
 #[test]

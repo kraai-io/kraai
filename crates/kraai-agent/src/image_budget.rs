@@ -24,7 +24,7 @@ pub(crate) fn omit_old_images(request: &mut ProviderRequest, limits: ImageLimits
             let ContentPart::Image { image } = content else {
                 continue;
             };
-            let added = image.byte_length;
+            let added = limits.sent_bytes(image);
             if added > limits.bytes {
                 omitted.entry(item).or_default().push(part);
                 continue;

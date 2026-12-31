@@ -23,7 +23,7 @@ pub(crate) const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-0
 
 /// A request with more than 20 images may not hold any over 3,000 pixels, and every image is limited
 /// to 10 MB of base64. Claude scales images down further itself, so this loses no detail.
-const IMAGE_BOUNDS: ImageBounds = ImageBounds {
+pub(crate) const IMAGE_BOUNDS: ImageBounds = ImageBounds {
     side: 3000,
     bytes: 10_000_000 / 4 * 3,
 };

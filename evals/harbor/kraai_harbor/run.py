@@ -212,10 +212,6 @@ def main() -> None:
                         if code or stopped:
                             break
                     discard_trials(args.job_dir, args.max_reruns)
-                    if not progress(
-                        args.job_dir, args.dataset, tasks, args.attempts, args.max_reruns
-                    )["remaining"]:
-                        break
                     if (args.job_dir / "config.json").exists():
                         asyncio.run(reconcile_job(args, tasks))
                         command = [

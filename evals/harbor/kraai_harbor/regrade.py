@@ -4,6 +4,7 @@ import json
 import shutil
 import signal
 import sys
+import tempfile
 from pathlib import Path
 
 from harbor.models.trial.config import SourceTrialConfig, TrialConfig
@@ -65,11 +66,13 @@ def main() -> None:
     parser.add_argument("--concurrency", required=True, type=int)
     args = parser.parse_args()
     job = args.job_dir.resolve()
-    directory = job.parent / "regrading"
-    shutil.rmtree(directory, ignore_errors=True)
-    with patch_harbor():
-        asyncio.run(regrade(ungraded_trials(job), directory, args.concurrency))
-    shutil.rmtree(directory, ignore_errors=True)
+    with (
+        tempfile.TemporaryDirectory(
+            prefix="regrading-", dir=job.parent, ignore_cleanup_errors=True
+        ) as directory,
+        patch_harbor(),
+    ):
+        asyncio.run(regrade(ungraded_trials(job), Path(directory), args.concurrency))
 
 
 if __name__ == "__main__":

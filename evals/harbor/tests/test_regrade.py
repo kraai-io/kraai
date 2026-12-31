@@ -1,9 +1,10 @@
 import json
 import sys
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, patch
 
 from fixtures import Fixture
-from kraai_harbor import run
+from kraai_harbor import regrade, run
 from kraai_harbor.regrade import save_grading
 from kraai_harbor.state import progress, ungraded_trials, write_json
 
@@ -88,33 +89,52 @@ class RegradeTests(Fixture):
                 self.assertEqual((trial / "result.json").read_bytes(), before)
                 self.assertTrue((trial / "verifier/partial").exists())
 
-    def run_main(self, harbor):
+    def run_main(self, harbor, commands=1):
         arguments = [
             "run", "--oracle", "--dataset", "test@1", "--job-dir", str(self.job),
             "--lock-file", str(self.root / "lock"), "--task-name", "one",
         ]
         write_json(self.job / "kraai-run.json", {"tasks": ["one"], "attempts": 1})
+        write_json(self.job / "config.json", {})
         with (
             patch.object(sys, "argv", arguments),
             patch.object(run, "preflight_tasks", AsyncMock(return_value=["one"])),
+            patch.object(run, "reconcile_job", AsyncMock()),
             patch.object(run, "run_harbor", side_effect=harbor) as calls,
             self.assertRaises(SystemExit) as exit,
         ):
             run.main()
         self.assertIn("kraai_harbor.regrade", calls.call_args_list[0].args[0])
-        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(calls.call_count, commands)
         return exit.exception.code
 
     def test_resuming_grades_a_finished_attempt_without_running_the_agent_again(self):
         trial = self.trial("silent")
 
-        def harbor(_command, _lock):
-            save_grading(trial, self.grading(verifier_result={"rewards": {"reward": 1}}))
+        def harbor(command, _lock):
+            if "kraai_harbor.regrade" in command:
+                save_grading(trial, self.grading(verifier_result={"rewards": {"reward": 1}}))
+            else:
+                self.assertEqual(ungraded_trials(self.job), [])
+                self.assertIn("resume", command)
             return 0, False
 
-        self.assertEqual(self.run_main(harbor), 0)
+        self.assertEqual(self.run_main(harbor, commands=2), 0)
         summary = json.loads((self.root / "summary.json").read_text())
         self.assertEqual((summary["completed"], summary["remaining"]), (1, 0))
+
+    def test_regrading_deletes_only_its_own_temporary_directory(self):
+        self.job = self.root / "regrading"
+        trial = self.trial("silent")
+        arguments = ["regrade", "--job-dir", str(self.job), "--concurrency", "1"]
+        with (
+            patch.object(sys, "argv", arguments),
+            patch.object(regrade, "patch_harbor", nullcontext),
+            patch.object(regrade, "regrade", AsyncMock()) as grade,
+        ):
+            regrade.main()
+        self.assertEqual(grade.call_args.args[0], [trial])
+        self.assertEqual([path.name for path in self.root.glob("regrading*")], ["regrading"])
 
     def test_an_attempt_is_kept_when_grading_it_again_fails_or_is_stopped(self):
         trial = self.trial("silent")
