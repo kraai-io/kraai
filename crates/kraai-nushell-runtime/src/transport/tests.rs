@@ -4,7 +4,7 @@ use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
 async fn preparation_time_does_not_consume_the_handshake_deadline() {
-    let directory = kraai_sandbox::PrivateTempConfig::default()
+    let directory = kraai_sandbox::PrivateTempConfig::under("/tmp")
         .reserve()
         .unwrap();
     let path = directory.path().expect("missing private temp");

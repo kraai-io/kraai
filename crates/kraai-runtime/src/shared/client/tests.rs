@@ -127,6 +127,46 @@ async fn missing_disconnect_acknowledgement_fails_shutdown() {
     );
 }
 
+#[tokio::test]
+async fn ordinary_requests_reuse_storage_but_a_large_frame_does_not_stay_resident() {
+    let events = RuntimeEventSender::new(1);
+    let (mut requests, _) = Requests::new(&events);
+    let mut wire = Vec::new();
+    requests
+        .send_request(&mut wire, 1, Request::ListSessions {})
+        .await
+        .unwrap();
+    let capacity = requests.data.capacity();
+    assert!(capacity > 0);
+    requests
+        .send_request(&mut wire, 2, Request::ListSessions {})
+        .await
+        .unwrap();
+    assert_eq!(requests.data.capacity(), capacity);
+    let bytes = vec![1; 32 * 1024];
+    requests
+        .send_request(
+            &mut wire,
+            3,
+            Request::ImportImage {
+                bytes: bytes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(requests.data.capacity(), 0);
+    let mut input = wire.as_slice();
+    for serial in 1..=2 {
+        assert!(
+            matches!(read_frame(&mut input).await.unwrap(), Incoming::Request(id, Request::ListSessions {}) if serial == id)
+        );
+    }
+    assert!(
+        matches!(read_frame(&mut input).await.unwrap(), Incoming::Request(3, Request::ImportImage {bytes: data}) if bytes == data)
+    );
+    assert!(input.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn subscription_after_pending_poll_precedes_request() {
     let (mut writer, mut server) = tokio::io::duplex(256);
@@ -134,16 +174,16 @@ async fn subscription_after_pending_poll_precedes_request() {
     let _existing: Vec<_> = (0..128)
         .map(|index| events.subscribe_session(&SessionId::new(index.to_string())))
         .collect();
-    let (mut subscriptions, initial) = Subscriptions::new(&events);
+    let (mut requests, initial) = Requests::new(&events);
     assert_eq!(initial.session_changes.len(), 128);
     {
-        let mut added = std::pin::pin!(subscriptions.changed.changed());
+        let mut added = std::pin::pin!(requests.changed.changed());
         assert!(futures::poll!(&mut added).is_pending());
     }
 
     let id = SessionId::new("session");
     let _receiver = events.subscribe_session(&id);
-    subscriptions
+    requests
         .send_request(&mut writer, 1, Request::ListSessions {})
         .await
         .unwrap();
@@ -161,11 +201,11 @@ async fn resubscribing_during_a_pending_removal_restores_the_route_before_the_re
     let events = RuntimeEventSender::new(1);
     let id = SessionId::new("session");
     let first = events.subscribe_session(&id);
-    let (mut subscriptions, initial) = Subscriptions::new(&events);
+    let (mut requests, initial) = Requests::new(&events);
     assert_eq!(initial.session_changes, [(id.clone(), true)].into());
     drop(first);
     let _replacement = {
-        let mut removal = std::pin::pin!(subscriptions.refresh(&mut writer));
+        let mut removal = std::pin::pin!(requests.refresh(&mut writer));
         assert!(futures::poll!(&mut removal).is_pending());
         let replacement = events.subscribe_session(&id);
         let (result, removed) = tokio::join!(removal, subscription(&mut server));
@@ -175,7 +215,7 @@ async fn resubscribing_during_a_pending_removal_restores_the_route_before_the_re
     };
 
     let (result, ()) = tokio::join!(
-        subscriptions.send_request(&mut writer, 1, Request::ListSessions {}),
+        requests.send_request(&mut writer, 1, Request::ListSessions {}),
         async {
             assert_eq!(
                 subscription(&mut server).await.session_changes,

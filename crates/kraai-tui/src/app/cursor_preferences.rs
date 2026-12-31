@@ -15,10 +15,6 @@ impl CursorPreferences {
             .request(b"\x1bP$q q\x1b\\", &mut std::io::stdout().lock());
     }
 
-    pub(super) fn custom_blink(&self) -> bool {
-        CursorStyle::custom_blink(self.style)
-    }
-
     pub(super) fn filter(&mut self, event: CrosstermEvent) -> FilteredEvent {
         self.reply.filter(
             event,

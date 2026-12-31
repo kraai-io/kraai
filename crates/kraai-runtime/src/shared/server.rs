@@ -7,7 +7,7 @@ use std::time::Duration;
 use color_eyre::eyre::{Result, bail, ensure};
 use futures::{StreamExt, stream, stream::FuturesUnordered};
 use kraai_io::lock::{FileLock, open_private_lock_file};
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncWrite;
 use tokio::sync::{OnceCell, Semaphore, mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -130,11 +130,13 @@ async fn send_output(
     let mut data = Vec::new();
     let mut credits = Vec::new();
     while let Some(first) = messages.recv().await {
-        data.clear();
         let mut charge = 0;
         let mut next = Some(first);
         while let Some(Queued { message, credit }) = next {
             credits.push(credit);
+            if let Outgoing::Response(_, Ok(value)) = &message {
+                data.reserve(value.get().len() + 64);
+            }
             super::append_frame(&mut data, &message)?;
             charge += response_charge(&message);
             if data.len() >= MAX_BATCH {
@@ -142,14 +144,10 @@ async fn send_output(
             }
             next = messages.try_recv().ok();
         }
-        writer.write_all(&data).await?;
-        writer.flush().await?;
+        super::flush_frames(writer, &mut data).await?;
         credits.clear();
         if charge > 0 {
             budget.add_permits(charge);
-        }
-        if data.capacity() > MAX_BATCH * 2 {
-            data = Vec::new();
         }
     }
     Ok(())

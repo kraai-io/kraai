@@ -5,45 +5,45 @@ use ratatui::{Terminal, backend::Backend, layout::Position};
 
 use super::AppState;
 
+#[derive(Default)]
 pub(super) struct CursorBlink {
-    epoch: Instant,
-    pub(super) visible: bool,
+    epoch: Option<Instant>,
+    pub(super) hidden: bool,
     pub(super) position: Option<Position>,
 }
 
 impl CursorBlink {
-    pub(super) fn new(now: Instant) -> Self {
-        Self {
-            epoch: now,
-            visible: true,
-            position: None,
-        }
-    }
-
     pub(super) fn show<B: Backend>(&self, terminal: &mut Terminal<B>) -> Result<(), B::Error> {
         let Some(position) = self.position else {
             return Ok(());
         };
-        if self.visible {
+        if self.hidden {
+            terminal.hide_cursor()
+        } else {
             terminal.set_cursor_position(position)?;
             terminal.show_cursor()
-        } else {
-            terminal.hide_cursor()
         }
     }
 
-    pub(super) fn update(&mut self, now: Instant, input: bool) -> bool {
-        if input {
-            self.epoch = now;
+    pub(super) fn update(&mut self, now: Instant, input: bool, software: bool) -> bool {
+        if !software {
+            self.epoch = None;
+        } else if input || self.epoch.is_none() {
+            self.epoch = Some(now);
         }
-        let visible = (now.duration_since(self.epoch).as_millis() / 500).is_multiple_of(2);
-        let changed = visible != self.visible;
-        self.visible = visible;
+        let hidden = self
+            .epoch
+            .is_some_and(|epoch| !(now.duration_since(epoch).as_millis() / 500).is_multiple_of(2));
+        let changed = hidden != self.hidden;
+        self.hidden = hidden;
         changed
     }
 
-    pub(super) fn timeout(&self, now: Instant) -> Duration {
-        Duration::from_millis(500 - (now.duration_since(self.epoch).as_millis() % 500) as u64)
+    pub(super) fn timeout(&self, now: Instant) -> Option<Duration> {
+        let epoch = self.epoch?;
+        Some(Duration::from_millis(
+            500 - (now.duration_since(epoch).as_millis() % 500) as u64,
+        ))
     }
 }
 

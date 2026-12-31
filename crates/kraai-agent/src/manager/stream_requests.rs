@@ -34,14 +34,9 @@ impl AgentManager {
         session_id: &SessionId,
     ) -> AgentResult<Option<PendingStreamRequest>> {
         let selection = lock(&self.session_states)
+            .live
             .get(session_id)
-            .and_then(|state| {
-                Some(ModelSelection {
-                    model_id: state.last_model.clone()?,
-                    provider_id: state.last_provider.clone()?,
-                    options: state.last_options.clone(),
-                })
-            });
+            .and_then(|state| state.last_selection.clone());
         let Some(selection) = selection else {
             return Ok(None);
         };
@@ -58,8 +53,10 @@ impl AgentManager {
         let selected_profile = self.resolve_selected_profile(&session)?;
         let (profile, workspace_dir) =
             self.with_runtime_state(session_id, &session.workspace_dir, |state| {
-                let profile = state.active_turn_profile_or_start(Arc::new(selected_profile));
-                (profile, state.active_workspace_dir.clone())
+                let turn = state.active_turn.get_or_insert_with(|| {
+                    ActiveTurn::new(selected_profile, session.workspace_dir.clone())
+                });
+                (turn.profile.clone(), turn.workspace_dir.clone())
             });
 
         if self.session_has_active_stream(session_id).await || session.tip_id.is_none() {
@@ -186,7 +183,7 @@ impl AgentManager {
 
         // Mark the warnings only after all fallible preparation has completed, so a failed
         // request cannot consume a warning before a client sees it.
-        let mut context_notifications = match lock(&self.session_states).get_mut(session_id) {
+        let mut context_notifications = match lock(&self.session_states).live.get_mut(session_id) {
             Some(state) => state.take_unreported_discovery_warnings(warnings),
             None => warnings,
         };
@@ -224,14 +221,11 @@ impl AgentManager {
         let Some(tip) = &session.tip_id else {
             return Ok(CompactionPreparation::default());
         };
-        let selected_profile = Arc::new(self.resolve_selected_profile(&session)?);
+        let selected_profile = self.resolve_selected_profile(&session)?;
         let (profile, workspace_dir) =
             self.with_runtime_state(session_id, &session.workspace_dir, |state| {
-                if state.active_turn.is_none() {
-                    state.promote_pending_workspace_dir();
-                }
-                let profile = state.active_turn_profile_or_start(selected_profile);
-                (profile, state.active_workspace_dir.clone())
+                let turn = state.turn_or_start(selected_profile, &session.workspace_dir);
+                (turn.profile.clone(), turn.workspace_dir.clone())
             });
         self.persist_turn_model(&session, &selection).await?;
         let providers = self.cloned_provider_manager();

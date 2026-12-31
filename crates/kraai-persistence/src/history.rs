@@ -42,14 +42,32 @@ impl<'a> HistoryChain<'a> {
 
     pub(crate) fn messages(&mut self, limit: usize) -> Result<Vec<Message>> {
         let mut messages = Vec::new();
-        while messages.len() < limit
-            && let Some(message) = self.advance(read_message, |message| {
+        self.visit_messages(limit, |message| messages.push(message))?;
+        Ok(messages)
+    }
+
+    pub(crate) fn indexed_messages(
+        &mut self,
+        limit: usize,
+    ) -> Result<BTreeMap<MessageId, Message>> {
+        let mut messages = BTreeMap::new();
+        self.visit_messages(limit, |message| {
+            messages.entry(message.id.clone()).or_insert(message);
+        })?;
+        Ok(messages)
+    }
+
+    fn visit_messages(&mut self, limit: usize, mut visit: impl FnMut(Message)) -> Result<()> {
+        for _ in 0..limit {
+            let Some(message) = self.advance(read_message, |message| {
                 (&message.parent_id, &message.status)
             })?
-        {
-            messages.push(message);
+            else {
+                break;
+            };
+            visit(message);
         }
-        Ok(messages)
+        Ok(())
     }
 
     pub(crate) fn next_id(&self) -> Option<&MessageId> {
@@ -146,9 +164,7 @@ impl<'a> HistoryCursor<'a> {
     pub fn pass<'m>(&mut self, messages: impl IntoIterator<Item = &'m Message>) -> Result<()> {
         let mut last = None;
         for message in messages {
-            if !self.visited.insert(message.id.clone()) {
-                return Err(history_cycle(&message.id));
-            }
+            self.visit(message.id.clone())?;
             last = Some(message);
         }
         if let Some(last) = last {
@@ -164,27 +180,32 @@ impl<'a> HistoryCursor<'a> {
         let overlay = self.overlay;
         let mut page = Vec::new();
         while let Some(message) = overlay.and_then(|overlay| overlay.get(&cursor)) {
-            self.push(&mut page, cursor, message.as_ref().clone())?;
+            self.visit(cursor)?;
+            page.push(message.as_ref().clone());
             match message.parent_id.clone() {
                 Some(parent) if page.len() < self.page_size => cursor = parent,
                 _ => return Ok(Some(self.finish_page(page))),
             }
         }
-        let mut requested = Some(cursor.clone());
-        for message in self
+        let mut stored = self
             .store
             .read_history(&cursor, self.page_size - page.len())
-            .await?
-        {
+            .await?;
+        let mut requested = Some(cursor);
+        for message in &mut stored {
             let id = requested
                 .take()
                 .ok_or_else(|| eyre!("History page continued past the root"))?;
             requested = message.parent_id.clone();
-            let message = overlay
-                .and_then(|overlay| overlay.get(&id))
-                .map(|message| message.as_ref().clone())
-                .unwrap_or(message);
-            self.push(&mut page, id, message)?;
+            if let Some(replacement) = overlay.and_then(|overlay| overlay.get(&id)) {
+                *message = replacement.as_ref().clone();
+            }
+            self.visit(id)?;
+        }
+        if page.is_empty() {
+            page = stored;
+        } else {
+            page.extend(stored);
         }
         Ok(Some(self.finish_page(page)))
     }
@@ -204,11 +225,10 @@ impl<'a> HistoryCursor<'a> {
         Ok(history)
     }
 
-    fn push(&mut self, page: &mut Vec<Message>, id: MessageId, message: Message) -> Result<()> {
+    fn visit(&mut self, id: MessageId) -> Result<()> {
         if !self.visited.insert(id.clone()) {
             return Err(history_cycle(&id));
         }
-        page.push(message);
         Ok(())
     }
 

@@ -40,9 +40,11 @@ fn restores_saved_cursor_on_normal_exit_error_and_panic() {
         let result = (|| -> std::io::Result<()> {
             let mut guard = TerminalSessionGuard::new();
             let style = std::env::var(STYLE).ok().and_then(|code| code.parse().ok());
-            guard
-                .cursor
-                .apply(style.and_then(CursorStyle::from_report))?;
+            guard.cursor.apply(
+                style.and_then(CursorStyle::from_report),
+                true,
+                &mut std::io::stdout(),
+            )?;
             if mode == "panic" {
                 guard.install_panic_hook();
                 panic!("intentional cursor cleanup test");

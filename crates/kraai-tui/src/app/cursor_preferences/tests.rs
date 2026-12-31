@@ -28,7 +28,6 @@ fn pending() -> CursorPreferences {
 fn query_replies_preserve_shape_and_blink_preference_without_becoming_input() {
     for code in 1..=6 {
         let mut preferences = pending();
-        assert!(preferences.custom_blink());
         assert!(matches!(
             preferences.filter(character('x')),
             FilteredEvent::Pass(_)
@@ -52,7 +51,6 @@ fn query_replies_preserve_shape_and_blink_preference_without_becoming_input() {
             FilteredEvent::Consumed
         ));
         assert_eq!(preferences.style, CursorStyle::from_report(code));
-        assert_eq!(preferences.custom_blink(), matches!(code, 3 | 5));
         assert!(matches!(
             preferences.filter(character('x')),
             FilteredEvent::Pass(_)
@@ -61,7 +59,7 @@ fn query_replies_preserve_shape_and_blink_preference_without_becoming_input() {
 }
 
 #[test]
-fn unsupported_and_ambiguous_replies_use_custom_blink_fallback() {
+fn unsupported_and_ambiguous_replies_leave_the_style_unknown() {
     for response in ["0$r", "0$r q", "1$r0 q", "1$r99 q"] {
         let mut preferences = pending();
         preferences.filter(start());
@@ -76,20 +74,17 @@ fn unsupported_and_ambiguous_replies_use_custom_blink_fallback() {
             FilteredEvent::Consumed
         ));
         assert_eq!(preferences.style, None);
-        assert!(preferences.custom_blink());
     }
 }
 
 #[test]
-fn missing_reply_uses_custom_blink_fallback() {
-    assert!(CursorPreferences::default().custom_blink());
+fn missing_reply_does_not_block_input() {
     let mut preferences = pending();
     assert!(matches!(
         preferences.filter(character('x')),
         FilteredEvent::Pass(_)
     ));
     assert_eq!(preferences.style, None);
-    assert!(preferences.custom_blink());
 }
 
 #[test]

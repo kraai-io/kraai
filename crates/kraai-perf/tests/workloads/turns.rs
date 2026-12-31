@@ -74,6 +74,22 @@ async fn long_session() -> Result<()> {
     runtime::shutdown(handle).await
 }
 
+fn prepare_scripts(directory: &std::path::Path, url: &str) -> Result<()> {
+    runtime::prepare(directory, url)?;
+    let config = runtime::workspace(directory).join(".kraai");
+    std::fs::create_dir(&config)?;
+    std::fs::write(
+        config.join("agents.toml"),
+        r#"[[profiles]]
+id = "coding"
+extends = "coding"
+environment = "minimal"
+nushell_startup = "clean"
+"#,
+    )?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn script() -> Result<()> {
     let directory = fixtures::directory()?;
@@ -82,7 +98,7 @@ async fn script() -> Result<()> {
         Reply::Script("# timeout=30sec\nopen --raw note.txt".into()),
         Reply::Text(DONE.into()),
     ])?;
-    runtime::prepare(directory, &server.url)?;
+    prepare_scripts(directory, &server.url)?;
     std::fs::write(runtime::workspace(directory).join("note.txt"), NOTE)?;
     let handle = runtime::start(directory).await?;
     let session = runtime::create_session(&handle, directory).await?;
@@ -108,7 +124,7 @@ async fn long_session_scripts() -> Result<()> {
         .chain([Reply::Text(DONE.into())])
         .collect();
     let server = ModelServer::start(replies)?;
-    runtime::prepare(directory, &server.url)?;
+    prepare_scripts(directory, &server.url)?;
     for (script, source) in sources.iter().enumerate() {
         std::fs::write(runtime::workspace(directory).join(file(script)), source)?;
     }

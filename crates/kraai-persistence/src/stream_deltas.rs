@@ -120,6 +120,12 @@ pub(crate) fn append_stream_deltas(
 }
 
 pub(crate) fn clear_stream_deltas(connection: &Connection, message_id: &str) -> Result<()> {
+    let has_deltas: bool = connection
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM stream_deltas WHERE message_id = ?1)")?
+        .query_row([message_id], |row| row.get(0))?;
+    if !has_deltas {
+        return Ok(());
+    }
     connection
         .prepare_cached("DELETE FROM stream_deltas WHERE message_id = ?1")?
         .execute([message_id])?;

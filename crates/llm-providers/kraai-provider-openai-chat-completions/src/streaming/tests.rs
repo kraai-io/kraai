@@ -313,6 +313,70 @@ async fn disabled_tools_and_oversized_arguments_are_rejected() {
 }
 
 #[tokio::test]
+async fn unknown_fields_and_usage_only_chunks_preserve_the_stream() {
+    let text = "café\n\"done\"";
+    let usage = json!({"prompt_tokens":2,"completion_tokens":3});
+    let expected = collect(
+        vec![
+            data(json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":null}]})),
+            data(finish("stop")),
+            data(json!({"choices":[],"usage":usage})),
+            Ok(SseEvent::Done),
+        ],
+        false,
+    )
+    .await
+    .into_iter()
+    .collect::<Result<Vec<_>>>()
+    .unwrap();
+    let events = collect(
+        vec![
+            data(json!({"choices":[]})),
+            data(json!({
+                "model":"fixture",
+                "choices":[{
+                    "delta":{"role":"assistant","content":text,"extra":{"data":[1,2]}},
+                    "logprobs":null,
+                    "finish_reason":"stop"
+                }]
+            })),
+            data(json!({"usage":usage})),
+            Ok(SseEvent::Done),
+        ],
+        false,
+    )
+    .await
+    .into_iter()
+    .collect::<Result<Vec<_>>>()
+    .unwrap();
+    assert_eq!(events, expected);
+}
+
+#[tokio::test]
+async fn extra_choices_are_validated_before_any_output() {
+    let mut chunk = json!({"choices":[{"delta":{"content":"partial"}},{"delta":{}}]});
+    let events = collect(vec![data(chunk.clone())], false).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].as_ref().unwrap_err().to_string(),
+        "Provider returned multiple completion choices"
+    );
+
+    chunk["error"] = json!({"message":"busy","code":429});
+    let events = collect(vec![data(chunk.clone())], false).await;
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        events[0].as_ref().unwrap_err().downcast_ref(),
+        Some(kraai_provider_core::ProviderError::RateLimited { .. })
+    ));
+
+    chunk["choices"].as_array_mut().unwrap().push(json!({}));
+    let events = collect(vec![data(chunk)], false).await;
+    assert_eq!(events.len(), 1);
+    assert!(events[0].as_ref().unwrap_err().is::<serde_json::Error>());
+}
+
+#[tokio::test]
 async fn text_usage_and_errors_survive_without_tools() {
     let events = collect(vec![data(json!({"choices":[{"delta":{"content":"summary"},"finish_reason":"stop"}]})), data(json!({"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":45,"prompt_tokens_details":{"cached_tokens":20},"completion_tokens_details":{"reasoning_tokens":5}}})), Ok(SseEvent::Done)], false).await.into_iter().collect::<Result<Vec<_>>>().unwrap();
     assert!(
@@ -590,4 +654,25 @@ async fn several_indexed_calls_are_emitted_in_order() {
         })
         .collect();
     assert_eq!(calls, ["call-1", "call-2"]);
+
+    let prefix = r##"{"input":"# timeout=1sec\n"##;
+    let interleaved = collect(
+        vec![
+            data(json!({"choices":[{"delta":{"tool_calls":[
+                {"index":1,"id":"call-2","function":{"name":"kraai_nushell","arguments":prefix}},
+                {"index":0,"id":"call-1","function":{"name":"kraai_nushell","arguments":prefix}}
+            ]}}]})),
+            data(json!({"choices":[{"delta":{"tool_calls":[
+                {"index":0,"function":{"arguments":"ls\"}"}},
+                {"index":1,"function":{"arguments":"pwd\"}"}}
+            ]},"finish_reason":"tool_calls"}]})),
+            Ok(SseEvent::Done),
+        ],
+        true,
+    )
+    .await
+    .into_iter()
+    .collect::<Result<Vec<_>>>()
+    .unwrap();
+    assert_eq!(interleaved, events);
 }

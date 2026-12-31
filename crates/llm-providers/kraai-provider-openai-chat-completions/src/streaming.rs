@@ -8,7 +8,7 @@ use kraai_provider_core::{
 use kraai_types::{AssistantPhase, ScriptCall};
 
 use crate::usage::normalize_usage;
-use crate::wire::{ChatCompletionChunk, ToolCallDelta};
+use crate::wire::{ChatCompletionChunk, ChatCompletionChunkChoice, ToolCallDelta};
 
 const MAX_TOOL_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_CALLS: usize = 16;
@@ -105,90 +105,100 @@ impl Completion {
             .into());
         }
         ensure!(
-            chunk.choices.len() <= 1,
+            !chunk.choices.multiple,
             "Provider returned multiple completion choices"
         );
-        for choice in chunk.choices {
-            ensure!(
-                choice.index == 0,
-                "Provider returned an unexpected completion choice"
-            );
-            if let Some(finished) = &self.finish_reason {
-                ensure!(
-                    choice.delta.is_empty()
-                        && choice
-                            .finish_reason
-                            .as_ref()
-                            .is_none_or(|reason| reason == finished),
-                    "Provider sent a choice after completion"
-                );
-                continue;
-            }
-            if let Some(refusal) = choice.delta.refusal.filter(|text| !text.is_empty()) {
-                return Err(eyre!("Provider refused the request: {refusal}"));
-            }
-            if let Some(delta) = choice.delta.reasoning.display_text() {
-                pending.push_back(ProviderStreamEvent::ReasoningDelta {
-                    item_id: String::from("chat-completions-reasoning"),
-                    delta: delta.to_string(),
-                });
-            }
-            self.reasoning.append(choice.delta.reasoning)?;
-            if let Some(delta) = choice.delta.content.filter(|text| !text.is_empty()) {
-                pending.push_back(ProviderStreamEvent::TextDelta {
-                    item_id: String::from("chat-completions-message"),
-                    phase: AssistantPhase::FinalAnswer,
-                    delta,
-                });
-            }
-            let tool_calls = choice.delta.tool_calls.unwrap_or_default();
-            let mut indexes: Vec<_> = tool_calls.iter().map(|delta| delta.index).collect();
-            indexes.sort_unstable();
-            indexes.dedup();
-            ensure!(
-                indexes.len() == tool_calls.len(),
-                "Provider sent two fragments for one tool call in a single chunk"
-            );
-            for delta in tool_calls {
-                self.append_call(delta, tool_name)?;
-            }
-            if let Some(reason) = choice.finish_reason {
-                let stop_reason = match reason.as_str() {
-                    "stop" if !self.calls.is_empty() => StopReason::ToolCall,
-                    "stop" => StopReason::EndTurn,
-                    "tool_calls" => StopReason::ToolCall,
-                    "length" => StopReason::MaxOutputTokens,
-                    _ => {
-                        return Err(eyre!(
-                            "Chat completions response did not complete successfully: {reason}"
-                        ));
-                    }
-                };
-                let truncated = stop_reason == StopReason::MaxOutputTokens;
-                if truncated {
-                    self.calls.retain(|call| call.id.is_some());
-                }
-                ensure!(
-                    truncated || (stop_reason == StopReason::ToolCall) == !self.calls.is_empty(),
-                    "Completion finish reason does not match its tool calls"
-                );
-                self.finish_reason = Some(reason);
-                let calls = self.finish_calls(tool_name, truncated)?;
-                let reasoning = std::mem::take(&mut self.reasoning);
-                if !reasoning.is_empty() {
-                    pending.push_back(ProviderStreamEvent::Reasoning {
-                        payload: serde_json::to_value(reasoning)?,
-                    });
-                }
-                pending.extend(calls);
-                pending.push_back(ProviderStreamEvent::Finished { stop_reason });
-            }
+        if let Some(choice) = chunk.choices.first {
+            self.ingest_choice(choice, tool_name, pending)?;
         }
         if let Some(usage) = chunk
             .usage
             .and_then(|usage| normalize_usage(usage, reported_costs))
         {
             pending.push_back(ProviderStreamEvent::Usage(usage));
+        }
+        Ok(())
+    }
+
+    fn ingest_choice(
+        &mut self,
+        choice: ChatCompletionChunkChoice,
+        tool_name: Option<&str>,
+        pending: &mut VecDeque<ProviderStreamEvent>,
+    ) -> Result<()> {
+        ensure!(
+            choice.index == 0,
+            "Provider returned an unexpected completion choice"
+        );
+        if let Some(finished) = &self.finish_reason {
+            ensure!(
+                choice.delta.is_empty()
+                    && choice
+                        .finish_reason
+                        .as_ref()
+                        .is_none_or(|reason| reason == finished),
+                "Provider sent a choice after completion"
+            );
+            return Ok(());
+        }
+        if let Some(refusal) = choice.delta.refusal.filter(|text| !text.is_empty()) {
+            return Err(eyre!("Provider refused the request: {refusal}"));
+        }
+        if let Some(delta) = choice.delta.reasoning.display_text() {
+            pending.push_back(ProviderStreamEvent::ReasoningDelta {
+                item_id: String::from("chat-completions-reasoning"),
+                delta: delta.to_string(),
+            });
+        }
+        self.reasoning.append(choice.delta.reasoning)?;
+        if let Some(delta) = choice.delta.content.filter(|text| !text.is_empty()) {
+            pending.push_back(ProviderStreamEvent::TextDelta {
+                item_id: String::from("chat-completions-message"),
+                phase: AssistantPhase::FinalAnswer,
+                delta,
+            });
+        }
+        let tool_calls = choice.delta.tool_calls.unwrap_or_default();
+        let mut indexes: Vec<_> = tool_calls.iter().map(|delta| delta.index).collect();
+        indexes.sort_unstable();
+        indexes.dedup();
+        ensure!(
+            indexes.len() == tool_calls.len(),
+            "Provider sent two fragments for one tool call in a single chunk"
+        );
+        for delta in tool_calls {
+            self.append_call(delta, tool_name)?;
+        }
+        if let Some(reason) = choice.finish_reason {
+            let stop_reason = match reason.as_str() {
+                "stop" if !self.calls.is_empty() => StopReason::ToolCall,
+                "stop" => StopReason::EndTurn,
+                "tool_calls" => StopReason::ToolCall,
+                "length" => StopReason::MaxOutputTokens,
+                _ => {
+                    return Err(eyre!(
+                        "Chat completions response did not complete successfully: {reason}"
+                    ));
+                }
+            };
+            let truncated = stop_reason == StopReason::MaxOutputTokens;
+            if truncated {
+                self.calls.retain(|call| call.id.is_some());
+            }
+            ensure!(
+                truncated || (stop_reason == StopReason::ToolCall) == !self.calls.is_empty(),
+                "Completion finish reason does not match its tool calls"
+            );
+            self.finish_reason = Some(reason);
+            let calls = self.finish_calls(tool_name, truncated)?;
+            let reasoning = std::mem::take(&mut self.reasoning);
+            if !reasoning.is_empty() {
+                pending.push_back(ProviderStreamEvent::Reasoning {
+                    payload: serde_json::to_value(reasoning)?,
+                });
+            }
+            pending.extend(calls);
+            pending.push_back(ProviderStreamEvent::Finished { stop_reason });
         }
         Ok(())
     }

@@ -3,7 +3,7 @@ use crate::database::{
 };
 use color_eyre::eyre::{Result, ensure};
 use kraai_types::{MessageId, SessionId};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::{BTreeSet, HashSet};
 
 fn referencing_sessions(connection: &Connection, id: &str) -> Result<BTreeSet<SessionId>> {
@@ -128,43 +128,58 @@ pub(crate) fn message_session_for_save(
 }
 
 pub(crate) fn insert_fresh_message(
-    connection: &Connection,
+    transaction: &Transaction<'_>,
     id: &str,
     session: &SessionId,
     json: &str,
 ) -> Result<bool> {
-    let inserted = connection
+    let unreferenced: bool = transaction
         .prepare_cached(
-            "INSERT INTO records(kind, id, session_id, data)
-         SELECT 'message', ?1, ?2, ?3
-         WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE tip_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
-                           AND json_extract(data, '$.parent_id') = ?1)
-           AND NOT EXISTS (SELECT 1 FROM stream_deltas WHERE message_id = ?1)
-         ON CONFLICT(kind, id) DO NOTHING",
+            "SELECT NOT EXISTS (SELECT 1 FROM sessions WHERE tip_id = ?1)
+             AND NOT EXISTS (SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
+                             AND json_extract(data, '$.parent_id') = ?1)
+             AND NOT EXISTS (SELECT 1 FROM stream_deltas WHERE message_id = ?1)",
+        )?
+        .query_row([id], |row| row.get(0))?;
+    if !unreferenced {
+        return Ok(false);
+    }
+    let inserted = transaction
+        .prepare_cached(
+            "INSERT INTO records(kind, id, session_id, data) VALUES ('message', ?1, ?2, ?3)
+             ON CONFLICT(kind, id) DO NOTHING",
         )?
         .execute(params![id, session.as_str(), json])?;
     Ok(inserted == 1)
 }
 
-pub(crate) fn update_local_tip(connection: &Connection, id: &str, json: &str) -> Result<bool> {
-    let session = connection
+pub(crate) fn update_local_tip(
+    transaction: &Transaction<'_>,
+    leases: &LeaseTokens,
+    id: &str,
+    json: &str,
+) -> Result<bool> {
+    let session = transaction
         .prepare_cached(
-            "UPDATE records AS target SET data = ?2
-         WHERE kind = 'message' AND id = ?1
-           AND EXISTS (SELECT 1 FROM sessions WHERE id = target.session_id AND tip_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM sessions WHERE tip_id = ?1 AND id != target.session_id)
-           AND NOT EXISTS (SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
-                           AND json_extract(data, '$.parent_id') = ?1)
-         RETURNING session_id",
+            "SELECT session_id FROM records AS target
+             WHERE kind = 'message' AND id = ?1
+               AND EXISTS (SELECT 1 FROM sessions WHERE id = target.session_id AND tip_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM sessions WHERE tip_id = ?1 AND id IS NOT target.session_id)
+               AND NOT EXISTS (SELECT 1 FROM records WHERE kind = 'message' AND json_valid(data)
+                               AND json_extract(data, '$.parent_id') = ?1)",
         )?
-        .query_row(params![id, json], |row| row.get::<_, String>(0))
+        .query_row([id], |row| row.get::<_, String>(0))
         .optional()?;
     let Some(session) = session else {
         return Ok(false);
     };
-    bump_revision(connection, &parse_session_id(session)?)?;
-    crate::stream_deltas::clear_stream_deltas(connection, id)?;
+    let session = parse_session_id(session)?;
+    assert_owner(transaction, leases, &session)?;
+    transaction
+        .prepare_cached("UPDATE records SET data = ?2 WHERE kind = 'message' AND id = ?1")?
+        .execute(params![id, json])?;
+    bump_revision(transaction, &session)?;
+    crate::stream_deltas::clear_stream_deltas(transaction, id)?;
     Ok(true)
 }
 

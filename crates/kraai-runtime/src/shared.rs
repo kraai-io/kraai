@@ -107,10 +107,19 @@ fn append_frame(data: &mut Vec<u8>, frame: &impl Serialize) -> Result<()> {
 }
 
 async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &impl Serialize) -> Result<()> {
-    let mut data = Vec::new();
+    let mut data = Vec::with_capacity(256);
     append_frame(&mut data, frame)?;
-    writer.write_all(&data).await?;
+    flush_frames(writer, &mut data).await
+}
+
+async fn flush_frames(writer: &mut (impl AsyncWrite + Unpin), data: &mut Vec<u8>) -> Result<()> {
+    writer.write_all(data).await?;
     writer.flush().await?;
+    if data.capacity() > 16 * 1024 {
+        *data = Vec::new();
+    } else {
+        data.clear();
+    }
     Ok(())
 }
 

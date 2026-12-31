@@ -1,12 +1,16 @@
 use std::borrow::Cow;
+use std::task::Poll;
 
+use bytes::Buf;
 use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
-use futures::{StreamExt, stream};
+use futures::{Stream, StreamExt, stream};
 use reqwest::Response;
-use tokio::sync::mpsc;
 
 pub const MAX_SSE_EVENT_BYTES: usize = 1024 * 1024;
+
+const DECODE_BUDGET: usize = 64 * 1024;
+const MIN_DECODE_COST: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SseEvent {
@@ -15,109 +19,127 @@ pub enum SseEvent {
 }
 
 pub fn stream_sse_data(response: Response) -> BoxStream<'static, Result<SseEvent>> {
-    let (tx, rx) = mpsc::channel(16);
-
-    tokio::spawn(forward_sse_events(response.bytes_stream(), tx));
-
-    Box::pin(stream::unfold(rx, |mut rx| async {
-        rx.recv().await.map(|item| (item, rx))
-    }))
+    sse_events(response.bytes_stream()).boxed()
 }
 
-async fn forward_sse_events<S, B>(mut bytes_stream: S, tx: mpsc::Sender<Result<SseEvent>>)
+fn sse_events<S, B>(source: S) -> impl Stream<Item = Result<SseEvent>>
 where
-    S: futures::Stream<Item = std::result::Result<B, reqwest::Error>> + Unpin,
-    B: AsRef<[u8]>,
+    S: Stream<Item = std::result::Result<B, reqwest::Error>> + Unpin,
+    B: Buf + Default,
 {
-    let mut buffer = Vec::new();
-    let mut event_data = None;
-    let mut after_cr = false;
+    let mut state = Some((source, B::default(), Decoder::default()));
+    let mut budget = DECODE_BUDGET;
+    stream::poll_fn(move |cx| {
+        let Some((source, chunk, decoder)) = &mut state else {
+            return Poll::Ready(None);
+        };
+        let terminal = loop {
+            if budget == 0 {
+                budget = DECODE_BUDGET;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            if !chunk.has_remaining() {
+                *chunk = match source.poll_next_unpin(cx) {
+                    Poll::Pending => {
+                        budget = DECODE_BUDGET;
+                        return Poll::Pending;
+                    }
+                    Poll::Ready(None) => break decoder.finish(),
+                    Poll::Ready(Some(Err(error))) => {
+                        break Err(
+                            eyre!(error).wrap_err(crate::ProviderError::StreamInterrupted(
+                                "HTTP response body failed".into(),
+                            )),
+                        );
+                    }
+                    Poll::Ready(Some(Ok(chunk))) => chunk,
+                };
+            }
 
-    loop {
-        let chunk = tokio::select! {
-            _ = tx.closed() => return,
-            chunk = bytes_stream.next() => chunk,
-        };
-        let Some(chunk) = chunk else {
-            break;
-        };
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                let _ = tx
-                    .send(Err(eyre!(error).wrap_err(
-                        crate::ProviderError::StreamInterrupted("HTTP response body failed".into()),
-                    )))
-                    .await;
-                return;
+            match decoder.decode(chunk, &mut budget) {
+                Ok(None) => continue,
+                Ok(Some(event @ SseEvent::Data(_))) => return Poll::Ready(Some(Ok(event))),
+                result => break result,
             }
         };
+        state = None;
+        Poll::Ready(terminal.transpose())
+    })
+}
 
-        for part in chunk
-            .as_ref()
-            .split_inclusive(|b| matches!(b, b'\r' | b'\n'))
-        {
-            let follows_cr = after_cr;
-            after_cr = part.ends_with(b"\r");
+#[derive(Default)]
+struct Decoder {
+    buffer: Vec<u8>,
+    event_data: Option<String>,
+    after_cr: bool,
+}
+
+impl Decoder {
+    fn decode(&mut self, chunk: &mut impl Buf, budget: &mut usize) -> Result<Option<SseEvent>> {
+        let bytes = chunk.chunk();
+        let input = bytes.get(..*budget).unwrap_or(bytes);
+        let mut consumed = 0;
+        let mut event = None;
+        for part in input.split_inclusive(|b| matches!(b, b'\r' | b'\n')) {
+            consumed += part.len();
+            let follows_cr = self.after_cr;
+            self.after_cr = part.ends_with(b"\r");
             if follows_cr && part == b"\n" {
                 continue;
             }
 
             let bytes = part.trim_suffix(b"\n");
-            if buffer.len().saturating_add(bytes.len()) > MAX_SSE_EVENT_BYTES {
-                let _ = tx
-                    .send(Err(eyre!(
-                        "SSE line exceeds the {MAX_SSE_EVENT_BYTES}-byte limit"
-                    )))
-                    .await;
-                return;
+            if self.buffer.len().saturating_add(bytes.len()) > MAX_SSE_EVENT_BYTES {
+                return Err(eyre!(
+                    "SSE line exceeds the {MAX_SSE_EVENT_BYTES}-byte limit"
+                ));
             }
-            if !after_cr && !part.ends_with(b"\n") {
-                buffer.extend_from_slice(bytes);
+            if !self.after_cr && !part.ends_with(b"\n") {
+                self.buffer.extend_from_slice(bytes);
                 continue;
             }
-            let line = if buffer.is_empty() {
+
+            let bytes = bytes.trim_suffix(b"\r");
+            let line = if self.buffer.is_empty() {
                 bytes
             } else {
-                buffer.extend_from_slice(bytes);
-                &buffer
+                self.buffer.extend_from_slice(bytes);
+                &self.buffer
             };
-            match process_line(&tx, line, &mut event_data).await {
-                Ok(true) => return,
-                Ok(false) => buffer.clear(),
-                Err(error) => {
-                    let _ = tx.send(Err(error)).await;
-                    return;
+            if line.is_empty() {
+                event = self.flush_event();
+                if event.is_some() {
+                    break;
                 }
+            } else {
+                process_line(line, &mut self.event_data)?;
+                self.buffer.clear();
             }
         }
+        chunk.advance(consumed);
+        *budget = budget.saturating_sub(consumed.max(MIN_DECODE_COST));
+        Ok(event)
     }
 
-    if !buffer.is_empty() {
-        match process_line(&tx, &buffer, &mut event_data).await {
-            Ok(true) => return,
-            Ok(false) => {}
-            Err(error) => {
-                let _ = tx.send(Err(error)).await;
-                return;
-            }
+    fn finish(&mut self) -> Result<Option<SseEvent>> {
+        if !self.buffer.is_empty() {
+            process_line(&self.buffer, &mut self.event_data)?;
         }
+        Ok(self.flush_event())
     }
 
-    let _ = flush_event(&tx, &mut event_data).await;
+    fn flush_event(&mut self) -> Option<SseEvent> {
+        let payload = self.event_data.take()?;
+        Some(if payload == "[DONE]" {
+            SseEvent::Done
+        } else {
+            SseEvent::Data(payload)
+        })
+    }
 }
 
-async fn process_line(
-    tx: &mpsc::Sender<Result<SseEvent>>,
-    line: &[u8],
-    event_data: &mut Option<String>,
-) -> Result<bool> {
-    let line = line.trim_suffix(b"\r");
-
-    if line.is_empty() {
-        return flush_event(tx, event_data).await;
-    }
-
+fn process_line(line: &[u8], event_data: &mut Option<String>) -> Result<()> {
     let line = std::str::from_utf8(line)
         .map(Cow::Borrowed)
         .or_else(|_error| String::from_utf8(line.to_vec()).map(Cow::Owned))
@@ -140,28 +162,7 @@ async fn process_line(
             *event_data = Some(data.to_string());
         }
     }
-    Ok(false)
-}
-
-async fn flush_event(
-    tx: &mpsc::Sender<Result<SseEvent>>,
-    event_data: &mut Option<String>,
-) -> Result<bool> {
-    let Some(payload) = event_data.take() else {
-        return Ok(false);
-    };
-
-    if payload == "[DONE]" {
-        tx.send(Ok(SseEvent::Done))
-            .await
-            .map_err(|error| eyre!(error.to_string()))?;
-        return Ok(true);
-    }
-
-    tx.send(Ok(SseEvent::Data(payload)))
-        .await
-        .map_err(|error| eyre!(error.to_string()))?;
-    Ok(false)
+    Ok(())
 }
 
 #[cfg(test)]

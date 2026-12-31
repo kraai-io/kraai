@@ -3,11 +3,21 @@ use std::path::Path;
 use color_eyre::eyre::{OptionExt, Result};
 use kraai_tui::StartupOptions;
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod glibc;
+
 fn main() -> Result<()> {
     let mut arguments = std::env::args_os().skip(1);
     let command = arguments.next();
     let acp = command.as_deref() == Some(kraai_perf::ACP_COMMAND.as_ref());
     let shared = std::env::var_os(kraai_perf::SHARED_SERVER_ENV).is_some();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if shared
+        && (acp || command.as_deref() == Some("--internal-kraai-server".as_ref()))
+        && let Some(path) = std::env::var_os(kraai_perf::GLIBC_SOCKET_ENV)
+    {
+        glibc::start(Path::new(&path))?;
+    }
     if (!acp || !shared)
         && let Some(path) = std::env::var_os(kraai_perf::WRITES_ENV)
     {

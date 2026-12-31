@@ -41,6 +41,8 @@ async fn discovery_warnings_are_reported_once_until_they_change() {
     assert_eq!(skipped(&first), 1);
     manager.complete_message(&first.message_id).await.unwrap();
 
+    manager.clear_active_turn(&session_id);
+    assert!(manager.prepare_session(&session_id).await.unwrap());
     let repeated = manager
         .prepare_continuation_stream(&session_id)
         .await
@@ -748,9 +750,12 @@ async fn prepare_continuation_injects_open_file() {
     let session = manager.require_session(&session_id).await.unwrap();
     let profile = manager.resolve_selected_profile(&session).unwrap();
     manager.with_runtime_state(&session_id, &session.workspace_dir, |state| {
-        state.last_model = Some(ModelId::new("mock-model"));
-        state.last_provider = Some(ProviderId::new("mock"));
-        state.active_turn = Some(ActiveTurn::new(Arc::new(profile)));
+        state.last_selection = Some(kraai_types::ModelSelection {
+            model_id: ModelId::new("mock-model"),
+            provider_id: ProviderId::new("mock"),
+            options: Default::default(),
+        });
+        state.active_turn = Some(ActiveTurn::new(profile, session.workspace_dir.clone()));
     });
 
     let request = manager

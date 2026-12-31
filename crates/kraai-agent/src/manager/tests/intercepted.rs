@@ -71,6 +71,12 @@ async fn failed_preparation_appends_no_history() {
         .unwrap();
     manager.complete_message(&first.message_id).await.unwrap();
     manager.clear_active_turn(&session_id);
+    let workspace = data_dir.join("next");
+    tokio::fs::create_dir_all(&workspace).await.unwrap();
+    manager
+        .set_workspace_dir(&session_id, workspace.clone())
+        .await
+        .unwrap();
     tokio::fs::write(data_dir.join(AGENTS_MD_FILE_NAME), [0xff])
         .await
         .unwrap();
@@ -86,12 +92,18 @@ async fn failed_preparation_appends_no_history() {
         .await
         .expect_err("preparation fails");
     assert!(!manager.is_turn_active(&session_id));
-    let (last_model, last_provider) = lock(&manager.session_states)
+    assert!(manager.prepare_session(&session_id).await.unwrap());
+    assert_eq!(
+        manager.get_workspace_dir_state(&session_id).await.unwrap(),
+        Some((workspace.clone(), true))
+    );
+    let restored = lock(&manager.session_states)
+        .live
         .get(&session_id)
-        .map(|state| (state.last_model.clone(), state.last_provider.clone()))
-        .expect("session state");
-    assert_eq!(last_model, Some(ModelId::new("mock-model")));
-    assert_eq!(last_provider, Some(ProviderId::new("mock")));
+        .and_then(|state| state.last_selection.clone())
+        .expect("original selection");
+    assert_eq!(restored.model_id, ModelId::new("mock-model"));
+    assert_eq!(restored.provider_id, ProviderId::new("mock"));
     assert_eq!(
         manager.get_tip(&session_id).await.unwrap(),
         Some(first.message_id.clone())
@@ -111,6 +123,10 @@ async fn failed_preparation_appends_no_history() {
         .await
         .unwrap()
         .expect("retry");
+    assert_eq!(
+        manager.get_workspace_dir_state(&session_id).await.unwrap(),
+        Some((workspace, false))
+    );
     let users: Vec<_> = retry
         .provider_request
         .messages

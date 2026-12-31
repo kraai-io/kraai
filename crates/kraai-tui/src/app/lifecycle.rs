@@ -4,6 +4,7 @@ use super::ui::{activity_text, format_token_count};
 use super::{App, AppState, STATUSLINE_ANIMATION_INTERVAL, StartupSync};
 use super::{cursor, frame_pacer, input, refreshes};
 use crate::components::running_dot;
+use crate::terminal_cursor::CursorOverride;
 use color_eyre::eyre::Result;
 use kraai_runtime::RuntimeHandle;
 use std::collections::HashMap;
@@ -11,6 +12,51 @@ use std::time::{Duration, Instant};
 
 const RUNTIME_EVENT_BATCH_BUDGET: Duration = Duration::from_millis(2);
 const RUNTIME_EVENT_BATCH_ROUNDS: usize = 64;
+
+impl AppState {
+    fn animating(&self) -> bool {
+        self.runtime_is_active() || !self.turn.running_scripts.is_empty()
+    }
+
+    fn update_cursor(
+        &self,
+        cursor: &mut cursor::CursorBlink,
+        cursor_override: &CursorOverride,
+        output: &mut impl std::io::Write,
+        now: Instant,
+        input_changed: bool,
+    ) -> std::io::Result<bool> {
+        let software_blink = cursor_override.apply(
+            self.cursor_preferences.style,
+            self.animating() && self.composer_cursor_enabled(),
+            output,
+        )?;
+        Ok(cursor.update(now, input_changed, software_blink))
+    }
+
+    fn event_timeout(
+        &self,
+        now: Instant,
+        cursor: &cursor::CursorBlink,
+        runtime_frames: &frame_pacer::FramePacer,
+    ) -> Option<Duration> {
+        let fading = self.palette.muted.is_some();
+        let animation = self.animating().then_some(if fading {
+            crate::theme::BREATH_FRAME
+        } else {
+            STATUSLINE_ANIMATION_INTERVAL
+        });
+        [
+            self.feedback.timeout(now, fading),
+            animation,
+            cursor.timeout(now),
+            runtime_frames.timeout(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+}
 
 impl App {
     pub(super) fn page_chat(&self, down: bool) {
@@ -64,41 +110,22 @@ impl App {
     pub fn run(
         &mut self,
         terminal: &mut ratatui::DefaultTerminal,
-        cursor_override: &crate::terminal_cursor::CursorOverride,
+        cursor_override: &CursorOverride,
     ) -> Result<()> {
         self.state.palette.request();
         let mut needs_redraw = true;
         let mut runtime_frames = frame_pacer::FramePacer::default();
-        let mut cursor = cursor::CursorBlink::new(Instant::now());
+        let mut cursor = cursor::CursorBlink::default();
         let input = self.input.receiver().clone();
         self.hangup = crate::terminal_loss::watch()?;
         self.input.start()?;
         while !self.state.exit {
             runtime_frames.request(self.process_events(|| Ok(!input.is_empty()))?);
-            let now = Instant::now();
             let event_timeout = if needs_redraw {
                 Some(Duration::ZERO)
             } else {
-                let fading = self.state.palette.muted.is_some();
-                let animation = (self.state.runtime_is_active()
-                    || !self.state.turn.running_scripts.is_empty())
-                .then_some(if fading {
-                    crate::theme::BREATH_FRAME
-                } else {
-                    STATUSLINE_ANIMATION_INTERVAL
-                });
-                let blink = (self.state.composer_cursor_enabled()
-                    && self.state.cursor_preferences.custom_blink())
-                .then(|| cursor.timeout(now));
-                [
-                    self.state.feedback.timeout(now, fading),
-                    animation,
-                    blink,
-                    runtime_frames.timeout(now),
-                ]
-                .into_iter()
-                .flatten()
-                .min()
+                self.state
+                    .event_timeout(Instant::now(), &cursor, &runtime_frames)
             };
             let prior_style = self.state.cursor_preferences.style;
             let prior_muted = self.state.palette.muted;
@@ -106,18 +133,20 @@ impl App {
             needs_redraw |= input_changed;
             needs_redraw |= prior_style != self.state.cursor_preferences.style;
             needs_redraw |= prior_muted != self.state.palette.muted;
-            cursor_override.apply(self.state.cursor_preferences.style)?;
-            let blink_changed = cursor.update(Instant::now(), input_changed)
-                && self.state.composer_cursor_enabled()
-                && self.state.cursor_preferences.custom_blink();
-            needs_redraw |= self.advance_statusline_animation(Instant::now());
-            needs_redraw |= self.advance_script_clock(Instant::now());
-
             let now = Instant::now();
+            needs_redraw |= self.advance_statusline_animation(now);
+            needs_redraw |= self.advance_script_clock(now);
+            let blink_changed = self.state.update_cursor(
+                &mut cursor,
+                cursor_override,
+                &mut std::io::stdout(),
+                now,
+                input_changed,
+            )?;
             needs_redraw |= runtime_frames.due(now);
 
             if !needs_redraw {
-                if blink_changed {
+                if blink_changed && self.state.composer_cursor_enabled() {
                     cursor.show(terminal)?;
                 }
                 continue;
@@ -133,7 +162,7 @@ impl App {
                     .render_frame(area, frame.buffer_mut())
                     .map(Into::into);
                 if let Some(position) = cursor.position
-                    && (!self.state.cursor_preferences.custom_blink() || cursor.visible)
+                    && !cursor.hidden
                 {
                     frame.set_cursor_position(position);
                 }
@@ -369,3 +398,6 @@ fn format_reasoning_token_count(output_tokens: usize, reasoning_tokens: usize) -
         format_token_count(reasoning_tokens)
     )
 }
+
+#[cfg(test)]
+mod tests;

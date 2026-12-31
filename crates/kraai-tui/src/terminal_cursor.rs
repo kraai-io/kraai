@@ -14,10 +14,6 @@ impl CursorStyle {
         }
     }
 
-    pub(crate) fn custom_blink(style: Option<Self>) -> bool {
-        style.is_none_or(|style| matches!(style.0, 3 | 5))
-    }
-
     fn command(self) -> SetCursorStyle {
         match self.0 {
             1 => SetCursorStyle::BlinkingBlock,
@@ -39,37 +35,39 @@ pub(crate) struct CursorOverride {
     original: AtomicU8,
 }
 
-const _: () = assert!(CursorStyle::from_report(CursorOverride::UNKNOWN_ORIGINAL).is_none());
+const _: () = assert!(CursorStyle::from_report(CursorOverride::FALLBACK_STEADY).is_none());
+const _: () = assert!(CursorStyle::from_report(CursorOverride::FALLBACK_BLINKING).is_none());
 
 impl CursorOverride {
-    const UNKNOWN_ORIGINAL: u8 = 7;
+    const FALLBACK_STEADY: u8 = 7;
+    const FALLBACK_BLINKING: u8 = 8;
 
-    pub(crate) fn apply(&self, style: Option<CursorStyle>) -> Result<()> {
-        self.apply_with(style, &mut std::io::stdout())
-    }
-
-    fn apply_with(&self, style: Option<CursorStyle>, output: &mut impl Write) -> Result<()> {
+    pub(crate) fn apply(
+        &self,
+        style: Option<CursorStyle>,
+        animating: bool,
+        output: &mut impl Write,
+    ) -> Result<bool> {
         // Serialize state and output with restore; stdout's lock allows same-thread panic cleanup.
         let _output_lock = std::io::stdout().lock();
         let original = self.original.load(Ordering::Relaxed);
-        if original != 0 && original != Self::UNKNOWN_ORIGINAL {
-            return Ok(());
-        }
-        let next_original = style.map_or(Self::UNKNOWN_ORIGINAL, |style| style.0);
-        if !CursorStyle::custom_blink(style) {
-            if original == 0 {
-                return Ok(());
+        let (next, command) = match style {
+            Some(style @ CursorStyle(3 | 5)) if animating => (style.0, style.steady().command()),
+            Some(style) => {
+                if original != 0 {
+                    self.original.store(style.0, Ordering::Relaxed);
+                    self.restore_with(output)?;
+                }
+                return Ok(false);
             }
-            self.original.store(next_original, Ordering::Relaxed);
-            return self.restore_with(output);
+            None if animating => (Self::FALLBACK_STEADY, SetCursorStyle::SteadyBar),
+            None => (Self::FALLBACK_BLINKING, SetCursorStyle::BlinkingBar),
+        };
+        if original != next {
+            self.original.store(next, Ordering::Relaxed);
+            execute!(output, command)?;
         }
-        if original == next_original {
-            return Ok(());
-        }
-        // Retain the original before writing so callers can clean up after an error.
-        // Reapplying the same style does not retry a failed write.
-        self.original.store(next_original, Ordering::Relaxed);
-        execute!(output, style.unwrap_or(CursorStyle(5)).steady().command())
+        Ok(animating)
     }
 
     pub(crate) fn restore(&self) -> Result<()> {
@@ -79,7 +77,7 @@ impl CursorOverride {
     fn restore_with(&self, output: &mut impl Write) -> Result<()> {
         let _output_lock = std::io::stdout().lock();
         let command = match self.original.load(Ordering::Relaxed) {
-            Self::UNKNOWN_ORIGINAL => SetCursorStyle::DefaultUserShape,
+            Self::FALLBACK_STEADY | Self::FALLBACK_BLINKING => SetCursorStyle::DefaultUserShape,
             value => match CursorStyle::from_report(value) {
                 Some(style) => style.command(),
                 None => return Ok(()),

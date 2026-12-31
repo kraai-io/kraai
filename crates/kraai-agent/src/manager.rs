@@ -134,48 +134,62 @@ pub struct SessionContextUsage {
 
 #[derive(Clone)]
 struct ActiveTurn {
+    workspace_dir: PathBuf,
     profile: Arc<AgentProfile>,
     history: Arc<TurnHistory>,
 }
 
 impl ActiveTurn {
-    fn new(profile: Arc<AgentProfile>) -> Self {
+    fn new(profile: AgentProfile, workspace_dir: PathBuf) -> Self {
         Self {
-            profile,
+            workspace_dir,
+            profile: Arc::new(profile),
             history: Arc::default(),
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Default)]
+struct SessionStates {
+    idle_ids: HashSet<SessionId>,
+    live: HashMap<SessionId, SessionRuntimeState>,
+}
+
+#[derive(Clone, Default)]
 struct SessionRuntimeState {
-    active_workspace_dir: PathBuf,
     pending_workspace_dir: Option<PathBuf>,
-    last_model: Option<ModelId>,
-    last_provider: Option<ProviderId>,
-    last_options: ModelOptionValues,
+    last_selection: Option<kraai_types::ModelSelection>,
     active_turn: Option<ActiveTurn>,
     reported_discovery_warnings: Vec<String>,
 }
 
 impl SessionRuntimeState {
-    fn new(workspace_dir: PathBuf) -> Self {
-        Self {
-            active_workspace_dir: workspace_dir,
-            pending_workspace_dir: None,
-            last_model: None,
-            last_provider: None,
-            last_options: ModelOptionValues::new(),
-            active_turn: None,
-            reported_discovery_warnings: Vec::new(),
+    fn is_empty(&self) -> bool {
+        self.active_turn.is_none()
+            && self.pending_workspace_dir.is_none()
+            && self.last_selection.is_none()
+            && self.reported_discovery_warnings.is_empty()
+    }
+
+    fn refresh_workspace(&mut self, workspace_dir: &Path) {
+        if self.active_turn.is_none()
+            && self
+                .pending_workspace_dir
+                .as_deref()
+                .is_some_and(|pending| pending != workspace_dir)
+        {
+            self.pending_workspace_dir = None;
         }
     }
 
-    fn active_turn_profile_or_start(&mut self, selected: Arc<AgentProfile>) -> Arc<AgentProfile> {
-        self.active_turn
-            .get_or_insert_with(|| ActiveTurn::new(selected))
-            .profile
-            .clone()
+    fn turn_or_start(&mut self, profile: AgentProfile, workspace_dir: &Path) -> &ActiveTurn {
+        self.active_turn.get_or_insert_with(|| {
+            let workspace = self
+                .pending_workspace_dir
+                .take()
+                .unwrap_or_else(|| workspace_dir.to_path_buf());
+            ActiveTurn::new(profile, workspace)
+        })
     }
 
     fn take_unreported_discovery_warnings(&mut self, warnings: Vec<String>) -> Vec<String> {
@@ -186,19 +200,6 @@ impl SessionRuntimeState {
             .collect();
         self.reported_discovery_warnings = warnings;
         unreported
-    }
-
-    fn effective_workspace_dir(&self) -> PathBuf {
-        self.pending_workspace_dir
-            .as_ref()
-            .unwrap_or(&self.active_workspace_dir)
-            .clone()
-    }
-
-    fn promote_pending_workspace_dir(&mut self) {
-        if let Some(workspace_dir) = self.pending_workspace_dir.take() {
-            self.active_workspace_dir = workspace_dir;
-        }
     }
 }
 
@@ -253,7 +254,7 @@ pub struct AgentManager {
     message_store: Arc<dyn MessageStore>,
     session_store: Arc<dyn SessionStore>,
     context_state_store: Arc<dyn ContextStateStore>,
-    session_states: StdMutex<HashMap<SessionId, SessionRuntimeState>>,
+    session_states: StdMutex<SessionStates>,
     last_used_profile_id: StdMutex<Option<String>>,
     streaming_messages: RwLock<streaming_messages::StreamingMessages>,
     streaming_persistence: Mutex<()>,

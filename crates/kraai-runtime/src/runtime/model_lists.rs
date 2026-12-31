@@ -12,6 +12,7 @@ use kraai_provider_core::{
 use kraai_types::ProviderId;
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast};
 use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{Instant, Interval};
 use tokio_util::sync::CancellationToken;
 
 use super::core::RuntimeCore;
@@ -20,6 +21,7 @@ use crate::{Event, RuntimeError, RuntimeResult};
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(10 * 60);
 pub(crate) const MANUAL_MAX_AGE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
+const WALL_CLOCK_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const FAILURE_BACKOFF: Duration = Duration::from_secs(2 * 60);
 const SYNC_CONCURRENCY: usize = 8;
 
@@ -38,13 +40,21 @@ impl Refetch {
             Self::Missing => current.is_none(),
             Self::Always => true,
             Self::OlderThan(max_age) => {
-                backoff_until.is_none_or(|until| now >= until)
-                    && current.is_none_or(|version| {
-                        now.saturating_sub(version.fetched_at) >= millis(max_age)
-                    })
+                refresh_delay(now, max_age, current, backoff_until).is_zero()
             }
         }
     }
+}
+
+fn refresh_delay(
+    now: i64,
+    max_age: Duration,
+    current: Option<&ModelListVersion>,
+    backoff_until: Option<i64>,
+) -> Duration {
+    let expires = current.map(|version| version.fetched_at.saturating_add(millis(max_age)));
+    let deadline = expires.max(backoff_until).unwrap_or(now);
+    Duration::from_millis(deadline.max(now).abs_diff(now))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,17 +111,20 @@ struct Backoff {
 }
 
 impl SyncState {
-    fn can_skip_poll(&self, providers: &ProviderManager, now: i64) -> bool {
-        !self.recheck_versions
-            && self.loads.is_empty()
-            && providers.providers().all(|(id, provider)| {
-                let Some(source) = provider.model_list_source() else {
-                    return true;
-                };
-                let current = self.installed.get(id).filter(|v| v.source == source);
-                let backoff = self.backoff.get(id).filter(|b| b.source == source);
-                !Refetch::OlderThan(MAX_AGE).due(now, current, backoff.map(|b| b.until))
-            })
+    fn poll_delays(&self, providers: &ProviderManager, now: i64) -> impl Iterator<Item = Duration> {
+        let retry = self.recheck_versions || !self.loads.is_empty();
+        let refreshes = providers.providers().filter_map(move |(id, provider)| {
+            let source = provider.model_list_source()?;
+            let current = self.installed.get(id).filter(|v| v.source == source);
+            let backoff = self.backoff.get(id).filter(|b| b.source == source);
+            Some(refresh_delay(
+                now,
+                MAX_AGE,
+                current,
+                backoff.map(|b| b.until),
+            ))
+        });
+        retry.then_some(Duration::ZERO).into_iter().chain(refreshes)
     }
 
     fn finish_load(&mut self, provider: &ProviderId, result: RuntimeResult<()>) {
@@ -163,6 +176,8 @@ impl ModelListSync {
         state.refetching.clear();
         state.installers.clear();
         std::mem::take(&mut state.generation).cancel();
+        drop(state);
+        self.requested.notify_one();
     }
 
     pub(crate) fn request_sync(&self, request: SyncRequest) {
@@ -501,7 +516,9 @@ impl RuntimeCore {
             let state = self.model_lists.state();
             if request == SyncRequest::POLL
                 && self.session_store.exclusive()
-                && state.can_skip_poll(&providers, now)
+                && !state
+                    .poll_delays(&providers, now)
+                    .any(|delay| delay.is_zero())
             {
                 return;
             }
@@ -555,6 +572,7 @@ impl RuntimeCore {
             } else {
                 let (load, finished) = broadcast::channel(1);
                 state.loads.insert(provider.clone(), load);
+                self.model_lists.requested.notify_one();
                 if !state.refetching.contains(&provider) {
                     let generation = state.generation.clone();
                     drop(state);
@@ -670,6 +688,7 @@ impl RuntimeCore {
             };
             self.report_model_list_sync(outcome, refetch == Refetch::Always);
             if !retry {
+                self.model_lists.requested.notify_one();
                 break;
             }
             refetch = Refetch::Missing;
@@ -704,31 +723,83 @@ impl RuntimeCore {
         }
     }
 
+    async fn wait_for_model_list_poll(&self, retry_at: Instant) {
+        let (now, delay) = {
+            let _reload = self.config_reload.lock().await;
+            let providers = self.agent_manager.cloned_provider_manager();
+            let retry = retry_at.saturating_duration_since(Instant::now());
+            let now = unix_millis();
+            let delay = self
+                .model_lists
+                .state()
+                .poll_delays(&providers, now)
+                .map(|delay| if delay.is_zero() { retry } else { delay })
+                .min();
+            (now, delay)
+        };
+        match delay {
+            Some(delay) => sleep_until_poll(delay, now, unix_millis).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    pub(super) async fn next_model_list_request(
+        &self,
+        shared: &mut Option<Interval>,
+    ) -> SyncRequest {
+        let retry_at = Instant::now() + POLL_INTERVAL;
+        loop {
+            let poll = async {
+                if self.session_store.exclusive() {
+                    self.wait_for_model_list_poll(retry_at).await;
+                } else {
+                    shared.get_or_insert_with(shared_poll_interval).tick().await;
+                }
+            };
+            let request = tokio::select! {
+                () = poll => Some(SyncRequest::POLL),
+                () = self.model_lists.requested.notified() => None,
+            };
+            let requested = self.model_lists.take_request();
+            if let Some(request) = request
+                .into_iter()
+                .chain(requested)
+                .reduce(SyncRequest::merge)
+            {
+                return request;
+            }
+        }
+    }
+
     pub(crate) fn spawn_model_list_sync(&self) -> JoinHandle<()> {
         let runtime = self.clone();
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + POLL_INTERVAL,
-                POLL_INTERVAL,
-            );
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut shared = None;
             loop {
-                let request = tokio::select! {
-                    _ = interval.tick() => Some(SyncRequest::POLL),
-                    () = runtime.model_lists.requested.notified() => None,
-                };
-                let requested = runtime.model_lists.take_request();
-                let Some(request) = request
-                    .into_iter()
-                    .chain(requested)
-                    .reduce(SyncRequest::merge)
-                else {
-                    continue;
-                };
+                let request = runtime.next_model_list_request(&mut shared).await;
                 runtime.poll_model_lists(unix_millis(), request).await;
             }
         })
     }
+}
+
+pub(super) async fn sleep_until_poll(delay: Duration, start_ms: i64, now: impl Fn() -> i64 + Send) {
+    let start = Instant::now();
+    let mut remaining = delay;
+    while remaining > WALL_CLOCK_CHECK_INTERVAL {
+        tokio::time::sleep(WALL_CLOCK_CHECK_INTERVAL).await;
+        let wall_elapsed = Duration::from_millis(now().max(start_ms).abs_diff(start_ms));
+        remaining = delay.saturating_sub(start.elapsed().max(wall_elapsed));
+    }
+    if !remaining.is_zero() {
+        tokio::time::sleep(remaining).await;
+    }
+}
+
+fn shared_poll_interval() -> Interval {
+    let mut interval = tokio::time::interval_at(Instant::now() + POLL_INTERVAL, POLL_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    interval
 }
 
 fn millis(duration: Duration) -> i64 {

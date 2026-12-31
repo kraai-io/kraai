@@ -101,6 +101,15 @@ impl ModelServer {
             .collect()
     }
 
+    pub(crate) async fn take_prompts(&self) -> Vec<String> {
+        self.prompts
+            .lock()
+            .await
+            .drain(..)
+            .map(|(_, request)| request)
+            .collect()
+    }
+
     pub(crate) async fn arrivals(&self) -> Vec<Instant> {
         self.prompts
             .lock()
