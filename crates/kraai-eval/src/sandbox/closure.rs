@@ -12,7 +12,7 @@ use object::read::elf::{Dyn, FileHeader, ProgramHeader};
 
 use super::find_program;
 
-const NIX_STORE: &str = "/nix/store";
+pub(super) const NIX_STORE: &str = "/nix/store";
 
 pub(super) fn runtime_roots(program: &Path) -> Result<Vec<PathBuf>> {
     if program.starts_with(NIX_STORE) {

@@ -242,10 +242,14 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     path_entries.extend([String::from("/usr/bin"), String::from("/bin")]);
     let runner_name = runner
         .file_name()
-        .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?
-        .to_string_lossy()
-        .into_owned();
-    let mounted_runner = format!("/runner/{runner_name}");
+        .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?;
+    let mounted_runner = if runner.starts_with(closure::NIX_STORE) {
+        runner.clone()
+    } else {
+        Path::new("/runner").join(runner_name)
+    }
+    .to_string_lossy()
+    .into_owned();
     args.extend([
         String::from("--setenv"),
         String::from("PATH"),
@@ -384,10 +388,14 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         String::from("--ro-bind"),
         workspace.join(".git").to_string_lossy().into_owned(),
         String::from("/workspace/.git"),
-        String::from("--ro-bind"),
-        runner.to_string_lossy().into_owned(),
-        mounted_runner.clone(),
     ]);
+    if Path::new(&mounted_runner) != runner {
+        args.extend([
+            String::from("--ro-bind"),
+            runner.to_string_lossy().into_owned(),
+            mounted_runner.clone(),
+        ]);
+    }
     if request.network == NetworkPolicy::Disabled {
         args.push(String::from("--unshare-net"));
     } else {

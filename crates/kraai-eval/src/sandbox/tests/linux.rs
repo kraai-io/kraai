@@ -264,6 +264,14 @@ fn runner_args(
     Some(args)
 }
 
+fn mounted_shell() -> PathBuf {
+    let shell = find_program("sh").unwrap().canonicalize().unwrap();
+    if shell.starts_with("/nix/store") {
+        return shell;
+    }
+    Path::new("/runner").join(shell.file_name().unwrap())
+}
+
 fn sandboxed_command(args: &[String]) -> &[String] {
     let separator = args
         .iter()
@@ -301,7 +309,7 @@ fn disabled_network_reaches_only_the_model_proxy_bridge() {
         command.starts_with(&prefix)
             && command
                 .get(prefix.len())
-                .is_some_and(|program| program.starts_with("/runner/")),
+                .is_some_and(|program| Path::new(program) == mounted_shell()),
         "the runner does not start behind the proxy bridge: {command:?}"
     );
 }
@@ -320,7 +328,7 @@ fn enabled_network_runs_the_runner_on_the_host_network() {
     assert!(
         command
             .first()
-            .is_some_and(|program| program.starts_with("/runner/")),
+            .is_some_and(|program| Path::new(program) == mounted_shell()),
         "the networked runner was wrapped: {command:?}"
     );
     let Some(shell) = find_program("sh") else {
@@ -368,6 +376,7 @@ fn sandbox_path_puts_requested_programs_before_the_runner_directory() {
     });
     fs::remove_dir_all(&root).unwrap();
     let args = args.unwrap();
+    assert!(sandboxed_command(&args) == ["/runner/sh"]);
     let path = args
         .windows(3)
         .find(|window| window[0] == "--setenv" && window[1] == "PATH")
