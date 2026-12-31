@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use color_eyre::eyre::Result;
+use color_eyre::eyre::{OptionExt, Result};
 use kraai_persistence::{
     AppendMessageRequest, NewMessage, Persistence, SessionMeta, SessionStore, next_id,
 };
 use kraai_types::{
-    AssistantItem, AssistantPhase, ConversationItem, MessageGeneration, MessageId, MessageStatus,
-    SessionId,
+    AssistantItem, AssistantPhase, ConversationItem, Message, MessageGeneration, MessageId,
+    MessageStatus, SessionId,
 };
 
 use super::runtime;
@@ -31,6 +31,48 @@ pub(crate) async fn store(
         .append_messages(&session, None, messages, None, None)
         .await?;
     Ok(session)
+}
+
+pub(crate) async fn seed_for_reads(
+    directory: &Path,
+    contents: Vec<ConversationItem>,
+) -> Result<SessionId> {
+    let database = database(directory);
+    let persistence = Persistence::open(&database).await?;
+    let id = create_session(&persistence, &runtime::workspace(directory)).await?;
+    let mut session = persistence
+        .sessions()
+        .get(&id)
+        .await?
+        .ok_or_eyre("Missing fixture session")?;
+    {
+        // Keep changes to the bulk writer from changing the reader worker's CPU frequency.
+        let mut connection = rusqlite::Connection::open(database.join("kraai.sqlite3"))?;
+        let transaction = connection.transaction()?;
+        let mut insert = transaction.prepare(
+            "INSERT INTO records(kind, id, session_id, data) VALUES ('message', ?1, ?2, ?3)",
+        )?;
+        for (index, content) in contents.into_iter().enumerate() {
+            let message = Message {
+                id: MessageId::new(format!("{index:026}")),
+                parent_id: session.tip_id.take(),
+                content,
+                status: MessageStatus::Complete,
+                agent_profile_id: None,
+                generation: None,
+            };
+            insert.execute(rusqlite::params![
+                message.id.as_str(),
+                id.as_str(),
+                serde_json::to_string(&message)?
+            ])?;
+            session.tip_id = Some(message.id);
+        }
+        drop(insert);
+        transaction.commit()?;
+    }
+    persistence.sessions().save(&session).await?;
+    Ok(id)
 }
 
 pub(crate) fn new_messages(
