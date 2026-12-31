@@ -13,6 +13,7 @@ pub(crate) type PublishedConfig = Option<Vec<acp::SessionConfigOption>>;
 #[derive(Default)]
 pub(crate) struct ConfigUpdates {
     wake: Notify,
+    catalog_generation: AtomicU64,
 }
 
 pub(crate) struct SessionRefresh {
@@ -37,7 +38,7 @@ impl SessionRefresh {
 pub(crate) struct Publication {
     pub current: OwnedMutexGuard<PublishedConfig>,
     generation: Arc<AtomicU64>,
-    _updated: NotifyOnDrop,
+    updated: NotifyOnDrop,
 }
 
 impl Drop for Publication {
@@ -46,11 +47,25 @@ impl Drop for Publication {
     }
 }
 
-struct NotifyOnDrop(Arc<SessionRefresh>);
+struct NotifyOnDrop {
+    refresh: Arc<SessionRefresh>,
+    new_session_catalog: Option<u64>,
+}
 
 impl Drop for NotifyOnDrop {
     fn drop(&mut self) {
-        self.0.request();
+        if let Some(generation) = self.new_session_catalog
+            && self
+                .refresh
+                .updates
+                .catalog_generation
+                .load(Ordering::Acquire)
+                == generation
+            && !self.refresh.pending.load(Ordering::Acquire)
+        {
+            return;
+        }
+        self.refresh.request();
     }
 }
 
@@ -58,8 +73,23 @@ pub(crate) async fn lock(session: &Session) -> Publication {
     Publication {
         current: session.configuration.clone().lock_owned().await,
         generation: session.config_generation.clone(),
-        _updated: NotifyOnDrop(session.config_refresh.clone()),
+        updated: NotifyOnDrop {
+            refresh: session.config_refresh.clone(),
+            new_session_catalog: None,
+        },
     }
+}
+
+pub(crate) async fn lock_new(session: &Session) -> Publication {
+    let mut guard = lock(session).await;
+    guard.updated.new_session_catalog = Some(
+        session
+            .config_refresh
+            .updates
+            .catalog_generation
+            .load(Ordering::Acquire),
+    );
+    guard
 }
 
 pub(crate) struct PreparedSession<T> {
@@ -67,14 +97,15 @@ pub(crate) struct PreparedSession<T> {
     pub session: Arc<Session>,
     pub release: oneshot::Sender<()>,
     pub _turn: OwnedRwLockWriteGuard<()>,
-    pub _publication: Publication,
+    pub publication: Publication,
 }
 
 impl<T> PreparedSession<T> {
     pub fn respond(self, send: impl FnOnce(T) -> Result<()>) -> Result<()> {
         send(self.response)?;
-        let _ = self.release.send(());
         self.session.ready.store(true, Ordering::Release);
+        drop(self.publication);
+        let _ = self.release.send(());
         Ok(())
     }
 }
@@ -82,19 +113,30 @@ impl<T> PreparedSession<T> {
 pub(crate) async fn run(
     server: &Server,
     connection: &Connection,
+    mut updates: tokio::sync::watch::Receiver<kraai_runtime::RuntimeHandle>,
     mut events: broadcast::Receiver<()>,
 ) -> Result<()> {
     loop {
         let refresh_all = tokio::select! {
             () = server.config_updated.wake.notified() => false,
-            event = events.recv() => {
-                if matches!(event, Err(broadcast::error::RecvError::Closed)) {
+            changed = updates.changed() => {
+                if changed.is_err() {
                     return Ok(());
                 }
+                events = updates.borrow_and_update().subscribe_config();
+                true
+            }
+            Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) = events.recv() => {
                 events = events.resubscribe();
                 true
             }
         };
+        if refresh_all {
+            server
+                .config_updated
+                .catalog_generation
+                .fetch_add(1, Ordering::AcqRel);
+        }
         let sessions = server
             .sessions
             .lock()
@@ -115,7 +157,8 @@ pub(crate) async fn run(
         if sessions.is_empty() {
             continue;
         }
-        let models = match server.runtime.list_models().await {
+        let runtime = updates.borrow().clone();
+        let models = match runtime.list_models().await {
             Ok(models) => models,
             Err(error) => {
                 tracing::warn!(%error, "Could not refresh ACP model configuration");
@@ -132,7 +175,7 @@ pub(crate) async fn run(
             if !session.ready.load(Ordering::Acquire) {
                 continue;
             }
-            let config = match config::options_with_models(&server.runtime, &id, &models).await {
+            let config = match config::options_with_models(&runtime, &id, &models).await {
                 Ok(config) => config,
                 Err(error) => {
                     tracing::warn!(%error, session_id = %id, "Could not refresh ACP session configuration");

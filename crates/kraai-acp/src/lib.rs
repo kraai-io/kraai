@@ -9,6 +9,7 @@ mod mcp;
 mod open;
 mod prompt;
 mod render;
+mod runtime;
 mod session;
 mod transport;
 mod usage;
@@ -23,7 +24,8 @@ use agent_client_protocol::{Agent, Result, schema::ProtocolVersion, v1::schema a
 use config_updates::ConfigUpdates;
 use kraai_runtime::RuntimeHandle;
 use kraai_types::SessionId;
-use tokio::sync::Mutex;
+use runtime::Runtimes;
+use tokio::sync::{Mutex, watch};
 
 pub use session::Options;
 pub use transport::Stdio;
@@ -31,14 +33,30 @@ pub use transport::Stdio;
 struct Server {
     budget: transport::Budget,
     client: Arc<OnceLock<transport::ClientFeatures>>,
-    runtime: RuntimeHandle,
+    runtimes: Arc<Runtimes>,
     options: Options,
     initialized: AtomicBool,
     sessions: Mutex<BTreeMap<SessionId, Arc<session::Session>>>,
     config_updated: Arc<ConfigUpdates>,
 }
 
+struct Request<'a> {
+    server: &'a Server,
+    runtime: RuntimeHandle,
+    updates: watch::Receiver<RuntimeHandle>,
+}
+
 impl Server {
+    fn request(&self) -> Request<'_> {
+        let mut updates = self.runtimes.acquire();
+        let runtime = updates.borrow_and_update().clone();
+        Request {
+            server: self,
+            runtime,
+            updates,
+        }
+    }
+
     fn connection(
         &self,
         inner: &agent_client_protocol::v1::ConnectionTo<agent_client_protocol::Client>,
@@ -81,34 +99,45 @@ pub fn run_client(
         .thread_keep_alive(std::time::Duration::from_millis(100))
         .enable_all()
         .build()?;
-    let runtime = client.connect_shared_on(executor.handle(), std::env::current_exe()?);
-    executor.block_on(run_stdio(runtime, options))
+    executor.block_on(async {
+        let runtimes = Runtimes::shared(client, std::env::current_exe()?);
+        run(runtimes, options).await
+    })
 }
 
 pub async fn run_stdio(runtime: RuntimeHandle, options: Options) -> color_eyre::Result<()> {
+    run(runtime.into(), options).await
+}
+
+async fn run(runtimes: Runtimes, options: Options) -> color_eyre::Result<()> {
     use color_eyre::eyre::eyre;
     use kraai_runtime::RuntimeStartupState;
 
+    let runtimes = Arc::new(runtimes);
     let result = async {
-        if let RuntimeStartupState::Failed(error) = runtime.wait_for_startup().await? {
+        if let RuntimeStartupState::Failed(error) = runtimes.current().wait_for_startup().await? {
             return Err(eyre!(error));
         }
         tokio::select! {
-            result = serve(runtime.clone(), options, Stdio::new()) => result.map_err(|error| eyre!(error)),
+            result = serve_with(runtimes.clone(), options, Stdio::new()) => result.map_err(|error| eyre!(error)),
             result = tokio::signal::ctrl_c() => result.map_err(Into::into),
         }
     }.await;
-    let shutdown = runtime.shutdown().await;
+    let shutdown = runtimes.shutdown().await;
     result?;
     shutdown?;
     Ok(())
 }
 
 pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -> Result<()> {
+    serve_with(Arc::new(runtime.into()), options, transport).await
+}
+
+async fn serve_with(runtimes: Arc<Runtimes>, options: Options, transport: Stdio) -> Result<()> {
     let server = Arc::new(Server {
         budget: transport.budget.clone(),
         client: transport.client.clone(),
-        runtime,
+        runtimes,
         options,
         initialized: AtomicBool::new(false),
         sessions: Mutex::new(BTreeMap::new()),
@@ -131,7 +160,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
             for session in close.sessions.lock().await.values() {
                 session.cancel();
             }
-            close.runtime.shutdown().await.map_err(error::runtime)
+            close.runtimes.shutdown().await.map_err(error::runtime)
         })
         .on_receive_request(
             async move |_: acp::InitializeRequest, responder, cx| {
@@ -141,12 +170,13 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                 }
                 let server = initialize.clone();
                 let connection = server.connection(&cx);
-                let updates = server.runtime.subscribe_config();
+                let mut updates = server.runtimes.subscribe();
+                let events = updates.borrow_and_update().subscribe_config();
                 cx.spawn(async move {
                     tokio::select! {
                         biased;
                         () = connection.incoming_closed() => Ok(()),
-                        result = config_updates::run(&server, &connection, updates) => result,
+                        result = config_updates::run(&server, &connection, updates, events) => result,
                     }
                 })?;
                 responder.respond(
@@ -173,7 +203,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                 let server = create.clone();
                 let connection = server.connection(&cx);
                 cx.spawn(async move {
-                    match server.create(request, &connection).await {
+                    match server.request().create(request, &connection).await {
                         Ok(prepared) => prepared.respond(|response| responder.respond(response)),
                         Err(error) => responder.respond_with_error(error),
                     }
@@ -199,7 +229,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                 let server = fork.clone();
                 let connection = server.connection(&cx);
                 cx.spawn(async move {
-                    match server.fork(request, &connection).await {
+                    match server.request().fork(request, &connection).await {
                         Ok(prepared) => prepared.respond(|response| responder.respond(response)),
                         Err(error) => responder.respond_with_error(error),
                     }
@@ -210,20 +240,21 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
         .on_receive_request(
             async move |request: acp::ListSessionsRequest, responder, cx| {
                 let server = list.clone();
-                cx.spawn(async move { responder.respond_with_result(server.list(request).await) })
+                cx.spawn(async move { responder.respond_with_result(server.request().list(request).await) })
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
             async move |request: acp::DeleteSessionRequest, responder, cx| {
                 let server = delete.clone();
-                cx.spawn(async move { responder.respond_with_result(server.delete(request).await) })
+                cx.spawn(async move { responder.respond_with_result(server.request().delete(request).await) })
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
             async move |request: acp::SetSessionConfigOptionRequest, responder, cx| {
                 let server = configure.clone();
+                let runtime = server.request().runtime;
                 let connection = server.connection(&cx);
                 cx.spawn(async move {
                     let session = match server.session(&request.session_id).await {
@@ -241,7 +272,7 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                     let mut publication = config_updates::lock(&session).await;
                     let result = async {
                         let config = config::set(
-                            &server.runtime,
+                            &runtime,
                             &session::runtime_id(&request.session_id)?,
                             request.config_id.0.as_ref(),
                             request.value,
@@ -269,8 +300,9 @@ pub async fn serve(runtime: RuntimeHandle, options: Options, transport: Stdio) -
                     Err(error) => return responder.respond_with_error(error),
                 };
                 let connection = server.connection(&cx);
+                let runtime = server.request().runtime;
                 cx.spawn(async move {
-                    let result = prompt::run(&server.runtime, turn, request, connection).await;
+                    let result = prompt::run(&runtime, turn, request, connection).await;
                     responder.respond_with_result(result)
                 })
             },

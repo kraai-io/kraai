@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -76,6 +77,74 @@ def integrity(fixture):
             tip = messages[tip]["parent_id"]
     assert not fixture.provider.errors, fixture.provider.errors
     assert fixture.provider.replies.empty(), "Expected model replies were not used"
+
+
+def scope(name, *properties):
+    return [
+        "systemd-run", "--user", "--scope", "--quiet", "--collect",
+        "--expand-environment=no", f"--unit={name}", *properties, "--",
+    ]
+
+
+def cgroup(pid):
+    return Path(f"/proc/{pid}/cgroup").read_text().strip().removeprefix("0::")
+
+
+def stopped_launcher_scope(fixture):
+    unit = f"kraai-launcher-{os.getpid()}.scope"
+    budget = "app-fixture.slice"
+    prefix = scope(unit, f"--slice={budget}", "--property=Delegate=yes", "--property=OOMPolicy=continue")
+    first = fixture.client("launcher", prefix)
+    second = fixture.client("peer", scope(f"kraai-peer-{os.getpid()}.scope"))
+    launcher = cgroup(first.process.pid)
+    server = cgroup(fixture.server_pid)
+    assert launcher.endswith("/" + unit), launcher
+    assert Path(launcher).parent.name == budget, launcher
+    assert Path(server).parent == Path(launcher).parent, server
+    group = Path("/sys/fs/cgroup" + server)
+    assert (group.parent / "pids.max").read_text().strip() == "512"
+    policy = subprocess.check_output(
+        ["systemctl", "--user", "show", "--property=OOMPolicy", "--value", group.name],
+        text=True, timeout=HANG_TIMEOUT,
+    )
+    assert policy.strip() == "continue", policy
+    assert server.endswith(".scope") and server not in (launcher, cgroup(second.process.pid)), server
+    session = second.session()
+    reply = fixture.provider.add(text="uninterrupted", held=True)
+    prompt = second.prompt(session, "stay-connected")
+    second.streamed(session, reply.text)
+    assert fixture.unfinished(session)
+    subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=HANG_TIMEOUT)
+    first.process.wait(timeout=HANG_TIMEOUT)
+    fixture.assert_server()
+    reply.release.set()
+    completed(second, prompt)
+    fixture.idle(session)
+    assert len(fixture.provider.requests) == 1
+    integrity(fixture)
+    second.close()
+    wait_for("server scope to close", lambda: not group.exists())
+
+
+def constrained_launcher_scope(fixture):
+    unit = f"kraai-limited-{os.getpid()}.scope"
+    first = fixture.client("limited", scope(unit, "--property=TasksMax=256"))
+    launcher = cgroup(first.process.pid)
+    assert launcher.endswith("/" + unit), launcher
+    assert cgroup(fixture.server_pid) == launcher
+    first.session()
+    integrity(fixture)
+
+
+def unavailable_user_manager(fixture):
+    unit = f"kraai-offline-{os.getpid()}.scope"
+    prefix = scope(unit) + ["env", "-u", "DBUS_SESSION_BUS_ADDRESS", f"XDG_RUNTIME_DIR={fixture.root}/missing"]
+    first = fixture.client("launcher", prefix)
+    launcher = cgroup(first.process.pid)
+    assert launcher.endswith("/" + unit), launcher
+    assert cgroup(fixture.server_pid) == launcher
+    first.session()
+    integrity(fixture)
 
 
 def concurrent_clients(fixture):
@@ -238,10 +307,14 @@ def main():
     binary = os.path.abspath(sys.argv[1])
     root = Path(tempfile.mkdtemp(prefix="kraai-sessions-"))
     print(f"Testing {binary}; logs in {root}", flush=True)
-    for test in (concurrent_clients, script_ownership, killed_owner, killed_server, paused_owner):
+    for test in (
+        concurrent_clients, script_ownership, killed_owner, killed_server, paused_owner,
+        stopped_launcher_scope, constrained_launcher_scope, unavailable_user_manager,
+    ):
         started_at = time.monotonic()
         print(f"Running {test.__name__}", flush=True)
-        fixture = Fixture(binary, root / test.__name__)
+        name = test.__name__ + ('-$$-${HOME}' if test is stopped_launcher_scope else '')
+        fixture = Fixture(binary, root / name)
         try:
             test(fixture)
         except BaseException:

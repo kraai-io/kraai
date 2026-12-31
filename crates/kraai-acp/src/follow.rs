@@ -4,10 +4,10 @@ use std::sync::Arc;
 use agent_client_protocol::{Error, Result, v1::schema as acp};
 use kraai_runtime::{
     Event, PendingScriptInfo, RuntimeErrorKind, RuntimeEvent, RuntimeHandle, RuntimeResult,
-    SessionSnapshot, SubmitMessageOutcome, TurnOutcome,
+    RuntimeStartupState, SessionSnapshot, SubmitMessageOutcome, TurnOutcome,
 };
 use kraai_types::{ConversationItem, MessageContent, SessionId};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
@@ -24,24 +24,38 @@ pub(crate) enum Task {
     Compact,
 }
 
+type PromptDone = oneshot::Sender<Result<acp::PromptResponse>>;
+
 pub(crate) struct Start {
+    pub(crate) runtime: RuntimeHandle,
     pub(crate) task: Task,
     pub(crate) model: Model,
     pub(crate) token: CancellationToken,
-    pub(crate) done: oneshot::Sender<Result<acp::PromptResponse>>,
+    pub(crate) done: PromptDone,
+}
+
+enum Command {
+    Start(Box<Start>),
+    Pause(oneshot::Sender<oneshot::Sender<()>>),
 }
 
 pub(crate) struct Handle {
-    starts: mpsc::UnboundedSender<Start>,
+    commands: mpsc::UnboundedSender<Command>,
     stop: CancellationToken,
     stopped: oneshot::Receiver<()>,
 }
 
 impl Handle {
     pub(crate) fn start(&self, start: Start) -> Result<()> {
-        self.starts
-            .send(start)
+        self.commands
+            .send(Command::Start(Box::new(start)))
             .map_err(|_closed| error::internal("Session stopped following runtime events"))
+    }
+
+    pub(crate) fn pause(&self) -> oneshot::Receiver<oneshot::Sender<()>> {
+        let (paused, response) = oneshot::channel();
+        let _ = self.commands.send(Command::Pause(paused));
+        response
     }
 
     pub(crate) async fn stop(mut self) {
@@ -72,27 +86,17 @@ enum Work {
     Compaction(Compaction),
 }
 
-struct Started {
-    work: Work,
-    missed: Option<SessionSnapshot>,
-}
-
-impl From<Work> for Started {
-    fn from(work: Work) -> Self {
-        Self { work, missed: None }
-    }
-}
-
 struct Own {
     work: Work,
     token: CancellationToken,
-    done: oneshot::Sender<Result<acp::PromptResponse>>,
+    done: PromptDone,
     forced: Option<Result<acp::StopReason>>,
 }
 
 enum Step {
+    Reconnect,
     Cancel,
-    Start(Start),
+    Command(Command),
     Compacted(RuntimeResult<bool>),
     Answer(Result<acp::RequestPermissionResponse>),
     Event(std::result::Result<RuntimeEvent, broadcast::error::RecvError>),
@@ -105,6 +109,7 @@ pub(crate) struct Follower {
     config_refresh: Arc<SessionRefresh>,
     pending: Option<PendingScriptInfo>,
     own: Option<Own>,
+    previous: Option<PromptDone>,
     /// Messages the client sent that have not reached the conversation yet. They outlive their
     /// prompt when the runtime stopped working on its queue.
     sent: Vec<MessageContent>,
@@ -127,14 +132,19 @@ impl Follower {
             config_refresh,
             pending,
             own: None,
+            previous: None,
             sent: Vec::new(),
             permission: None,
             abort: None,
         }
     }
 
-    pub(crate) fn spawn(self, release: oneshot::Receiver<()>) -> Result<Handle> {
-        let (starts, receiver) = mpsc::unbounded_channel();
+    pub(crate) fn spawn(
+        self,
+        release: oneshot::Receiver<()>,
+        updates: watch::Receiver<RuntimeHandle>,
+    ) -> Result<Handle> {
+        let (commands, receiver) = mpsc::unbounded_channel();
         let stop = CancellationToken::new();
         let (stopped_tx, stopped) = oneshot::channel();
         let connection = self.render.connection.clone();
@@ -146,20 +156,28 @@ impl Follower {
                 released = release => released.is_ok(),
             };
             if released {
-                self.run(receiver, token).await;
+                self.run(receiver, token, updates).await;
             }
             drop(stopped_tx);
             Ok(())
         })?;
         Ok(Handle {
-            starts,
+            commands,
             stop,
             stopped,
         })
     }
 
-    async fn run(mut self, mut starts: mpsc::UnboundedReceiver<Start>, stop: CancellationToken) {
-        if let Some(script) = self.pending.take()
+    async fn run(
+        mut self,
+        mut commands: mpsc::UnboundedReceiver<Command>,
+        stop: CancellationToken,
+        mut updates: watch::Receiver<RuntimeHandle>,
+    ) {
+        if !matches!(
+            self.runtime.startup_status(),
+            RuntimeStartupState::Failed(_)
+        ) && let Some(script) = self.pending.take()
             && let Err(error) = self.request(script)
         {
             self.fail(error).await;
@@ -168,18 +186,39 @@ impl Follower {
             let step = tokio::select! {
                 biased;
                 () = stop.cancelled() => return,
+                Ok(()) = updates.changed() => Step::Reconnect,
                 step = progress(self.own.as_mut()) => step,
-                Some(start) = starts.recv() => Step::Start(start),
+                Some(command) = commands.recv() => Step::Command(command),
                 response = answered(self.permission.as_mut()) => Step::Answer(response),
                 received = self.events.recv() => Step::Event(received),
             };
             let result = match step {
+                Step::Reconnect => {
+                    let runtime = updates.borrow_and_update().clone();
+                    self.reconnect(runtime).await
+                }
                 Step::Cancel => {
                     self.abort_own(Ok(acp::StopReason::Cancelled)).await;
                     Ok(())
                 }
-                Step::Start(start) => {
-                    self.start(start).await;
+                Step::Command(Command::Pause(paused)) => {
+                    let (resume, resumed) = oneshot::channel();
+                    let _ = paused.send(resume);
+                    tokio::select! {
+                        () = stop.cancelled() => return,
+                        _ = resumed => {}
+                    }
+                    Ok(())
+                }
+                Step::Command(Command::Start(start)) => {
+                    if updates.has_changed().unwrap_or(false) {
+                        let runtime = updates.borrow_and_update().clone();
+                        if let Err(error) = self.reconnect(runtime).await {
+                            let _ = start.done.send(Err(error));
+                            continue;
+                        }
+                    }
+                    self.start(*start).await;
                     Ok(())
                 }
                 Step::Compacted(result) => self.compacted(result).await,
@@ -200,8 +239,29 @@ impl Follower {
         }
     }
 
+    async fn reconnect(&mut self, runtime: RuntimeHandle) -> Result<()> {
+        let interrupted = match self.drain().await {
+            Err(error) => error,
+            Ok(()) => closed(),
+        };
+        let settled = self.end(true, Err(interrupted), true);
+        self.abort = None;
+        self.events = runtime.subscribe_session(&self.render.session_id);
+        self.runtime = runtime;
+        self.render.reset_sequence();
+        settled.and(self.sync().await)
+    }
+
     async fn fail(&mut self, error: Error) {
         if self.own.is_some() {
+            let error = if self.previous.is_some() && self.render.needs_sync {
+                match self.sync().await {
+                    Ok(()) => return,
+                    Err(error) => error,
+                }
+            } else {
+                error
+            };
             self.abort_own(Err(error)).await;
         } else {
             tracing::warn!(%error, session_id = %self.render.session_id, "Could not forward ACP session updates");
@@ -210,17 +270,26 @@ impl Follower {
 
     async fn start(&mut self, start: Start) {
         let Start {
+            runtime,
             task,
             model,
             token,
             done,
         } = start;
+        if let RuntimeStartupState::Failed(message) = runtime.startup_status() {
+            let _ = done.send(Err(error::internal(message)));
+            return;
+        }
         if token.is_cancelled() {
             let _ = done.send(Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)));
             return;
         }
         let mut current = self.drain().await;
-        if current.is_ok() && self.own.is_none() && !self.sent.is_empty() {
+        if current.is_ok()
+            && (self.render.needs_sync
+                || self.previous.is_some()
+                || (self.own.is_none() && !self.sent.is_empty()))
+        {
             current = self.sync().await;
         }
         if let Err(error) = current {
@@ -233,7 +302,6 @@ impl Follower {
             .map(|own| matches!(own.work, Work::Turn { .. }));
         let started = match (task, steerable) {
             (Task::Message(message), None) if self.sent.is_empty() => {
-                self.render.usage.begin_turn();
                 self.begin_turn(message, model, &token).await
             }
             (Task::Message(message), None | Some(true)) => self.steer(message, model, &token).await,
@@ -241,31 +309,31 @@ impl Follower {
                 "Cannot compact while earlier messages are waiting. Send another message to continue them",
             )),
             (Task::Compact, None) => {
-                self.render.usage.begin_turn();
                 let (runtime, id) = (self.runtime.clone(), self.render.session_id.clone());
                 Ok(Work::Compaction(Box::pin(async move {
                     runtime
                         .compact_session(id, model.model, model.provider, model.options)
                         .await
-                }))
-                .into())
+                })))
             }
             (Task::Compact, Some(_)) | (Task::Message(_), Some(false)) => {
                 Err(error::invalid("A prompt is already active in this session"))
             }
         };
         match started {
-            Ok(Started { work, missed }) => {
-                self.own = Some(Own {
+            Ok(work) => {
+                let new_turn = matches!(work, Work::Turn { started: false, .. });
+                let previous = self.own.replace(Own {
                     work,
                     token,
                     done,
                     forced: None,
                 });
-                if let Some(snapshot) = missed
-                    && let Err(error) = self.apply(snapshot).await
-                {
-                    self.fail(error).await;
+                self.previous = previous.map(|own| own.done);
+                if self.previous.is_none() {
+                    self.render.usage.begin_turn();
+                } else if !new_turn {
+                    self.finish_previous(Ok(acp::StopReason::EndTurn));
                 }
             }
             Err(_) if token.is_cancelled() => {
@@ -282,7 +350,7 @@ impl Follower {
         message: MessageContent,
         model: Model,
         token: &CancellationToken,
-    ) -> Result<Started> {
+    ) -> Result<Work> {
         let started = self
             .runtime
             .start_content_cancellable(
@@ -308,8 +376,7 @@ impl Follower {
         Ok(Work::Turn {
             stream,
             started: false,
-        }
-        .into())
+        })
     }
 
     async fn steer(
@@ -317,7 +384,7 @@ impl Follower {
         message: MessageContent,
         model: Model,
         token: &CancellationToken,
-    ) -> Result<Started> {
+    ) -> Result<Work> {
         let outcome = self
             .runtime
             .send_content_cancellable(
@@ -330,54 +397,17 @@ impl Follower {
             )
             .await
             .map_err(error::runtime)?;
-        let started = match outcome {
+        self.sent.push(message);
+        Ok(match outcome {
             SubmitMessageOutcome::Queued { .. } => Work::Turn {
                 stream: String::new(),
                 started: true,
-            }
-            .into(),
-            SubmitMessageOutcome::Started { message_id } => {
-                let missed = if self.finish_ended_turn().await? {
-                    let reply = Ulid::from_string(&message_id)
-                        .map_err(|error| error::internal(error.to_string()))?;
-                    let snapshot = snapshot(&self.runtime, &self.render.session_id).await?;
-                    self.render.usage.restore_before(&snapshot.requests, reply);
-                    Some(snapshot)
-                } else {
-                    None
-                };
-                Started {
-                    work: Work::Turn {
-                        stream: message_id,
-                        started: false,
-                    },
-                    missed,
-                }
-            }
-        };
-        let mut sent = std::mem::take(&mut self.sent);
-        self.finish_own(Ok(acp::StopReason::EndTurn));
-        self.render.usage.begin_turn();
-        sent.push(message);
-        self.sent = sent;
-        Ok(started)
-    }
-
-    /// The turn ended before the steering message arrived, so its last events are waiting.
-    async fn finish_ended_turn(&mut self) -> Result<bool> {
-        while self.own.is_some() {
-            match self.events.try_recv() {
-                Ok(RuntimeEvent {
-                    event: Event::HistoryUpdated { .. },
-                    ..
-                })
-                | Err(broadcast::error::TryRecvError::Lagged(_)) => return Ok(true),
-                Ok(event) => self.event(event).await?,
-                Err(broadcast::error::TryRecvError::Empty) => return Ok(false),
-                Err(broadcast::error::TryRecvError::Closed) => return Err(closed()),
-            }
-        }
-        Ok(false)
+            },
+            SubmitMessageOutcome::Started { message_id } => Work::Turn {
+                stream: message_id,
+                started: false,
+            },
+        })
     }
 
     async fn compacted(&mut self, result: RuntimeResult<bool>) -> Result<()> {
@@ -397,14 +427,27 @@ impl Follower {
         Ok(())
     }
 
+    fn respond(&mut self, done: PromptDone, result: Result<acp::StopReason>) {
+        let response =
+            result.map(|reason| acp::PromptResponse::new(reason).usage(self.render.usage.turn()));
+        self.render.usage.end_turn();
+        let _ = done.send(response);
+    }
+
+    fn finish_previous(&mut self, result: Result<acp::StopReason>) {
+        if let Some(done) = self.previous.take() {
+            self.respond(done, result);
+            self.render.usage.begin_turn();
+        }
+    }
+
     fn finish_own(&mut self, result: Result<acp::StopReason>) {
-        self.sent.clear();
+        if !self.render.needs_sync {
+            self.sent = Vec::new();
+        }
+        self.finish_previous(Ok(acp::StopReason::EndTurn));
         if let Some(own) = self.own.take() {
-            let response = own
-                .forced
-                .unwrap_or(result)
-                .map(|reason| acp::PromptResponse::new(reason).usage(self.render.usage.turn()));
-            let _ = own.done.send(response);
+            self.respond(own.done, own.forced.unwrap_or(result));
         }
     }
 
@@ -450,6 +493,12 @@ impl Follower {
 
     async fn event(&mut self, event: RuntimeEvent) -> Result<()> {
         if let Event::ServiceError { error } = &event.event {
+            if matches!(
+                self.runtime.startup_status(),
+                RuntimeStartupState::Failed(_)
+            ) {
+                return self.end(true, Err(error::runtime(error.clone())), true);
+            }
             if self.own.is_some() {
                 self.abort = Some(error::runtime(error.clone()));
             }
@@ -477,10 +526,22 @@ impl Follower {
             })
         );
         match event.event {
-            Event::TurnCompleted { .. } => self.end(own, Ok(acp::StopReason::EndTurn), false),
-            Event::StreamCancelled { .. } => self.end(own, Ok(acp::StopReason::Cancelled), false),
-            Event::StreamError { error, .. } => self.end(own, Err(error::internal(error)), false),
+            Event::TurnCompleted { .. } => {
+                self.render.finish_stream(None);
+                self.end(own, Ok(acp::StopReason::EndTurn), false)
+            }
+            Event::StreamCancelled { message_id, .. } => {
+                self.render.finish_stream(Some(&message_id));
+                self.end(own, Ok(acp::StopReason::Cancelled), false)
+            }
+            Event::StreamError {
+                message_id, error, ..
+            } => {
+                self.render.finish_stream(Some(&message_id));
+                self.end(own, Err(error::internal(error)), false)
+            }
             Event::ContinuationFailed { error, .. } => {
+                self.render.finish_stream(None);
                 let stopped = own
                     && !self.sent.is_empty()
                     && queue_stopped(&self.runtime, &self.render.session_id).await?;
@@ -500,6 +561,11 @@ impl Follower {
                 Ok(())
             }
             Event::HistoryUpdated { .. } => self.sync().await,
+            Event::StreamStart { .. } if own && self.previous.is_some() => self.sync().await,
+            Event::StreamStart { .. }
+            | Event::SessionStateChanged {
+                is_running: false, ..
+            } if self.render.needs_sync => self.sync().await,
             Event::StreamStart { .. } if !own => {
                 self.config_refresh.request();
                 Ok(())
@@ -508,6 +574,9 @@ impl Follower {
             Event::MessageUpserted { ref message, .. }
                 if matches!(message.content, ConversationItem::User { .. }) =>
             {
+                if self.render.needs_sync {
+                    return self.sync().await;
+                }
                 self.render
                     .user(&self.runtime, message, &mut self.sent)
                     .await
@@ -567,9 +636,14 @@ impl Follower {
             .settle_retry(retry)
             .and(self.render.settle_compaction(compaction));
         if !own {
+            self.finish_previous(result);
             return settled;
         }
-        if self.sent.is_empty() || stopped {
+        if self.sent.is_empty() {
+            self.finish_own(result);
+            return settled;
+        }
+        if stopped {
             let sent = std::mem::take(&mut self.sent);
             self.finish_own(result);
             self.sent = sent;
@@ -585,17 +659,29 @@ impl Follower {
     }
 
     async fn sync(&mut self) -> Result<()> {
+        self.render.needs_sync = true;
         let snapshot = snapshot(&self.runtime, &self.render.session_id).await?;
         self.apply(snapshot).await
     }
 
     async fn apply(&mut self, mut snapshot: SessionSnapshot) -> Result<()> {
         self.config_refresh.request();
+        if self.previous.is_some()
+            && let Some(Own {
+                work: Work::Turn { stream, .. },
+                ..
+            }) = &self.own
+        {
+            let reply =
+                Ulid::from_string(stream).map_err(|error| error::internal(error.to_string()))?;
+            self.render.usage.restore_before(&snapshot.requests, reply);
+            self.finish_previous(Ok(acp::StopReason::EndTurn));
+        }
         self.render
             .sync(&self.runtime, &mut snapshot, &mut self.sent)
             .await?;
         if snapshot.queued_messages == 0 {
-            self.sent.clear();
+            self.sent = Vec::new();
         }
         match (&snapshot.pending_script, &self.permission) {
             (Some(script), Some(permission)) if permission.execution_id == script.execution_id => {}

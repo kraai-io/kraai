@@ -28,6 +28,28 @@ impl Wake for PublicationWake {
 }
 
 #[tokio::test]
+async fn a_new_session_needs_no_second_catalog_unless_an_update_raced() {
+    let updated = Arc::new(ConfigUpdates::default());
+    let session = Session::new(updated.clone());
+    drop(lock_new(&session).await);
+    assert!(!session.config_refresh.pending.load(Ordering::Acquire));
+    assert!(futures::poll!(Box::pin(updated.wake.notified())).is_pending());
+
+    let opening = lock_new(&session).await;
+    updated.catalog_generation.fetch_add(1, Ordering::AcqRel);
+    drop(opening);
+    assert!(session.config_refresh.pending.load(Ordering::Acquire));
+    assert!(futures::poll!(Box::pin(updated.wake.notified())).is_ready());
+
+    let another = Session::new(updated.clone());
+    let opening = lock_new(&another).await;
+    another.config_refresh.request();
+    updated.wake.notified().await;
+    drop(opening);
+    assert!(futures::poll!(Box::pin(updated.wake.notified())).is_ready());
+}
+
+#[tokio::test]
 async fn foreground_publication_unlocks_before_waking_the_refresh_worker() {
     let updated = Arc::new(ConfigUpdates::default());
     let session = Arc::new(Session::new(updated.clone()));
@@ -81,7 +103,7 @@ async fn session_becomes_ready_only_after_its_response_is_sent() {
         session: session.clone(),
         release,
         _turn: session.turn.clone().write_owned().await,
-        _publication: lock(&session).await,
+        publication: lock(&session).await,
     }
     .respond(|response| {
         assert_eq!(response, "response");
@@ -111,7 +133,7 @@ async fn failed_session_response_keeps_the_session_hidden_and_releases_publicati
         session: session.clone(),
         release,
         _turn: session.turn.clone().write_owned().await,
-        _publication: lock(&session).await,
+        publication: lock(&session).await,
     }
     .respond(|()| Err(crate::error::internal("response failed")));
     assert!(result.is_err());

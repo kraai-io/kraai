@@ -44,7 +44,13 @@ pub(crate) async fn run(
         } => result,
     };
     if let Err(error) = result {
-        let message = format!("Shared runtime: {error:#}");
+        let message = if matches!(*startup.borrow(), RuntimeStartupState::Ready { .. }) {
+            format!(
+                "Shared runtime disconnected: {error:#}. Interrupted requests were not retried."
+            )
+        } else {
+            format!("Shared runtime: {error:#}")
+        };
         startup.send_replace(RuntimeStartupState::Failed(message.clone()));
         events.send(Event::ServiceError {
             error: RuntimeError::unavailable(message),
@@ -286,7 +292,7 @@ async fn connect(options: ClientOptions) -> Result<(Stream, Option<ServerExit>)>
     let (root, hello) = tokio::task::spawn_blocking(move || prepare(options)).await??;
     let mut delay = Duration::from_millis(2);
     let launch = open_private_lock_file(&directory(&root).join("launch.lock"))?;
-    let mut launching = false;
+    let mut launcher = None;
     let mut child = None;
     loop {
         match platform::connect(&root).await {
@@ -318,19 +324,22 @@ async fn connect(options: ClientOptions) -> Result<(Stream, Option<ServerExit>)>
             Err(error) if retryable(&error) => {}
             Err(error) => return Err(error.into()),
         }
-        if !launching {
+        if launcher.is_none() {
             match launch.try_lock() {
-                Ok(()) => launching = true,
+                Ok(()) => launcher = Some(platform::Launcher::prepare().await),
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => return Err(error.into()),
             }
         }
-        if launching && child.is_none() {
+        if let Some(launcher) = &mut launcher
+            && child.is_none()
+        {
             let lock = open_private_lock_file(&directory(&root).join("server.lock"))?;
             match lock.try_lock() {
                 Ok(()) => {
                     drop(lock);
-                    let mut process = platform::spawn(&program, super::ARGUMENT, &root)
+                    let mut process = launcher
+                        .spawn(&program, &root)
                         .context("Could not start Kraai server")?;
                     let (send, recv) = tokio::sync::oneshot::channel();
                     std::thread::spawn(move || {
@@ -347,7 +356,10 @@ async fn connect(options: ClientOptions) -> Result<(Stream, Option<ServerExit>)>
         {
             let status = status?;
             ensure!(
-                status.success(),
+                status.success()
+                    || launcher
+                        .as_mut()
+                        .is_some_and(|launcher| launcher.retry_direct(status)),
                 "Kraai server exited during startup: {status}"
             );
             child = None;

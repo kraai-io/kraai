@@ -10,7 +10,7 @@ use crate::config_updates::{PreparedSession, Publication};
 use crate::render::Renderer;
 use crate::session::{self, Session};
 use crate::transport::Connection;
-use crate::{Server, commands, config, config_updates, error, follow, history, mcp};
+use crate::{Request, commands, config, config_updates, error, follow, history, mcp};
 
 struct Opening {
     session: Arc<Session>,
@@ -23,7 +23,7 @@ struct Opening {
 impl Opening {
     async fn finish<T>(
         self,
-        server: &Server,
+        request: &Request<'_>,
         render: Renderer,
         pending: Option<PendingScriptInfo>,
         response: impl FnOnce(Vec<acp::SessionConfigOption>) -> T,
@@ -39,13 +39,13 @@ impl Opening {
         let (release, released) = tokio::sync::oneshot::channel();
         session.install_follower(
             follow::Follower::new(
-                server.runtime.clone(),
+                request.runtime.clone(),
                 events,
                 render,
                 session.config_refresh.clone(),
                 pending,
             )
-            .spawn(released)?,
+            .spawn(released, request.updates.clone())?,
         );
         *publication.current = Some(config.clone());
         Ok(PreparedSession {
@@ -53,7 +53,7 @@ impl Opening {
             session,
             release,
             _turn: turn,
-            _publication: publication,
+            publication,
         })
     }
 }
@@ -67,21 +67,21 @@ async fn workspace(cwd: &Path) -> Result<PathBuf> {
         .map_err(|error| error::invalid(error.to_string()))
 }
 
-impl Server {
+impl Request<'_> {
     pub(crate) async fn create(
         &self,
         request: acp::NewSessionRequest,
         connection: &Connection,
     ) -> Result<PreparedSession<acp::NewSessionResponse>> {
-        self.require_initialized()?;
+        self.server.require_initialized()?;
         let cwd = workspace(&request.cwd).await?;
         let mcp = mcp::config(request.mcp_servers, &cwd)?;
-        let model = session::select_model(&self.runtime, &self.options, None).await?;
+        let model = session::select_model(&self.runtime, &self.server.options, None).await?;
         let id = self
             .runtime
             .create_session_with(CreateSessionRequest {
                 workspace_dir: Some(cwd.to_string_lossy().into_owned()),
-                profile_id: self.options.profile.clone(),
+                profile_id: self.server.options.profile.clone(),
             })
             .await
             .map_err(error::runtime)?;
@@ -102,7 +102,7 @@ impl Server {
         request: acp::ForkSessionRequest,
         connection: &Connection,
     ) -> Result<PreparedSession<acp::ForkSessionResponse>> {
-        self.require_initialized()?;
+        self.server.require_initialized()?;
         let cwd = workspace(&request.cwd).await?;
         let mcp = mcp::config(request.mcp_servers, &cwd)?;
         let source = session::runtime_id(&request.session_id)?;
@@ -134,7 +134,9 @@ impl Server {
         })
         .await
     }
+}
 
+impl crate::Server {
     pub(crate) async fn load(
         &self,
         request: acp::LoadSessionRequest,
@@ -144,8 +146,19 @@ impl Server {
         let cwd = workspace(&request.cwd).await?;
         let mcp = mcp::config(request.mcp_servers, &cwd)?;
         let id = session::runtime_id(&request.session_id)?;
-        let existing = self
-            .runtime
+        let existing = self.sessions.lock().await.get(&id).cloned();
+        let new = existing.is_none();
+        let session =
+            existing.unwrap_or_else(|| Arc::new(Session::new(self.config_updated.clone())));
+        let turn = session
+            .turn
+            .clone()
+            .try_write_owned()
+            .map_err(|_busy| error::invalid("Session has an active prompt"))?;
+        let _resume_on_failure = session.pause_follower().await;
+        let context = self.request();
+        let runtime = &context.runtime;
+        let existing = runtime
             .get_workspace_state(id.clone())
             .await
             .map_err(error::runtime)?
@@ -155,57 +168,49 @@ impl Server {
                 "cwd does not match the stored session workspace",
             ));
         }
-        let session = self
-            .sessions
-            .lock()
-            .await
-            .entry(id.clone())
-            .or_insert_with(|| Arc::new(Session::new(self.config_updated.clone())))
-            .clone();
-        let turn = session
-            .turn
-            .clone()
-            .try_write_owned()
-            .map_err(|_busy| error::invalid("Session has an active prompt"))?;
-        let publication = config_updates::lock(&session).await;
-        if let Some(follower) = session.take_follower() {
-            follower.stop().await;
+        if new {
+            let mut sessions = self.sessions.lock().await;
+            let std::collections::btree_map::Entry::Vacant(entry) = sessions.entry(id.clone())
+            else {
+                return Err(error::invalid("Session is already being opened"));
+            };
+            entry.insert(session.clone());
         }
-        let events = self.runtime.subscribe_session(&id);
-        self.runtime
+        let publication = config_updates::lock(&session).await;
+        let events = runtime.subscribe_session(&id);
+        runtime
             .load_session(id.clone())
             .await
             .map_err(error::runtime)?;
-        let mut snapshot = self
-            .runtime
+        let mut snapshot = runtime
             .get_session_snapshot(id.clone())
             .await
             .map_err(error::runtime)?;
-        let messages = history::read(&self.runtime, &mut snapshot, &Default::default()).await?;
+        let messages = history::read(runtime, &mut snapshot, &Default::default()).await?;
         if !snapshot.read_only
             && !snapshot.session.is_running
             && !session.ready.load(Ordering::Acquire)
         {
-            let model = self.saved_model(&id).await?;
-            self.runtime
+            let model = context.saved_model(&id).await?;
+            runtime
                 .set_session_model(id.clone(), model.selection()?)
                 .await
                 .map_err(error::runtime)?;
         }
-        let config = config::options(&self.runtime, &id).await?;
-        if snapshot.read_only || snapshot.session.is_running {
-            session.defer_mcp(Some(mcp));
-        } else {
-            self.runtime
-                .set_session_mcp_servers(id.clone(), mcp)
-                .await
-                .map_err(error::runtime)?;
-            session.defer_mcp(None);
-        }
-        let mut render = Renderer::new(id, connection.clone(), snapshot.event_sequence);
-        history::replay(&self.runtime, messages, &mut render).await?;
+        let config = config::options(runtime, &id).await?;
+        let mut render = Renderer::new(id.clone(), connection.clone(), snapshot.event_sequence);
+        history::replay(runtime, messages, &mut render).await?;
         let usage = render.usage.restore(&mut snapshot);
         render.send_usage(usage)?;
+        if snapshot.read_only || snapshot.session.is_running {
+            session.set_mcp(mcp, None).await;
+        } else {
+            runtime
+                .set_session_mcp_servers(id, mcp.clone())
+                .await
+                .map_err(error::runtime)?;
+            session.set_mcp(mcp, Some(runtime)).await;
+        }
         Opening {
             session,
             turn,
@@ -213,17 +218,19 @@ impl Server {
             events,
             config,
         }
-        .finish(self, render, snapshot.pending_script, |config| {
+        .finish(&context, render, snapshot.pending_script, |config| {
             acp::LoadSessionResponse::new().config_options(config)
         })
         .await
     }
+}
 
+impl Request<'_> {
     pub(crate) async fn list(
         &self,
         request: acp::ListSessionsRequest,
     ) -> Result<acp::ListSessionsResponse> {
-        self.require_initialized()?;
+        self.server.require_initialized()?;
         if request.cursor.is_some() {
             return Err(error::invalid("Unknown cursor"));
         }
@@ -258,9 +265,9 @@ impl Server {
         &self,
         request: acp::DeleteSessionRequest,
     ) -> Result<acp::DeleteSessionResponse> {
-        self.require_initialized()?;
+        self.server.require_initialized()?;
         let id = session::runtime_id(&request.session_id)?;
-        let session = self.sessions.lock().await.get(&id).cloned();
+        let session = self.server.sessions.lock().await.get(&id).cloned();
         let _deletion = session.as_ref().map(|session| session.begin_deletion());
         let _turn = match &session {
             Some(session) => Some(session.turn.write().await),
@@ -270,7 +277,7 @@ impl Server {
             .delete_session(id.clone())
             .await
             .map_err(error::runtime)?;
-        self.sessions.lock().await.remove(&id);
+        self.server.sessions.lock().await.remove(&id);
         if let Some(follower) = session.as_ref().and_then(|session| session.take_follower()) {
             follower.stop().await;
         }
@@ -283,7 +290,7 @@ impl Server {
             .get_session_model(id.clone())
             .await
             .map_err(error::runtime)?;
-        session::select_model(&self.runtime, &self.options, saved).await
+        session::select_model(&self.runtime, &self.server.options, saved).await
     }
 
     /// The model of the source, whatever this server was started with, so that the fork repeats
@@ -308,7 +315,7 @@ impl Server {
         let options = if configured {
             &unchanged
         } else {
-            &self.options
+            &self.server.options
         };
         session::select_model(&self.runtime, options, saved).await
     }
@@ -325,16 +332,18 @@ impl Server {
             .map_err(error::runtime)?;
         if !mcp.servers.is_empty() {
             self.runtime
-                .set_session_mcp_servers(id.clone(), mcp)
+                .set_session_mcp_servers(id.clone(), mcp.clone())
                 .await
                 .map_err(error::runtime)?;
         }
-        let session = Arc::new(Session::new(self.config_updated.clone()));
+        let session = Arc::new(Session::new(self.server.config_updated.clone()));
+        session.set_mcp(mcp, Some(&self.runtime)).await;
         let turn = session.turn.clone().write_owned().await;
-        let publication = config_updates::lock(&session).await;
+        let publication = config_updates::lock_new(&session).await;
         let events = self.runtime.subscribe_session(id);
         let config = config::options(&self.runtime, id).await?;
-        self.sessions
+        self.server
+            .sessions
             .lock()
             .await
             .insert(id.clone(), session.clone());
@@ -354,7 +363,7 @@ impl Server {
     ) -> Result<T> {
         let opened = opened.await;
         if opened.is_err() {
-            self.sessions.lock().await.remove(id);
+            self.server.sessions.lock().await.remove(id);
             self.runtime
                 .delete_session(id.clone())
                 .await

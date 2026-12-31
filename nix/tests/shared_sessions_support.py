@@ -125,13 +125,14 @@ class Provider:
 
 
 class Client:
-    def __init__(self, binary, root, name):
+    def __init__(self, binary, root, name, prefix):
         self.root = root
         self.name = name
         self.log_path = root / f"{name}.log"
         self.log = self.log_path.open("w")
         self.process = subprocess.Popen(
             [
+                *prefix,
                 binary,
                 "--provider",
                 "mock",
@@ -306,8 +307,8 @@ supports_images = true
         self.server_pid = None
         self.server_fd = None
 
-    def client(self, name):
-        client = Client(self.binary, self.root, name)
+    def client(self, name, prefix=()):
+        client = Client(self.binary, self.root, name, prefix)
         self.clients.append(client)
         if self.server_pid is None:
             self.server_pid = int(self.pid_file.read_text())
