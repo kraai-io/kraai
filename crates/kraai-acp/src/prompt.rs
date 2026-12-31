@@ -34,6 +34,7 @@ pub(crate) async fn run(
     turn.session.apply_mcp(runtime, &id).await?;
     let (done, finished) = oneshot::channel();
     turn.session.follow(follow::Start {
+        runtime: runtime.clone(),
         task,
         model,
         token: cancelled.clone(),

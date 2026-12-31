@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use agent_client_protocol::{Result, v1::schema as acp};
 use kraai_mcp::McpConfig;
-use kraai_runtime::RuntimeHandle;
+use kraai_runtime::{RuntimeHandle, RuntimeStartupState};
 use kraai_types::SessionId;
 use tokio::sync::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -44,7 +44,12 @@ pub(crate) struct Session {
     pub(crate) config_generation: Arc<AtomicU64>,
     pub(crate) config_refresh: Arc<crate::config_updates::SessionRefresh>,
     pub(crate) follower: std::sync::Mutex<Option<crate::follow::Handle>>,
-    pub(crate) mcp: std::sync::Mutex<Option<McpConfig>>,
+    mcp: Mutex<Option<SessionMcp>>,
+}
+
+struct SessionMcp {
+    config: McpConfig,
+    applied: Option<RuntimeHandle>,
 }
 
 impl Session {
@@ -70,6 +75,16 @@ impl Session {
             .start(start)
     }
 
+    pub(crate) async fn pause_follower(&self) -> Option<tokio::sync::oneshot::Sender<()>> {
+        let paused = self
+            .follower
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()?
+            .pause();
+        paused.await.ok()
+    }
+
     pub(crate) fn install_follower(&self, follower: crate::follow::Handle) {
         *self
             .follower
@@ -84,29 +99,30 @@ impl Session {
             .take()
     }
 
-    pub(crate) fn defer_mcp(&self, config: Option<McpConfig>) {
-        *self.mcp.lock().unwrap_or_else(|error| error.into_inner()) = config;
+    pub(crate) async fn set_mcp(&self, config: McpConfig, applied: Option<&RuntimeHandle>) {
+        *self.mcp.lock().await =
+            (applied.is_none() || !config.servers.is_empty()).then(|| SessionMcp {
+                config,
+                applied: applied.cloned(),
+            });
     }
 
     pub(crate) async fn apply_mcp(&self, runtime: &RuntimeHandle, id: &SessionId) -> Result<()> {
-        let config = self
-            .mcp
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
-        let Some(config) = config else {
+        let mut mcp = self.mcp.lock().await;
+        let Some(servers) = &mut *mcp else {
             return Ok(());
         };
-        if let Err(error) = runtime
-            .set_session_mcp_servers(id.clone(), config.clone())
-            .await
+        if let Some(previous) = &servers.applied
+            && !matches!(previous.startup_status(), RuntimeStartupState::Failed(_))
         {
-            self.mcp
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .get_or_insert(config);
-            return Err(error::runtime(error));
+            return Ok(());
         }
+        runtime
+            .set_session_mcp_servers(id.clone(), servers.config.clone())
+            .await
+            .map_err(error::runtime)?;
+        servers.applied = Some(runtime.clone());
+        drop(mcp);
         Ok(())
     }
 

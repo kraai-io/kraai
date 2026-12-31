@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use futures::{StreamExt, stream};
-use kraai_runtime::{RuntimeBuilder, RuntimeStartupState};
+use kraai_runtime::RuntimeBuilder;
 use kraai_types::AssistantItem;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -24,9 +24,26 @@ mod resync;
 
 enum Reply {
     Text(&'static str),
+    Measured(&'static str, u64),
     Held(&'static str, &'static str, Arc<Notify>),
     Dropped(&'static str, Arc<Notify>),
     Script(&'static str),
+}
+
+fn start_prompt(
+    runtime: &RuntimeHandle,
+    model: &Model,
+    task: Task,
+) -> (Start, oneshot::Receiver<Result<acp::PromptResponse>>) {
+    let (done, response) = oneshot::channel();
+    let start = Start {
+        runtime: runtime.clone(),
+        task,
+        model: model.clone(),
+        token: CancellationToken::new(),
+        done,
+    };
+    (start, response)
 }
 
 struct Fixture {
@@ -59,6 +76,11 @@ fn router(replies: Vec<Reply>, requests: Arc<AtomicUsize>) -> Router {
                     let body = match reply {
                         Some(Reply::Text(text)) => {
                             stream::iter([Ok::<_, std::io::Error>(sse(&text_chunk(text, true), true))]).boxed()
+                        }
+                        Some(Reply::Measured(text, prompt_tokens)) => {
+                            let mut chunk = text_chunk(text, true);
+                            chunk["usage"] = json!({"prompt_tokens":prompt_tokens,"completion_tokens":1,"total_tokens":prompt_tokens + 1});
+                            stream::iter([Ok(sse(&chunk, true))]).boxed()
                         }
                         Some(Reply::Held(start, tail, release)) => {
                             stream::iter([Ok(sse(&text_chunk(start, false), false))])
@@ -155,6 +177,7 @@ only_listed_models = true
 [[model]]
 id = "mock-model"
 provider_id = "mock"
+supports_images = true
 "#
             ),
         )
@@ -228,7 +251,7 @@ provider_id = "mock"
                 self.session.config_refresh.clone(),
                 None,
             )
-            .spawn(released)
+            .spawn(released, watch::channel(self.runtime.clone()).1)
             .unwrap(),
         );
         release.send(()).unwrap();
@@ -462,7 +485,7 @@ async fn load_mid_turn_follows_the_live_turn() {
     let server = crate::Server {
         budget: crate::Stdio::new().budget,
         client: Arc::default(),
-        runtime: fixture.runtime.clone(),
+        runtimes: Arc::new(fixture.runtime.clone().into()),
         options: options(),
         initialized: AtomicBool::new(true),
         sessions: tokio::sync::Mutex::new(BTreeMap::new()),
@@ -901,6 +924,87 @@ async fn a_steering_prompt_that_starts_a_turn_ends_with_it_after_missed_events()
         assert_eq!(fixture.updates("user_message_chunk", "steer"), 0);
         fixture.runtime.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_failed_steering_snapshot_does_not_reattach_the_previous_prompt() {
+    let release = Arc::new(Notify::new());
+    let fixture = Fixture::new(vec![
+        Reply::Measured("first reply", 11),
+        Reply::Held("steered start", " tail", release.clone()),
+        Reply::Measured("last reply", 23),
+    ])
+    .await;
+    let model = crate::session::selected_model(&fixture.runtime, &fixture.id)
+        .await
+        .unwrap();
+    let start = |text: &str| start_prompt(&fixture.runtime, &model, Task::Message(text.into()));
+    let (events, forwarded) = broadcast::channel(1);
+    let mut follower = Follower::new(
+        fixture.runtime.clone(),
+        forwarded.into(),
+        Renderer::new(fixture.id.clone(), fixture.connection(), 0),
+        fixture.session.config_refresh.clone(),
+        None,
+    );
+    let (prompt, mut first) = start("first");
+    follower.start(prompt).await;
+    fixture.idle(&fixture.runtime).await;
+
+    let mut actual = fixture.runtime.subscribe_session(&fixture.id);
+    let (prompt, mut steer) = start("steer");
+    follower.start(prompt).await;
+    kraai_test_support::hang_guard(async {
+        loop {
+            let event = actual.recv().await.unwrap();
+            let ready = matches!(event.event, Event::ItemStarted { .. });
+            events.send(Arc::new(event)).unwrap();
+            if ready {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    follower.render.session_id = SessionId::new("missing-session");
+    let error = follower.drain().await.unwrap_err();
+    follower.render.session_id = fixture.id.clone();
+    follower.fail(error).await;
+    follower.drain().await.unwrap();
+
+    let response = first.try_recv().unwrap().unwrap();
+    assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+    assert_eq!(response.usage.unwrap().input_tokens, 11);
+    assert!(matches!(
+        steer.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    let (prompt, mut last) = start("again");
+    follower.start(prompt).await;
+    let response = steer.try_recv().unwrap().unwrap();
+    assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+    assert!(response.usage.is_none());
+    fixture.queued(1).await;
+    release.notify_one();
+    kraai_test_support::hang_guard(async {
+        while follower.own.is_some() {
+            follower.event(actual.recv().await.unwrap()).await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let response = last.try_recv().unwrap().unwrap();
+    assert_eq!(response.stop_reason, acp::StopReason::EndTurn);
+    assert_eq!(response.usage.unwrap().input_tokens, 23);
+    fixture
+        .until_update("agent_message_chunk", "last reply")
+        .await;
+    for text in ["first reply", "steered start", " tail", "last reply"] {
+        assert_eq!(fixture.updates("agent_message_chunk", text), 1);
+    }
+    assert_eq!(fixture.updates("user_message_chunk", ""), 0);
+    assert_eq!(fixture.requests.load(Ordering::SeqCst), 3);
+    fixture.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

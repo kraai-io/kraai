@@ -184,7 +184,8 @@ pub(crate) fn run(catalog: Option<&'static [u8]>) -> i32 {
         Ok(()) => 0,
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "Shared runtime failed");
-            1
+            // systemd-run returns 1 when scope creation fails before exec.
+            70
         }
     }
 }

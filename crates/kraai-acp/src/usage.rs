@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use agent_client_protocol::v1::schema as acp;
 use kraai_runtime::{SessionContextUsage, SessionSnapshot};
@@ -13,8 +13,7 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct Usage {
     requests: BTreeMap<MessageId, RequestUsage>,
-    /// Usage that earlier turns already counted.
-    before_turn: HashMap<MessageId, TokenUsage>,
+    before_change: Option<BTreeMap<MessageId, Option<TokenUsage>>>,
     used: u64,
     size: u64,
     sent: Option<acp::UsageUpdate>,
@@ -22,7 +21,7 @@ pub(crate) struct Usage {
 
 impl Usage {
     pub(crate) fn restore(&mut self, snapshot: &mut SessionSnapshot) -> Option<acp::UsageUpdate> {
-        self.requests = std::mem::take(&mut snapshot.requests);
+        self.replace_requests(std::mem::take(&mut snapshot.requests));
         self.context(snapshot.context_usage.take())
     }
 
@@ -31,7 +30,7 @@ impl Usage {
         requests: &BTreeMap<MessageId, RequestUsage>,
         reply: Ulid,
     ) {
-        self.requests = requests
+        let earlier = requests
             .iter()
             .filter(|(id, request)| match Ulid::from_string(id.as_str()) {
                 Ok(id) => id < reply,
@@ -39,9 +38,37 @@ impl Usage {
             })
             .map(|(id, request)| (id.clone(), request.clone()))
             .collect();
+        self.replace_requests(earlier);
+    }
+
+    fn replace_requests(&mut self, requests: BTreeMap<MessageId, RequestUsage>) {
+        let mut previous = std::mem::replace(&mut self.requests, requests);
+        let Some(before) = &mut self.before_change else {
+            return;
+        };
+        for (id, request) in &self.requests {
+            let old = previous.remove(id).and_then(|request| request.usage);
+            if old != request.usage {
+                before.entry(id.clone()).or_insert(old);
+            }
+        }
+        for (id, removed) in previous {
+            if removed.usage.is_some() {
+                before.entry(id).or_insert(removed.usage);
+            }
+        }
     }
 
     pub(crate) fn record(&mut self, request: RequestUsage) {
+        if let Some(before) = &mut self.before_change {
+            let old = self
+                .requests
+                .get_mut(&request.message_id)
+                .and_then(|request| request.usage.take());
+            if old != request.usage {
+                before.entry(request.message_id.clone()).or_insert(old);
+            }
+        }
         self.requests.insert(request.message_id.clone(), request);
     }
 
@@ -95,19 +122,22 @@ impl Usage {
     }
 
     pub(crate) fn begin_turn(&mut self) {
-        self.before_turn = self
-            .requests
-            .iter()
-            .filter_map(|(id, request)| Some((id.clone(), request.usage.clone()?)))
-            .collect();
+        self.before_change = Some(BTreeMap::new());
+    }
+
+    pub(crate) fn end_turn(&mut self) {
+        self.before_change = None;
     }
 
     pub(crate) fn turn(&self) -> Option<acp::Usage> {
         let mut requests = self
-            .requests
+            .before_change
+            .as_ref()?
             .iter()
-            .filter_map(|(id, request)| Some((request.usage.as_ref()?, self.before_turn.get(id))))
-            .filter(|(usage, counted)| Some(*usage) != *counted)
+            .filter_map(|(id, counted)| {
+                let usage = self.requests.get(id)?.usage.as_ref()?;
+                (Some(usage) != counted.as_ref()).then_some((usage, counted.as_ref()))
+            })
             .peekable();
         requests.peek()?;
         let mut turn = acp::Usage::new(0, 0, 0);

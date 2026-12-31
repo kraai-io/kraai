@@ -71,7 +71,7 @@ impl RuntimeParts {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RuntimeClient {
     pub open_sessions_only: bool,
     pub storage_root: Option<PathBuf>,

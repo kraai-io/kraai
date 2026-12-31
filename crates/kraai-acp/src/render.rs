@@ -16,9 +16,15 @@ const DISCARDED: &str = "The partial response was discarded";
 struct Streamed {
     message_id: String,
     texts: BTreeMap<usize, String>,
+    shown: bool,
 }
 
 impl Streamed {
+    fn record(&mut self, index: usize, text: &str) {
+        self.texts.entry(index).or_default().push_str(text);
+        self.shown |= !text.is_empty();
+    }
+
     fn text(&self, message_id: &str, index: usize) -> &str {
         if self.message_id != message_id {
             return "";
@@ -48,11 +54,11 @@ pub(crate) struct Renderer {
     pub(crate) connection: Connection,
     streamed: Streamed,
     rendered: HashSet<String>,
-    shown: HashSet<String>,
     announced: HashSet<String>,
     open: HashSet<String>,
     settled: HashSet<MessageId>,
     covered: u64,
+    pub(crate) needs_sync: bool,
     retry: Option<String>,
     compaction: Option<String>,
     pub(crate) usage: Usage,
@@ -70,15 +76,20 @@ impl Renderer {
             connection,
             streamed: Streamed::default(),
             rendered: HashSet::new(),
-            shown: HashSet::new(),
             announced: HashSet::new(),
             open: HashSet::new(),
             settled: HashSet::new(),
             covered,
+            needs_sync: false,
             retry: None,
             compaction: None,
             usage: Usage::default(),
         }
+    }
+
+    pub(crate) fn reset_sequence(&mut self) {
+        self.covered = 0;
+        self.needs_sync = true;
     }
 
     pub(crate) fn accepts(&self, event: &RuntimeEvent) -> bool {
@@ -86,7 +97,7 @@ impl Renderer {
     }
 
     pub(crate) fn absorb(&mut self, message: &Message) {
-        let id = message.id.to_string();
+        let id = message.id.as_str();
         let streaming = matches!(message.status, MessageStatus::Streaming { .. });
         match &message.content {
             ConversationItem::Assistant { items } => {
@@ -94,14 +105,13 @@ impl Renderer {
                     match item {
                         AssistantItem::Text { text, .. } => {
                             if streaming {
-                                self.record(&id, index, text);
-                            }
-                            if !text.is_empty() {
-                                self.shown.insert(id.clone());
+                                self.stream(id).record(index, text);
                             }
                         }
                         AssistantItem::ScriptCall(ScriptCall { call_id, .. }) => {
-                            self.shown.insert(id.clone());
+                            if streaming {
+                                self.stream(id).shown = true;
+                            }
                             self.announced.insert(call_id.to_string());
                             self.open.insert(call_id.to_string());
                         }
@@ -124,39 +134,51 @@ impl Renderer {
     fn settle(&mut self, message: &Message) {
         if !matches!(message.status, MessageStatus::Streaming { .. }) {
             self.settled.insert(message.id.clone());
-            self.rendered.remove(message.id.as_str());
-            if self.streamed.message_id == message.id.as_str() {
-                self.streamed = Streamed::default();
-            }
+            self.forget_stream(message.id.as_str());
         }
     }
 
-    fn record(&mut self, message_id: &str, index: usize, text: &str) {
-        if self.streamed.message_id != message_id {
-            let previous = std::mem::replace(
-                &mut self.streamed,
-                Streamed {
-                    message_id: message_id.to_string(),
-                    texts: BTreeMap::new(),
-                },
-            );
-            if !previous.texts.is_empty() {
-                self.rendered.insert(previous.message_id);
-            }
+    fn forget_stream(&mut self, id: &str) {
+        self.rendered.remove(id);
+        if self.streamed.message_id == id {
+            self.streamed = Streamed::default();
         }
-        self.streamed.texts.entry(index).or_default().push_str(text);
+    }
+
+    pub(crate) fn finish_stream(&mut self, message_id: Option<&str>) {
+        if self.needs_sync || message_id.is_some_and(|id| id != self.streamed.message_id) {
+            return;
+        }
+        let previous = std::mem::take(&mut self.streamed);
+        if !previous.texts.is_empty() {
+            self.rendered.insert(previous.message_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn buffered_text_capacity(&self) -> usize {
+        self.streamed.texts.values().map(String::capacity).sum()
+    }
+
+    fn stream(&mut self, message_id: &str) -> &mut Streamed {
+        if self.streamed.message_id != message_id {
+            self.finish_stream(None);
+            self.streamed.message_id = message_id.to_string();
+        }
+        &mut self.streamed
     }
 
     fn restart(&mut self, message_id: &str, reason: &str) -> Result<()> {
-        if self.streamed.message_id == message_id {
-            self.streamed.texts.clear();
+        if self.streamed.message_id != message_id {
+            return Ok(());
         }
-        if self.shown.remove(message_id) {
+        if self.streamed.shown {
             self.notice(
                 acp::NoticeSeverity::Warning,
                 format!("{reason}; retrying the response."),
             )?;
         }
+        self.streamed = Streamed::default();
         Ok(())
     }
 
@@ -169,19 +191,20 @@ impl Renderer {
         let ConversationItem::User { content } = &message.content else {
             return Ok(());
         };
-        if !self.settled.insert(message.id.clone()) {
+        if self.settled.contains(&message.id) {
             return Ok(());
         }
         if let Some(index) = own.iter().position(|sent| sent == content) {
             own.remove(index);
-            return Ok(());
+        } else {
+            for block in content::blocks(runtime, content).await? {
+                self.update(acp::SessionUpdate::UserMessageChunk(
+                    acp::ContentChunk::new(block)
+                        .message_id(acp::MessageId::new(message.id.to_string())),
+                ))?;
+            }
         }
-        for block in content::blocks(runtime, content).await? {
-            self.update(acp::SessionUpdate::UserMessageChunk(
-                acp::ContentChunk::new(block)
-                    .message_id(acp::MessageId::new(message.id.to_string())),
-            ))?;
-        }
+        self.settled.insert(message.id.clone());
         Ok(())
     }
 
@@ -207,19 +230,17 @@ impl Renderer {
     }
 
     fn item_text(&mut self, message_id: &str, index: usize, text: &str) -> Result<()> {
-        let paragraph = self.streamed.text(message_id, index).is_empty()
-            && !text.is_empty()
-            && self.shown.contains(message_id);
-        self.record(message_id, index, text);
-        if !text.is_empty() {
-            self.shown.insert(message_id.to_string());
-        }
-        let text = if paragraph {
+        let stream = self.stream(message_id);
+        let paragraph =
+            stream.shown && !text.is_empty() && stream.text(message_id, index).is_empty();
+        let chunk = if paragraph {
             format!("\n\n{text}")
         } else {
             text.to_string()
         };
-        self.text(message_id, text)
+        self.text(message_id, chunk)?;
+        self.streamed.record(index, text);
+        Ok(())
     }
 
     pub(crate) fn notice(
@@ -344,15 +365,17 @@ impl Renderer {
         output: &kraai_types::MessageContent,
         outcome: kraai_execution_types::ScriptExecutionOutcome,
     ) -> Result<()> {
-        if self.open.remove(&call_id) || !self.announced.contains(&call_id) {
-            self.announced.insert(call_id.clone());
-            self.update(content::tool_result(runtime, call_id, output, outcome).await?)?;
+        if self.open.contains(&call_id) || !self.announced.contains(&call_id) {
+            self.update(content::tool_result(runtime, call_id.clone(), output, outcome).await?)?;
+            self.open.remove(&call_id);
+            self.announced.insert(call_id);
         }
         Ok(())
     }
 
     pub(crate) async fn event(&mut self, runtime: &RuntimeHandle, event: Event) -> Result<()> {
         match event {
+            Event::ItemStarted { .. } | Event::ItemDelta { .. } if self.needs_sync => {}
             Event::ItemStarted {
                 message_id,
                 item_index,
@@ -363,7 +386,7 @@ impl Renderer {
                     self.item_text(&message_id, item_index, &text)?;
                 }
                 AssistantItem::ScriptCall(_) => {
-                    self.shown.insert(message_id);
+                    self.stream(&message_id).shown = true;
                 }
                 AssistantItem::Reasoning { .. } => {}
             },
@@ -402,11 +425,21 @@ impl Renderer {
                 }
             }
             Event::RequestUsageUpdated { request, .. } => self.usage.record(*request),
+            Event::StreamComplete { message_id, .. } => self.finish_stream(Some(&message_id)),
             Event::MessageUpserted { message, .. } => {
+                if !matches!(message.status, MessageStatus::Streaming { .. }) {
+                    self.finish_stream(Some(message.id.as_str()));
+                }
                 let usage = self.usage.message(&message);
                 self.send_usage(usage)?;
             }
-            Event::MessagesRemoved { .. } => self.refresh_usage(runtime).await?,
+            Event::MessagesRemoved { message_ids, .. } => {
+                for id in message_ids {
+                    self.settled.remove(&id);
+                    self.forget_stream(id.as_str());
+                }
+                self.refresh_usage(runtime).await?;
+            }
             Event::ProviderRetryScheduled {
                 retry_number,
                 delay_seconds,
@@ -462,7 +495,6 @@ impl Renderer {
             | Event::ServiceError { .. }
             | Event::SessionError { .. }
             | Event::StreamStart { .. }
-            | Event::StreamComplete { .. }
             | Event::StreamError { .. }
             | Event::StreamCancelled { .. }
             | Event::ScriptApprovalRequested { .. }
@@ -481,49 +513,71 @@ impl Renderer {
         snapshot: &mut SessionSnapshot,
         own: &mut Vec<MessageContent>,
     ) -> Result<()> {
+        self.needs_sync = true;
         let messages = crate::history::read(runtime, snapshot, &self.settled).await?;
-        self.covered = self.covered.max(snapshot.event_sequence);
+        let mut live = std::mem::take(&mut self.streamed);
         for message in &messages {
-            let id = message.id.to_string();
-            match &message.content {
-                ConversationItem::Assistant { items } => {
-                    if !self.streamed.continues_in(&id, items) {
-                        self.restart(&id, DISCARDED)?;
-                    }
-                    let rendered = self.rendered.contains(&id);
-                    for (index, item) in items.iter().enumerate() {
-                        match item {
-                            AssistantItem::Text { .. } if rendered => {}
-                            AssistantItem::Text { text, .. } => {
-                                let sent = self.streamed.text(&id, index);
-                                let missing = text.strip_prefix(sent).unwrap_or(text);
-                                self.item_text(&id, index, missing)?;
-                            }
-                            AssistantItem::ScriptCall(ScriptCall { call_id, input, .. }) => {
-                                self.shown.insert(id.clone());
-                                self.announce(call_id.to_string(), input.clone())?;
-                            }
-                            AssistantItem::Reasoning { .. } => {}
-                        }
-                    }
+            if live.message_id == message.id.as_str() {
+                self.streamed = std::mem::take(&mut live);
+            }
+            if let Err(error) = self.replay(runtime, message, own).await {
+                if !live.message_id.is_empty() {
+                    self.streamed = live;
                 }
-                ConversationItem::ScriptResult {
-                    call_id,
-                    output,
-                    outcome,
-                    ..
-                } => {
-                    self.result(runtime, call_id.to_string(), output, *outcome)
-                        .await?;
-                }
-                ConversationItem::User { .. } => self.user(runtime, message, own).await?,
-                ConversationItem::FileContext { .. }
-                | ConversationItem::Compaction { .. }
-                | ConversationItem::System { .. } => {}
+                return Err(error);
             }
             self.settle(message);
         }
         let usage = self.usage.restore(snapshot);
-        self.send_usage(usage)
+        self.send_usage(usage)?;
+        self.covered = self.covered.max(snapshot.event_sequence);
+        self.needs_sync = false;
+        Ok(())
+    }
+
+    async fn replay(
+        &mut self,
+        runtime: &RuntimeHandle,
+        message: &Message,
+        own: &mut Vec<MessageContent>,
+    ) -> Result<()> {
+        let id = message.id.as_str();
+        match &message.content {
+            ConversationItem::Assistant { items } => {
+                if !self.streamed.continues_in(id, items) {
+                    self.restart(id, DISCARDED)?;
+                }
+                let rendered = self.rendered.contains(id);
+                for (index, item) in items.iter().enumerate() {
+                    match item {
+                        AssistantItem::Text { .. } if rendered => {}
+                        AssistantItem::Text { text, .. } => {
+                            let sent = self.streamed.text(id, index);
+                            let missing = text.strip_prefix(sent).unwrap_or(text);
+                            self.item_text(id, index, missing)?;
+                        }
+                        AssistantItem::ScriptCall(ScriptCall { call_id, input, .. }) => {
+                            self.stream(id).shown = true;
+                            self.announce(call_id.to_string(), input.clone())?;
+                        }
+                        AssistantItem::Reasoning { .. } => {}
+                    }
+                }
+            }
+            ConversationItem::ScriptResult {
+                call_id,
+                output,
+                outcome,
+                ..
+            } => {
+                self.result(runtime, call_id.to_string(), output, *outcome)
+                    .await?;
+            }
+            ConversationItem::User { .. } => self.user(runtime, message, own).await?,
+            ConversationItem::FileContext { .. }
+            | ConversationItem::Compaction { .. }
+            | ConversationItem::System { .. } => {}
+        }
+        Ok(())
     }
 }
