@@ -10,6 +10,7 @@ use crate::fixtures::{self, history};
 
 const APPENDED: usize = 128;
 const APPENDED_BYTES: usize = 8 * 1024;
+const WARMUP_READS: usize = 32;
 const READS: usize = 16;
 const STORED: usize = 400;
 const STORED_BYTES: usize = 2 * 1024;
@@ -108,14 +109,30 @@ async fn bulk_append() -> Result<()> {
 }
 
 #[tokio::test]
-async fn read() -> Result<()> {
+async fn first_snapshot() -> Result<()> {
+    measure_snapshots(0, 1).await
+}
+
+#[tokio::test]
+async fn repeated_snapshots() -> Result<()> {
+    measure_snapshots(WARMUP_READS, READS).await
+}
+
+async fn measure_snapshots(warmup: usize, reads: usize) -> Result<()> {
     let directory = fixtures::directory()?;
-    let session = history::store(directory.path(), contents(STORED, STORED_BYTES), None).await?;
+    let session = history::seed_for_reads(directory.path(), contents(STORED, STORED_BYTES)).await?;
     let persistence = Persistence::open(&history::database(directory.path())).await?;
 
+    for _ in 0..warmup {
+        persistence
+            .messages()
+            .read_conversation(&session, SNAPSHOT_HISTORY_LIMIT)
+            .await?
+            .ok_or_eyre("Missing conversation during warmup")?;
+    }
     let last = section_async(async {
         let mut last = None;
-        for _ in 0..READS {
+        for _ in 0..reads {
             last = black_box(
                 persistence
                     .messages()

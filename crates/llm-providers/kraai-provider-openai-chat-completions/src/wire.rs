@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
@@ -130,9 +131,43 @@ pub struct ChatCompletionChunk {
     #[serde(default)]
     pub error: Option<ChatCompletionError>,
     #[serde(default)]
-    pub choices: Vec<ChatCompletionChunkChoice>,
+    pub choices: ChunkChoices,
     #[serde(default)]
     pub usage: Option<ChatCompletionUsage>,
+}
+
+#[derive(Debug, Default)]
+pub struct ChunkChoices {
+    pub first: Option<ChatCompletionChunkChoice>,
+    pub multiple: bool,
+}
+
+impl<'de> Deserialize<'de> for ChunkChoices {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ChoicesVisitor;
+
+        impl<'de> Visitor<'de> for ChoicesVisitor {
+            type Value = ChunkChoices;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a sequence")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut choices = ChunkChoices::default();
+                while let Some(choice) = seq.next_element()? {
+                    if choices.first.is_some() {
+                        choices.multiple = true;
+                    } else {
+                        choices.first = Some(choice);
+                    }
+                }
+                Ok(choices)
+            }
+        }
+
+        deserializer.deserialize_seq(ChoicesVisitor)
+    }
 }
 
 #[derive(Debug, Deserialize)]

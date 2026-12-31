@@ -117,17 +117,12 @@ async fn failed_explicit_continuation_restores_model_and_history() {
         manager.get_tip(&session).await.unwrap(),
         Some(first.message_id)
     );
-    let state = lock(&manager.session_states)
-        .get(&session)
-        .cloned()
-        .expect("session state");
-    assert_eq!(
-        state.last_model.as_ref().map(ModelId::as_str),
-        Some("mock-model")
-    );
-    assert_eq!(
-        state.last_provider.as_ref().map(ProviderId::as_str),
-        Some("mock")
-    );
+    let continuation = manager
+        .prepare_continuation_stream(&session)
+        .await
+        .unwrap()
+        .expect("original selection");
+    assert_eq!(continuation.model_id, ModelId::new("mock-model"));
+    assert_eq!(continuation.provider_id, ProviderId::new("mock"));
     cleanup_dir(data_dir).await;
 }

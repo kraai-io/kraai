@@ -82,6 +82,12 @@ fn read_observation_and_token(
         .optional()?)
 }
 
+fn claimed_token(transaction: &rusqlite::Transaction<'_>, session: &SessionId) -> Result<i64> {
+    Ok(transaction
+        .prepare_cached("SELECT lease_token FROM sessions WHERE id = ?1")?
+        .query_row([session.as_str()], |row| row.get(0))?)
+}
+
 fn ensure_claimable(connection: &Connection, session: &SessionId) -> Result<i64> {
     let (active, expires_at): (bool, i64) = connection
         .prepare_cached("SELECT lease_active, lease_expires_at FROM sessions WHERE id = ?1")?
@@ -223,19 +229,20 @@ impl SqliteSessionStore {
                 .database
                 .transaction_with_commit(
                     move |connection, _| {
-                        connection
+                        let changed = connection
                             .prepare_cached(
                                 "UPDATE sessions SET lease_active = 1, lease_expires_at = 0,
                                  lease_token = lease_token + 1, revision = revision + 1
-                                 WHERE id = ?1 AND NOT lease_active RETURNING lease_token",
+                                 WHERE id = ?1 AND NOT lease_active",
                             )?
-                            .query_row([session.as_str()], |row| row.get::<_, i64>(0))
-                            .optional()?
-                            .ok_or_else(|| {
-                                eyre!(kraai_execution_types::DomainError::conflict(format!(
-                                    "Session {session} is missing or already active"
-                                )))
-                            })
+                            .execute([session.as_str()])?;
+                        ensure!(
+                            changed == 1,
+                            kraai_execution_types::DomainError::conflict(format!(
+                                "Session {session} is missing or already active"
+                            ))
+                        );
+                        claimed_token(connection, &session)
                     },
                     move |leases, token| leases.insert(claimed, *token),
                 )
@@ -258,17 +265,14 @@ impl SqliteSessionStore {
             .run(move |connection, leases| {
                 let token = write_transaction(connection, "claim_turn", |transaction| {
                     let now = ensure_claimable(transaction, &session)?;
-                    let token: i64 = transaction
+                    transaction
                         .prepare_cached(
                             "UPDATE sessions SET lease_active = 1, lease_token = lease_token + 1,
                          lease_expires_at = ?2, revision = revision + 1
-                         WHERE id = ?1 RETURNING lease_token",
+                         WHERE id = ?1",
                         )?
-                        .query_row(
-                            params![session.as_str(), lease_expiry(now, duration)?],
-                            |row| row.get(0),
-                        )?;
-                    Ok(token)
+                        .execute(params![session.as_str(), lease_expiry(now, duration)?])?;
+                    claimed_token(transaction, &session)
                 })?;
                 leases.insert(session, token);
                 Ok(())

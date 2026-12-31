@@ -171,7 +171,7 @@ impl MessageStore for SqliteMessageStore {
                 };
                 let mut chain =
                     HistoryChain::new(connection, session.tip_id.clone()).with_streams(&streams);
-                let history = crate::history_by_id(chain.messages(limit)?);
+                let history = chain.indexed_messages(limit)?;
                 let (older, requests) = settled.read(connection, &session_id, chain)?;
                 Ok(Some(ConversationSnapshot {
                     status,
@@ -228,9 +228,8 @@ impl MessageStore for SqliteMessageStore {
         let json = serialize_message(message);
         self.database
             .transaction(move |transaction, leases| {
-                if leases.exclusive
-                    && let Ok(data) = &json
-                    && update_local_tip(transaction, id.as_str(), data)?
+                if let Ok(data) = &json
+                    && update_local_tip(transaction, leases, id.as_str(), data)?
                 {
                     return Ok(());
                 }
@@ -262,8 +261,7 @@ impl MessageStore for SqliteMessageStore {
                 crate::sessions::assert_session_revision(current.as_ref(), &session)?;
                 let mut fresh = 0;
                 for (message, json) in messages {
-                    if leases.exclusive
-                        && let Ok(data) = &json
+                    if let Ok(data) = &json
                         && insert_fresh_message(
                             transaction,
                             message.id.as_str(),

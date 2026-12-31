@@ -25,7 +25,7 @@ build-acp:
 
 [positional-arguments]
 perf *args:
-    nix run .#perf -- "$@"
+    nix develop --command baseline perf "$@"
 
 profile test:
     cargo flamegraph --profile profiling -p kraai-perf --test workloads --cmd "record --call-graph dwarf,16384 --user-callchains -o target/perf.data" --output target/flamegraph.svg -- --exact {{ test }}
@@ -82,6 +82,11 @@ eval *args:
     nix run .#kraai-eval -- {{ args }}
 
 eval-view: (eval "view" "--no-open" "--port" "3928")
+
+[positional-arguments]
+active-resources *agents:
+    nix develop .#eval --command python3 assets/readme/active.py "$@"
+    if [ "$#" = 0 ]; then nix develop .#eval --command python3 assets/readme/charts.py; fi
 
 resources:
     nix develop .#eval --command python3 assets/readme/resources.py

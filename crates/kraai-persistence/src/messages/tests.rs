@@ -99,6 +99,40 @@ async fn large_saves_keep_their_place_between_stream_deltas() {
 }
 
 #[tokio::test]
+async fn shared_tip_updates_require_ownership_and_publish_one_revision() {
+    let directory = tempfile::tempdir().unwrap();
+    let (writer, mut message) = start(directory.path()).await;
+    let id = SessionId::new("chat");
+    let observer = Persistence::open(directory.path()).await.unwrap();
+    writer.sessions().claim_turn(&id).await.unwrap();
+    let revision = async || {
+        observer
+            .sessions()
+            .observe(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revision
+    };
+    let before = revision().await;
+    text("complete").apply(&mut message).unwrap();
+    assert!(observer.messages().save(&message).await.is_err());
+    assert_eq!(revision().await, before);
+    writer.messages().save(&message).await.unwrap();
+    assert_eq!(revision().await, before + 1);
+    assert_eq!(
+        observer
+            .messages()
+            .get(&message.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .display_text(),
+        "complete"
+    );
+}
+
+#[tokio::test]
 async fn a_linked_batch_rolls_back_when_an_id_conflicts_with_replayed_content() {
     for exclusive in [false, true] {
         let directory = tempfile::tempdir().unwrap();

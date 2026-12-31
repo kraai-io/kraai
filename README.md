@@ -42,7 +42,7 @@ same repo, and how long does a keystroke take to appear?
 <!-- Remeasure with `just resources`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/resources-dark.svg">
-  <img alt="Terminal memory, CPU and typing latency for Kraai, Codex, Claude Code, Pi, OpenCode. 78% less memory with 1 UI: Kraai at 26.7 MiB, Codex 0.175.0 at 212.9 MiB, Claude Code 2.1.345 at 135.3 MiB, Pi 1.10.0 at 120.7 MiB, OpenCode 2.5.0 at 327.0 MiB. 97% less CPU at startup: Kraai at 0.030 s, Codex 0.175.0 at 1.258 s, Claude Code 2.1.345 at 1.128 s, Pi 1.10.0 at 0.888 s, OpenCode 2.5.0 at 5.652 s. 53% less CPU in 180 s idle: Kraai at 58.14 ms, Codex 0.175.0 at 124.13 ms, Claude Code 2.1.345 at 269.41 ms, Pi 1.10.0 at 124.03 ms, OpenCode 2.5.0 at 1839.42 ms. 86% less memory with 8 UIs: Kraai at 48.4 MiB, Codex 0.175.0 at 573.3 MiB, Claude Code 2.1.345 at 346.4 MiB, Pi 1.10.0 at 692.8 MiB, OpenCode 2.5.0 at 998.3 MiB. 72% less CPU for 60 keys: Kraai at 0.044 s, Codex 0.175.0 at 0.314 s, Claude Code 2.1.345 at 0.331 s, Pi 1.10.0 at 0.160 s, OpenCode 2.5.0 at 1.160 s. 46% less key latency at p95: Kraai at 2.14 ms, Codex 0.175.0 at 18.61 ms, Claude Code 2.1.345 at 4.95 ms, Pi 1.10.0 at 3.95 ms, OpenCode 2.5.0 at 10.95 ms." src="assets/readme/resources-light.svg" width="900">
+  <img alt="Terminal memory, CPU and typing latency for Kraai, Codex, Claude Code, Pi, OpenCode. 80% less memory with 1 UI: Kraai at 24.2 MiB, Codex 0.175.0 at 211.4 MiB, Claude Code 2.1.345 at 134.5 MiB, Pi 1.10.0 at 121.2 MiB, OpenCode 2.5.0 at 328.6 MiB. 97% less CPU at startup: Kraai at 0.024 s, Codex 0.175.0 at 1.229 s, Claude Code 2.1.345 at 1.002 s, Pi 1.10.0 at 0.884 s, OpenCode 2.5.0 at 5.700 s. 79% less CPU in 180 s idle: Kraai at 25.47 ms, Codex 0.175.0 at 127.29 ms, Claude Code 2.1.345 at 268.46 ms, Pi 1.10.0 at 123.70 ms, OpenCode 2.5.0 at 1832.57 ms. 87% less memory with 8 UIs: Kraai at 45.5 MiB, Codex 0.175.0 at 570.3 MiB, Claude Code 2.1.345 at 346.1 MiB, Pi 1.10.0 at 693.7 MiB, OpenCode 2.5.0 at 997.9 MiB. 73% less CPU for 60 keys: Kraai at 0.042 s, Codex 0.175.0 at 0.313 s, Claude Code 2.1.345 at 0.316 s, Pi 1.10.0 at 0.156 s, OpenCode 2.5.0 at 1.179 s. 48% less key latency at p95: Kraai at 1.99 ms, Codex 0.175.0 at 18.52 ms, Claude Code 2.1.345 at 4.94 ms, Pi 1.10.0 at 3.86 ms, OpenCode 2.5.0 at 11.13 ms." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
 Each number is the median of [three runs](docs/resources.json) on Linux.
@@ -56,16 +56,48 @@ CPU time across threads and child processes, including those that exit
 between samples. Memory is the proportional set size of all agent processes
 at the end of the idle period, including background servers.
 
-The idle window matters. In all three runs, Pi used less than 1 ms of CPU
-in the first and third minutes, but 119 to 136 ms in the second. A separate
-trace showed V8 compacting its heap about 106 seconds after launch.
+A shorter idle window missed most of Pi's CPU time. A separate trace showed
+V8 compacting its heap about 106 seconds after launch. The raw data breaks
+CPU time down by minute. We count context switches on a separate warmed
+launch so the probe cannot affect the CPU results. Voluntary switches give
+us a rough idea of how often the client wakes up, not an exact count.
 
 For the bottom row, we open seven more terminals and wait 30 seconds before
 measuring total memory. We verify that all eight accept text, then type 60
 characters into the first. Key latency runs from sending a key until tmux
 shows it, including a 1 ms polling interval. We wait 50 ms after each visible
 character before sending the next. Typing CPU covers all eight terminals.
-Each reduction compares Kraai with the next lowest result.
+Both charts compare Kraai with the lowest result among the other clients.
+
+<details>
+<summary>While the agents are working</summary>
+
+<!-- Remeasure with `just active-resources`. -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/active-resources-dark.svg">
+  <img alt="Terminal performance with a local streaming fixture for Kraai, Codex, Claude Code, Pi, OpenCode. 76% less time to first text: Kraai at 18.45 ms, Codex 0.175.0 at 125.11 ms, Claude Code 2.1.345 at 76.70 ms, Pi 1.10.0 at 105.92 ms, OpenCode 2.5.0 at 243.69 ms. 57% less time to display 32 KiB: Kraai at 26.11 ms, Codex 0.175.0 at 344.30 ms, Claude Code 2.1.345 at 61.00 ms, Pi 1.10.0 at 82.27 ms, OpenCode 2.5.0 at 219.19 ms. 44% less p95 key latency mid-reply: Kraai at 2.91 ms, Codex 0.175.0 at 26.78 ms, Claude Code 2.1.345 at 5.18 ms, Pi 1.10.0 at 5.43 ms, OpenCode 2.5.0 at 19.65 ms. 16% more time for 3 file reads: Kraai at 102.20 ms, Codex 0.175.0 at 691.10 ms, Claude Code 2.1.345 at 155.95 ms, Pi 1.10.0 at 88.07 ms, OpenCode 2.5.0 at 293.00 ms. 28% less time to text after 128 KiB: Kraai at 18.57 ms, Codex 0.175.0 at 105.02 ms, Claude Code 2.1.345 at 47.68 ms, Pi 1.10.0 at 25.72 ms, OpenCode 2.5.0 at 166.51 ms. 69% less time to reopen the chat: Kraai at 60.22 ms, Codex 0.175.0 at 294.90 ms, Claude Code 2.1.345 at 195.16 ms, Pi 1.10.0 at 469.61 ms, OpenCode 2.5.0 at 529.85 ms. 37% less CPU with 8 replies: Kraai at 1.55 s, Codex 0.175.0 at 12.61 s, Claude Code 2.1.345 at 2.45 s, Pi 1.10.0 at 8.75 s, OpenCode 2.5.0 at 17.83 s. 85% less peak PSS with 8 replies: Kraai at 55.7 MiB, Codex 0.175.0 at 620.4 MiB, Claude Code 2.1.345 at 371.1 MiB, Pi 1.10.0 at 819.6 MiB, OpenCode 2.5.0 at 1499.2 MiB. 84% less PSS 2 s after replies: Kraai at 56.7 MiB, Codex 0.175.0 at 627.3 MiB, Claude Code 2.1.345 at 363.3 MiB, Pi 1.10.0 at 821.1 MiB, OpenCode 2.5.0 at 1392.2 MiB." src="assets/readme/active-resources-light.svg" width="900">
+</picture>
+
+A local HTTP fixture streams the same text to each terminal. It speaks the
+OpenAI Responses protocol to Kraai, Codex, Pi and OpenCode, and the Anthropic
+Messages protocol to Claude Code. No external model runs. The numbers compare
+the clients, not model speed or answer quality.
+
+The chart shows medians of [three runs](docs/active-resources.json). We time
+replies from Enter to visible text in tmux. That includes local HTTP and
+fixture work. The raw data reports request parsing and reply preparation
+separately as `fixture_ms`. The file test includes three tool calls and the
+final reply. The fixture checks the file contents and verifies that each
+client sends the earlier replies in order as the chat grows. We close the
+terminal, reopen that chat and type 60 keys during a reply paced at 40 chunks
+per second.
+
+For the last row, eight terminals stream at once. We stop the CPU clock when
+all eight final markers appear. We sample proportional memory about every
+100 ms during streaming and again two seconds after the replies. We can
+miss peaks between samples.
+
+</details>
 
 ---
 
@@ -163,6 +195,8 @@ compares wall time, CPU time, instructions, and peak memory.
 ```sh
 just perf --against main
 just perf --against main chat::                # only tests with this in their name
+just perf allocs turns::streamed_reply        # allocation calls and requested bytes
+just perf profile acp::shared_server --callers --runs 20
 just profile turns::streamed_reply             # target/flamegraph.svg
 ```
 

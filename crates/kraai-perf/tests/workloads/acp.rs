@@ -17,6 +17,7 @@ use crate::fixtures::{self, runtime};
 mod direct;
 mod mixed;
 mod reconnect;
+mod retention;
 mod scale;
 
 const AGENTS: usize = 16;
@@ -326,7 +327,18 @@ impl Agent {
         layout: Layout,
         measurements: Option<&Path>,
     ) -> Result<Self> {
+        let command = Self::command(directory, workspace, layout, measurements);
+        Self::launch(command, workspace, layout == Layout::SocketClients).await
+    }
+
+    fn command(
+        directory: &Path,
+        workspace: &Path,
+        layout: Layout,
+        measurements: Option<&Path>,
+    ) -> Command {
         let mut command = Command::new(runtime::PROGRAM);
+        command.env_remove(kraai_perf::GLIBC_SOCKET_ENV);
         command.env_remove(kraai_perf::SHARED_SERVER_ENV);
         command.env_remove(kraai_perf::WRITES_ENV);
         if layout.shared_server() {
@@ -342,7 +354,7 @@ impl Agent {
             .env("HOME", kraai_perf::home(directory))
             .current_dir(workspace)
             .kill_on_drop(true);
-        Self::launch(command, workspace, layout == Layout::SocketClients).await
+        command
     }
 
     async fn launch(mut command: Command, workspace: &Path, sockets: bool) -> Result<Self> {
@@ -431,6 +443,17 @@ impl Agent {
     }
 
     async fn request(&mut self, id: usize, method: &str, params: Value) -> Result<(Value, String)> {
+        self.request_with_updates(id, method, params, |_| Ok(()))
+            .await
+    }
+
+    async fn request_with_updates(
+        &mut self,
+        id: usize,
+        method: &str,
+        params: Value,
+        mut update: impl FnMut(&Value) -> Result<()> + Send,
+    ) -> Result<(Value, String)> {
         self.send(id, method, params).await?;
         let mut text = String::new();
         loop {
@@ -438,6 +461,7 @@ impl Agent {
             if message["id"] == id {
                 return Ok((message["result"].take(), text));
             }
+            update(&message["params"]["update"])?;
             if let Some(chunk) = message_text(&message)? {
                 ensure!(
                     message["params"]["sessionId"] == self.session,

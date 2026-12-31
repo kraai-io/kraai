@@ -185,7 +185,7 @@ def render(figure: Figure, theme: dict) -> str:
             parts.append(
                 text(x + LOGO + 7, y + 2, figure.tool_names[bar.tool], 13, name_color, 600 if kraai else 400)
             )
-            length = scale * bar.value if figure.name == "resources" else max(scale * bar.value, BAR)
+            length = scale * bar.value if figure.name in {"resources", "active-resources"} else max(scale * bar.value, BAR)
             shape = pill_bar(x, y + 12, length)
             if kraai:
                 parts.append(
@@ -373,34 +373,65 @@ def terminal_bench() -> Figure:
     )
 
 
-def resources() -> Figure:
-    data = json.loads((DOCS / "resources.json").read_text(encoding="utf-8"))
+def resources(active=False) -> Figure:
+    name = "active-resources" if active else "resources"
+    data = json.loads((DOCS / f"{name}.json").read_text(encoding="utf-8"))
     tools = list(TOOL_NAMES)
 
     def panel(metric: str, caption: str, label) -> Panel:
-        values = {tool: statistics.median(run[metric] for run in data["runs"][tool]) for tool in tools}
+        def value(run):
+            for field in metric.split("."):
+                run = run[field]
+            return run
+
+        values = {tool: statistics.median(value(run) for run in data["runs"][tool]) for tool in tools}
         closest = min(value for tool, value in values.items() if tool != "kraai")
-        headline = None
-        if 0 < values["kraai"] < closest:
-            headline = f"{1 - values['kraai'] / closest:.0%}"
+        headline = label(values["kraai"])
+        if closest > 0:
+            difference = values["kraai"] / closest - 1
+            if abs(difference) >= 0.005:
+                headline = f"{abs(difference):.0%}"
+                caption = ("less " if difference < 0 else "more ") + caption
         return Panel(
-            headline or label(values["kraai"]),
-            f"less {caption}" if headline else caption,
+            headline,
+            caption,
             [Bar(tool, values[tool], label(values[tool])) for tool in tools],
         )
 
-    return Figure(
-        name="resources",
-        title="Terminal memory, CPU and typing latency for " + ", ".join(TOOL_NAMES.values()),
-        columns=3,
-        panels=[
-            panel("memory_mib", "memory with 1 UI", lambda value: f"{value:.1f} MiB"),
+    def duration(value: float) -> str:
+        return f"{value:.2f} ms" if value < 1000 else f"{value / 1000:.2f} s"
+
+    def memory(value: float) -> str:
+        return f"{value:.1f} MiB"
+
+    if active:
+        title = "Terminal performance with a local streaming fixture for "
+        panels = [
+            panel("first.first_ms", "time to first text", duration),
+            panel("stream.last_ms", "time to display 32 KiB", duration),
+            panel("typing.key_p95_ms", "p95 key latency mid-reply", duration),
+            panel("tools.last_ms", "time for 3 file reads", duration),
+            panel("after_history.first_ms", "time to text after 128 KiB", duration),
+            panel("reopen_ms", "time to reopen the chat", duration),
+            panel("parallel.cpu_ms", "CPU with 8 replies", duration),
+            panel("parallel.peak_sampled_mib", "peak PSS with 8 replies", memory),
+            panel("parallel.settled_mib", "PSS 2 s after replies", memory),
+        ]
+    else:
+        title = "Terminal memory, CPU and typing latency for "
+        panels = [
+            panel("memory_mib", "memory with 1 UI", memory),
             panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.3f} s"),
             panel("idle_cpu_ms", f"CPU in {data['idle_seconds']} s idle", lambda value: f"{value:.2f} ms"),
-            panel("total_memory_mib", f"memory with {data['terminals']} UIs", lambda value: f"{value:.1f} MiB"),
+            panel("total_memory_mib", f"memory with {data['terminals']} UIs", memory),
             panel("typing_cpu_s", f"CPU for {data['keys']} keys", lambda value: f"{value:.3f} s"),
             panel("key_p95_ms", "key latency at p95", lambda value: f"{value:.2f} ms"),
-        ],
+        ]
+    return Figure(
+        name=name,
+        title=title + ", ".join(TOOL_NAMES.values()),
+        columns=3,
+        panels=panels,
         tool_names={
             tool: name if tool == "kraai" else f"{name} {data['versions'][tool]}"
             for tool, name in TOOL_NAMES.items()
@@ -421,7 +452,7 @@ def write_readme_alt(figure: Figure) -> None:
 
 
 def main() -> None:
-    figures = resources(), in_house_benchmark(), terminal_bench()
+    figures = resources(), in_house_benchmark(), terminal_bench(), resources(active=True)
     for figure in figures:
         for mode, theme in THEMES.items():
             path = OUTPUT / f"{figure.name}-{mode}.svg"
@@ -429,6 +460,7 @@ def main() -> None:
             print(path.relative_to(ROOT))
     write_readme_alt(figures[0])
     write_readme_alt(figures[1])
+    write_readme_alt(figures[3])
 
 
 if __name__ == "__main__":

@@ -860,6 +860,9 @@ async fn the_last_reply_is_kept_when_the_provider_reports_no_usage() {
 
     let compaction = prepared.compaction.expect("missing compaction").compaction;
     assert_eq!(compaction.history[compaction.tail_start].id, last);
+    assert!(manager.is_turn_active(&session));
+    manager.clear_active_turn(&session);
+    assert!(lock(&manager.session_states).live.is_empty());
     cleanup_dir(data_dir).await;
 }
 

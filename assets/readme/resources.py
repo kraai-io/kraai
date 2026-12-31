@@ -13,7 +13,6 @@ are printed after each run, to confirm it reached its prompt.
 import json
 import os
 import pwd
-import select
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +21,8 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from task_clock import child_clock
+from task_clock import child_clock, child_switches
+from terminal_control import control_session
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "docs" / "resources.json"
@@ -155,10 +155,14 @@ def seed(agent: str, home: Path, command: list[str], env: dict[str, str]) -> Non
 def terminal(binary: Path, bwrap: Path, home: Path, env: dict[str, str]):
     socket = home / SOCKET
     socket.unlink(missing_ok=True)
+    with tmux_server(binary, socket, sandbox(bwrap, home, binary), HOME / SOCKET, env) as session:
+        yield session
+
+
+@contextmanager
+def tmux_server(binary: Path, socket: Path, start: list[str], address: Path, env: dict[str, str]):
     tmux = [str(binary), "-S", str(socket)]
-    server = subprocess.Popen(
-        [*sandbox(bwrap, home, binary), "-S", str(HOME / SOCKET), "-f", "/dev/null", "-D"], env=env
-    )
+    server = subprocess.Popen([*start, "-S", str(address), "-f", "/dev/null", "-D"], env=env)
     try:
         deadline = time.monotonic() + 10
         while not socket.exists():
@@ -185,25 +189,6 @@ def launch(tmux: list[str], program: Path, index: int = 0) -> None:
 
 
 def typing(tmux: list[str], seconds: Callable[[], float]) -> dict:
-    control = subprocess.Popen(
-        [*tmux, "-C", "attach-session", "-f", "ignore-size,no-output", "-t", "ui0"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-    )
-
-    def command(line: str | None = None) -> bytes:
-        if line is not None:
-            control.stdin.write((line + "\n").encode())
-            control.stdin.flush()
-        reply = bytearray()
-        while b"\n%end " not in reply:
-            if not select.select([control.stdout], [], [], 5)[0]:
-                raise RuntimeError(f"tmux timed out: {line}")
-            chunk = control.stdout.read1(65536)
-            if not chunk or b"%error " in chunk:
-                raise RuntimeError(f"tmux command failed: {line}: {chunk!r}")
-            reply.extend(chunk)
-        return bytes(reply)
-
     def type_and_wait(index: int, keys: str, expected: str) -> float:
         start = time.monotonic()
         command(f"send-keys -t ui{index} -l {keys}")
@@ -216,8 +201,7 @@ def typing(tmux: list[str], seconds: Callable[[], float]) -> dict:
                 raise RuntimeError(f"Input not visible in terminal {index}: {screen.decode(errors='replace')}")
             time.sleep(0.001)
 
-    try:
-        command()
+    with control_session(tmux) as command:
         draft = "kjqvx"
         for index in range(PANES):
             type_and_wait(index, draft, draft)
@@ -234,14 +218,9 @@ def typing(tmux: list[str], seconds: Callable[[], float]) -> dict:
             "key_p50_ms": round(sorted(samples)[(len(samples) - 1) // 2], 2),
             "key_p95_ms": round(sorted(samples)[(95 * len(samples) + 99) // 100 - 1], 2),
         }
-    finally:
-        control.stdin.close()
-        control.wait(timeout=5)
 
 
-def measure(tmux: list[str], program: Path, root: int, excluded: set[str], seconds: Callable[[], float]) -> dict:
-    start = time.monotonic()
-    launch(tmux, program)
+def measure_idle(start: float, seconds: Callable[[], float]) -> dict:
     time.sleep(max(0.0, start + STARTUP_SECONDS - time.monotonic()))
     startup = seconds()
     idle_start = time.monotonic()
@@ -256,59 +235,118 @@ def measure(tmux: list[str], program: Path, root: int, excluded: set[str], secon
         minutes.append(round(1000 * (idle - previous), 3))
     elapsed = time.monotonic() - idle_start
     idle_cpu = idle - startup
-    memory = memory_mib(root, excluded)
+    return {
+        "startup_cpu_s": round(startup, 6),
+        "idle_cpu_percent": round(100 * idle_cpu / elapsed, 6),
+        "idle_cpu_ms": round(idle_cpu * 1000, 3),
+        "idle_minute_cpu_ms": minutes,
+        "idle_elapsed_s": round(elapsed, 6),
+    }
+
+
+def measure_switches(start: float, switches_until: Callable[[float], tuple[int, int]]) -> dict:
+    if not any(switches_until(start + STARTUP_SECONDS)):
+        raise RuntimeError("No descendant context switches recorded during startup")
+    idle_start = time.monotonic()
+    voluntary = []
+    involuntary = []
+    for minute in range(1, IDLE_MINUTES + 1):
+        blocked, preempted = switches_until(idle_start + minute * 60)
+        voluntary.append(blocked)
+        involuntary.append(preempted)
+    return {
+        "idle_voluntary_switches": sum(voluntary),
+        "idle_minute_voluntary_switches": voluntary,
+        "idle_involuntary_switches": sum(involuntary),
+        "idle_minute_involuntary_switches": involuntary,
+        "idle_elapsed_s": round(time.monotonic() - idle_start, 6),
+    }
+
+
+def show_prompt(tmux: list[str]) -> None:
     print("\n".join(run(*tmux, "capture-pane", "-p").splitlines()[-5:]), flush=True)
+
+
+def measure(tmux: list[str], program: Path, root: int, excluded: set[str], seconds: Callable[[], float]) -> dict:
+    start = time.monotonic()
+    launch(tmux, program)
+    idle = measure_idle(start, seconds)
+    memory = memory_mib(root, excluded)
+    show_prompt(tmux)
     for index in range(1, PANES):
         time.sleep(LAUNCH_INTERVAL)
         launch(tmux, program, index)
     time.sleep(STARTUP_SECONDS)
     total = memory_mib(root, excluded)
     edits = typing(tmux, seconds)
-    if min(memory, total, startup) <= 0 or edits["typing_cpu_s"] < 0:
+    if min(memory, total, idle["startup_cpu_s"]) <= 0 or edits["typing_cpu_s"] < 0:
         raise RuntimeError("Invalid process measurements")
     return {
         "memory_mib": round(memory, 1),
-        "startup_cpu_s": round(startup, 6),
-        "idle_cpu_percent": round(100 * idle_cpu / elapsed, 6),
-        "idle_cpu_ms": round(idle_cpu * 1000, 3),
-        "idle_minute_cpu_ms": minutes,
-        "idle_elapsed_s": round(elapsed, 6),
+        **idle,
         "total_memory_mib": round(total, 1),
         **edits,
     }
 
 
-def main() -> None:
-    binary = pinned("tmux")
-    bwrap = pinned("bwrap")
+def installations():
     tools = {"bash": pinned("bash").parent, "coreutils": pinned("ls").parent, "git": pinned("git").parent}
     programs = {agent: pinned(agent) for agent in PACKAGES}
     versions = {"kraai": kraai_version()}
     versions |= {agent: store_version(programs[agent], package) for agent, package in PACKAGES.items()}
     kraai = run("nix", "build", f"{ROOT}#kraai^out", "--no-link", "--print-out-paths")
     programs["kraai"] = Path(kraai) / "bin" / "kraai"
-    runs: dict[str, list[dict]] = {agent: [] for agent in AGENTS}
-    excluded = {str(bwrap.resolve()), str(binary.resolve())}
+    return programs, versions, tools
+
+
+@contextmanager
+def warmed_homes(binary: Path, bwrap: Path, programs: dict[str, Path], envs: dict[str, dict[str, str]]):
     with tempfile.TemporaryDirectory() as homes:
         for agent in AGENTS:
             home = Path(homes) / agent
             home.mkdir()
-            env = environment(programs[agent], tools)
+            env = envs[agent]
             seed(agent, home, sandbox(bwrap, home, programs[agent]), env)
             print(f"--- {agent}, warm-up", flush=True)
             with terminal(binary, bwrap, home, env) as (tmux, _):
                 launch(tmux, programs[agent])
                 time.sleep(STARTUP_SECONDS)
+        yield Path(homes)
+
+
+def server_pid(root: int, binary: Path) -> int:
+    executable = str(binary.resolve())
+    server, = (pid for pid, exe in processes(root).items() if exe == executable)
+    return server
+
+
+def main() -> None:
+    binary = pinned("tmux")
+    bwrap = pinned("bwrap")
+    programs, versions, tools = installations()
+    envs = {agent: environment(programs[agent], tools) for agent in AGENTS}
+    runs: dict[str, list[dict]] = {agent: [] for agent in AGENTS}
+    excluded = {str(bwrap.resolve()), str(binary.resolve())}
+    with warmed_homes(binary, bwrap, programs, envs) as homes:
         for index in range(RUNS):
             for agent in AGENTS:
                 print(f"--- {agent}, run {index + 1} of {RUNS}", flush=True)
-                env = environment(programs[agent], tools)
-                with terminal(binary, bwrap, Path(homes) / agent, env) as (tmux, root):
-                    server, = (pid for pid, exe in processes(root).items() if exe == str(binary.resolve()))
-                    with child_clock(server) as seconds:
+                with terminal(binary, bwrap, homes / agent, envs[agent]) as (tmux, root):
+                    with child_clock(server_pid(root, binary)) as seconds:
                         result = measure(tmux, programs[agent], root, excluded, seconds)
                 print(result, flush=True)
                 runs[agent].append(result)
+    switches = {}
+    with warmed_homes(binary, bwrap, programs, envs) as homes:
+        for agent in AGENTS:
+            print(f"--- {agent}, context switch diagnostic", flush=True)
+            with terminal(binary, bwrap, homes / agent, envs[agent]) as (tmux, root):
+                with child_switches(server_pid(root, binary)) as switches_until:
+                    start = time.monotonic()
+                    launch(tmux, programs[agent])
+                    switches[agent] = measure_switches(start, switches_until)
+                show_prompt(tmux)
+            print(switches[agent], flush=True)
     OUTPUT.write_text(
         json.dumps(
             {
@@ -323,6 +361,18 @@ def main() -> None:
                 "process_cpu_clock": "Linux inherited task-clock",
                 "versions": versions,
                 "runs": runs,
+                "switch_diagnostic": {
+                    "process_context_switches": (
+                        "Linux inherited PERF_RECORD_SWITCH switch-outs per CPU, PREEMPT counted as involuntary"
+                    ),
+                    "windows_per_agent": 1,
+                    "fresh_home": True,
+                    "terminals": 1,
+                    "warmup_launches": 1,
+                    "startup_seconds": STARTUP_SECONDS,
+                    "idle_seconds": IDLE_MINUTES * 60,
+                    "results": switches,
+                },
             },
             indent=2,
         )

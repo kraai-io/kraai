@@ -1,11 +1,12 @@
 import os
+import resource
 import select
 import subprocess
 import sys
 import time
 import unittest
 
-from task_clock import child_clock
+from task_clock import child_clock, child_switches
 
 
 class TaskClockTest(unittest.TestCase):
@@ -32,8 +33,32 @@ class TaskClockTest(unittest.TestCase):
             self.assertGreaterEqual(reaped, live)
             self.assertLess(reaped, live * 1.5)
 
+    def test_keeps_detached_grandchild_switches_after_exit_and_excludes_root(self):
+        with child_switches(os.getpid()) as switches_until:
+            self.assertEqual(switches_until(time.monotonic() + 0.01), (0, 0))
+            with subprocess.Popen(
+                [sys.executable, "-S", __file__, "detach"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            ) as child:
+                self.assertEqual(child.wait(timeout=5), 0)
+                switches_until(time.monotonic())
+                output, _ = child.communicate("\n", timeout=5)
+            voluntary, _ = switches_until(time.monotonic())
+            self.assertGreater(int(output), 0)
+            self.assertGreaterEqual(voluntary, int(output))
+
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["detach"]:
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+        input()
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_nvcsw
+        for _ in range(10):
+            time.sleep(0.005)
+        print(resource.getrusage(resource.RUSAGE_SELF).ru_nvcsw - before, flush=True)
+        os._exit(0)
     if sys.argv[1:] != ["child"]:
         unittest.main()
     while time.process_time() < 0.055:

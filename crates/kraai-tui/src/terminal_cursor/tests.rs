@@ -39,7 +39,7 @@ fn concurrent_restore_waits_for_the_override_write() {
                 resume: resume_rx,
                 bytes: Vec::new(),
             };
-            assert!(cursor.apply_with(None, &mut output).is_ok());
+            assert!(cursor.apply(None, true, &mut output).is_ok());
             assert_eq!(output.bytes, b"\x1b[6 q");
         });
         started_rx
@@ -92,7 +92,7 @@ fn panic_during_apply_restores_without_deadlocking() {
             let _ = cleanup.restore();
             previous(info);
         }));
-        cursor.apply_with(None, &mut Panics).unwrap();
+        cursor.apply(None, true, &mut Panics).unwrap();
         return;
     }
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -122,80 +122,82 @@ fn panic_during_apply_restores_without_deadlocking() {
 }
 
 #[test]
-fn preserves_every_reported_shape_and_blink_preference() {
+fn only_blinking_bars_and_underlines_are_overridden_during_animation() {
     for code in 1..=6 {
         let style = CursorStyle::from_report(code);
-        assert_eq!(CursorStyle::custom_blink(style), matches!(code, 3 | 5));
         let cursor = CursorOverride::default();
         let mut output = Vec::new();
-        assert!(cursor.apply_with(style, &mut output).is_ok());
-        if !matches!(code, 3 | 5) {
+        let software = matches!(code, 3 | 5);
+        assert!(!cursor.apply(style, false, &mut output).unwrap());
+        assert!(output.is_empty());
+        for _ in 0..2 {
+            for _ in 0..3 {
+                assert_eq!(cursor.apply(style, true, &mut output).unwrap(), software);
+            }
+            if software {
+                assert_eq!(output, format!("\x1b[{} q", code + 1).as_bytes());
+                output.clear();
+            }
+            assert!(!cursor.apply(style, false, &mut output).unwrap());
+            if software {
+                assert_eq!(output, format!("\x1b[{code} q").as_bytes());
+                output.clear();
+            }
+            assert!(!cursor.apply(style, false, &mut output).unwrap());
             assert!(output.is_empty());
-            assert!(cursor.restore_with(&mut output).is_ok());
-            assert!(output.is_empty());
-            continue;
         }
-        assert_eq!(output, format!("\x1b[{} q", code + code % 2).as_bytes());
-        output.clear();
-        assert!(cursor.apply_with(style, &mut output).is_ok());
+        cursor.restore_with(&mut output).unwrap();
         assert!(output.is_empty());
-        assert!(cursor.restore_with(&mut output).is_ok());
-        assert_eq!(output, format!("\x1b[{code} q").as_bytes());
-        output.clear();
-        assert!(cursor.restore_with(&mut output).is_ok());
-        assert!(output.is_empty());
-        assert!(cursor.apply_with(style, &mut output).is_ok());
-        assert_eq!(output, format!("\x1b[{} q", code + code % 2).as_bytes());
     }
 }
 
 #[test]
-fn unknown_or_default_style_uses_bar_and_restores_terminal_default() {
-    for code in [0, 7, 255] {
+fn unknown_style_switches_bar_blinking_once_per_transition_and_restores_default() {
+    for code in [0, 7, 8, 255] {
+        let style = CursorStyle::from_report(code);
         let cursor = CursorOverride::default();
         let mut output = Vec::new();
-        assert!(
-            cursor
-                .apply_with(CursorStyle::from_report(code), &mut output)
-                .is_ok()
-        );
-        assert_eq!(output, b"\x1b[6 q");
-        output.clear();
-        assert!(cursor.apply_with(None, &mut output).is_ok());
-        assert!(output.is_empty());
-        assert!(cursor.restore_with(&mut output).is_ok());
+        for animating in [false, true, false] {
+            for _ in 0..3 {
+                assert_eq!(
+                    cursor.apply(style, animating, &mut output).unwrap(),
+                    animating
+                );
+            }
+            assert_eq!(output, if animating { b"\x1b[6 q" } else { b"\x1b[5 q" });
+            output.clear();
+        }
+        cursor.restore_with(&mut output).unwrap();
+        cursor.restore_with(&mut output).unwrap();
         assert_eq!(output, b"\x1b[0 q");
-        output.clear();
-        assert!(cursor.restore_with(&mut output).is_ok());
-        assert!(output.is_empty());
-        assert!(cursor.apply_with(None, &mut output).is_ok());
-        assert_eq!(output, b"\x1b[6 q");
     }
 }
 
 #[test]
 fn late_reports_replace_fallback_and_restore_detected_preferences() {
     for code in 1..=6 {
-        let cursor = CursorOverride::default();
-        let mut output = Vec::new();
-        assert!(cursor.apply_with(None, &mut output).is_ok());
-        output.clear();
-        let style = CursorStyle::from_report(code);
-        assert!(cursor.apply_with(style, &mut output).is_ok());
-        let applied = if matches!(code, 3 | 5) {
-            code + 1
-        } else {
-            code
-        };
-        assert_eq!(output, format!("\x1b[{applied} q").as_bytes());
-        output.clear();
-        assert!(cursor.apply_with(style, &mut output).is_ok());
-        assert!(output.is_empty());
-        assert!(cursor.restore_with(&mut output).is_ok());
-        if matches!(code, 3 | 5) {
-            assert_eq!(output, format!("\x1b[{code} q").as_bytes());
-        } else {
+        for animating in [false, true] {
+            let cursor = CursorOverride::default();
+            let mut output = Vec::new();
+            cursor.apply(None, animating, &mut output).unwrap();
+            output.clear();
+            let style = CursorStyle::from_report(code);
+            let software = animating && matches!(code, 3 | 5);
+            assert_eq!(
+                cursor.apply(style, animating, &mut output).unwrap(),
+                software
+            );
+            let applied = code + u8::from(software);
+            assert_eq!(output, format!("\x1b[{applied} q").as_bytes());
+            output.clear();
+            cursor.apply(style, animating, &mut output).unwrap();
             assert!(output.is_empty());
+            cursor.restore_with(&mut output).unwrap();
+            if software {
+                assert_eq!(output, format!("\x1b[{code} q").as_bytes());
+            } else {
+                assert!(output.is_empty());
+            }
         }
     }
 }
@@ -204,11 +206,15 @@ fn late_reports_replace_fallback_and_restore_detected_preferences() {
 fn failed_late_report_writes_retain_detected_style_for_cleanup() {
     for code in 1..=6 {
         let cursor = CursorOverride::default();
-        assert!(cursor.apply_with(None, &mut Vec::new()).is_ok());
+        assert!(cursor.apply(None, true, &mut Vec::new()).is_ok());
         let mut output = [0; 0];
         assert!(
             cursor
-                .apply_with(CursorStyle::from_report(code), &mut output.as_mut_slice())
+                .apply(
+                    CursorStyle::from_report(code),
+                    true,
+                    &mut output.as_mut_slice()
+                )
                 .is_err()
         );
         let mut output = Vec::new();
@@ -234,15 +240,15 @@ fn failed_writes_retain_the_original_style_for_cleanup() {
             Err(std::io::Error::other("flush failed"))
         }
     }
-    for (write, code) in [false, true]
+    for (write, (code, animating)) in [false, true]
         .into_iter()
-        .flat_map(|write| [0, 5].map(|code| (write, code)))
+        .flat_map(|write| [(0, false), (0, true), (5, true)].map(|case| (write, case)))
     {
         let cursor = CursorOverride::default();
         let mut failing = Fails { write };
         assert!(
             cursor
-                .apply_with(CursorStyle::from_report(code), &mut failing)
+                .apply(CursorStyle::from_report(code), animating, &mut failing)
                 .is_err()
         );
         assert!(cursor.restore_with(&mut failing).is_err());

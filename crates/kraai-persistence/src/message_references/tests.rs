@@ -47,6 +47,23 @@ fn with_parent(parent: Option<&str>) -> String {
 }
 
 #[test]
+fn an_unreadable_fork_id_prevents_a_local_tip_write() {
+    let mut connection = database();
+    add_session(&connection, 0, Some("tip"));
+    connection
+        .execute_batch(
+            "INSERT INTO sessions(id, data, tip_id) VALUES (NULL, '{}', 'tip');
+         INSERT INTO records(kind, id, session_id, data)
+         VALUES ('message', 'tip', 'session-0', '{}');",
+        )
+        .unwrap();
+    let transaction = connection.transaction().unwrap();
+    let leases = super::LeaseTokens::default();
+    assert!(!super::update_local_tip(&transaction, &leases, "tip", "{}").unwrap());
+    assert!(super::assert_message_owners(&transaction, &leases, "tip", None).is_err());
+}
+
+#[test]
 fn exclusive_writes_can_skip_a_walk_only_for_one_live_association() {
     let connection = database();
     let session = SessionId::new("session-0");

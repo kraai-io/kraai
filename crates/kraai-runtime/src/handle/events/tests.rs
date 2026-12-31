@@ -143,6 +143,40 @@ fn reconnect_discards_pending_changes_and_starts_with_live_sessions() {
 }
 
 #[test]
+fn pausing_and_finishing_without_a_start_retains_no_timer() {
+    let sender = RuntimeEventSender::new(8);
+    let session = SessionId::new("session");
+    let mut events = sender.subscribe_session(&session);
+    sender.send(Event::ScriptApprovalRequested {
+        session_id: session.clone(),
+        script: crate::PendingScriptInfo {
+            execution_id: "execution".into(),
+            call_id: "call".into(),
+            source: "ls".into(),
+            requested_capabilities: Vec::new(),
+            capability_additions: Vec::new(),
+            timeout_millis: 1000,
+        },
+    });
+    assert!(matches!(
+        events.try_recv().unwrap().event,
+        Event::ScriptApprovalRequested { .. }
+    ));
+    assert!(sender.state.lock().unwrap().timers.is_empty());
+
+    sender.finish_turn(&session);
+    assert!(matches!(
+        events.try_recv().unwrap().event,
+        Event::TurnTimingChanged { timer, .. } if timer == crate::TurnTimer::default()
+    ));
+    assert!(sender.state.lock().unwrap().timers.is_empty());
+    assert_eq!(
+        sender.turn_snapshot(&session).timer,
+        crate::TurnTimer::default()
+    );
+}
+
+#[test]
 fn terminal_events_do_not_finish_a_turn_before_cleanup() {
     let sender = RuntimeEventSender::new(16);
     sender.resume_timer(&SessionId::new("session"));

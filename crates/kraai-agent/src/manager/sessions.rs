@@ -1,9 +1,35 @@
 use super::*;
 
+impl SessionStates {
+    fn refresh(&mut self, session: &SessionMeta) {
+        if let Some(state) = self.live.get_mut(&session.id) {
+            state.refresh_workspace(&session.workspace_dir);
+            self.release_empty(&session.id);
+        } else if !self.idle_ids.contains(&session.id) {
+            self.idle_ids.insert(session.id.clone());
+        }
+    }
+
+    pub(super) fn release_empty(&mut self, id: &SessionId) {
+        if self.live.get(id).is_some_and(SessionRuntimeState::is_empty)
+            && let Some((id, _)) = self.live.remove_entry(id)
+        {
+            self.idle_ids.insert(id);
+        }
+    }
+
+    pub(super) fn remove(&mut self, id: &SessionId) {
+        self.idle_ids.remove(id);
+        self.live.remove(id);
+    }
+}
+
 impl AgentManager {
     pub fn clear_active_turn(&self, session_id: &SessionId) {
-        if let Some(state) = lock(&self.session_states).get_mut(session_id) {
+        let mut states = lock(&self.session_states);
+        if let Some(state) = states.live.get_mut(session_id) {
             state.active_turn = None;
+            states.release_empty(session_id);
         }
     }
 
@@ -13,6 +39,7 @@ impl AgentManager {
 
     pub(super) fn turn_history(&self, session_id: &SessionId) -> Arc<TurnHistory> {
         lock(&self.session_states)
+            .live
             .get(session_id)
             .and_then(|state| state.active_turn.as_ref())
             .map(|turn| turn.history.clone())
@@ -21,6 +48,7 @@ impl AgentManager {
 
     pub(super) fn remember_turn_history(&self, session_id: &SessionId, history: TurnHistory) {
         if let Some(turn) = lock(&self.session_states)
+            .live
             .get_mut(session_id)
             .and_then(|state| state.active_turn.as_mut())
         {
@@ -30,6 +58,7 @@ impl AgentManager {
 
     pub fn is_turn_active(&self, session_id: &SessionId) -> bool {
         lock(&self.session_states)
+            .live
             .get(session_id)
             .is_some_and(|state| state.active_turn.is_some())
     }
@@ -115,7 +144,7 @@ impl AgentManager {
             revision: 0,
             id: session_id.clone(),
             tip_id: None,
-            workspace_dir: workspace_dir.clone(),
+            workspace_dir,
             created_at: now,
             updated_at: now,
             title: None,
@@ -125,7 +154,7 @@ impl AgentManager {
         };
 
         self.session_store.save(&session).await?;
-        self.with_runtime_state(&session_id, &session.workspace_dir, |_| ());
+        lock(&self.session_states).refresh(&session);
         *lock(&self.last_used_profile_id) = Some(selected_profile_id);
         Ok(session_id)
     }
@@ -145,7 +174,7 @@ impl AgentManager {
                 created_at: current_unix_timestamp(),
             })
             .await?;
-        self.with_runtime_state(&session.id, &session.workspace_dir, |_| ());
+        lock(&self.session_states).refresh(&session);
         Ok(session.id)
     }
 
@@ -184,7 +213,7 @@ impl AgentManager {
     pub async fn prepare_session(&self, session_id: &SessionId) -> AgentResult<bool> {
         match self.session_store.get(session_id).await? {
             Some(session) => {
-                self.with_runtime_state(session_id, &session.workspace_dir, |_| ());
+                lock(&self.session_states).refresh(&session);
                 self.validate_history_for_session(&session).await?;
                 Ok(true)
             }
@@ -220,10 +249,17 @@ impl AgentManager {
         let session = self.require_session(session_id).await?;
         let profile = self.resolve_selected_profile(&session)?;
         self.with_runtime_state(session_id, &session.workspace_dir, |state| {
-            state.last_model = Some(generation.model_id);
-            state.last_provider = Some(generation.provider_id);
-            state.last_options = generation.options;
-            state.active_turn = Some(ActiveTurn::new(Arc::new(profile)));
+            state.last_selection = Some(kraai_types::ModelSelection {
+                model_id: generation.model_id,
+                provider_id: generation.provider_id,
+                options: generation.options,
+            });
+            let workspace = state
+                .active_turn
+                .take()
+                .map(|turn| turn.workspace_dir)
+                .unwrap_or_else(|| session.workspace_dir.clone());
+            state.active_turn = Some(ActiveTurn::new(profile, workspace));
         });
         Ok(())
     }
@@ -457,16 +493,18 @@ impl AgentManager {
             return Ok(None);
         };
 
-        Ok(Some(self.with_runtime_state(
-            session_id,
-            &session.workspace_dir,
-            |state| {
-                (
-                    state.effective_workspace_dir(),
-                    state.pending_workspace_dir.is_some(),
-                )
-            },
-        )))
+        let mut states = lock(&self.session_states);
+        states.refresh(&session);
+        if let Some(state) = states.live.get(session_id) {
+            if let Some(pending) = &state.pending_workspace_dir {
+                return Ok(Some((pending.clone(), true)));
+            }
+            if let Some(turn) = &state.active_turn {
+                return Ok(Some((turn.workspace_dir.clone(), false)));
+            }
+        }
+        drop(states);
+        Ok(Some((session.workspace_dir, false)))
     }
 
     pub fn is_profile_locked(&self, session_id: &SessionId) -> bool {
@@ -518,19 +556,12 @@ impl AgentManager {
         update: impl FnOnce(&mut SessionRuntimeState) -> T,
     ) -> T {
         let mut states = lock(&self.session_states);
-        let state = states
-            .entry(session_id.clone())
-            .or_insert_with(|| SessionRuntimeState::new(workspace_dir.to_path_buf()));
-        if state.active_turn.is_none() {
-            state.active_workspace_dir = workspace_dir.to_path_buf();
-            if state
-                .pending_workspace_dir
-                .as_deref()
-                .is_some_and(|pending| pending != workspace_dir)
-            {
-                state.pending_workspace_dir = None;
-            }
-        }
+        let id = states
+            .idle_ids
+            .take(session_id)
+            .unwrap_or_else(|| session_id.clone());
+        let state = states.live.entry(id).or_default();
+        state.refresh_workspace(workspace_dir);
         let result = update(state);
         drop(states);
         result
@@ -570,16 +601,19 @@ impl AgentManager {
 
     pub fn script_turn_context(&self, session_id: &SessionId) -> AgentResult<ScriptTurnContext> {
         let states = lock(&self.session_states);
-        let state = states.get(session_id).ok_or_else(|| {
-            AgentError::not_found(format!(
+        let state = states.live.get(session_id);
+        if state.is_none() && !states.idle_ids.contains(session_id) {
+            return Err(AgentError::not_found(format!(
                 "Session runtime state is unavailable: {session_id}"
-            ))
-        })?;
-        let turn = state.active_turn.as_ref().ok_or_else(|| {
-            AgentError::conflict(format!("Session has no active turn: {session_id}"))
-        })?;
+            )));
+        }
+        let turn = state
+            .and_then(|state| state.active_turn.as_ref())
+            .ok_or_else(|| {
+                AgentError::conflict(format!("Session has no active turn: {session_id}"))
+            })?;
         let mut context = ScriptTurnContext {
-            workspace_dir: state.active_workspace_dir.clone(),
+            workspace_dir: turn.workspace_dir.clone(),
             profile: turn.profile.snapshot(),
         };
         drop(states);

@@ -1,11 +1,16 @@
 import ctypes
+import mmap
 import os
+import select
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from functools import cache
 from pathlib import Path
+
+RING_BYTES = 256 * 1024
 
 
 @cache
@@ -17,12 +22,19 @@ def library():
 
 
 @contextmanager
-def child_clock(pid: int):
-    fd = library().child_clock(pid)
+def counter(fd: int, name: str):
     if fd < 0:
         err = ctypes.get_errno()
-        raise OSError(err, f"Cannot measure descendant task-clock: {os.strerror(err)}")
+        raise OSError(err, f"Cannot measure descendant {name}: {os.strerror(err)}")
     try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def child_clock(pid: int):
+    with counter(library().child_clock(pid), "task-clock") as fd:
         def seconds() -> float:
             value = os.read(fd, 8)
             if len(value) != 8:
@@ -30,5 +42,45 @@ def child_clock(pid: int):
             return int.from_bytes(value, sys.byteorder) / 1e9
 
         yield seconds
-    finally:
-        os.close(fd)
+
+
+def online_cpus() -> set[int]:
+    cpus = set()
+    for span in Path("/sys/devices/system/cpu/online").read_text().split(","):
+        first, _, last = span.partition("-")
+        cpus.update(range(int(first), int(last or first) + 1))
+    return cpus
+
+
+@contextmanager
+def child_switches(pid: int):
+    lib = library()
+    poll = select.poll()
+    rings = {}
+    cpus = online_cpus()
+    with ExitStack() as stack:
+        for cpu in cpus:
+            event = lib.child_switches(pid, cpu, RING_BYTES // 2)
+            fd = stack.enter_context(counter(event, "context switches"))
+            rings[fd] = stack.enter_context(mmap.mmap(fd, mmap.PAGESIZE + RING_BYTES))
+            poll.register(fd, select.POLLIN)
+
+        def switches_until(deadline: float) -> tuple[int, int]:
+            counts = (ctypes.c_uint64 * 2)()
+
+            def drain(fd: int) -> None:
+                if lib.read_switches(ctypes.byref(ctypes.c_char.from_buffer(rings[fd])), counts) < 0:
+                    raise RuntimeError("Lost or invalid perf context switch records")
+
+            while (remaining := deadline - time.monotonic()) > 0:
+                for fd, flags in poll.poll(remaining * 1000):
+                    if flags & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                        raise RuntimeError("Context switch counter disconnected")
+                    drain(fd)
+            if cpus != online_cpus():
+                raise RuntimeError("Online CPUs changed during measurement")
+            for fd in rings:
+                drain(fd)
+            return counts[0], counts[1]
+
+        yield switches_until

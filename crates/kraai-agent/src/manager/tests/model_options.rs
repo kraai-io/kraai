@@ -133,6 +133,7 @@ async fn message_append_failure_keeps_the_validated_selection() {
         );
         assert!(manager.get_chat_history(&session).await.unwrap().is_empty());
         assert!(!manager.is_turn_active(&session));
+        assert!(lock(&manager.session_states).live.is_empty());
         assert!(
             !manager
                 .persistence

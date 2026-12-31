@@ -58,13 +58,8 @@ pub(crate) async fn run(
     }
 }
 
-async fn send(writer: &mut (impl AsyncWrite + Unpin + Send), frame: Incoming) -> Result<()> {
-    timeout(WRITE_TIMEOUT, write_frame(writer, &frame))
-        .await
-        .context("Timed out writing to Kraai")?
-}
-
-struct Subscriptions<'a> {
+struct Requests<'a> {
+    data: Vec<u8>,
     events: &'a RuntimeEventSender,
     global: bool,
     config: bool,
@@ -72,24 +67,37 @@ struct Subscriptions<'a> {
     dropped: FuturesUnordered<BoxFuture<'static, ()>>,
 }
 
-impl Drop for Subscriptions<'_> {
+impl Drop for Requests<'_> {
     fn drop(&mut self) {
         self.events.unwatch_interest(&self.changed);
     }
 }
 
-impl<'a> Subscriptions<'a> {
+impl<'a> Requests<'a> {
     fn new(events: &'a RuntimeEventSender) -> (Self, SubscriptionUpdate) {
         let mut changed = events.watch_interest();
         let (initial, dropped) = events.take_interest(&mut changed);
-        let subscriptions = Self {
+        let requests = Self {
+            data: Vec::new(),
             events,
             global: initial.global,
             config: initial.config,
             changed,
             dropped,
         };
-        (subscriptions, initial)
+        (requests, initial)
+    }
+
+    async fn send(
+        &mut self,
+        writer: &mut (impl AsyncWrite + Unpin + Send),
+        frame: Incoming,
+    ) -> Result<()> {
+        super::append_frame(&mut self.data, &frame)?;
+        drop(frame);
+        timeout(WRITE_TIMEOUT, super::flush_frames(writer, &mut self.data))
+            .await
+            .context("Timed out writing to Kraai")?
     }
 
     async fn refresh(&mut self, writer: &mut (impl AsyncWrite + Unpin + Send)) -> Result<()> {
@@ -101,7 +109,7 @@ impl<'a> Subscriptions<'a> {
         {
             self.global = update.global;
             self.config = update.config;
-            send(writer, Incoming::Subscribe(update)).await?;
+            self.send(writer, Incoming::Subscribe(update)).await?;
         }
         Ok(())
     }
@@ -115,7 +123,7 @@ impl<'a> Subscriptions<'a> {
         if self.changed.has_changed()? {
             self.refresh(writer).await?;
         }
-        send(writer, Incoming::Request(id, request)).await
+        self.send(writer, Incoming::Request(id, request)).await
     }
 }
 
@@ -160,8 +168,10 @@ async fn session(
     startup: &watch::Sender<RuntimeStartupState>,
     exit: Option<ServerExit>,
 ) -> Result<()> {
-    let (mut subscriptions, initial) = Subscriptions::new(events);
-    send(&mut stream, Incoming::Subscribe(initial)).await?;
+    let (mut requests, initial) = Requests::new(events);
+    requests
+        .send(&mut stream, Incoming::Subscribe(initial))
+        .await?;
     let (reader, mut writer) = tokio::io::split(stream);
     let reader = tokio::io::BufReader::new(reader);
     let frames = stream::try_unfold((reader, exit), |(mut reader, mut exit)| async {
@@ -184,21 +194,21 @@ async fn session(
             response = &mut disconnect, if closing.is_none() => {
                 let Ok(response) = response else { return Ok(()) };
                 commands.close();
-                send(&mut writer, Incoming::Disconnect).await?;
+                requests.send(&mut writer, Incoming::Disconnect).await?;
                 closing = Some(response);
                 deadline.as_mut().reset(Instant::now() + DISCONNECT_TIMEOUT);
             }
             () = &mut deadline, if closing.is_some() => bail!("Timed out disconnecting from Kraai"),
-            result = subscriptions.changed.changed(), if closing.is_none() => {
+            result = requests.changed.changed(), if closing.is_none() => {
                 result?;
-                subscriptions.refresh(&mut writer).await?;
+                requests.refresh(&mut writer).await?;
             }
-            Some(()) = subscriptions.dropped.next(), if closing.is_none() => {
-                subscriptions.refresh(&mut writer).await?;
+            Some(()) = requests.dropped.next(), if closing.is_none() => {
+                requests.refresh(&mut writer).await?;
             }
             Some(id) = cancelled.recv(), if closing.is_none() => {
                 if pending.contains_key(&id) {
-                    send(&mut writer, Incoming::Cancel(id)).await?;
+                    requests.send(&mut writer, Incoming::Cancel(id)).await?;
                 }
             }
             command = commands.recv(), if closing.is_none() && pending.len() < MAX_PENDING => {
@@ -220,7 +230,7 @@ async fn session(
                     }))
                 });
                 pending.insert(id, (complete, cancellation));
-                subscriptions.send_request(&mut writer, id, request).await?;
+                requests.send_request(&mut writer, id, request).await?;
             }
             Some(frame) = frames.next() => match frame? {
                 Outgoing::Event(event) => events.forward(event),

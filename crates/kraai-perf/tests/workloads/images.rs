@@ -1,5 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::path::Path;
 
 use baseline_perf::section_async;
 use color_eyre::eyre::{Result, ensure};
@@ -20,10 +21,7 @@ async fn turn() -> Result<()> {
     let directory = directory.path();
     let server = ModelServer::start(vec![Reply::Text("Done.".into())])?;
     runtime::prepare(directory, &server.url)?;
-    let mut config = OpenOptions::new()
-        .append(true)
-        .open(kraai_perf::provider_config(directory))?;
-    config.write_all(b"supports_images = true\n")?;
+    enable(directory)?;
     let persistence = Persistence::open(&history::database(directory)).await?;
     let mut parts = Vec::with_capacity(IMAGES);
     for index in 0..IMAGES {
@@ -53,7 +51,15 @@ async fn turn() -> Result<()> {
     runtime::shutdown(handle).await
 }
 
-fn screenshot(index: usize) -> Result<Vec<u8>> {
+pub(crate) fn enable(directory: &Path) -> Result<()> {
+    OpenOptions::new()
+        .append(true)
+        .open(kraai_perf::provider_config(directory))?
+        .write_all(b"supports_images = true\n")?;
+    Ok(())
+}
+
+pub(crate) fn screenshot(index: usize) -> Result<Vec<u8>> {
     let seed = u32::try_from(index)?.wrapping_mul(0x9e37_79b9);
     let pixels: Vec<u8> = (0..HEIGHT)
         .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))

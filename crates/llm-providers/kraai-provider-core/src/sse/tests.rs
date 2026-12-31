@@ -1,18 +1,11 @@
 use super::*;
+use futures::TryStreamExt;
 use std::mem::DropGuard;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::Poll;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 async fn collect_chunks(payload: &[u8], chunk_size: usize) -> Vec<Result<SseEvent>> {
-    let (tx, mut rx) = mpsc::channel(16);
-    let chunks = payload.chunks(chunk_size).map(Ok::<_, reqwest::Error>);
-    forward_sse_events(stream::iter(chunks), tx).await;
-    let mut events = Vec::new();
-    while let Some(event) = rx.recv().await {
-        events.push(event);
-    }
-    events
+    let chunks = payload.chunks(chunk_size).map(Ok);
+    sse_events(stream::iter(chunks)).collect().await
 }
 
 #[tokio::test]
@@ -42,15 +35,11 @@ async fn fragmented_empty_data_and_whitespace_keep_event_boundaries() {
 async fn bare_cr_dispatches_without_waiting_for_lf_or_eof() {
     let payload = b"data: first\r\rdata: second\r\ndata: third\n\rdata: [DONE]\r\r";
     for size in 1..=payload.len() {
-        let (tx, mut rx) = mpsc::channel(4);
         let source = stream::iter(payload.chunks(size).map(Ok)).chain(stream::pending());
-        kraai_test_support::hang_guard(forward_sse_events(source, tx))
+        let events = kraai_test_support::hang_guard(sse_events(source).try_collect::<Vec<_>>())
             .await
+            .unwrap()
             .unwrap();
-        let mut events = Vec::new();
-        while let Some(event) = rx.recv().await {
-            events.push(event.unwrap());
-        }
         assert_eq!(
             events,
             [
@@ -156,25 +145,84 @@ async fn multiline_limit_counts_separators_and_resets_after_dispatch() {
 }
 
 #[tokio::test]
-async fn dropping_receiver_releases_pending_transport() {
-    let dropped = Arc::new(AtomicBool::new(false));
-    let signal = DropGuard::new(Arc::clone(&dropped), |dropped| {
-        dropped.store(true, Ordering::Release);
-    });
+async fn dropping_stream_releases_pending_transport() {
+    let dropped = AtomicBool::new(false);
+    let signal = DropGuard::new(&dropped, |dropped| dropped.store(true, Ordering::Release));
     let source = stream::poll_fn(move |_| {
         let _ = &signal;
-        Poll::<Option<std::result::Result<Vec<u8>, reqwest::Error>>>::Pending
+        Poll::<Option<std::result::Result<bytes::Bytes, reqwest::Error>>>::Pending
     });
-    let (tx, rx) = mpsc::channel(4);
-    let forwarding = forward_sse_events(source, tx);
-    tokio::pin!(forwarding);
+    let mut events = sse_events(source);
 
-    assert!(futures::poll!(&mut forwarding).is_pending());
+    assert!(futures::poll!(events.next()).is_pending());
     assert!(!dropped.load(Ordering::Acquire));
-    drop(rx);
-    kraai_test_support::hang_guard(forwarding).await.unwrap();
-
+    drop(events);
     assert!(dropped.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn reads_on_demand_and_drops_transport_before_returning_terminal_item() {
+    for (tail, expected) in [
+        (b"data: [DONE]\n\n".as_slice(), Some(SseEvent::Done)),
+        (b"data: last", Some(SseEvent::Data("last".into()))),
+        (b"data: \xff\n", None),
+    ] {
+        let polls = &AtomicUsize::new(0);
+        let dropped = AtomicBool::new(false);
+        let signal = DropGuard::new(&dropped, |dropped| dropped.store(true, Ordering::Release));
+        let payload = [b"data: second\n\n".as_slice(), tail].concat();
+        let mut chunks = [b"data: first\n\n".as_slice(), payload.as_slice()].into_iter();
+        let source = stream::poll_fn(move |_| {
+            let _ = &signal;
+            polls.fetch_add(1, Ordering::Relaxed);
+            Poll::Ready(chunks.next().map(Ok))
+        });
+        let mut events = sse_events(source);
+        assert_eq!(polls.load(Ordering::Relaxed), 0);
+        for (count, value) in [(1, "first"), (2, "second")] {
+            assert_eq!(
+                events.next().await.unwrap().unwrap(),
+                SseEvent::Data(value.into())
+            );
+            assert_eq!(polls.load(Ordering::Relaxed), count);
+            assert!(!dropped.load(Ordering::Acquire));
+        }
+
+        let item = events.next().await.unwrap();
+        assert!(dropped.load(Ordering::Acquire));
+        if let Some(event) = expected {
+            assert_eq!(item.unwrap(), event);
+        } else {
+            let error = item.unwrap_err();
+            let utf8 = error.downcast_ref::<std::string::FromUtf8Error>().unwrap();
+            assert_eq!(utf8.as_bytes(), b"data: \xff");
+        }
+        assert!(events.next().await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn yields_for_empty_chunks_and_large_coalesced_input() {
+    let empty = std::iter::repeat_n(b"".as_slice(), DECODE_BUDGET / MIN_DECODE_COST);
+    let mut bytes = vec![b'\n'];
+    bytes.extend(std::iter::repeat_n(b':', DECODE_BUDGET));
+    bytes.extend_from_slice(b"\r\ndata: second\n\n");
+    let chunks = std::iter::once(b"data: ready\n\ndata: first\r".as_slice())
+        .chain(empty)
+        .chain([bytes.as_slice()])
+        .map(Ok);
+    let mut events = sse_events(stream::iter(chunks));
+    assert!(matches!(
+        futures::poll!(events.next()),
+        Poll::Ready(Some(Ok(SseEvent::Data(value)))) if value == "ready"
+    ));
+    assert!(futures::poll!(events.next()).is_pending());
+    assert!(futures::poll!(events.next()).is_pending());
+    assert_eq!(
+        events.next().await.unwrap().unwrap(),
+        SseEvent::Data("first\nsecond".into())
+    );
+    assert!(events.next().await.is_none());
 }
 
 #[tokio::test]
@@ -189,53 +237,38 @@ async fn coalesced_and_fragmented_short_lines_emit_the_same_events() {
     expected.push(SseEvent::Data(String::from("café")));
 
     for chunk_size in [1, 7, payload.len()] {
-        let (tx, mut rx) = mpsc::channel(expected.len());
-        let chunks = payload
-            .as_bytes()
-            .chunks(chunk_size)
-            .map(|chunk| Ok::<_, reqwest::Error>(chunk.to_vec()));
-        forward_sse_events(stream::iter(chunks), tx).await;
-
-        let mut actual = Vec::new();
-        while let Some(event) = rx.recv().await {
-            actual.push(event.unwrap());
-        }
+        let actual = collect_chunks(payload.as_bytes(), chunk_size)
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
         assert_eq!(actual, expected, "chunk size {chunk_size}");
     }
 }
 
 #[tokio::test]
 async fn emits_done_and_stops_without_waiting_for_transport_eof() {
-    let (tx, mut rx) = mpsc::channel(4);
-    let source = stream::iter(vec![Ok::<Vec<u8>, reqwest::Error>(
-        b"data: [DONE]\n\n".to_vec(),
-    )])
-    .chain(stream::pending());
-
-    kraai_test_support::hang_guard(forward_sse_events(source, tx))
-        .await
-        .unwrap();
-
-    assert!(matches!(rx.recv().await, Some(Ok(SseEvent::Done))));
-    assert!(rx.recv().await.is_none());
+    let source = stream::iter([Ok(b"data: [DONE]\n\n".as_slice())]).chain(stream::pending());
+    let mut events = sse_events(source);
+    let done = kraai_test_support::hang_guard(events.next()).await.unwrap();
+    assert!(matches!(done, Some(Ok(SseEvent::Done))));
+    assert!(matches!(futures::poll!(events.next()), Poll::Ready(None)));
 }
 
 #[tokio::test]
 async fn rejects_oversized_sse_lines() {
-    let (tx, mut rx) = mpsc::channel(4);
     let mut line = b"data: ".to_vec();
     line.extend(std::iter::repeat_n(b'x', MAX_SSE_EVENT_BYTES + 1));
 
-    forward_sse_events(stream::iter(vec![Ok::<_, reqwest::Error>(line)]), tx).await;
-
-    let error = rx.recv().await.expect("missing error");
+    let mut events = sse_events(stream::iter([Ok(bytes::Bytes::from(line))]));
+    let error = events.next().await.expect("missing error");
     assert!(
         error
             .expect_err("oversized line should fail")
             .to_string()
             .contains("SSE line exceeds")
     );
-    assert!(rx.recv().await.is_none());
+    assert!(events.next().await.is_none());
 }
 
 #[tokio::test]

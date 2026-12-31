@@ -143,54 +143,8 @@ fn latencies(mut samples: Vec<u128>) -> Value {
     })
 }
 
-#[cfg(target_os = "linux")]
 fn resources(pid: u32) -> Result<Value> {
-    use color_eyre::eyre::OptionExt;
-
-    fn field(data: &str, name: &str) -> Result<u64> {
-        Ok(data
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .and_then(|value| value.split_whitespace().next())
-            .ok_or_eyre("Missing process measurement")?
-            .parse()?)
-    }
-
-    let process = std::path::PathBuf::from(format!("/proc/{pid}"));
-    let status = fs::read_to_string(process.join("status"))?;
-    ensure!(
-        field(&status, "PPid:")? == u64::from(std::process::id()),
-        "Unexpected server parent"
-    );
-    let fds = fs::read_dir(process.join("fd"))?
-        .try_fold(0_usize, |count, entry| entry.map(|_| count + 1))?;
-    let mut result = json!({
-        "threads":field(&status, "Threads:")?, "fds":fds,
-        "rss_kib":field(&status, "VmRSS:")?, "pss_kib":null, "private_kib":null,
-    });
-    match fs::read_to_string(process.join("smaps_rollup")) {
-        Ok(data) => {
-            result["rss_kib"] = field(&data, "Rss:")?.into();
-            result["pss_kib"] = field(&data, "Pss:")?.into();
-            result["private_kib"] =
-                (field(&data, "Private_Clean:")? + field(&data, "Private_Dirty:")?).into();
-        }
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
-            ) =>
-        {
-            result["smaps_rollup_error"] = error.to_string().into();
-        }
-        Err(error) => return Err(error.into()),
-    }
-    Ok(result)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn resources(_pid: u32) -> Result<Value> {
-    Ok(Value::Null)
+    fixtures::resources(pid, std::process::id())
 }
 
 #[tokio::test]

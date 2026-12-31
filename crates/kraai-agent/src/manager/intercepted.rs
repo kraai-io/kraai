@@ -56,7 +56,7 @@ impl AgentManager {
         if messages.is_empty() && session.tip_id.is_none() {
             return Ok(None);
         }
-        let selected_profile = Arc::new(self.resolve_selected_profile(&session)?);
+        let selected_profile = self.resolve_selected_profile(&session)?;
         self.persist_turn_model(&session, &selection).await?;
         if self.session_has_active_stream(session_id).await {
             return Ok(None);
@@ -64,14 +64,13 @@ impl AgentManager {
         let (previous_state, profile, workspace_dir) =
             self.with_runtime_state(session_id, &session.workspace_dir, |state| {
                 let previous_state = state.clone();
-                if state.active_turn.is_none() {
-                    state.promote_pending_workspace_dir();
-                }
-                let profile = state.active_turn_profile_or_start(selected_profile);
-                state.last_model = Some(selection.model_id.clone());
-                state.last_provider = Some(selection.provider_id.clone());
-                state.last_options = selection.options.clone();
-                (previous_state, profile, state.active_workspace_dir.clone())
+                state.last_selection = Some(selection.clone());
+                let turn = state.turn_or_start(selected_profile, &session.workspace_dir);
+                (
+                    previous_state,
+                    turn.profile.clone(),
+                    turn.workspace_dir.clone(),
+                )
             });
 
         let result = self
@@ -87,7 +86,9 @@ impl AgentManager {
         if result.is_ok() {
             *lock(&self.last_used_profile_id) = Some(profile.id.clone());
         } else {
-            lock(&self.session_states).insert(session_id.clone(), previous_state);
+            let mut states = lock(&self.session_states);
+            states.live.insert(session_id.clone(), previous_state);
+            states.release_empty(session_id);
         }
         result.map(Some)
     }

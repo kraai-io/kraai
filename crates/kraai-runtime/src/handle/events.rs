@@ -125,6 +125,26 @@ struct EventState {
 }
 
 impl EventState {
+    fn apply_timer_update(
+        &mut self,
+        session_id: &SessionId,
+        update: fn(&mut crate::TurnTimer, std::time::Instant),
+    ) -> (crate::TurnTimer, bool) {
+        let stored = self.timers.get_mut(session_id);
+        let previous = stored.as_deref().copied().unwrap_or_default();
+        let mut timer = previous;
+        update(&mut timer, std::time::Instant::now());
+        if timer == previous {
+            return (timer, false);
+        }
+        if let Some(stored) = stored {
+            *stored = timer;
+        } else {
+            self.timers.insert(session_id.clone(), timer);
+        }
+        (timer, true)
+    }
+
     fn session_changed(&mut self, session: &SessionId, subscribed: bool) {
         let Some(changed) = &self.interest_changed else {
             return;
@@ -198,18 +218,13 @@ impl RuntimeEventSender {
         };
         if let Some(update) = update
             && let Some(session_id) = event.session_id()
+            && let (timer, true) = state.apply_timer_update(session_id, update)
         {
-            let now = std::time::Instant::now();
-            let timer = state.timers.entry(session_id.clone()).or_default();
-            let previous = *timer;
-            update(timer, now);
-            if *timer != previous {
-                let timing = Event::TurnTimingChanged {
-                    session_id: session_id.clone(),
-                    timer: *timer,
-                };
-                Self::publish(&mut state, timing);
-            }
+            let timing = Event::TurnTimingChanged {
+                session_id: session_id.clone(),
+                timer,
+            };
+            Self::publish(&mut state, timing);
         }
         Self::publish(&mut state, event);
         drop(state);
@@ -416,12 +431,10 @@ impl RuntimeEventSender {
         update: fn(&mut crate::TurnTimer, std::time::Instant),
     ) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let timer = state.timers.entry(session_id.clone()).or_default();
-        let now = std::time::Instant::now();
-        update(timer, now);
+        let (timer, _) = state.apply_timer_update(session_id, update);
         let event = Event::TurnTimingChanged {
             session_id: session_id.clone(),
-            timer: *timer,
+            timer,
         };
         Self::publish(&mut state, event);
         drop(state);

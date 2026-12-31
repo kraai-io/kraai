@@ -3,25 +3,26 @@ use super::*;
 #[test]
 fn redraws_do_not_restart_blink_but_input_does() {
     let start = Instant::now();
-    let mut cursor = CursorBlink::new(start);
+    let mut cursor = CursorBlink::default();
+    assert!(!cursor.update(start, false, true));
     for millis in 0..500 {
-        assert!(!cursor.update(start + Duration::from_millis(millis), false));
-        assert!(cursor.visible);
+        assert!(!cursor.update(start + Duration::from_millis(millis), false, true));
+        assert!(!cursor.hidden);
     }
-    assert!(cursor.update(start + Duration::from_millis(500), false));
-    assert!(!cursor.visible);
-    assert!(!cursor.update(start + Duration::from_millis(700), false));
+    assert!(cursor.update(start + Duration::from_millis(500), false, true));
+    assert!(cursor.hidden);
+    assert!(!cursor.update(start + Duration::from_millis(700), false, true));
     assert_eq!(
         cursor.timeout(start + Duration::from_millis(700)),
-        Duration::from_millis(300)
+        Some(Duration::from_millis(300))
     );
-    assert!(cursor.update(start + Duration::from_millis(750), true));
-    assert!(cursor.visible);
-    assert!(!cursor.update(start + Duration::from_millis(1000), false));
-    assert!(cursor.update(start + Duration::from_millis(1250), false));
-    assert!(!cursor.visible);
-    assert!(cursor.update(start + Duration::from_millis(1750), false));
-    assert!(cursor.visible);
+    assert!(cursor.update(start + Duration::from_millis(750), true, true));
+    assert!(!cursor.hidden);
+    assert!(!cursor.update(start + Duration::from_millis(1000), false, true));
+    assert!(cursor.update(start + Duration::from_millis(1250), false, true));
+    assert!(cursor.hidden);
+    assert!(cursor.update(start + Duration::from_millis(1750), false, true));
+    assert!(!cursor.hidden);
 }
 
 #[test]
@@ -50,16 +51,17 @@ fn blink_writes_only_cursor_commands() {
     )
     .expect("fixed viewport");
     let start = Instant::now();
-    let mut cursor = CursorBlink::new(start);
+    let mut cursor = CursorBlink::default();
+    assert!(!cursor.update(start, false, true));
     assert!(cursor.show(&mut terminal).is_ok());
     assert!(output.0.borrow().is_empty());
 
     cursor.position = Some(Position::new(4, 20));
-    cursor.update(start + Duration::from_millis(500), false);
+    cursor.update(start + Duration::from_millis(500), false, true);
     assert!(cursor.show(&mut terminal).is_ok());
     assert_eq!(output.0.take(), b"\x1b[?25l");
 
-    cursor.update(start + Duration::from_millis(1000), false);
+    cursor.update(start + Duration::from_millis(1000), false, true);
     assert!(cursor.show(&mut terminal).is_ok());
     assert_eq!(output.0.take(), b"\x1b[21;5H\x1b[?25h");
 }

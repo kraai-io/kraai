@@ -8,6 +8,7 @@ pub const PROFILE: &str = "coding";
 pub const ACP_COMMAND: &str = "acp";
 pub const TERMINAL_COMMAND: &str = "terminal";
 pub const SHARED_SERVER_ENV: &str = "KRAAI_PERF_SHARED_SERVER";
+pub const GLIBC_SOCKET_ENV: &str = "KRAAI_PERF_GLIBC_SOCKET";
 pub const WRITES_ENV: &str = "KRAAI_PERF_WRITES";
 pub const MODEL_CATALOG: &[u8] = br#"{"openai":{"models":{}}}"#;
 

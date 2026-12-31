@@ -2,6 +2,47 @@ use super::super::*;
 use super::common::{cleanup_dir, open_persistence, test_manager};
 
 #[tokio::test]
+async fn unused_sessions_keep_only_their_ids_until_deleted() {
+    use kraai_execution_types::{DomainError, DomainErrorKind};
+
+    let (manager, data_dir) = test_manager().await;
+    let source = manager.create_session().await.unwrap();
+    manager
+        .add_message(&source, ChatRole::User, "question".into(), None)
+        .await
+        .unwrap();
+    let fork = manager
+        .fork_session(&source, data_dir.clone())
+        .await
+        .unwrap();
+    let script_error = |id: &SessionId| {
+        manager
+            .script_turn_context(id)
+            .unwrap_err()
+            .domain()
+            .map(DomainError::kind)
+    };
+    assert_eq!(script_error(&source), Some(DomainErrorKind::Conflict));
+    assert_eq!(script_error(&fork), Some(DomainErrorKind::Conflict));
+    assert!(lock(&manager.session_states).live.is_empty());
+
+    *lock(&manager.session_states) = SessionStates::default();
+    assert_eq!(script_error(&source), Some(DomainErrorKind::NotFound));
+    assert!(manager.prepare_session(&source).await.unwrap());
+    assert_eq!(
+        manager.get_workspace_dir_state(&fork).await.unwrap(),
+        Some((data_dir.clone(), false))
+    );
+    assert_eq!(script_error(&source), Some(DomainErrorKind::Conflict));
+    assert_eq!(script_error(&fork), Some(DomainErrorKind::Conflict));
+    assert!(lock(&manager.session_states).live.is_empty());
+
+    manager.delete_session(&fork).await.unwrap();
+    assert_eq!(script_error(&fork), Some(DomainErrorKind::NotFound));
+    cleanup_dir(data_dir).await;
+}
+
+#[tokio::test]
 async fn a_foreign_workspace_change_refreshes_cached_state_before_the_next_turn() {
     let (manager, data_dir) = test_manager().await;
     let session_id = manager.create_session().await.unwrap();
@@ -21,6 +62,7 @@ async fn a_foreign_workspace_change_refreshes_cached_state_before_the_next_turn(
         manager.get_workspace_dir_state(&session_id).await.unwrap(),
         Some((workspace.clone(), false))
     );
+    assert!(lock(&manager.session_states).live.is_empty());
     manager
         .prepare_start_stream(
             &session_id,
@@ -105,7 +147,7 @@ async fn restored_session_supplies_script_workspace_independently_of_executable(
         .create_session_with(Some(workspace.clone()), None)
         .await
         .unwrap();
-    lock(&manager.session_states).clear();
+    lock(&manager.session_states).remove(&session_id);
     assert!(manager.prepare_session(&session_id).await.unwrap());
     manager
         .prepare_start_stream(

@@ -16,6 +16,7 @@ use crate::Event;
 use crate::runtime::model_lists::{MANUAL_MAX_AGE, MAX_AGE, Refetch, SyncRequest, unix_millis};
 
 mod concurrency;
+mod scheduling;
 
 const STALE: i64 = 11 * 60 * 1000;
 
@@ -136,6 +137,7 @@ struct Upstream {
     failing: Arc<AtomicBool>,
     gate: Arc<tokio::sync::Mutex<()>>,
     alternate_source: Arc<AtomicBool>,
+    unlisted: Arc<AtomicBool>,
 }
 
 struct ListedProvider {
@@ -171,7 +173,9 @@ impl Provider for ListedProvider {
     }
 
     fn model_list_source(&self) -> Option<String> {
-        if self.upstream.alternate_source.load(Ordering::SeqCst) {
+        if self.upstream.unlisted.load(Ordering::SeqCst) {
+            None
+        } else if self.upstream.alternate_source.load(Ordering::SeqCst) {
             Some("https://alternate.test".into())
         } else {
             Some("https://models.test".into())
