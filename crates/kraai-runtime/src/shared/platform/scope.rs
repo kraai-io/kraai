@@ -15,7 +15,7 @@ pub(super) fn command(program: &Path, root: &Path, oom_policy: Option<&str>) -> 
         "--collect",
         "--no-ask-password",
     ]);
-    if let Some(policy @ ("continue" | "stop" | "kill")) = oom_policy {
+    if let Some(policy) = oom_policy {
         command.arg(format!("--property=OOMPolicy={policy}"));
     }
     if [program, root]
@@ -35,32 +35,44 @@ pub(super) async fn prepare() -> Option<Launcher> {
     if !group.contains(&manager) || !group.ends_with(".scope") {
         return None;
     }
-    let path = Path::new("/sys/fs/cgroup").join(group);
+    prepare_scope(&Path::new("/sys/fs/cgroup").join(group), property).await
+}
+
+async fn prepare_scope(
+    path: &Path,
+    lookup: impl AsyncFn(&str, Option<&str>) -> Option<String>,
+) -> Option<Launcher> {
     if !path.join("cgroup.procs").exists() {
         return None;
     }
     for name in [
         "memory.max",
         "memory.high",
+        "memory.swap.high",
         "memory.swap.max",
+        "memory.zswap.max",
         "cpu.max",
         "io.max",
         "cpuset.cpus",
         "cpuset.mems",
     ] {
-        if limit(&path, name).ok()?.is_some() {
+        if limit(path, name).ok()?.is_some() {
             return None;
         }
     }
     let unit = path.file_name()?.to_str()?;
-    if let Some(tasks) = limit(&path, "pids.max").ok()?
-        && tasks != property("DefaultTasksMax", None).await?
+    if let Some(tasks) = limit(path, "pids.max").ok()?
+        && tasks != lookup("DefaultTasksMax", None).await?
     {
         return None;
     }
-    Some(Launcher::Scoped {
-        oom_policy: property("OOMPolicy", Some(unit)).await,
-    })
+    let policy = lookup("OOMPolicy", Some(unit)).await?;
+    let oom_policy = match policy.as_str() {
+        "" => None,
+        "continue" | "stop" | "kill" => Some(policy),
+        _ => return None,
+    };
+    Some(Launcher::Scoped { oom_policy })
 }
 
 fn limit(path: &Path, name: &str) -> io::Result<Option<String>> {
