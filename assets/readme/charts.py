@@ -20,7 +20,6 @@ OUTPUT = Path(__file__).parent
 DOCS = ROOT / "docs"
 LOGOS = {
     "kraai": ROOT / "assets" / "brand" / "svg" / "kraai-symbol-currentColor.svg",
-    "kraai-no-open-file-tool": ROOT / "assets" / "brand" / "svg" / "kraai-symbol-currentColor.svg",
     "codex": OUTPUT / "logos" / "codex.svg",
     "claude": OUTPUT / "logos" / "claude.svg",
     "pi": OUTPUT / "logos" / "pi.svg",
@@ -176,7 +175,7 @@ def render(figure: Figure, theme: dict) -> str:
         )
         for b, bar in enumerate(panel.bars):
             y = top + BARS_TOP + b * BAR_STEP
-            kraai = is_kraai(bar.tool)
+            kraai = bar.tool == "kraai"
             name_color = theme["text"] if kraai else theme["muted"]
             parts.append(
                 f'<use href="#logo-{bar.tool}" x="{x:.1f}" y="{y - LOGO + 5:.1f}" '
@@ -218,11 +217,6 @@ def render(figure: Figure, theme: dict) -> str:
 
 
 TOOL_NAMES = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
-KRAAI_VARIANTS = {"kraai-no-open-file-tool": "Kraai, no open-file tool"}
-
-
-def is_kraai(tool: str) -> bool:
-    return tool == "kraai" or tool in KRAAI_VARIANTS
 
 
 def runs(data: dict, tools: list[str]) -> dict[str, list[dict]]:
@@ -233,14 +227,12 @@ def mean(values: list[float]) -> float:
     return sum(values) / len(values)
 
 
-def reduction_panel(
-    values: dict[str, float], caption: str, plain_caption: str, label, lead: str = "kraai"
-) -> Panel:
-    closest = min(value for tool, value in values.items() if not is_kraai(tool))
+def reduction_panel(values: dict[str, float], caption: str, plain_caption: str, label) -> Panel:
+    closest = min(value for tool, value in values.items() if tool != "kraai")
     bars = [Bar(tool, value, label(value)) for tool, value in values.items()]
-    if values[lead] >= closest:
-        return Panel(label(values[lead]), plain_caption, bars)
-    return Panel(f"{100 * (1 - values[lead] / closest):.0f}%", caption, bars)
+    if values["kraai"] >= closest:
+        return Panel(label(values["kraai"]), plain_caption, bars)
+    return Panel(f"{100 * (1 - values['kraai'] / closest):.0f}%", caption, bars)
 
 
 def dollars(value: float) -> str:
@@ -251,12 +243,12 @@ def tokens_label(value: float) -> str:
     return f"{value / 1e6:.2f}M" if value >= 1e6 else f"{value / 1e3:.0f}k"
 
 
-def rate_panel(values: dict[str, float], caption: str, lead: str) -> Panel:
-    closest = max(value for tool, value in values.items() if not is_kraai(tool))
+def rate_panel(values: dict[str, float], caption: str) -> Panel:
+    closest = max(value for tool, value in values.items() if tool != "kraai")
     bars = [Bar(tool, value, f"{100 * value:.0f}%") for tool, value in values.items()]
-    if values[lead] <= closest:
-        return Panel(f"{100 * values[lead]:.0f}%", caption, bars)
-    return Panel(f"+{100 * (values[lead] - closest):.0f}", f"points higher {caption}", bars)
+    if values["kraai"] <= closest:
+        return Panel(f"{100 * values['kraai']:.0f}%", caption, bars)
+    return Panel(f"+{100 * (values['kraai'] - closest):.0f}", f"points higher {caption}", bars)
 
 
 def rank_tools(metrics: list[tuple[dict[str, float], bool]]) -> list[str]:
@@ -305,16 +297,13 @@ def in_house_benchmark() -> Figure:
             (peak_context, False),
         ]
     )
-    lead = next(tool for tool in tools if is_kraai(tool))
 
     def ranked(values: dict[str, float]) -> dict[str, float]:
         return {tool: values[tool] for tool in tools}
 
-    listed = list(dict.fromkeys("Kraai" if is_kraai(tool) else TOOL_NAMES[tool] for tool in tools))
+    listed = [TOOL_NAMES[tool] for tool in tools]
     names = {
-        tool: KRAAI_VARIANTS[tool]
-        if tool in KRAAI_VARIANTS
-        else TOOL_NAMES[tool]
+        tool: TOOL_NAMES[tool]
         if tool == "kraai"
         else f"{TOOL_NAMES[tool]} {data['versions'][tool]}"
         for tool in tools
@@ -323,29 +312,26 @@ def in_house_benchmark() -> Figure:
         name="in-house-benchmark",
         title=f"{', '.join(listed[:-1])} and {listed[-1]} on {len(data['tasks'])} in-house benchmark tasks",
         panels=[
-            reduction_panel(ranked(tokens), "fewer tokens", "tokens", tokens_label, lead),
-            reduction_panel(ranked(cost), "lower estimated cost", "estimated cost", dollars, lead),
+            reduction_panel(ranked(tokens), "fewer tokens", "tokens", tokens_label),
+            reduction_panel(ranked(cost), "lower estimated cost", "estimated cost", dollars),
             reduction_panel(
                 ranked(requests),
                 "fewer requests per attempt",
                 "requests per attempt",
                 lambda value: f"{value:.1f}",
-                lead,
             ),
             reduction_panel(
                 ranked(duration),
                 "less time per attempt",
                 "time per attempt",
                 lambda value: f"{value:.0f}s",
-                lead,
             ),
-            rate_panel(ranked(cache_rate), "cache hit rate", lead),
+            rate_panel(ranked(cache_rate), "cache hit rate"),
             reduction_panel(
                 ranked(peak_context),
                 "smaller peak context",
                 "peak context",
                 lambda value: f"{value / 1e3:.1f}k",
-                lead,
             ),
         ],
         tool_names=names,

@@ -3,7 +3,6 @@
   "reasoning_effort": "medium",
   "versions": {
     "kraai": "bd75c1b2",
-    "kraai-no-open-file-tool": "bd75c1b2",
     "pi": "1.10.0"
   },
   "price_usd_per_million_tokens": {
@@ -83,78 +82,6 @@
           "peak_context_tokens": 37371,
           "duration_s": 232.4,
           "cost_usd": 0.211762
-        }
-      ],
-      "kraai-no-open-file-tool": [
-        {
-          "passed": true,
-          "tests_passed": 32,
-          "tests_failed": 0,
-          "total_tokens": 410969,
-          "uncached_input_tokens": 40687,
-          "cached_input_tokens": 358619,
-          "output_tokens": 11663,
-          "reasoning_tokens": 1126,
-          "requests": 17,
-          "peak_context_tokens": 39632,
-          "duration_s": 255.3,
-          "cost_usd": 0.233866
-        },
-        {
-          "passed": true,
-          "tests_passed": 32,
-          "tests_failed": 0,
-          "total_tokens": 641844,
-          "uncached_input_tokens": 42653,
-          "cached_input_tokens": 585499,
-          "output_tokens": 13692,
-          "reasoning_tokens": 866,
-          "requests": 24,
-          "peak_context_tokens": 41577,
-          "duration_s": 311.7,
-          "cost_usd": 0.280776
-        },
-        {
-          "passed": true,
-          "tests_passed": 32,
-          "tests_failed": 0,
-          "total_tokens": 309020,
-          "uncached_input_tokens": 35676,
-          "cached_input_tokens": 264096,
-          "output_tokens": 9248,
-          "reasoning_tokens": 647,
-          "requests": 14,
-          "peak_context_tokens": 34630,
-          "duration_s": 205.5,
-          "cost_usd": 0.190242
-        },
-        {
-          "passed": true,
-          "tests_passed": 32,
-          "tests_failed": 0,
-          "total_tokens": 387494,
-          "uncached_input_tokens": 39399,
-          "cached_input_tokens": 337469,
-          "output_tokens": 10626,
-          "reasoning_tokens": 845,
-          "requests": 16,
-          "peak_context_tokens": 38347,
-          "duration_s": 234.4,
-          "cost_usd": 0.218805
-        },
-        {
-          "passed": true,
-          "tests_passed": 32,
-          "tests_failed": 0,
-          "total_tokens": 327177,
-          "uncached_input_tokens": 33515,
-          "cached_input_tokens": 283161,
-          "output_tokens": 10501,
-          "reasoning_tokens": 1067,
-          "requests": 16,
-          "peak_context_tokens": 32463,
-          "duration_s": 237.0,
-          "cost_usd": 0.200356
         }
       ],
       "pi": [
@@ -303,78 +230,6 @@
           "cost_usd": 0.038172
         }
       ],
-      "kraai-no-open-file-tool": [
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 37011,
-          "uncached_input_tokens": 8502,
-          "cached_input_tokens": 26760,
-          "output_tokens": 1749,
-          "reasoning_tokens": 157,
-          "requests": 7,
-          "peak_context_tokens": 7469,
-          "duration_s": 43.6,
-          "cost_usd": 0.03717
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 28749,
-          "uncached_input_tokens": 7937,
-          "cached_input_tokens": 19226,
-          "output_tokens": 1586,
-          "reasoning_tokens": 134,
-          "requests": 6,
-          "peak_context_tokens": 6907,
-          "duration_s": 39.4,
-          "cost_usd": 0.033657
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 15284,
-          "uncached_input_tokens": 5686,
-          "cached_input_tokens": 7926,
-          "output_tokens": 1672,
-          "reasoning_tokens": 151,
-          "requests": 5,
-          "peak_context_tokens": 4659,
-          "duration_s": 43.1,
-          "cost_usd": 0.028885
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 25129,
-          "uncached_input_tokens": 8228,
-          "cached_input_tokens": 15320,
-          "output_tokens": 1581,
-          "reasoning_tokens": 112,
-          "requests": 5,
-          "peak_context_tokens": 7201,
-          "duration_s": 37.5,
-          "cost_usd": 0.033798
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 23394,
-          "uncached_input_tokens": 7610,
-          "cached_input_tokens": 14410,
-          "output_tokens": 1374,
-          "reasoning_tokens": 55,
-          "requests": 5,
-          "peak_context_tokens": 6583,
-          "duration_s": 34.1,
-          "cost_usd": 0.030401
-        }
-      ],
       "pi": [
         {
           "passed": true,
@@ -519,78 +374,6 @@
           "peak_context_tokens": 6203,
           "duration_s": 47.1,
           "cost_usd": 0.033261
-        }
-      ],
-      "kraai-no-open-file-tool": [
-        {
-          "passed": true,
-          "tests_passed": 7,
-          "tests_failed": 0,
-          "total_tokens": 15537,
-          "uncached_input_tokens": 5832,
-          "cached_input_tokens": 7704,
-          "output_tokens": 2001,
-          "reasoning_tokens": 176,
-          "requests": 5,
-          "peak_context_tokens": 4812,
-          "duration_s": 57.9,
-          "cost_usd": 0.032444
-        },
-        {
-          "passed": true,
-          "tests_passed": 7,
-          "tests_failed": 0,
-          "total_tokens": 18348,
-          "uncached_input_tokens": 7795,
-          "cached_input_tokens": 8820,
-          "output_tokens": 1733,
-          "reasoning_tokens": 166,
-          "requests": 4,
-          "peak_context_tokens": 6778,
-          "duration_s": 40.0,
-          "cost_usd": 0.033802
-        },
-        {
-          "passed": true,
-          "tests_passed": 7,
-          "tests_failed": 0,
-          "total_tokens": 24599,
-          "uncached_input_tokens": 8140,
-          "cached_input_tokens": 14446,
-          "output_tokens": 2013,
-          "reasoning_tokens": 141,
-          "requests": 5,
-          "peak_context_tokens": 7120,
-          "duration_s": 47.6,
-          "cost_usd": 0.037855
-        },
-        {
-          "passed": true,
-          "tests_passed": 7,
-          "tests_failed": 0,
-          "total_tokens": 15138,
-          "uncached_input_tokens": 5707,
-          "cached_input_tokens": 7520,
-          "output_tokens": 1911,
-          "reasoning_tokens": 73,
-          "requests": 5,
-          "peak_context_tokens": 4687,
-          "duration_s": 46.8,
-          "cost_usd": 0.031276
-        },
-        {
-          "passed": true,
-          "tests_passed": 7,
-          "tests_failed": 0,
-          "total_tokens": 32886,
-          "uncached_input_tokens": 8647,
-          "cached_input_tokens": 22309,
-          "output_tokens": 1930,
-          "reasoning_tokens": 122,
-          "requests": 6,
-          "peak_context_tokens": 7624,
-          "duration_s": 46.3,
-          "cost_usd": 0.038825
         }
       ],
       "pi": [
@@ -739,78 +522,6 @@
           "cost_usd": 0.037305
         }
       ],
-      "kraai-no-open-file-tool": [
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 44496,
-          "uncached_input_tokens": 10336,
-          "cached_input_tokens": 32510,
-          "output_tokens": 1650,
-          "reasoning_tokens": 91,
-          "requests": 6,
-          "peak_context_tokens": 10321,
-          "duration_s": 41.5,
-          "cost_usd": 0.040423
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 35498,
-          "uncached_input_tokens": 6448,
-          "cached_input_tokens": 27240,
-          "output_tokens": 1810,
-          "reasoning_tokens": 75,
-          "requests": 8,
-          "peak_context_tokens": 6427,
-          "duration_s": 49.0,
-          "cost_usd": 0.03372
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 20548,
-          "uncached_input_tokens": 5898,
-          "cached_input_tokens": 13162,
-          "output_tokens": 1488,
-          "reasoning_tokens": 46,
-          "requests": 6,
-          "peak_context_tokens": 5883,
-          "duration_s": 46.6,
-          "cost_usd": 0.027992
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 28919,
-          "uncached_input_tokens": 7209,
-          "cached_input_tokens": 19333,
-          "output_tokens": 2377,
-          "reasoning_tokens": 190,
-          "requests": 7,
-          "peak_context_tokens": 7191,
-          "duration_s": 55.5,
-          "cost_usd": 0.040121
-        },
-        {
-          "passed": true,
-          "tests_passed": 6,
-          "tests_failed": 0,
-          "total_tokens": 48777,
-          "uncached_input_tokens": 11382,
-          "cached_input_tokens": 35216,
-          "output_tokens": 2179,
-          "reasoning_tokens": 260,
-          "requests": 7,
-          "peak_context_tokens": 11364,
-          "duration_s": 53.5,
-          "cost_usd": 0.048076
-        }
-      ],
       "pi": [
         {
           "passed": true,
@@ -957,78 +668,6 @@
           "cost_usd": 0.048276
         }
       ],
-      "kraai-no-open-file-tool": [
-        {
-          "passed": true,
-          "tests_passed": 10,
-          "tests_failed": 0,
-          "total_tokens": 51714,
-          "uncached_input_tokens": 11017,
-          "cached_input_tokens": 38436,
-          "output_tokens": 2261,
-          "reasoning_tokens": 43,
-          "requests": 7,
-          "peak_context_tokens": 10999,
-          "duration_s": 53.5,
-          "cost_usd": 0.048488
-        },
-        {
-          "passed": true,
-          "tests_passed": 10,
-          "tests_failed": 0,
-          "total_tokens": 28938,
-          "uncached_input_tokens": 8375,
-          "cached_input_tokens": 18358,
-          "output_tokens": 2205,
-          "reasoning_tokens": 8,
-          "requests": 6,
-          "peak_context_tokens": 8360,
-          "duration_s": 52.9,
-          "cost_usd": 0.040636
-        },
-        {
-          "passed": true,
-          "tests_passed": 10,
-          "tests_failed": 0,
-          "total_tokens": 38461,
-          "uncached_input_tokens": 8406,
-          "cached_input_tokens": 27623,
-          "output_tokens": 2432,
-          "reasoning_tokens": 32,
-          "requests": 7,
-          "peak_context_tokens": 8388,
-          "duration_s": 57.9,
-          "cost_usd": 0.043894
-        },
-        {
-          "passed": true,
-          "tests_passed": 10,
-          "tests_failed": 0,
-          "total_tokens": 33083,
-          "uncached_input_tokens": 10374,
-          "cached_input_tokens": 20764,
-          "output_tokens": 1945,
-          "reasoning_tokens": 26,
-          "requests": 5,
-          "peak_context_tokens": 10362,
-          "duration_s": 46.5,
-          "cost_usd": 0.042274
-        },
-        {
-          "passed": true,
-          "tests_passed": 10,
-          "tests_failed": 0,
-          "total_tokens": 49763,
-          "uncached_input_tokens": 10148,
-          "cached_input_tokens": 37695,
-          "output_tokens": 1920,
-          "reasoning_tokens": 9,
-          "requests": 7,
-          "peak_context_tokens": 10130,
-          "duration_s": 48.2,
-          "cost_usd": 0.043265
-        }
-      ],
       "pi": [
         {
           "passed": true,
@@ -1173,78 +812,6 @@
           "peak_context_tokens": 5156,
           "duration_s": 23.4,
           "cost_usd": 0.019771
-        }
-      ],
-      "kraai-no-open-file-tool": [
-        {
-          "passed": true,
-          "tests_passed": 9,
-          "tests_failed": 0,
-          "total_tokens": 25226,
-          "uncached_input_tokens": 8966,
-          "cached_input_tokens": 15401,
-          "output_tokens": 859,
-          "reasoning_tokens": 0,
-          "requests": 5,
-          "peak_context_tokens": 7937,
-          "duration_s": 25.5,
-          "cost_usd": 0.028062
-        },
-        {
-          "passed": true,
-          "tests_passed": 9,
-          "tests_failed": 0,
-          "total_tokens": 22167,
-          "uncached_input_tokens": 10286,
-          "cached_input_tokens": 10994,
-          "output_tokens": 887,
-          "reasoning_tokens": 0,
-          "requests": 4,
-          "peak_context_tokens": 9260,
-          "duration_s": 23.6,
-          "cost_usd": 0.030541
-        },
-        {
-          "passed": true,
-          "tests_passed": 9,
-          "tests_failed": 0,
-          "total_tokens": 30798,
-          "uncached_input_tokens": 10385,
-          "cached_input_tokens": 19493,
-          "output_tokens": 920,
-          "reasoning_tokens": 0,
-          "requests": 5,
-          "peak_context_tokens": 9356,
-          "duration_s": 26.9,
-          "cost_usd": 0.031919
-        },
-        {
-          "passed": true,
-          "tests_passed": 9,
-          "tests_failed": 0,
-          "total_tokens": 11846,
-          "uncached_input_tokens": 5902,
-          "cached_input_tokens": 5178,
-          "output_tokens": 766,
-          "reasoning_tokens": 22,
-          "requests": 4,
-          "peak_context_tokens": 4876,
-          "duration_s": 20.7,
-          "cost_usd": 0.019982
-        },
-        {
-          "passed": true,
-          "tests_passed": 9,
-          "tests_failed": 0,
-          "total_tokens": 30814,
-          "uncached_input_tokens": 10401,
-          "cached_input_tokens": 19485,
-          "output_tokens": 928,
-          "reasoning_tokens": 0,
-          "requests": 5,
-          "peak_context_tokens": 9372,
-          "duration_s": 28.2,
-          "cost_usd": 0.032031
         }
       ],
       "pi": [

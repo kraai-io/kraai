@@ -104,18 +104,16 @@ miss peaks between samples.
 ## In-house benchmark
 
 Kraai and Pi on the six in-house benchmark tasks, five attempts each, both
-running `gpt-6.2-sol` at medium reasoning effort. Kraai ran with and without
-its open-file tool:
+running `gpt-6.2-sol` at medium reasoning effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/in-house-benchmark-dark.svg">
-  <img alt="Kraai and Pi on 6 in-house benchmark tasks. 2% fewer tokens: Kraai, no open-file tool at 2.81M, Pi 1.10.0 at 2.87M, Kraai at 2.74M. $2.01 estimated cost: Kraai, no open-file tool at $2.01, Pi 1.10.0 at $1.80, Kraai at $2.03. 16% fewer requests per attempt: Kraai, no open-file tool at 7.6, Pi 1.10.0 at 9.1, Kraai at 7.8. 2% less time per attempt: Kraai, no open-file tool at 77s, Pi 1.10.0 at 79s, Kraai at 74s. 85% cache hit rate: Kraai, no open-file tool at 85%, Pi 1.10.0 at 90%, Kraai at 84%. 12.7k peak context: Kraai, no open-file tool at 12.7k, Pi 1.10.0 at 9.5k, Kraai at 13.0k." src="assets/readme/in-house-benchmark-light.svg" width="900">
+  <img alt="Pi and Kraai on 6 in-house benchmark tasks. 4% fewer tokens: Pi 1.10.0 at 2.87M, Kraai at 2.74M. $2.03 estimated cost: Pi 1.10.0 at $1.80, Kraai at $2.03. 14% fewer requests per attempt: Pi 1.10.0 at 9.1, Kraai at 7.8. 6% less time per attempt: Pi 1.10.0 at 79s, Kraai at 74s. 84% cache hit rate: Pi 1.10.0 at 90%, Kraai at 84%. 13.0k peak context: Pi 1.10.0 at 9.5k, Kraai at 13.0k." src="assets/readme/in-house-benchmark-light.svg" width="900">
 </picture>
 
 Every run passed all 30 attempts. Kraai used a few percent fewer tokens than
 Pi and made fewer requests, but more of its input missed the cache, so it cost
-about 13% more. Kraai with and without the open-file tool came out even. The
-[write-up](docs/in-house-benchmark.md) has the details.
+about 13% more. The [write-up](docs/in-house-benchmark.md) has the details.
 
 ---
 
