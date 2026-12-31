@@ -36,9 +36,7 @@ class DownloadPermissionsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     shlex.split(command), ["stat", "-L", "-c", "%a", "--", str(source)]
                 )
-                self.assertEqual(
-                    kwargs, {"service": service, "user": "root", "timeout_sec": 10}
-                )
+                self.assertEqual(kwargs, {"service": service, "user": "root"})
                 return SimpleNamespace(return_code=0, stdout=f"{mode:o}\n", stderr="")
 
             env = SimpleNamespace(

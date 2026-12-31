@@ -121,18 +121,18 @@ about 13% more. Kraai with and without the open-file tool came out even. The
 
 ## Terminal-Bench 4
 
-Kraai and Codex on the same 20 Terminal-Bench 4 tasks, both running
-`gpt-6-astra` at low reasoning effort:
+Kraai and Codex on the same 50 Terminal-Bench 4.1 tasks, five trials each, both
+running `gpt-6.3-astra` at max reasoning effort:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/terminal-bench-4-dark.svg">
-  <img alt="Kraai against Codex 0.151.0 on 20 Terminal-Bench 4 tasks: 59% lower cost per trial ($1.20 vs $2.96) and 70% fewer input tokens per trial (486k vs 1.63M)." src="assets/readme/terminal-bench-4-light.svg" width="900">
+  <img alt="Kraai and Codex on 50 Terminal-Bench 4.1 tasks. 19% lower cost per trial: Kraai at $3.37, Codex 0.177.1 at $4.17. 22% lower cost per passed trial: Kraai at $4.84, Codex 0.177.1 at $6.24. 4% more trials passed: Kraai at 70%, Codex 0.177.1 at 67%. 30% fewer output tokens: Kraai at 33k, Codex 0.177.1 at 47k. 16% less uncached input: Kraai at 97k, Codex 0.177.1 at 115k. 7% less cached input: Kraai at 3.19M, Codex 0.177.1 at 3.44M." src="assets/readme/terminal-bench-4-light.svg" width="900">
 </picture>
 
-These are the 20 tasks Codex finds easiest, so they say nothing about the hard
-half of the benchmark. Kraai passed 36 of 40 trials and Codex 94 of 100, which
-is within the margin of error. The [write-up](docs/terminal-bench-4.md) has the
-details.
+Kraai was cheaper on 46 of the 50 tasks. It passed 174 of 250 trials and Codex
+167, which is within the margin of error. Token counts are means per trial.
+Codex's numbers are from its published leaderboard run. The
+[write-up](docs/terminal-bench-4.md) has the details and the 16 tasks left out.
 
 ---
 

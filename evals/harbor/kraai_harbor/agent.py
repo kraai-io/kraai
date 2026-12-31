@@ -105,6 +105,7 @@ class ProfileAgent(BaseInstalledAgent):
             ]
             logs = self.environment_logs_dir
             environment_vars = {
+                "LD_PRELOAD": "",
                 **self.spec.environment(ready["base_url"], ready["api_key"]),
                 **ready["environment"],
             }

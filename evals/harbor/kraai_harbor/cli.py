@@ -18,7 +18,6 @@ def preserve_download_permissions():
             f"stat -L -c %a -- {shlex.quote(source_dir)}",
             service=service,
             user="root",
-            timeout_sec=10,
         )
         if result.return_code != 0:
             raise RuntimeError(

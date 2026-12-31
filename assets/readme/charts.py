@@ -1,7 +1,7 @@
 """The numbers come from docs/in-house-benchmark.json, docs/terminal-bench-4.json,
 and docs/resources.json. `just resources` remeasures resources.json and runs this
-script, which also writes the resources and in-house benchmark charts' alt text
-in README.md. After a new benchmark run, update any README prose that quotes it,
+script, which also writes the charts' alt text in README.md. After a new
+benchmark run, update any README prose that quotes it,
 then run `python3 assets/readme/charts.py` from the repository root.
 
 The Codex, Claude, Pi and OpenCode logos in logos/ come from LobeHub's icon set
@@ -217,7 +217,6 @@ def render(figure: Figure, theme: dict) -> str:
     )
 
 
-TOOLS = ["kraai", "codex"]
 TOOL_NAMES = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
 KRAAI_VARIANTS = {"kraai-no-open-file-tool": "Kraai, no open-file tool"}
 
@@ -356,20 +355,41 @@ def in_house_benchmark() -> Figure:
 
 def terminal_bench() -> Figure:
     data = json.loads((DOCS / "terminal-bench-4.json").read_text(encoding="utf-8"))
-    trials = runs(data, TOOLS)
-    cost = {tool: mean([run["cost_usd"] for run in trials[tool]]) for tool in TOOLS}
-    tokens = {
-        tool: mean([run["uncached_input_tokens"] + run["cached_input_tokens"] for run in trials[tool]])
-        for tool in TOOLS
+    tasks = data["tasks"].values()
+    kraai = runs(data, ["kraai"])["kraai"]
+    trials = {"kraai": len(kraai), "codex": sum(task["codex"]["trials"] for task in tasks)}
+    passed = {
+        "kraai": sum(run["passed"] for run in kraai),
+        "codex": sum(task["codex"]["passed"] for task in tasks),
     }
+
+    def per_trial(metric: str) -> dict[str, float]:
+        codex = sum(task["codex"][f"mean_{metric}"] * task["codex"]["trials"] for task in tasks)
+        return {"kraai": mean([run[metric] for run in kraai]), "codex": codex / trials["codex"]}
+
+    cost = per_trial("cost_usd")
+    cost_per_pass = {tool: cost[tool] * trials[tool] / passed[tool] for tool in trials}
+    pass_rate = {tool: passed[tool] / trials[tool] for tool in trials}
+    pass_difference = pass_rate["kraai"] / pass_rate["codex"] - 1
     return Figure(
         name="terminal-bench-4",
-        title=f"Kraai and Codex on {len(data['tasks'])} Terminal-Bench 4 tasks",
+        title=f"Kraai and Codex on {len(tasks)} Terminal-Bench 4.1 tasks",
         panels=[
             reduction_panel(cost, "lower cost per trial", "cost per trial", dollars),
-            reduction_panel(tokens, "fewer input tokens", "input tokens", tokens_label),
+            reduction_panel(cost_per_pass, "lower cost per passed trial", "cost per passed trial", dollars),
+            Panel(
+                f"{100 * abs(pass_difference):.0f}%",
+                f"{'more' if pass_difference >= 0 else 'fewer'} trials passed",
+                [Bar(tool, rate, f"{100 * rate:.0f}%") for tool, rate in pass_rate.items()],
+            ),
+            reduction_panel(per_trial("output_tokens"), "fewer output tokens", "output tokens", tokens_label),
+            reduction_panel(
+                per_trial("uncached_input_tokens"), "less uncached input", "uncached input", tokens_label
+            ),
+            reduction_panel(per_trial("cached_input_tokens"), "less cached input", "cached input", tokens_label),
         ],
         tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
+        columns=3,
     )
 
 
@@ -458,9 +478,8 @@ def main() -> None:
             path = OUTPUT / f"{figure.name}-{mode}.svg"
             path.write_text(render(figure, theme), encoding="utf-8")
             print(path.relative_to(ROOT))
-    write_readme_alt(figures[0])
-    write_readme_alt(figures[1])
-    write_readme_alt(figures[3])
+    for figure in figures:
+        write_readme_alt(figure)
 
 
 if __name__ == "__main__":

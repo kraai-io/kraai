@@ -136,6 +136,7 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             runtime["env"],
             {
+                "LD_PRELOAD": "",
                 "AGENT_KEY": "ephemeral",
                 "AGENT_URL": "http://proxy/v1 {model}",
                 "TOKEN": "ephemeral",
