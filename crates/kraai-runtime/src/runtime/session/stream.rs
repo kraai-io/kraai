@@ -27,6 +27,7 @@ pub(crate) enum StreamEvent {
         item_id: String,
         delta: String,
     },
+    ReasoningDropped(Vec<u64>),
     Usage {
         usage: TokenUsage,
         request_digest: u64,
@@ -382,6 +383,11 @@ pub(in crate::runtime) async fn apply_stream_event(
             });
             None
         }
+        StreamEvent::ReasoningDropped(reasoning) => agent
+            .record_dropped_reasoning(message_id, reasoning)
+            .await
+            .err()
+            .map(|error| format!("{error:#}")),
         StreamEvent::Usage {
             usage,
             request_digest,

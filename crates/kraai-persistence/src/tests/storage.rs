@@ -341,6 +341,7 @@ async fn last_used_model_survives_reopening_and_messages_without_generation() {
             )]),
             max_context: None,
             usage: None,
+            dropped_reasoning: Vec::new(),
             request_digest: None,
         });
         persistence
@@ -581,6 +582,7 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
         options: Default::default(),
         max_context: None,
         usage: None,
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     });
     let mut message = persistence
@@ -607,6 +609,9 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
             },
             request_digest: Some(7),
         },
+        StreamDelta::ReasoningDropped {
+            reasoning: vec![3, 4],
+        },
     ];
     for delta in &deltas {
         delta.apply(&mut message).unwrap();
@@ -631,6 +636,10 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
     let generation = replayed.generation.expect("replayed generation");
     assert_eq!(generation.usage.map(|usage| usage.input_tokens), Some(10));
     assert_eq!(generation.request_digest, Some(7));
+    assert_eq!(generation.dropped_reasoning, [3, 4]);
+    StreamDelta::Reset.apply(&mut message).unwrap();
+    let reset = message.generation.as_ref().unwrap();
+    assert!(reset.dropped_reasoning.is_empty());
 
     message.content = ConversationItem::Assistant {
         items: vec![AssistantItem::Text {

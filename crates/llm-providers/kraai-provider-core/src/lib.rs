@@ -35,6 +35,8 @@ mod pricing;
 pub use pricing::{PriceQuote, Pricing, ProviderPricingCatalog, ProviderPricingPolicy};
 mod provider;
 mod rate_limit;
+mod reasoning_id;
+pub use reasoning_id::reasoning_id;
 mod registry;
 mod request_body;
 mod request_context;

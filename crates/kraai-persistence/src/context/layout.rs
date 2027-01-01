@@ -17,6 +17,9 @@ pub struct RequestLayout {
     pub estimated_tokens: usize,
     #[serde(default)]
     pub observed: bool,
+    /// Unix time in seconds.
+    #[serde(default)]
+    pub sent_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +55,8 @@ pub struct CacheObservation {
     pub writes: bool,
     #[serde(default)]
     pub tokens_permille: Option<u32>,
+    #[serde(default)]
+    pub lifetime_secs: Option<u32>,
 }
 
 impl CacheObservation {
@@ -70,6 +75,15 @@ impl CacheObservation {
             });
         }
         self.writes |= usage.cache_write_tokens > 0;
+        self.lifetime_secs = usage.cache_lifetime_secs.or(self.lifetime_secs);
+    }
+
+    /// Whether the provider has dropped what the request `layout` describes left in its cache.
+    /// Never true when the provider does not report how long it keeps entries.
+    pub fn expired(&self, layout: &RequestLayout, now: u64) -> bool {
+        self.lifetime_secs
+            .zip(layout.sent_at)
+            .is_some_and(|(lifetime, sent_at)| now.saturating_sub(sent_at) > u64::from(lifetime))
     }
 }
 

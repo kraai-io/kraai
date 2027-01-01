@@ -18,6 +18,7 @@ fn save(connection: &Connection, id: &str, status: MessageStatus) {
             options: Default::default(),
             max_context: None,
             usage: None,
+            dropped_reasoning: Vec::new(),
             request_digest: None,
         }),
     };

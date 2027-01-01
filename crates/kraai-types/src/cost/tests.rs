@@ -16,6 +16,7 @@ fn prices_each_token_category_once() {
         cache_read_tokens: 40,
         cache_write_tokens: 30,
         total_tokens: 200,
+        cache_lifetime_secs: None,
         cost: None,
     };
     assert_eq!(rates.estimate(&usage), Some(Usd(550_000)));

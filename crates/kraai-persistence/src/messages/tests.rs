@@ -34,6 +34,7 @@ async fn start(path: &Path) -> (Persistence, Message) {
                 options: Default::default(),
                 max_context: None,
                 usage: None,
+                dropped_reasoning: Vec::new(),
                 request_digest: None,
             }),
             title_if_first_message: None,

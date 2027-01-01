@@ -68,7 +68,12 @@ impl AgentManager {
         let layout = kraai_persistence::ModelLayout {
             provider_id: provider_id.clone(),
             model_id: model_id.clone(),
-            layout: crate::context_plan::request_layout(request, items, saved.latest.clone()),
+            layout: crate::context_plan::request_layout(
+                request,
+                items,
+                saved.latest.clone(),
+                current_unix_timestamp(),
+            ),
         };
         match self
             .context_state_store
@@ -134,6 +139,18 @@ impl AgentManager {
             self.usage_store.save(&session_id, request).await?;
         }
         Ok(Some(request))
+    }
+
+    pub async fn record_dropped_reasoning(
+        &self,
+        message_id: &MessageId,
+        reasoning: Vec<u64>,
+    ) -> AgentResult<()> {
+        let streaming = self.streaming_messages.read().await;
+        if let Some(mut state) = streaming.lock(message_id) {
+            state.record(kraai_persistence::StreamDelta::ReasoningDropped { reasoning })?;
+        }
+        Ok(())
     }
 
     /// `request_digest` is what [`Self::record_request_sent`] returned for the request that

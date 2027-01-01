@@ -265,14 +265,15 @@ impl ProviderManager {
         }
     }
 
-    pub fn reasoning_is_opaque(
+    pub fn opaque_reasoning(
         &self,
         provider_id: &ProviderId,
         payload: &serde_json::Value,
-    ) -> bool {
+    ) -> Option<u64> {
         self.providers
-            .get(provider_id)
-            .is_some_and(|provider| provider.client.reasoning_is_opaque(payload))
+            .get(provider_id)?
+            .client
+            .opaque_reasoning(payload)
     }
 
     /// Makes compaction for this model use the built-in summarizer for the rest of the run.

@@ -66,6 +66,7 @@ pub(super) fn normalize_usage(
         reasoning_tokens,
         cache_read_tokens,
         cache_write_tokens,
+        cache_lifetime_secs: None,
         cost,
     })
 }

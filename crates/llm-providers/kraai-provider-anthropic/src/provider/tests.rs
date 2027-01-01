@@ -294,8 +294,16 @@ async fn thinking_the_api_dropped_is_left_out_until_what_precedes_it_changes() {
     .into_iter()
     .chain(history.clone())
     .collect::<Vec<_>>();
-    for messages in [history.clone(), history, other_profile] {
-        provider
+    let ids = |signatures: [&str; 2]| signatures.map(kraai_provider_core::reasoning_id).to_vec();
+    for (messages, dropped) in [
+        (history.clone(), Some(ids(["stale", "kept"]))),
+        (
+            history,
+            Some(vec![kraai_provider_core::reasoning_id("stale")]),
+        ),
+        (other_profile, None),
+    ] {
+        let events = provider
             .generate_reply_stream(
                 &ModelId::new("claude-a"),
                 request(messages),
@@ -306,6 +314,13 @@ async fn thinking_the_api_dropped_is_left_out_until_what_precedes_it_changes() {
             .try_collect::<Vec<_>>()
             .await
             .unwrap();
+        let reported = events.into_iter().find_map(|event| {
+            let kraai_provider_core::ProviderStreamEvent::ReasoningDropped(ids) = event else {
+                return None;
+            };
+            Some(ids)
+        });
+        assert_eq!(reported, dropped);
     }
     let requests = server.await.unwrap().unwrap();
     let [first, later, changed] = requests.as_slice() else {

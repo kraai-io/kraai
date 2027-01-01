@@ -223,13 +223,23 @@ fn thinking_drops_record_only_prefix_mismatches_at_sent_paths() {
     let stale = StaleThinking::default();
     let mut body = thinking_body("A");
     let kept = thinking_blocks(&body).pop().unwrap().2;
-    let drops = ThinkingDrops::new(&body, stale.clone());
-    drops.record(Some(&json!([
+    let drops = ThinkingDrops::new(&body, vec![7], stale.clone());
+    let ids = drops.record(Some(&json!([
         {"type":"thinking_dropped","path":"messages.1.content.0","reason":"prefix_binding_mismatch"},
         {"type":"thinking_dropped","path":"messages.2.content.0","reason":"prefix_binding_mismatch"},
         {"type":"thinking_dropped","path":"messages.2.content.1","reason":"model_binding_mismatch"},
-        {"type":"thinking_dropped","path":"messages.9.content.0","reason":"prefix_binding_mismatch"}
+        {"type":"thinking_dropped","path":"messages.9.content.0","reason":"prefix_binding_mismatch"},
+        {"type":"thinking_mismatch_allowed","path":"messages.1.content.0","reason":"prefix_binding_mismatch"}
     ])));
+    assert_eq!(
+        ids,
+        [
+            7,
+            reasoning_id("sig"),
+            reasoning_id("x"),
+            reasoning_id("kept")
+        ]
+    );
     stale.remove_from(&mut body);
     assert_eq!(
         body,
@@ -253,9 +263,9 @@ fn thinking_drops_record_only_prefix_mismatches_at_sent_paths() {
 fn reject_all_strips_the_retry_and_suppresses_replays_with_the_same_prefix() {
     let stale = StaleThinking::default();
     let mut retry = thinking_body("A");
-    assert!(stale.reject_all(&mut retry));
+    assert!(!stale.reject_all(&mut retry).is_empty());
     assert!(thinking_blocks(&retry).is_empty());
-    assert!(!stale.reject_all(&mut retry));
+    assert!(stale.reject_all(&mut retry).is_empty());
     let mut again = thinking_body("A");
     stale.remove_from(&mut again);
     assert_eq!(again, retry);
@@ -276,7 +286,7 @@ fn reject_all_strips_oversized_batches_but_remembers_only_the_latest_distinct_bl
 
     let stale = StaleThinking::default();
     let mut retry = body((0..STALE_THINKING_CAPACITY).chain([0, STALE_THINKING_CAPACITY]));
-    assert!(stale.reject_all(&mut retry));
+    assert!(!stale.reject_all(&mut retry).is_empty());
     assert_eq!(retry, json!({"messages":[]}));
     {
         let cache = stale.0.read().unwrap();
@@ -290,18 +300,14 @@ fn reject_all_strips_oversized_batches_but_remembers_only_the_latest_distinct_bl
 
 #[test]
 fn signed_and_redacted_thinking_is_opaque() {
-    assert!(reasoning_is_opaque(
-        &json!({"type":"thinking","thinking":"","signature":"sig"})
-    ));
-    assert!(reasoning_is_opaque(
-        &json!({"type":"redacted_thinking","data":"x"})
-    ));
-    assert!(!reasoning_is_opaque(
-        &json!({"type":"thinking","thinking":"Plan"})
-    ));
-    assert!(!reasoning_is_opaque(
-        &json!({"type":"thinking","thinking":"Plan","signature":""})
-    ));
+    assert!(
+        opaque_reasoning(&json!({"type":"thinking","thinking":"","signature":"sig"})).is_some()
+    );
+    assert!(opaque_reasoning(&json!({"type":"redacted_thinking","data":"x"})).is_some());
+    assert!(opaque_reasoning(&json!({"type":"thinking","thinking":"Plan"})).is_none());
+    assert!(
+        opaque_reasoning(&json!({"type":"thinking","thinking":"Plan","signature":""})).is_none()
+    );
 }
 
 #[tokio::test]

@@ -306,6 +306,7 @@ async fn a_long_session_reports_usage_from_messages_its_snapshot_leaves_out() {
                     total_tokens: index + 1,
                     ..Default::default()
                 }),
+                dropped_reasoning: Vec::new(),
                 request_digest: None,
             });
             manager.message_store.save(&message).await.unwrap();

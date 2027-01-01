@@ -614,6 +614,9 @@ impl StreamReader {
                         payload,
                     })
                 }
+                Ok(ProviderStreamEvent::ReasoningDropped(reasoning)) => {
+                    self.forward(StreamEvent::ReasoningDropped(reasoning))
+                }
                 Ok(ProviderStreamEvent::TextDelta {
                     item_id,
                     phase,

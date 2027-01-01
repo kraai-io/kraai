@@ -13,6 +13,7 @@ fn generation() -> MessageGeneration {
         options: Default::default(),
         max_context: Some(100),
         usage: None,
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     }
 }

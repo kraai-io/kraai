@@ -29,8 +29,9 @@ impl Provider for MockProvider {
         "mock"
     }
 
-    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
-        payload.get("encrypted_content").is_some()
+    fn opaque_reasoning(&self, payload: &serde_json::Value) -> Option<u64> {
+        let content = payload.get("encrypted_content")?.as_str()?;
+        Some(kraai_provider_core::reasoning_id(content))
     }
 
     async fn image_limits(&self, model_id: &ModelId) -> kraai_provider_core::ImageLimits {

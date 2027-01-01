@@ -1,3 +1,4 @@
+use super::live_reasoning::{LiveReasoning, requests_per_turn};
 use super::*;
 use crate::compaction::{Assembled, AssemblyBase, ContextCompaction, SavedContext, assemble};
 use crate::context_plan::{self, CompactionEstimate, Economics, Pressure, Rebuild};
@@ -294,6 +295,12 @@ impl AgentManager {
         let observation = self
             .cache_observation(session_id, history, submitted, selection)
             .await;
+        let cache_expired =
+            submitted
+                .zip(observation.as_ref())
+                .is_some_and(|(layout, observation)| {
+                    observation.expired(layout, current_unix_timestamp())
+                });
 
         let base = AssemblyBase {
             prefix: &prompt.prefix,
@@ -326,37 +333,45 @@ impl AgentManager {
             projected: candidate.request.input_tokens(),
         });
         let output_tokens = last_output_tokens(history, selection);
-        let own_opaque_reasoning = |message: &Message| {
+        let own_opaque_reasoning = |message: &Message| -> Vec<u64> {
             let ConversationItem::Assistant { items } = &message.content else {
-                return false;
+                return Vec::new();
             };
-            message.generation.as_ref().is_none_or(|generation| {
-                generation.provider_id == *provider_id && generation.model_id == *model_id
-            }) && items.iter().any(|item| {
-                matches!(
-                    item,
-                    kraai_types::AssistantItem::Reasoning {
+            if message.generation.as_ref().is_some_and(|generation| {
+                generation.provider_id != *provider_id || generation.model_id != *model_id
+            }) {
+                return Vec::new();
+            }
+            items
+                .iter()
+                .filter_map(|item| {
+                    let kraai_types::AssistantItem::Reasoning {
                         provider_id: source,
                         provider_type: source_type,
                         payload,
-                    }
-                        if source == provider_id
-                            && Some(source_type.as_str()) == provider_type
-                            && providers.reasoning_is_opaque(provider_id, payload)
-                )
-            })
+                    } = item
+                    else {
+                        return None;
+                    };
+                    (source == provider_id && Some(source_type.as_str()) == provider_type)
+                        .then(|| providers.opaque_reasoning(provider_id, payload))?
+                })
+                .collect()
         };
         let changed_image = candidate
             .without_images
             .contains(&reusable)
             .then_some(reusable);
-        let opaque_reasoning = history
-            .iter()
-            .zip(&candidate.indices)
-            .rev()
-            .filter(|(_, position)| changed_image.is_none_or(|changed| **position < changed))
-            .find(|(message, _)| own_opaque_reasoning(message))
-            .map(|(_, position)| *position);
+        let replayed = |index: usize| {
+            candidate
+                .indices
+                .get(index)
+                .is_some_and(|position| changed_image.is_none_or(|changed| *position < changed))
+        };
+        let live = LiveReasoning::find(history, selection, own_opaque_reasoning, replayed);
+        let opaque_reasoning = live
+            .last
+            .and_then(|index| candidate.indices.get(index).copied());
         let (drops, savings) = drop_open_reads(
             history,
             &candidate,
@@ -390,7 +405,13 @@ impl AgentManager {
         let economics = Economics::new(
             has_price.then_some(&price as context_plan::PriceFn<'_>),
             observation.as_ref(),
+            cache_expired,
             output_tokens,
+            if live.newly_dropped {
+                requests_per_turn(history)
+            } else {
+                1
+            },
         );
         let plan = context_plan::plan(
             &context_plan::Candidate {

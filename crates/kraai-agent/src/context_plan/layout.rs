@@ -93,6 +93,7 @@ pub(crate) fn request_layout(
     request: &ProviderRequest,
     items: Vec<u64>,
     latest: MessageId,
+    sent_at: u64,
 ) -> RequestLayout {
     RequestLayout {
         latest,
@@ -103,6 +104,7 @@ pub(crate) fn request_layout(
             .map(RequestItem::estimated_tokens)
             .fold(0, usize::saturating_add),
         observed: false,
+        sent_at: Some(sent_at),
     }
 }
 

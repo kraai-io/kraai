@@ -253,8 +253,8 @@ impl Provider for OpenAiCodexProvider {
         self.image_limits.or(ImageLimits::OPENAI)
     }
 
-    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
-        kraai_provider_openai_responses::reasoning_is_opaque(payload)
+    fn opaque_reasoning(&self, payload: &serde_json::Value) -> Option<u64> {
+        kraai_provider_openai_responses::opaque_reasoning(payload)
     }
 
     async fn compact_stream(

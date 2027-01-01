@@ -216,8 +216,8 @@ impl Provider for OpenAiResponsesProvider {
         self.image_limits.or(ImageLimits::OPENAI)
     }
 
-    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
-        crate::request::reasoning_is_opaque(payload)
+    fn opaque_reasoning(&self, payload: &serde_json::Value) -> Option<u64> {
+        crate::request::opaque_reasoning(payload)
     }
 
     async fn compact_stream(

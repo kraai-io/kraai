@@ -223,15 +223,17 @@ impl AnthropicProvider {
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
         let model = self.request_model(model_id).await?;
         let mut prepared = prepare(&self.id, &model, request, context, compact).await?;
-        self.stale_thinking.remove_from(&mut prepared.body);
+        let mut removed = self.stale_thinking.remove_from(&mut prepared.body);
         let response = match self
             .post_messages(&prepared.body, &prepared.headers, context)
             .await
         {
             Err(error) if error.downcast_ref::<RejectedThinking>().is_some() => {
-                if !self.stale_thinking.reject_all(&mut prepared.body) {
+                let rejected = self.stale_thinking.reject_all(&mut prepared.body);
+                if rejected.is_empty() {
                     return Err(error);
                 }
+                removed.extend(rejected);
                 log_thinking_retry();
                 self.post_messages(&prepared.body, &prepared.headers, context)
                     .await?
@@ -242,7 +244,7 @@ impl AnthropicProvider {
             stream_sse_data(response),
             prepared.tool_name,
             compact,
-            ThinkingDrops::new(&prepared.body, self.stale_thinking.clone()),
+            ThinkingDrops::new(&prepared.body, removed, self.stale_thinking.clone()),
         ))
     }
 
@@ -392,8 +394,8 @@ impl Provider for AnthropicProvider {
         })
     }
 
-    fn reasoning_is_opaque(&self, payload: &Value) -> bool {
-        crate::request::reasoning_is_opaque(payload)
+    fn opaque_reasoning(&self, payload: &Value) -> Option<u64> {
+        crate::request::opaque_reasoning(payload)
     }
 
     async fn compact_stream(

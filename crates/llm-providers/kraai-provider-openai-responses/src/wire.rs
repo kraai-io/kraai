@@ -49,6 +49,8 @@ pub(crate) struct ResponsesCompletedResponse {
     pub error: Option<serde_json::Value>,
     #[serde(default)]
     pub incomplete_details: Option<serde_json::Value>,
+    #[serde(default)]
+    pub input_transformations: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

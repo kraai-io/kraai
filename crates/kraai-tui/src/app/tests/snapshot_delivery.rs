@@ -61,6 +61,7 @@ fn snapshot_with_message(sequence: u64, complete: bool) -> SessionSnapshot {
                     output_tokens: 3,
                     ..Default::default()
                 }),
+                dropped_reasoning: Vec::new(),
                 request_digest: None,
             }),
         },

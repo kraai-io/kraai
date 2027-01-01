@@ -26,6 +26,9 @@ pub enum StreamDelta {
         #[serde(default)]
         request_digest: Option<u64>,
     },
+    ReasoningDropped {
+        reasoning: Vec<u64>,
+    },
     Reset,
 }
 
@@ -42,6 +45,12 @@ impl StreamDelta {
             }
             return Ok(());
         }
+        if let Self::ReasoningDropped { reasoning } = self {
+            if let Some(generation) = message.generation.as_mut() {
+                generation.dropped_reasoning.clone_from(reasoning);
+            }
+            return Ok(());
+        }
         let ConversationItem::Assistant { items } = &mut message.content else {
             return Err(eyre!(
                 "Stream delta targets non-assistant message {}",
@@ -49,7 +58,12 @@ impl StreamDelta {
             ));
         };
         match self {
-            Self::Reset => items.clear(),
+            Self::Reset => {
+                items.clear();
+                if let Some(generation) = message.generation.as_mut() {
+                    generation.dropped_reasoning.clear();
+                }
+            }
             Self::Text { index, phase, text } if *index == items.len() => {
                 items.push(AssistantItem::Text {
                     phase: *phase,
@@ -69,7 +83,7 @@ impl StreamDelta {
                 }
             },
             Self::Item { item } => items.push(item.clone()),
-            Self::Usage { .. } => {}
+            Self::Usage { .. } | Self::ReasoningDropped { .. } => {}
         }
         Ok(())
     }

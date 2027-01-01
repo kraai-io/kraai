@@ -25,6 +25,7 @@ fn generation(usage: bool) -> MessageGeneration {
         options: Default::default(),
         max_context: Some(100),
         usage: usage.then(TokenUsage::default),
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     }
 }

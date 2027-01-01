@@ -305,6 +305,25 @@ fn usage_json_counts_every_input_kind_in_the_total() {
     assert!(usage_from_json(&json!({"input_tokens": 0})).is_none());
 }
 
+#[test]
+fn usage_json_reports_how_long_written_cache_entries_live() {
+    let lifetime = |five_minutes: u64, hour: u64| {
+        usage_from_json(&json!({
+            "input_tokens": 10,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": five_minutes,
+                "ephemeral_1h_input_tokens": hour,
+            },
+        }))
+        .unwrap()
+        .cache_lifetime_secs
+    };
+    assert_eq!(lifetime(30, 0), Some(300));
+    assert_eq!(lifetime(0, 30), Some(3600));
+    assert_eq!(lifetime(30, 30), Some(3600));
+    assert_eq!(lifetime(0, 0), None);
+}
+
 #[tokio::test]
 async fn compaction_usage_comes_from_its_iterations() {
     let compaction = json!({"type":"compaction","content":"Summary.","signature":"sig"});
