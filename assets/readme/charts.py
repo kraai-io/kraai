@@ -1,7 +1,7 @@
 """The numbers come from docs/in-house-benchmark.json, docs/terminal-bench-4.json,
-and docs/resources.json. `just resources` remeasures resources.json and runs this
-script, which also writes the charts' alt text in README.md. After a new
-benchmark run, update any README prose that quotes it,
+docs/resources.json and docs/active-resources.json. `just resources` remeasures
+the last two and runs this script, which also writes the charts' alt text in
+README.md. After a new benchmark run, update any README prose that quotes it,
 then run `python3 assets/readme/charts.py` from the repository root.
 
 The Codex, Claude, Pi and OpenCode logos in logos/ come from LobeHub's icon set
@@ -10,10 +10,13 @@ The Codex, Claude, Pi and OpenCode logos in logos/ come from LobeHub's icon set
 
 import json
 import re
-import statistics
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from html import escape
 from pathlib import Path
+
+from estimates import Estimate, equal_task_rate, equal_tasks, pooled, ratio, repeated
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = Path(__file__).parent
@@ -25,86 +28,144 @@ LOGOS = {
     "pi": OUTPUT / "logos" / "pi.svg",
     "opencode": OUTPUT / "logos" / "opencode.svg",
 }
+TOOL_NAMES = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
 
 THEMES = {
     "dark": {
         "background": "#000000",
         "border": "#1d1d1f",
-        "halo": "#ffffff",
-        "halo_opacity": 0.08,
         "text": "#f5f5f7",
-        "muted": "#86868b",
-        "other": "#333336",
-        "bar": ["#636366", "#c7c7cc", "#ffffff"],
-        "number": ["#ffffff", "#8e8e93"],
-        "glow_opacity": 0.3,
+        "muted": "#8e8e93",
+        "kraai": "#ffffff",
+        "other": "#5a5a5f",
     },
     "light": {
         "background": "#ffffff",
         "border": "#e5e5ea",
-        "halo": "#000000",
-        "halo_opacity": 0.03,
         "text": "#1d1d1f",
         "muted": "#6e6e73",
-        "other": "#e3e3e8",
-        "bar": ["#8e8e93", "#3a3a3c", "#1d1d1f"],
-        "number": ["#1d1d1f", "#6e6e73"],
-        "glow_opacity": 0.18,
+        "kraai": "#1d1d1f",
+        "other": "#b9b9c0",
     },
 }
 
 WIDTH = 900
 PAD = 44
 GAP = 44
+COLUMNS = 3
+PANEL_WIDTH = (WIDTH - 2 * PAD - GAP * (COLUMNS - 1)) / COLUMNS
 FONT = "'SF Pro Display', -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', sans-serif"
-BAR = 20
-BAR_STEP = 52
-BARS_TOP = 158
-LABEL_GAP = 10
-LABEL_SIZE = 14
-LABEL_SPACING = -0.2
-INTER_SEMIBOLD_TNUM_EM = {".": 0.27, " ": 0.27, "k": 0.57, "M": 0.92, "$": 0.65, "%": 1.0, "s": 0.55, "<": 0.65, "B": 0.66}
-LOGO = 18
+PANELS_TOP = 104
+ROWS_TOP = 134
+ROW_STEP = 46
+LOGO = 16
+BAR = 14
+WHISKER = 1.8
+SMALLEST_WHISKER = 3
+MARGIN_SIZE = 11
+MARGIN_GAP = 7
+INTER_TNUM_EM = {".": 0.28, " ": 0.28, "k": 0.56, "M": 0.9, "$": 0.64, "%": 0.98, "s": 0.54, "B": 0.65, "i": 0.25}
+
+
+@dataclass(frozen=True)
+class Scale:
+    decimals: int = 0
+    unit: float = 1
+    prefix: str = ""
+    suffix: str = ""
+
+    def label(self, value: float) -> str:
+        return f"{self.prefix}{value / self.unit:.{self.decimals}f}{self.suffix}"
+
+    def margin(self, value: float) -> str:
+        return f"±{self.label(max(value, self.unit * 10**-self.decimals))}"
 
 
 @dataclass
-class Bar:
-    tool: str
-    value: float
-    label: str
+class Metric:
+    noun: str
+    detail: str
+    words: tuple[str, str]
+    scale: Callable[[float], Scale]
+    estimates: dict[str, Estimate]
+    higher_is_better: bool = False
 
+    @cached_property
+    def against(self) -> dict[str, Estimate]:
+        kraai = self.estimates["kraai"]
+        return {tool: ratio(kraai, other) for tool, other in self.estimates.items() if tool != "kraai"}
 
-@dataclass
-class Panel:
-    headline: str
-    caption: str
-    bars: list[Bar]
+    def tied(self, tool: str) -> bool:
+        return self.against[tool].low <= 1 <= self.against[tool].high
+
+    def beats_kraai(self, tool: str) -> bool:
+        return not self.tied(tool) and (self.against[tool].value < 1) == self.higher_is_better
+
+    @cached_property
+    def order(self) -> list[str]:
+        others = sorted(self.against, key=lambda tool: self.estimates[tool].value, reverse=self.higher_is_better)
+        ahead = [tool for tool in others if self.beats_kraai(tool)]
+        return [*ahead, "kraai", *(tool for tool in others if tool not in ahead)]
+
+    @cached_property
+    def rival(self) -> str:
+        return next(tool for tool in self.order if tool != "kraai")
+
+    @property
+    def headline(self) -> str:
+        return "Tied" if self.tied(self.rival) else f"{abs(self.against[self.rival].value - 1):.0%}"
+
+    @property
+    def headline_margin(self) -> str:
+        if self.tied(self.rival):
+            return ""
+        points = 100 * self.against[self.rival].margin
+        return f"±{points:.0f}" if points >= 0.95 else f"±{max(points, 0.1):.1f}"
+
+    @property
+    def caption(self) -> str:
+        rival = TOOL_NAMES[self.rival]
+        if self.tied(self.rival):
+            return f"with {rival} on {self.noun}"
+        return f"{self.words[self.against[self.rival].value > 1]} {self.noun} than {rival}"
 
 
 @dataclass
 class Figure:
     name: str
     title: str
-    panels: list[Panel]
-    tool_names: dict[str, str]
-    columns: int = 0
+    subtitle: str
+    metrics: list[Metric]
+    versions: dict[str, str]
+
+    def describe(self) -> str:
+        names = {tool: f"{name} {self.versions.get(tool, '')}".strip() for tool, name in TOOL_NAMES.items()}
+        panels = []
+        for metric in self.metrics:
+            rows = []
+            for tool in metric.order:
+                estimate = metric.estimates[tool]
+                scale = metric.scale(estimate.value)
+                rows.append(f"{names[tool]} at {scale.label(estimate.value)} {scale.margin(estimate.margin)}")
+            headline = " ".join(filter(None, [metric.headline, metric.headline_margin, metric.caption]))
+            panels.append(f"{headline}. {metric.detail}: {', '.join(rows)}.")
+        return f"{self.title}. {self.subtitle}. {' '.join(panels)}"
 
 
-def text(x, y, body, size, fill, weight=400, spacing=0.0):
-    letter = f' letter-spacing="{spacing}"' if spacing else ""
+def text(x, y, body, size, fill, weight=400, anchor="", spacing=-0.1):
+    extra = f' text-anchor="{anchor}"' if anchor else ""
     return (
         f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" font-weight="{weight}" '
-        f'fill="{fill}"{letter}>{escape(body)}</text>'
+        f'fill="{fill}" letter-spacing="{spacing}"{extra}>{body}</text>'
     )
 
 
-def label_width(label: str) -> float:
-    return sum(INTER_SEMIBOLD_TNUM_EM.get(ch, 0.65) * LABEL_SIZE + LABEL_SPACING for ch in label)
+def text_width(body: str, size: float) -> float:
+    return sum(INTER_TNUM_EM.get(character, 0.64) * size for character in body)
 
 
-def pill_bar(x, y, length):
-    r = BAR / 2
-    return f'x="{x:.1f}" y="{y:.1f}" width="{length:.1f}" height="{BAR}" rx="{r}"'
+def rect(x, y, width, height, fill):
+    return f'<rect x="{x:.2f}" y="{y:.2f}" width="{width:.2f}" height="{height:.2f}" fill="{fill}"/>'
 
 
 def logo_symbol(tool: str) -> str:
@@ -117,343 +178,267 @@ def logo_symbol(tool: str) -> str:
     return f'<symbol id="logo-{tool}" viewBox="{view_box}"><g fill-rule="evenodd">{inner}</g></symbol>'
 
 
-def stops(colors: list[str]) -> str:
-    return "".join(
-        f'<stop offset="{i / (len(colors) - 1):.2f}" stop-color="{color}"/>' for i, color in enumerate(colors)
+def error_bar(low, average, high, y, inside, outside) -> list[str]:
+    if high - low < SMALLEST_WHISKER:
+        return []
+    middle = y + (BAR - WHISKER) / 2
+    cap = BAR - 5
+    return [
+        rect(low, middle, average - low, WHISKER, inside),
+        rect(low - WHISKER / 2, y + 2.5, WHISKER, cap, inside),
+        rect(average, middle, high - average, WHISKER, outside),
+        rect(high - WHISKER / 2, y + 2.5, WHISKER, cap, outside),
+    ]
+
+
+def render_metric(metric: Metric, x: float, top: float, theme: dict) -> list[str]:
+    margin = metric.headline_margin and (
+        f'<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="{theme["muted"]}">'
+        f"{metric.headline_margin}</tspan>"
     )
-
-
-def defs(theme: dict, tools) -> str:
-    return (
-        "<defs>"
-        f'<linearGradient id="kraai" x1="0" y1="0" x2="1" y2="0">{stops(theme["bar"])}</linearGradient>'
-        f'<linearGradient id="number" x1="0" y1="0" x2="0" y2="1">{stops(theme["number"])}</linearGradient>'
-        '<radialGradient id="halo" cx="0.5" cy="0" r="0.8">'
-        f'<stop offset="0" stop-color="{theme["halo"]}" stop-opacity="{theme["halo_opacity"]}"/>'
-        f'<stop offset="1" stop-color="{theme["halo"]}" stop-opacity="0"/>'
-        "</radialGradient>"
-        '<filter id="glow" filterUnits="userSpaceOnUse">'
-        '<feGaussianBlur stdDeviation="8"/>'
-        "</filter>"
-        + "".join(logo_symbol(tool) for tool in tools)
-        + "</defs>"
+    parts = [
+        text(x - 2, top + 50, metric.headline + margin, 54, theme["text"], 700, spacing=-2.5),
+        text(x, top + 78, escape(metric.caption), 15, theme["text"], 500, spacing=-0.2),
+        text(x, top + 98, escape(metric.detail), 12.5, theme["muted"]),
+    ]
+    margins = {
+        tool: metric.scale(estimate.value).margin(estimate.margin) for tool, estimate in metric.estimates.items()
+    }
+    step = min(
+        (PANEL_WIDTH - MARGIN_GAP - text_width(margins[tool], MARGIN_SIZE)) / estimate.high
+        for tool, estimate in metric.estimates.items()
     )
-
-
-def describe(figure: Figure) -> str:
-    return " ".join(
-        f"{panel.headline} {panel.caption}: "
-        + ", ".join(f"{figure.tool_names[bar.tool]} at {bar.label}" for bar in panel.bars)
-        + "."
-        for panel in figure.panels
-    )
+    kraai_end = x + step * metric.estimates["kraai"].value
+    for index, tool in enumerate(metric.order):
+        y = top + ROWS_TOP + index * ROW_STEP
+        estimate = metric.estimates[tool]
+        kraai = tool == "kraai"
+        color = theme["text"] if kraai else theme["muted"]
+        weight = 600 if kraai else 400
+        label = metric.scale(estimate.value).label(estimate.value)
+        average = x + step * estimate.value
+        bar_top = y + 9
+        margin_start = max(x + step * estimate.high, kraai_end if tool != "kraai" else 0) + MARGIN_GAP
+        parts += [
+            f'<use href="#logo-{tool}" x="{x:.1f}" y="{y - 12:.1f}" width="{LOGO}" height="{LOGO}" fill="{color}"/>',
+            text(x + LOGO + 7, y + 1, TOOL_NAMES[tool], 13, color, weight),
+            text(x + PANEL_WIDTH, y + 1, label, 13, color, weight, "end"),
+            rect(x, bar_top, average - x, BAR, theme["kraai" if kraai else "other"]),
+            text(margin_start, bar_top + 11, margins[tool], MARGIN_SIZE, theme["muted"], spacing=0),
+        ]
+        if not kraai:
+            parts.append(
+                f'<line x1="{kraai_end:.2f}" x2="{kraai_end:.2f}" y1="{bar_top - 3}" y2="{bar_top + BAR + 3}" '
+                f'stroke="{theme["text"]}" stroke-width="1.25" stroke-dasharray="3 2.5"/>'
+            )
+        parts += error_bar(
+            x + step * estimate.low,
+            average,
+            x + step * estimate.high,
+            bar_top,
+            theme["background" if kraai else "text"],
+            theme["text"],
+        )
+    return parts
 
 
 def render(figure: Figure, theme: dict) -> str:
-    columns = figure.columns or len(figure.panels)
-    rows = -(-len(figure.panels) // columns)
-    panel_width = (WIDTH - 2 * PAD - GAP * (columns - 1)) / columns
-    bar_count = max(len(panel.bars) for panel in figure.panels)
-    bars_bottom = BARS_TOP + (bar_count - 1) * BAR_STEP + 12 + BAR
-    row_step = bars_bottom + GAP - PAD
-    height = (rows - 1) * row_step + bars_bottom + PAD
-
+    rows = -(-len(figure.metrics) // COLUMNS)
+    panel_height = ROWS_TOP + ROW_STEP * max(len(metric.estimates) for metric in figure.metrics)
+    height = PANELS_TOP + rows * (panel_height + GAP) + PAD - GAP - 18
     parts = [
         f'<rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1}" rx="20" '
         f'fill="{theme["background"]}" stroke="{theme["border"]}"/>',
-        f'<rect x="0.5" y="0.5" width="{WIDTH - 1}" height="{height - 1}" rx="20" fill="url(#halo)"/>',
+        text(PAD, 54, escape(figure.title), 20, theme["text"], 600, spacing=-0.4),
+        text(PAD, 76, escape(figure.subtitle), 13, theme["muted"]),
     ]
-    for index, panel in enumerate(figure.panels):
-        x = PAD + index % columns * (panel_width + GAP)
-        top = index // columns * row_step
-        size = 54 if len(panel.headline) > 5 else 68
-        parts.append(text(x, top + 92, panel.headline, size, "url(#number)", 700, -2.5))
-        parts.append(text(x, top + 122, panel.caption, 15, theme["text"], 500, -0.2))
-        scale = min(
-            ((panel_width - LABEL_GAP - label_width(bar.label)) / bar.value for bar in panel.bars if bar.value),
-            default=0,
-        )
-        for b, bar in enumerate(panel.bars):
-            y = top + BARS_TOP + b * BAR_STEP
-            kraai = bar.tool == "kraai"
-            name_color = theme["text"] if kraai else theme["muted"]
-            parts.append(
-                f'<use href="#logo-{bar.tool}" x="{x:.1f}" y="{y - LOGO + 5:.1f}" '
-                f'width="{LOGO}" height="{LOGO}" fill="{name_color}"/>'
-            )
-            parts.append(
-                text(x + LOGO + 7, y + 2, figure.tool_names[bar.tool], 13, name_color, 600 if kraai else 400)
-            )
-            length = scale * bar.value if figure.name in {"resources", "active-resources"} else max(scale * bar.value, BAR)
-            shape = pill_bar(x, y + 12, length)
-            if kraai:
-                parts.append(
-                    f'<rect {shape} fill="{theme["halo"]}" opacity="{theme["glow_opacity"]}" filter="url(#glow)"/>'
-                )
-                parts.append(f'<rect {shape} fill="url(#kraai)"/>')
-            else:
-                parts.append(f'<rect {shape} fill="{theme["other"]}"/>')
-            parts.append(
-                text(
-                    x + length + LABEL_GAP,
-                    y + 27,
-                    bar.label,
-                    LABEL_SIZE,
-                    name_color,
-                    600 if kraai else 400,
-                    LABEL_SPACING,
-                )
-            )
-
+    for index, metric in enumerate(figure.metrics):
+        x = PAD + index % COLUMNS * (PANEL_WIDTH + GAP)
+        parts += render_metric(metric, x, PANELS_TOP + index // COLUMNS * (panel_height + GAP), theme)
+    logos = "".join(logo_symbol(tool) for tool in figure.metrics[0].estimates)
     body = "\n  ".join(parts)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
         f'viewBox="0 0 {WIDTH} {height}" font-family="{FONT}" role="img" aria-labelledby="title desc">\n'
         f'  <title id="title">{escape(figure.title)}</title>\n'
-        f'  <desc id="desc">{escape(describe(figure))}</desc>\n'
-        f"  {defs(theme, figure.tool_names)}\n"
+        f'  <desc id="desc">{escape(figure.describe())}</desc>\n'
+        f"  <defs>{logos}</defs>\n"
         f'  <g style="font-variant-numeric: tabular-nums">\n  {body}\n  </g>\n</svg>\n'
     )
 
 
-TOOL_NAMES = {"kraai": "Kraai", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
+COUNT = ("fewer", "more")
+AMOUNT = ("less", "more")
+LEVEL = ("lower", "higher")
 
 
-def runs(data: dict, tools: list[str]) -> dict[str, list[dict]]:
-    return {tool: [run for task in data["tasks"].values() for run in task[tool]] for tool in tools}
+def fixed(*args, **kwargs) -> Callable[[float], Scale]:
+    scale = Scale(*args, **kwargs)
+    return lambda _: scale
 
 
-def mean(values: list[float]) -> float:
-    return sum(values) / len(values)
+def tokens(value: float) -> Scale:
+    return Scale(2, 1e6, suffix="M") if value >= 1e6 else Scale(0 if value >= 2e4 else 1, 1e3, suffix="k")
 
 
-def reduction_panel(values: dict[str, float], caption: str, plain_caption: str, label) -> Panel:
-    closest = min(value for tool, value in values.items() if tool != "kraai")
-    bars = [Bar(tool, value, label(value)) for tool, value in values.items()]
-    if values["kraai"] >= closest:
-        return Panel(label(values["kraai"]), plain_caption, bars)
-    return Panel(f"{100 * (1 - values['kraai'] / closest):.0f}%", caption, bars)
+def instructions(value: float) -> Scale:
+    if value >= 1e9:
+        return Scale(2, 1e9, suffix="B")
+    return Scale(0 if value >= 1e7 else 1, 1e6, suffix="M")
 
 
-def dollars(value: float) -> str:
-    return f"${value:.2f}"
+def memory(value: float) -> Scale:
+    return Scale(0 if value >= 100 else 1, suffix=" MiB")
 
 
-def tokens_label(value: float) -> str:
-    return f"{value / 1e6:.2f}M" if value >= 1e6 else f"{value / 1e3:.0f}k"
+def milliseconds(value: float) -> Scale:
+    return Scale(0 if value >= 100 else 1 if value >= 10 else 2, suffix=" ms")
 
 
-def rate_panel(values: dict[str, float], caption: str) -> Panel:
-    closest = max(value for tool, value in values.items() if tool != "kraai")
-    bars = [Bar(tool, value, f"{100 * value:.0f}%") for tool, value in values.items()]
-    if values["kraai"] <= closest:
-        return Panel(f"{100 * values['kraai']:.0f}%", caption, bars)
-    return Panel(f"+{100 * (values['kraai'] - closest):.0f}", f"points higher {caption}", bars)
-
-
-def rank_tools(metrics: list[tuple[dict[str, float], bool]]) -> list[str]:
-    def rank(values: dict[str, float], higher: bool, tool: str) -> float:
-        better = sum(value > values[tool] if higher else value < values[tool] for value in values.values())
-        tied = sum(value == values[tool] for value in values.values())
-        return better + (tied + 1) / 2
-
-    def distance(values: dict[str, float], higher: bool, tool: str) -> float:
-        return max(values.values()) / values[tool] if higher else values[tool] / min(values.values())
-
-    def score(tool: str) -> tuple[float, float]:
-        return (
-            mean([rank(values, higher, tool) for values, higher in metrics]),
-            mean([distance(values, higher, tool) for values, higher in metrics]),
-        )
-
-    return sorted(metrics[0][0], key=score)
+PERCENT = fixed(unit=0.01, suffix="%")
 
 
 def in_house_benchmark() -> Figure:
     data = json.loads((DOCS / "in-house-benchmark.json").read_text(encoding="utf-8"))
-    attempts = runs(data, list(data["versions"]))
+    tasks = list(data["tasks"].values())
+    versions = data["versions"]
 
-    def total(metric: str) -> dict[str, float]:
-        return {tool: sum(run[metric] for run in tool_runs) for tool, tool_runs in attempts.items()}
+    def equal_weight(metric: str) -> dict[str, Estimate]:
+        return {tool: equal_tasks([[run[metric] for run in task[tool]] for task in tasks]) for tool in versions}
 
-    def per_attempt(metric: str) -> dict[str, float]:
-        return {tool: mean([run[metric] for run in tool_runs]) for tool, tool_runs in attempts.items()}
+    def hit_rate(run: dict) -> float:
+        return run["cached_input_tokens"] / (run["cached_input_tokens"] + run["uncached_input_tokens"])
 
-    tokens = total("total_tokens")
-    cost = total("cost_usd")
-    requests = per_attempt("requests")
-    duration = per_attempt("duration_s")
-    cached = total("cached_input_tokens")
-    uncached = total("uncached_input_tokens")
-    cache_rate = {tool: cached[tool] / (cached[tool] + uncached[tool]) for tool in attempts}
-    peak_context = per_attempt("peak_context_tokens")
-    tools = rank_tools(
-        [
-            (tokens, False),
-            (cost, False),
-            (requests, False),
-            (duration, False),
-            (cache_rate, True),
-            (peak_context, False),
-        ]
-    )
-
-    def ranked(values: dict[str, float]) -> dict[str, float]:
-        return {tool: values[tool] for tool in tools}
-
-    listed = [TOOL_NAMES[tool] for tool in tools]
-    names = {
-        tool: TOOL_NAMES[tool]
-        if tool == "kraai"
-        else f"{TOOL_NAMES[tool]} {data['versions'][tool]}"
-        for tool in tools
-    }
+    cache_hits = {tool: equal_task_rate([[hit_rate(run) for run in task[tool]] for task in tasks]) for tool in versions}
+    attempts = len(tasks[0]["kraai"])
     return Figure(
         name="in-house-benchmark",
-        title=f"{', '.join(listed[:-1])} and {listed[-1]} on {len(data['tasks'])} in-house benchmark tasks",
-        panels=[
-            reduction_panel(ranked(tokens), "fewer tokens", "tokens", tokens_label),
-            reduction_panel(ranked(cost), "lower estimated cost", "estimated cost", dollars),
-            reduction_panel(
-                ranked(requests),
-                "fewer requests per attempt",
-                "requests per attempt",
-                lambda value: f"{value:.1f}",
+        title="In-house benchmark",
+        subtitle=f"{len(tasks)} coding tasks, each run {attempts} times with every tool",
+        metrics=[
+            Metric("tokens", "Tokens per attempt, fewer is better", COUNT, tokens, equal_weight("total_tokens")),
+            Metric(
+                "cost",
+                "Cost per attempt, lower is better",
+                LEVEL,
+                fixed(3, prefix="$"),
+                equal_weight("cost_usd"),
             ),
-            reduction_panel(
-                ranked(duration),
-                "less time per attempt",
-                "time per attempt",
-                lambda value: f"{value:.0f}s",
-            ),
-            rate_panel(ranked(cache_rate), "cache hit rate"),
-            reduction_panel(
-                ranked(peak_context),
-                "smaller peak context",
-                "peak context",
-                lambda value: f"{value / 1e3:.1f}k",
+            Metric("requests", "Requests per attempt, fewer is better", COUNT, fixed(1), equal_weight("requests")),
+            Metric("time", "Time per attempt, less is better", AMOUNT, fixed(suffix=" s"), equal_weight("duration_s")),
+            Metric("cache hits", "Cache hit rate, higher is better", COUNT, PERCENT, cache_hits, True),
+            Metric(
+                "context",
+                "Peak context, smaller is better",
+                AMOUNT,
+                fixed(1, 1e3, suffix="k"),
+                equal_weight("peak_context_tokens"),
             ),
         ],
-        tool_names=names,
-        columns=3,
+        versions={tool: version for tool, version in versions.items() if tool != "kraai"},
     )
 
 
 def terminal_bench() -> Figure:
     data = json.loads((DOCS / "terminal-bench-4.json").read_text(encoding="utf-8"))
-    tasks = data["tasks"].values()
-    kraai = runs(data, ["kraai"])["kraai"]
-    trials = {"kraai": len(kraai), "codex": sum(task["codex"]["trials"] for task in tasks)}
-    passed = {
-        "kraai": sum(run["passed"] for run in kraai),
-        "codex": sum(task["codex"]["passed"] for task in tasks),
-    }
+    tasks = list(data["tasks"].values())
 
-    def per_trial(metric: str) -> dict[str, float]:
-        codex = sum(task["codex"][f"mean_{metric}"] * task["codex"]["trials"] for task in tasks)
-        return {"kraai": mean([run[metric] for run in kraai]), "codex": codex / trials["codex"]}
+    def per(metric: str, count: Callable[[dict], float] = lambda _: 1) -> dict[str, Estimate]:
+        return {
+            tool: pooled([[(run[metric], count(run)) for run in task[tool]] for task in tasks])
+            for tool in ("kraai", "codex")
+        }
 
-    cost = per_trial("cost_usd")
-    cost_per_pass = {tool: cost[tool] * trials[tool] / passed[tool] for tool in trials}
-    pass_rate = {tool: passed[tool] / trials[tool] for tool in trials}
-    pass_difference = pass_rate["kraai"] / pass_rate["codex"] - 1
+    dollars = fixed(2, prefix="$")
     return Figure(
         name="terminal-bench-4",
-        title=f"Kraai and Codex on {len(tasks)} Terminal-Bench 4.1 tasks",
-        panels=[
-            reduction_panel(cost, "lower cost per trial", "cost per trial", dollars),
-            reduction_panel(cost_per_pass, "lower cost per passed trial", "cost per passed trial", dollars),
-            Panel(
-                f"{100 * abs(pass_difference):.0f}%",
-                f"{'more' if pass_difference >= 0 else 'fewer'} trials passed",
-                [Bar(tool, rate, f"{100 * rate:.0f}%") for tool, rate in pass_rate.items()],
+        title="Terminal-Bench 4.1",
+        subtitle=f"{len(tasks)} tasks, each run {len(tasks[0]['kraai'])} times with both tools",
+        metrics=[
+            Metric("cost", "Cost per trial, lower is better", LEVEL, dollars, per("cost_usd")),
+            Metric(
+                "cost",
+                "Cost per passed trial, lower is better",
+                LEVEL,
+                dollars,
+                per("cost_usd", lambda run: run["passed"]),
             ),
-            reduction_panel(per_trial("output_tokens"), "fewer output tokens", "output tokens", tokens_label),
-            reduction_panel(
-                per_trial("uncached_input_tokens"), "less uncached input", "uncached input", tokens_label
+            Metric("passes", "Trials passed, more is better", COUNT, PERCENT, per("passed"), True),
+            Metric("output tokens", "Output tokens per trial, fewer is better", COUNT, tokens, per("output_tokens")),
+            Metric(
+                "uncached input",
+                "Uncached input per trial, less is better",
+                AMOUNT,
+                tokens,
+                per("uncached_input_tokens"),
             ),
-            reduction_panel(per_trial("cached_input_tokens"), "less cached input", "cached input", tokens_label),
+            Metric(
+                "cached input", "Cached input per trial, less is better", AMOUNT, tokens, per("cached_input_tokens")
+            ),
         ],
-        tool_names={"kraai": "Kraai", "codex": f"Codex {data['versions']['codex']}"},
-        columns=3,
+        versions=data["versions"],
     )
 
 
 def resources(active=False) -> Figure:
     name = "active-resources" if active else "resources"
     data = json.loads((DOCS / f"{name}.json").read_text(encoding="utf-8"))
-    tools = list(TOOL_NAMES)
 
-    def panel(metric: str, caption: str, label) -> Panel:
+    def measured(metric: str) -> dict[str, Estimate]:
         def value(run):
             for field in metric.split("."):
                 run = run[field]
             return run
 
-        values = {tool: statistics.median(value(run) for run in data["runs"][tool]) for tool in tools}
-        closest = min(value for tool, value in values.items() if tool != "kraai")
-        headline = label(values["kraai"])
-        if closest > 0:
-            difference = values["kraai"] / closest - 1
-            if abs(difference) >= 0.005:
-                headline = f"{abs(difference):.0%}"
-                less = "fewer " if caption.startswith("instructions") else "less "
-                caption = (less if difference < 0 else "more ") + caption
-        return Panel(
-            headline,
-            caption,
-            [Bar(tool, values[tool], label(values[tool])) for tool in tools],
-        )
+        return {tool: repeated([value(run) for run in data["runs"][tool]]) for tool in TOOL_NAMES}
 
-    def duration(value: float) -> str:
-        return f"{value:.2f} ms" if value < 1000 else f"{value / 1000:.2f} s"
+    def time(metric: str, detail: str) -> Metric:
+        return Metric("time", f"{detail}, less is better", AMOUNT, milliseconds, measured(metric))
 
-    def memory(value: float) -> str:
-        return f"{value:.1f} MiB"
+    def work(metric: str, detail: str) -> Metric:
+        return Metric("CPU work", f"Instructions {detail}, fewer is better", AMOUNT, instructions, measured(metric))
 
-    def instructions(value: float) -> str:
-        if value >= 1e9:
-            return f"{value / 1e9:.2f} B"
-        return f"{value / 1e6:.0f} M" if value >= 1e7 else f"{value / 1e6:.1f} M"
+    def space(metric: str, detail: str) -> Metric:
+        return Metric("memory", f"{detail}, less is better", AMOUNT, memory, measured(metric))
+
+    def latency(metric: str, detail: str) -> Metric:
+        return Metric("key latency", f"{detail}, lower is better", LEVEL, milliseconds, measured(metric))
 
     if active:
-        title = "Terminal performance with a local streaming fixture for "
-        panels = [
-            panel("first.first_ms", "time to first text", duration),
-            panel("stream.last_ms", "time to display 32 KiB", duration),
-            panel("typing.key_p95_ms", "p95 key latency mid-reply", duration),
-            panel("tools.last_ms", "time for 3 file reads", duration),
-            panel("after_history.first_ms", "time to text after 128 KiB", duration),
-            panel("reopen_ms", "time to reopen the chat", duration),
-            panel("parallel.instructions", "instructions, 8 replies", instructions),
-            panel("parallel.peak_sampled_mib", "peak PSS with 8 replies", memory),
-            panel("parallel.settled_mib", "PSS 2 s after replies", memory),
+        title = "While the agents are working"
+        metrics = [
+            time("first.first_ms", "Time to first text"),
+            time("stream.last_ms", "Time to display 32 KiB"),
+            latency("typing.key_p95_ms", "Key latency mid-reply, p95"),
+            time("tools.last_ms", "Time for 3 file reads"),
+            time("after_history.first_ms", "First text after 128 KiB"),
+            time("reopen_ms", "Time to reopen the chat"),
+            work("parallel.instructions", "for 8 replies"),
+            space("parallel.peak_sampled_mib", "Peak with 8 replies"),
+            space("parallel.settled_mib", "2 s after 8 replies"),
         ]
     else:
-        title = "Terminal memory, CPU and typing latency for "
-        panels = [
-            panel("memory_mib", "memory with 1 UI", memory),
-            panel("startup_instructions", "instructions at startup", instructions),
-            panel("idle_instructions", f"instructions, {data['idle_seconds']} s idle", instructions),
-            panel("total_memory_mib", f"memory with {data['terminals']} UIs", memory),
-            panel("typing_instructions", f"instructions, {data['keys']} keys", instructions),
-            panel("key_p95_ms", "key latency at p95", lambda value: f"{value:.2f} ms"),
+        title = "Memory, CPU and typing latency"
+        metrics = [
+            space("memory_mib", "With 1 terminal open"),
+            work("startup_instructions", "at startup"),
+            work("idle_instructions", f"in {data['idle_seconds']} s idle"),
+            space("total_memory_mib", f"With {data['terminals']} terminals open"),
+            work("typing_instructions", f"for {data['keys']} keys"),
+            latency("key_p95_ms", "Key latency at p95"),
         ]
     return Figure(
         name=name,
-        title=title + ", ".join(TOOL_NAMES.values()),
-        columns=3,
-        panels=panels,
-        tool_names={
-            tool: name if tool == "kraai" else f"{name} {data['versions'][tool]}"
-            for tool, name in TOOL_NAMES.items()
-        },
+        title=title,
+        subtitle=f"{len(data['runs']['kraai'])} runs of every tool",
+        metrics=metrics,
+        versions={tool: version for tool, version in data["versions"].items() if tool != "kraai"},
     )
 
 
 def write_readme_alt(figure: Figure) -> None:
     readme = ROOT / "README.md"
-    alt = escape(f"{figure.title}. {describe(figure)}")
+    alt = escape(figure.describe())
     source = f"assets/readme/{figure.name}-light.svg"
     pattern = re.compile(rf'<img alt="[^"]*" src="{re.escape(source)}"')
     updated, count = pattern.subn(lambda _: f'<img alt="{alt}" src="{source}"', readme.read_text(encoding="utf-8"))

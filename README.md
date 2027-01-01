@@ -45,7 +45,7 @@ same repo, and how long does a keystroke take to appear?
   <img alt="Terminal memory, CPU and typing latency for Kraai, Codex, Claude Code, Pi, OpenCode. 65% less memory with 1 UI: Kraai at 26.2 MiB, Codex 0.180.0 at 232.1 MiB, Claude Code 2.1.358 at 144.7 MiB, Pi 1.12.0 at 75.8 MiB, OpenCode 2.6.7 at 340.3 MiB. 97% fewer instructions at startup: Kraai at 51 M, Codex 0.180.0 at 3.15 B, Claude Code 2.1.358 at 1.74 B, Pi 1.12.0 at 3.67 B, OpenCode 2.6.7 at 12.01 B. 65% fewer instructions, 180 s idle: Kraai at 37 M, Codex 0.180.0 at 240 M, Claude Code 2.1.358 at 107 M, Pi 1.12.0 at 456 M, OpenCode 2.6.7 at 1.51 B. 87% less memory with 8 UIs: Kraai at 47.7 MiB, Codex 0.180.0 at 612.9 MiB, Claude Code 2.1.358 at 374.3 MiB, Pi 1.12.0 at 501.3 MiB, OpenCode 2.6.7 at 1029.9 MiB. 59% fewer instructions, 60 keys: Kraai at 90 M, Codex 0.180.0 at 1.21 B, Claude Code 2.1.358 at 221 M, Pi 1.12.0 at 246 M, OpenCode 2.6.7 at 1.01 B. 3% more key latency at p95: Kraai at 1.85 ms, Codex 0.180.0 at 4.66 ms, Claude Code 2.1.358 at 1.80 ms, Pi 1.12.0 at 1.86 ms, OpenCode 2.6.7 at 4.94 ms." src="assets/readme/resources-light.svg" width="900">
 </picture>
 
-Each number is the median of [three runs](docs/resources.json) on Linux.
+Each number is the average of [three runs](docs/resources.json) on Linux.
 Each agent gets a fresh home directory and one warm-up launch. All its
 200×50 tmux panes share that home and the same checkout. The sandbox has
 dummy API keys and no external network access. No prompts go to a model.
@@ -76,7 +76,7 @@ measuring total memory. We verify that all eight accept text, then type 60
 characters into the first. Key latency runs from sending a key until tmux
 shows it, including a 1 ms polling interval. We wait 50 ms after each visible
 character before sending the next. Typing instructions cover all eight terminals.
-Both charts compare Kraai with the lowest result among the other clients.
+Each headline compares Kraai with the best of the other clients.
 
 <details>
 <summary>While the agents are working</summary>
@@ -92,7 +92,7 @@ OpenAI Responses protocol to Kraai, Codex, Pi and OpenCode, and the Anthropic
 Messages protocol to Claude Code. No external model runs. The numbers compare
 the clients, not model speed or answer quality.
 
-The chart shows medians of [three runs](docs/active-resources.json). We time
+The chart shows averages of [three runs](docs/active-resources.json). We time
 replies from Enter to visible text in tmux. That includes local HTTP and
 fixture work. The raw data reports request parsing and reply preparation
 separately as `fixture_ms`. The file test includes three tool calls and the
@@ -137,8 +137,8 @@ running `gpt-6.3-astra` at max reasoning effort:
 </picture>
 
 Kraai was cheaper on 46 of the 50 tasks. It passed 174 of 250 trials and Codex
-167, which is within the margin of error. Token counts are means per trial.
-Codex's numbers are from its published leaderboard run. The
+167, which is a tie. Token counts are means per trial. Codex's numbers are from
+its published leaderboard run. The
 [write-up](docs/terminal-bench-4.md) has the details and the 16 tasks left out.
 
 ---
