@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from local_provider import MODEL, TIMEOUT, Provider
+from local_provider import CHUNK, MODEL, TIMEOUT, Provider
 from resources import COLUMNS, HOME, KEY_INTERVAL, KEYS, PANES, ROWS, processes, pss_mib, run, tmux_server
 from task_clock import child_usage
 from terminal_control import control_session
@@ -204,8 +204,8 @@ def concurrent(ui):
             with measure(result, ui.usage):
                 for index in range(PANES):
                     ui.send("Enter", index)
-                for index, turn in enumerate(turns):
-                    ui.wait(turn.first, index)
+                for index in range(PANES):
+                    ui.wait(CHUNK.splitlines()[0], index)
                 if any(turn.done.is_set() for turn in turns):
                     raise RuntimeError("Not all terminals displayed the stream concurrently")
                 sampling = pool.submit(stream_memory, turns, stop)
