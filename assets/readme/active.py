@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from progress import Progress, measurement_key
+from progress import Progress, cpu_governor, measurement_key
 from resources import (
     AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, RUNS, SOURCES, environment, installations, pinned, sandbox, seed,
 )
@@ -66,7 +66,7 @@ def main():
         output = {
             "terminal": f"{COLUMNS}x{ROWS}", "terminals": PANES, "network": "loopback only",
             "instructions": "Linux inherited hardware counter, user space only",
-            "versions": versions, "runs": runs,
+            "cpu_governor": cpu_governor(), "versions": versions, "runs": runs,
         }
         (ROOT / "docs/active-resources.json").write_text(json.dumps(output, indent=2) + "\n")
         rounds.clear()

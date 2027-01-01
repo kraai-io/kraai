@@ -120,6 +120,12 @@ class MainTest(unittest.TestCase):
         self.assertEqual(switches[0]["old"], switches[1]["old"])
         self.assertNotEqual(switches[0]["new"], switches[1]["new"])
 
+    def test_results_from_another_cpu_governor_are_measured_again(self):
+        for governor in ("powersave", "performance"):
+            with patch("progress.cpu_governor", return_value=governor):
+                self.measure()
+                self.assertEqual(len(self.measured), 12)
+
     def test_results_without_measurement_keys_are_measured_again(self):
         self.output.write_text(json.dumps({"keys": len(KEYS), "runs": {}}))
         data = self.measure()

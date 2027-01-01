@@ -25,7 +25,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from progress import Progress, measurement_key
+from progress import Progress, cpu_governor, measurement_key
 from task_clock import Usage, child_switches, child_usage
 from terminal_control import control_session
 
@@ -409,6 +409,7 @@ def main() -> None:
                 "idle_seconds": IDLE_MINUTES * 60,
                 "process_cpu_clock": "Linux inherited task-clock",
                 "instructions": "Linux inherited hardware counter, user space only",
+                "cpu_governor": cpu_governor(),
                 "versions": versions,
                 "measurement_keys": keys,
                 "runs": runs,

@@ -10,10 +10,16 @@ def cpu_model() -> str:
     return next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), "")
 
 
+def cpu_governor() -> str:
+    governors = {path.read_text().strip() for path in Path("/sys/devices/system/cpu").glob("cpu*/cpufreq/scaling_governor")}
+    return ", ".join(sorted(governors))
+
+
 def measurement_key(sources: list[str], programs: list[Path]) -> str:
     digest = hashlib.sha256()
     parts = [(Path(__file__).parent / source).read_bytes() for source in sources]
-    for part in [*parts, *(str(program).encode() for program in programs), cpu_model().encode()]:
+    machine = [cpu_model().encode(), cpu_governor().encode()]
+    for part in [*parts, *(str(program).encode() for program in programs), *machine]:
         digest.update(len(part).to_bytes(8) + part)
     return digest.hexdigest()[:16]
 
