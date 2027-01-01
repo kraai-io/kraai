@@ -301,6 +301,7 @@ impl AgentManager {
             pinned_user,
             tool: script_tool,
             options: &selection.options,
+            image_limits: providers.image_limits(provider_id, model_id).await,
         };
         let mut candidate = assemble(&base, &update.entries, history, &document.dropped);
         let hashes = context_plan::request_hashes(&candidate.request);
@@ -345,10 +346,15 @@ impl AgentManager {
                 )
             })
         };
+        let changed_image = candidate
+            .without_images
+            .contains(&reusable)
+            .then_some(reusable);
         let opaque_reasoning = history
             .iter()
             .zip(&candidate.indices)
             .rev()
+            .filter(|(_, position)| changed_image.is_none_or(|changed| **position < changed))
             .find(|(message, _)| own_opaque_reasoning(message))
             .map(|(_, position)| *position);
         let (drops, savings) = drop_open_reads(
@@ -515,6 +521,7 @@ impl AgentManager {
             message_indices: indices,
             measured_through,
             tail_start: measurements.tail_start,
+            image_limits: base.image_limits,
             previous_boundary: previous.map(|checkpoint| checkpoint.covered_through.clone()),
             on_usage: None,
             usage_barrier: None,

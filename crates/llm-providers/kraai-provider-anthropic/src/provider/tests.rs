@@ -391,3 +391,39 @@ async fn an_overlong_prompt_is_a_context_overflow() {
         .unwrap();
     assert!(kraai_provider_core::is_context_overflow_error(&error));
 }
+
+#[tokio::test]
+async fn image_limits_follow_the_context_size_unless_configured() {
+    let limits = |settings: DynamicConfig| async {
+        let mut config = config("http://proxy.test/v1");
+        config.extend(settings);
+        assert!(AnthropicFactory::validate_provider_config(&config).is_empty());
+        let mut provider = AnthropicProvider::new(ProviderId::new("anthropic"), &config).unwrap();
+        for (id, max_context) in [("small", 200_000), ("large", 1_000_000)] {
+            let settings = DynamicConfig::from([("max_context".into(), max_context.into())]);
+            provider
+                .register_model(model_config(id, settings))
+                .await
+                .unwrap();
+        }
+        [
+            provider.image_limits(&ModelId::new("small")).await,
+            provider.image_limits(&ModelId::new("large")).await,
+        ]
+    };
+    let defaults = limits(DynamicConfig::new()).await;
+    assert_eq!(defaults.map(|limits| limits.count), [100, 600]);
+    let configured = limits(DynamicConfig::from([
+        ("max_request_images".into(), 7.into()),
+        ("max_request_image_bytes".into(), 5000.into()),
+    ]))
+    .await;
+    assert_eq!(
+        configured,
+        [ImageLimits {
+            count: 7,
+            bytes: 5000,
+            each: Some(crate::request::IMAGE_BOUNDS),
+        }; 2]
+    );
+}

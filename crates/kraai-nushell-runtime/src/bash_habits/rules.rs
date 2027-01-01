@@ -2,6 +2,8 @@ use nu_parser::{Token, TokenContents, lex};
 use nu_protocol::engine::StateWorkingSet;
 use nu_protocol::{ParseError, Span, Type};
 
+use crate::{std_library, written_files};
+
 /// A bash-style call to one of these built-ins fails to parse, so it runs the external program
 /// instead.
 const SHADOWED_PROGRAMS: [&str; 18] = [
@@ -25,6 +27,7 @@ pub(super) fn edits(working_set: &StateWorkingSet<'_>, source: &str, offset: usi
         commands: Vec::new(),
         variables: Vec::new(),
         scope_end: source.len(),
+        missing_file: missing_file(working_set, offset),
     };
     scan.block(0, source.len());
     for error in &working_set.parse_errors {
@@ -71,6 +74,20 @@ struct Scan<'a> {
     commands: Vec<Command>,
     variables: Vec<Variable>,
     scope_end: usize,
+    /// Where the script first loads a file that does not exist yet. The file may define any
+    /// variable used after that.
+    missing_file: usize,
+}
+
+fn missing_file(working_set: &StateWorkingSet<'_>, offset: usize) -> usize {
+    working_set
+        .parse_errors
+        .iter()
+        .filter_map(written_files::missing_file)
+        .filter(|(_, name)| !std_library::contains(name))
+        .filter_map(|(span, _)| span.start.checked_sub(offset))
+        .min()
+        .unwrap_or(usize::MAX)
 }
 
 struct Variable {
@@ -399,10 +416,14 @@ impl Scan<'_> {
             if let Some((replacement, label)) = self
                 .source
                 .get(start..end)
-                .and_then(|bytes| variable_path(bytes, &declared))
+                .and_then(|bytes| variable_path(bytes, &declared, start < self.missing_file))
             {
                 self.edit(start, end, replacement, label);
             }
+            return;
+        }
+        if matches!(error, ParseError::Expected("operator", _)) {
+            self.repair_bare_pi(start, end);
             return;
         }
         #[expect(
@@ -414,9 +435,6 @@ impl Scan<'_> {
             ParseError::ExtraPositional(..) => None,
             _ => return,
         };
-        if cfg!(windows) {
-            return;
-        }
         let Some(command) = self
             .commands
             .iter()
@@ -430,9 +448,42 @@ impl Scan<'_> {
             .iter()
             .any(|program| program.as_bytes() == head);
         if shadowed && !command.subcommand && flag_owner.is_none_or(|owner| owner == head) {
+            if cfg!(windows) {
+                return;
+            }
             let at = command.head.start;
             let name = String::from_utf8_lossy(head).into_owned();
             self.edit(at, at, "^", change(&name, &format!("^{name}")));
+        } else if flag_owner.is_some() {
+            self.repair_negative_number(start);
+        }
+    }
+
+    /// Nushell reports `-2` as an unknown flag only when the command has no such flag.
+    fn repair_negative_number(&mut self, first_digit: usize) {
+        let start = first_digit.saturating_sub(1);
+        let end = self.word_end(first_digit);
+        let word = self
+            .source
+            .get(start..end)
+            .and_then(|word| std::str::from_utf8(word).ok())
+            .filter(|word| {
+                word.starts_with('-')
+                    && word.ends_with(|last: char| last.is_ascii_digit())
+                    && word.parse::<f64>().is_ok()
+            });
+        if let Some(word) = word {
+            let number = format!("({word})");
+            let label = change(word, &number);
+            self.edit(start, end, number, label);
+        }
+    }
+
+    fn repair_bare_pi(&mut self, start: usize, end: usize) {
+        const PI: &[u8] = b"math pi";
+        let start = end.saturating_sub(PI.len()).min(start);
+        if self.source.get(start..end) == Some(PI) {
+            self.edit(start, end, "(math pi)", change("math pi", "(math pi)"));
         }
     }
 }
@@ -486,7 +537,11 @@ fn redirect(operator: &str, target: &str, has_target: bool) -> Option<String> {
     Some(format!("{operator} {target}"))
 }
 
-fn variable_path(bytes: &[u8], declared: &[&str]) -> Option<(String, String)> {
+fn variable_path(
+    bytes: &[u8],
+    declared: &[&str],
+    undeclared_is_env: bool,
+) -> Option<(String, String)> {
     let text = std::str::from_utf8(bytes).ok()?.strip_prefix('$')?;
     let (name, rest) = text.split_at(text.find('/').unwrap_or(text.len()));
     let plain_path = rest
@@ -502,7 +557,8 @@ fn variable_path(bytes: &[u8], declared: &[&str]) -> Option<(String, String)> {
             change(&format!("${name}{rest}"), &replacement),
         ));
     }
-    let is_env_name = name.bytes().any(|byte| byte.is_ascii_uppercase())
+    let is_env_name = undeclared_is_env
+        && name.bytes().any(|byte| byte.is_ascii_uppercase())
         && name
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')

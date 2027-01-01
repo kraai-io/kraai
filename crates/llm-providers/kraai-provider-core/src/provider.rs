@@ -47,6 +47,10 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    async fn image_limits(&self, _model_id: &ModelId) -> crate::ImageLimits {
+        crate::ImageLimits::OPENAI
+    }
+
     /// Whether replayed reasoning carries content kraai cannot read, which the provider may
     /// discard once anything before it in the conversation changes.
     fn reasoning_is_opaque(&self, _payload: &serde_json::Value) -> bool {

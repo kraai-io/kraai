@@ -17,7 +17,37 @@ fn rewrite_with_startup(script: &str, config: &str) -> Option<String> {
     rewrite_bash_habits(script, &every_command(), startup.as_slice()).map(|rewrite| rewrite.source)
 }
 
-const REWRITES: [(&str, &str); 29] = [
+const REWRITES: [(&str, &str); 38] = [
+    (
+        "print $HOME; 'const A = 1' | save made.nu; source made.nu",
+        "print $env.HOME; 'const A = 1' | save made.nu; source made.nu",
+    ),
+    (
+        "use std/assert; print $HOME",
+        "use std/assert; print $env.HOME",
+    ),
+    (
+        "'def f [] { 1 }' | save made.nu; source made.nu; git diff > x.txt",
+        "'def f [] { 1 }' | save made.nu; source made.nu; git diff o> x.txt",
+    ),
+    (
+        "def pic [x y] { $x + $y }; pic 0 -27",
+        "def pic [x y] { $x + $y }; pic 0 (-27)",
+    ),
+    (
+        "[1 2] | prepend -1.5 | first",
+        "[1 2] | prepend (-1.5) | first",
+    ),
+    (
+        "let a = 37.5 * math pi / 180",
+        "let a = 37.5 * (math pi) / 180",
+    ),
+    ("let a = (2 * math pi)", "let a = (2 * (math pi))"),
+    (
+        "use std/assert; assert true; git diff > x.txt",
+        "use std/assert; assert true; git diff o> x.txt",
+    ),
+    ("$nu.pid; git diff > x.txt", "$nu.pid; git diff o> x.txt"),
     ("git status && git diff", "git status ; git diff"),
     ("test -f x && echo y", "test -f x ; echo y"),
     (
@@ -92,7 +122,7 @@ const REWRITES: [(&str, &str); 29] = [
 ];
 
 #[cfg(not(windows))]
-const ROUTED: [(&str, &str); 8] = [
+const ROUTED: [(&str, &str); 9] = [
     (
         "do {\nfind . -name x 2>/dev/null\n}",
         "do {\n^find . -name x e> /dev/null\n}",
@@ -103,6 +133,7 @@ const ROUTED: [(&str, &str); 8] = [
     ("mkdir -p a/b", "^mkdir -p a/b"),
     ("echo -e 'a'", "^echo -e 'a'"),
     ("ls -R src", "^ls -R src"),
+    ("ls -1 src", "^ls -1 src"),
     (
         "find . -name '*.rs' 2>/dev/null | head",
         "^find . -name '*.rs' e> /dev/null | head",
@@ -160,6 +191,11 @@ fn leaves_nushell_and_ambiguous_bash_alone() {
         "let dir = 'x'; is-empty $dir && rm -rf build",
         "'x' && make",
         "print $undefined_lowercase",
+        "'const A = 1' | save made.nu; source made.nu; $A",
+        "seq 3 -1 1",
+        "[1 2] | prepend -x",
+        "[1 2] | prepend -inf",
+        "def pic [--two (-2) x] { $x }; pic -2 1",
     ] {
         assert_eq!(rewrite(input), None, "{input}");
     }

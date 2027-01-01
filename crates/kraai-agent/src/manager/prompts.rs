@@ -22,9 +22,9 @@ const CAPABILITIES: &str = "Capabilities:
 - `network`: network access, except localhost.
 - `no-sandbox`: run without the sandbox.";
 
-const SCRIPT_EXECUTION_RULES: &str = r#"Each script starts a fresh shell in the workspace; shell state does not persist. Timeout kills the script and its children; completed writes remain.
+const SCRIPT_EXECUTION_RULES: &str = r#"Each script starts a fresh shell in the workspace; shell state does not persist. Timeout kills the script and its children; completed writes remain. A script can `source` a file that an earlier statement wrote.
 
-Write script logic in Nushell instead of calling another interpreter such as `python` or `bash`; Nushell values come back structured. Use raw strings like `r###'literal code'###` for embedded source; preserve their contents literally and increase the hash count if a delimiter conflicts.
+Write script logic in Nushell; values come back structured. Use raw strings like `r###'literal code'###` for embedded source; preserve their contents literally and increase the hash count if a delimiter conflicts.
 
 Statements emit results, including inside loops and `if`, `try` and `match` blocks; assignments stay silent. Functions and closures return their final pipeline. Text stays plain; structured values render as TOON, and a list appears once it finishes. A stdout/stderr stream over 16 KiB shows only its first and last 8 KiB, and the result names a file holding the whole stream; execution continues after truncation.
 

@@ -40,6 +40,7 @@ class IncrementalPlanTests(unittest.IsolatedAsyncioTestCase):
         from harbor.models.trial.result import TrialResult
         from harbor.models.agent.context import AgentContext
         from harbor.models.trial.result import AgentInfo
+        from harbor.models.verifier.result import VerifierResult
         from datetime import datetime, timezone
         from kraai_harbor.plan import prepare_initial_config, reconcile_job
         from kraai_harbor.state import discard_trials
@@ -85,6 +86,7 @@ class IncrementalPlanTests(unittest.IsolatedAsyncioTestCase):
                         finished_at=datetime.now(timezone.utc),
                         agent_info=AgentInfo(name="oracle", version="test"),
                         agent_result=AgentContext(),
+                        verifier_result=VerifierResult(rewards={"reward": 1}),
                     )
                     (path / "result.json").write_text(result.model_dump_json())
                     saved[path / "result.json"] = (path / "result.json").read_bytes()

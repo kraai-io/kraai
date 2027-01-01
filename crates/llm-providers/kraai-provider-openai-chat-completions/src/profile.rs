@@ -1,9 +1,9 @@
 use crate::cache::{BREAKPOINTS_KEY, PROMPT_CACHE_KEY_KEY};
 use color_eyre::eyre::{Result, eyre};
 use kraai_provider_core::{
-    ApiKeyAuth, ConfiguredModelMetadata, DynamicConfig, DynamicValue, FieldDefinition,
-    FieldValueKind, ProviderDefinition, ProviderPricingCatalog, ProviderPricingPolicy,
-    ValidationError,
+    ApiKeyAuth, ConfiguredImageLimits, ConfiguredModelMetadata, DynamicConfig, DynamicValue,
+    FieldDefinition, FieldValueKind, ProviderDefinition, ProviderPricingCatalog,
+    ProviderPricingPolicy, ValidationError,
 };
 
 pub trait ChatCompletionsProfile: Send + Sync + 'static {
@@ -93,6 +93,7 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
                     default_value: None,
                 },
             ])
+            .chain(ConfiguredImageLimits::fields())
             .collect(),
             model_fields: ConfiguredModelMetadata::fields(),
             supports_model_discovery: true,
@@ -138,6 +139,7 @@ pub trait ChatCompletionsProfile: Send + Sync + 'static {
                 });
             }
         }
+        errors.extend(ConfiguredImageLimits::validate(config));
 
         errors
     }

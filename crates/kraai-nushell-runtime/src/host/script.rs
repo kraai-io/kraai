@@ -1,3 +1,6 @@
+use std::ops::ControlFlow;
+
+use nu_protocol::ast::Block;
 use nu_protocol::debugger::WithoutDebug;
 use nu_protocol::engine::Redirection;
 use nu_protocol::engine::{EngineState, Stack, StateWorkingSet};
@@ -5,6 +8,8 @@ use nu_protocol::{OutDest, PipelineData, ShellError};
 
 use super::report;
 use super::sink::OutputSink;
+use crate::std_library;
+use crate::written_files::{self, Loading};
 
 pub(super) const SCRIPT_NAME: &str = "kraai-script.nu";
 
@@ -34,13 +39,65 @@ fn evaluate_source(
     stack: &mut Stack,
     source: &[u8],
 ) -> Result<(), Box<ShellError>> {
+    let stderr = stack.pipe_stderr().cloned().map(Redirection::Pipe);
+    let stack = &mut stack.push_redirection(Some(Redirection::Pipe(OutDest::Pipe)), stderr);
+    let mut part = source.to_vec();
+    loop {
+        let rest = match prepare(sink, engine, &part)? {
+            Prepared::Whole(statements) => {
+                return run(sink, engine, stack, statements).map(|_| ());
+            }
+            Prepared::Split(offset) => part.split_off(offset),
+        };
+        let Prepared::Whole(statements) = prepare(sink, engine, &part)? else {
+            return Err(Box::new(ShellError::NushellFailed {
+                msg: "script part loads a file it writes".into(),
+            }));
+        };
+        if run(sink, engine, stack, statements)?.is_break() {
+            return Ok(());
+        }
+        engine.merge_env(stack)?;
+        // Diagnostics for the rest keep their original line and column.
+        for byte in &mut part {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+        part.extend(rest);
+    }
+}
+
+enum Prepared {
+    Whole(Vec<Block>),
+    Split(usize),
+}
+
+fn prepare(
+    sink: &OutputSink,
+    engine: &mut EngineState,
+    source: &[u8],
+) -> Result<Prepared, Box<ShellError>> {
     let (blocks, delta) = {
         let mut working_set = StateWorkingSet::new(engine);
-        let block = nu_parser::parse(&mut working_set, Some(SCRIPT_NAME), source, false);
+        let mut offset = working_set.next_span_start();
+        let mut block = nu_parser::parse(&mut working_set, Some(SCRIPT_NAME), source, false);
+        if std_library::is_missing(&working_set) {
+            drop(working_set);
+            std_library::load(engine).map_err(|msg| Box::new(ShellError::NushellFailed { msg }))?;
+            working_set = StateWorkingSet::new(engine);
+            offset = working_set.next_span_start();
+            block = nu_parser::parse(&mut working_set, Some(SCRIPT_NAME), source, false);
+        }
+        let error = match written_files::loading(&working_set, &block, source, offset) {
+            Loading::After(offset) => return Ok(Prepared::Split(offset)),
+            Loading::Invalid(error) => Some(error),
+            Loading::Now => working_set.parse_errors.first(),
+        };
         if let Some(warning) = working_set.parse_warnings.first() {
             report::parse_warning(sink, &working_set, warning);
         }
-        if let Some(error) = working_set.parse_errors.first() {
+        if let Some(error) = error {
             report::parse_error(sink, &working_set, error);
             return Err(Box::new(ShellError::Exit {
                 code: 1,
@@ -98,9 +155,16 @@ fn evaluate_source(
         (blocks, working_set.render())
     };
     engine.merge_delta(delta)?;
-    let stderr = stack.pipe_stderr().cloned().map(Redirection::Pipe);
-    let stack = &mut stack.push_redirection(Some(Redirection::Pipe(OutDest::Pipe)), stderr);
-    for block in blocks {
+    Ok(Prepared::Whole(blocks))
+}
+
+fn run(
+    sink: &OutputSink,
+    engine: &mut EngineState,
+    stack: &mut Stack,
+    statements: Vec<Block>,
+) -> Result<ControlFlow<()>, Box<ShellError>> {
+    for block in statements {
         let pipeline =
             nu_engine::eval_block::<WithoutDebug>(engine, stack, &block, PipelineData::empty())?;
         engine.merge_deletions(stack);
@@ -109,8 +173,8 @@ fn evaluate_source(
             nu_protocol::process::check_exit_status_future(pipeline.exit)?;
         }
         if pipeline.early_return {
-            break;
+            return Ok(ControlFlow::Break(()));
         }
     }
-    Ok(())
+    Ok(ControlFlow::Continue(()))
 }

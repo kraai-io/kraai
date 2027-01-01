@@ -5,7 +5,7 @@ use kraai_execution_types::{ScriptExecutionOutcome, ScriptExecutionStatus, Scrip
 use kraai_script_protocol::{ToolCallResultView, render_tool_call_result};
 use kraai_types::MessageContent;
 
-fn read_result(stdout: &str) -> ConversationItem {
+pub(super) fn read_result(stdout: &str) -> ConversationItem {
     let text = render_tool_call_result(ToolCallResultView {
         status: ScriptExecutionStatus::Completed,
         exit_code: Some(0),
@@ -32,7 +32,7 @@ fn read_result(stdout: &str) -> ConversationItem {
     }
 }
 
-async fn replace(
+pub(super) async fn replace(
     manager: &AgentManager,
     id: &MessageId,
     content: ConversationItem,

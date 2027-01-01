@@ -5,11 +5,12 @@ use std::marker::PhantomData;
 use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_provider_core::{
-    ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
-    DynamicValue, Model, ModelConfig, ModelListing, ModelMetadataCache, ModelResolver,
-    OpenAiModelEntry, OpenAiModelList, Provider, ProviderFactory, ProviderPricingPolicy,
-    ProviderRequest, ProviderRequestContext, ProviderStreamEvent, ResolvedImages,
-    ScriptToolDefinition, encode_request_body, prepare_history, send_with_retry, stream_sse_data,
+    ApiKeyAuth, ApiKeyHeader, ConfiguredImageLimits, ConfiguredModelMetadata,
+    DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, DynamicValue, ImageLimits, Model, ModelConfig,
+    ModelListing, ModelMetadataCache, ModelResolver, OpenAiModelEntry, OpenAiModelList, Provider,
+    ProviderFactory, ProviderPricingPolicy, ProviderRequest, ProviderRequestContext,
+    ProviderStreamEvent, ResolvedImages, ScriptToolDefinition, encode_request_body,
+    prepare_history, send_with_retry, stream_sse_data,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::Response;
@@ -27,6 +28,7 @@ pub struct ChatCompletionsProvider<P> {
     auth: ApiKeyAuth,
     only_listed_models: bool,
     cache_hints: CacheHints,
+    image_limits: ConfiguredImageLimits,
     cached_models: ModelMetadataCache<Vec<OpenAiModelEntry>>,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
     model_catalog: Option<std::sync::Arc<kraai_provider_core::ModelCatalog>>,
@@ -116,6 +118,7 @@ where
             &provider_request.messages,
             model_id,
             supports_images,
+            None,
             request_context,
         )
         .await?;
@@ -259,6 +262,10 @@ where
         Ok(())
     }
 
+    async fn image_limits(&self, _model_id: &ModelId) -> ImageLimits {
+        self.image_limits.or(ImageLimits::OPENAI)
+    }
+
     fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
         crate::reasoning::is_opaque(payload)
     }
@@ -329,6 +336,7 @@ where
         auth,
         only_listed_models,
         cache_hints,
+        image_limits: ConfiguredImageLimits::from_config(&config)?,
         cached_models: ModelMetadataCache::default(),
         model_configs: BTreeMap::new(),
         _profile: PhantomData,

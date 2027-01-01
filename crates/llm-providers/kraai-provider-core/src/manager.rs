@@ -254,6 +254,17 @@ impl ProviderManager {
         Ok(!disabled && provider.client.supports_native_compaction(model_id))
     }
 
+    pub async fn image_limits(
+        &self,
+        provider_id: &ProviderId,
+        model_id: &ModelId,
+    ) -> crate::ImageLimits {
+        match self.providers.get(provider_id) {
+            Some(provider) => provider.client.image_limits(model_id).await,
+            None => crate::ImageLimits::OPENAI,
+        }
+    }
+
     pub fn reasoning_is_opaque(
         &self,
         provider_id: &ProviderId,

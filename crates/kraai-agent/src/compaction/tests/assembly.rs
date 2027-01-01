@@ -91,6 +91,7 @@ fn assembly_places_entries_after_their_anchors_with_notices_for_what_they_replac
             pinned_user: Some(&pinned_user),
             tool: None,
             options: &Default::default(),
+            image_limits: ImageLimits::OPENAI,
         },
         &entries,
         &[

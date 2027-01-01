@@ -2,7 +2,7 @@ use crate::CommandMetadata;
 
 pub const METADATA: CommandMetadata = command_metadata! {
     id: "kraai-view-image";
-    description: "Attach a local PNG/JPEG for inspection next turn, or reopen a session image with --attachment <id>.";
+    description: "Attach a local PNG/JPEG/WebP for inspection next turn, or reopen a session image with --attachment <id>.";
     signature_help: "kraai-view-image [path] [--attachment <id>] -> record<id: string, mime_type: string, width: int, height: int>";
     services: [Images];
     examples: [];
@@ -27,7 +27,7 @@ mod command {
         pub struct ViewImageCommand;
         metadata: super::METADATA;
         signature: Signature::build(Self::METADATA.name)
-            .optional("path", SyntaxShape::String, "PNG or JPEG image path.")
+            .optional("path", SyntaxShape::String, "PNG, JPEG or WebP image path.")
             .named("attachment", SyntaxShape::String, "Reopen an image attachment from this session by id.", None)
             .input_output_types(vec![(Type::Nothing, Type::Record(Default::default()))])
             .category(Category::Experimental);

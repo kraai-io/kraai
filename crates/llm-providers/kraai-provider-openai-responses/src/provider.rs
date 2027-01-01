@@ -5,12 +5,13 @@ use color_eyre::eyre::{Result, eyre};
 use futures::stream::BoxStream;
 use kraai_io::http::{LazyClient, build_streaming_http_client, finite_request};
 use kraai_provider_core::{
-    ApiKeyAuth, ApiKeyHeader, ConfiguredModelMetadata, DEFAULT_HTTP_RETRY_POLICY, DynamicConfig,
-    Model, ModelCatalog, ModelConfig, ModelListing, ModelMetadataCache, ModelOptionsProtocol,
-    ModelResolver, OpenAiModelEntry, OpenAiModelList, Provider, ProviderDefinition,
-    ProviderFactory, ProviderPricingCatalog, ProviderPricingPolicy, ProviderRequest,
-    ProviderRequestContext, ProviderStreamEvent, ValidationError, base_url, base_url_field,
-    checked_base_url, send_with_retry, validate_base_url,
+    ApiKeyAuth, ApiKeyHeader, ConfiguredImageLimits, ConfiguredModelMetadata,
+    DEFAULT_HTTP_RETRY_POLICY, DynamicConfig, ImageLimits, Model, ModelCatalog, ModelConfig,
+    ModelListing, ModelMetadataCache, ModelOptionsProtocol, ModelResolver, OpenAiModelEntry,
+    OpenAiModelList, Provider, ProviderDefinition, ProviderFactory, ProviderPricingCatalog,
+    ProviderPricingPolicy, ProviderRequest, ProviderRequestContext, ProviderStreamEvent,
+    ValidationError, base_url, base_url_field, checked_base_url, send_with_retry,
+    validate_base_url,
 };
 use kraai_types::{ModelId, ProviderId};
 use reqwest::Response;
@@ -39,6 +40,7 @@ impl ProviderFactory for OpenAiResponsesFactory {
             provider_fields: [base_url_field(DEFAULT_BASE_URL)]
                 .into_iter()
                 .chain(ApiKeyAuth::fields("OPENAI_API_KEY"))
+                .chain(ConfiguredImageLimits::fields())
                 .collect(),
             model_fields: ConfiguredModelMetadata::fields(),
             supports_model_discovery: true,
@@ -58,7 +60,9 @@ impl ProviderFactory for OpenAiResponsesFactory {
     }
 
     fn validate_provider_config(config: &DynamicConfig) -> Vec<ValidationError> {
-        validate_base_url(config)
+        let mut errors = validate_base_url(config);
+        errors.extend(ConfiguredImageLimits::validate(config));
+        errors
     }
 
     fn validate_model_config(config: &DynamicConfig) -> Vec<ValidationError> {
@@ -78,6 +82,7 @@ pub struct OpenAiResponsesProvider {
     client: LazyClient,
     base_url: String,
     auth: ApiKeyAuth,
+    image_limits: ConfiguredImageLimits,
     responses: Responses,
     cached_models: ModelMetadataCache<Vec<OpenAiModelEntry>>,
     model_configs: BTreeMap<ModelId, ConfiguredModelMetadata>,
@@ -93,6 +98,7 @@ impl OpenAiResponsesProvider {
             client: LazyClient::new(build_streaming_http_client),
             base_url,
             auth: ApiKeyAuth::resolve(config, ApiKeyHeader::Bearer)?,
+            image_limits: ConfiguredImageLimits::from_config(config)?,
             cached_models: ModelMetadataCache::default(),
             model_configs: BTreeMap::new(),
             model_catalog: None,
@@ -204,6 +210,10 @@ impl Provider for OpenAiResponsesProvider {
             .get(model_id)
             .and_then(|config| config.native_compaction)
             .unwrap_or(true)
+    }
+
+    async fn image_limits(&self, _model_id: &ModelId) -> ImageLimits {
+        self.image_limits.or(ImageLimits::OPENAI)
     }
 
     fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {

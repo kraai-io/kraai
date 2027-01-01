@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from harbor.environments.docker.docker import DockerEnvironment
 from harbor.environments.docker.docker_unix import UnixOps
 from kraai_harbor.cli import preserve_download_permissions
 
@@ -35,9 +36,7 @@ class DownloadPermissionsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     shlex.split(command), ["stat", "-L", "-c", "%a", "--", str(source)]
                 )
-                self.assertEqual(
-                    kwargs, {"service": service, "user": "root", "timeout_sec": 10}
-                )
+                self.assertEqual(kwargs, {"service": service, "user": "root"})
                 return SimpleNamespace(return_code=0, stdout=f"{mode:o}\n", stderr="")
 
             env = SimpleNamespace(
@@ -105,6 +104,28 @@ class DownloadPermissionsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNot(UnixOps.download_dir, original)
             raise SystemExit(0)
 
-        with patch("harbor.cli.main.app", side_effect=app), self.assertRaises(SystemExit):
+        with (
+            patch("harbor.cli.main.app", side_effect=app),
+            patch("subprocess.run", return_value=SimpleNamespace(stdout=b"[]")),
+            self.assertRaises(SystemExit),
+        ):
             main()
         self.assertIs(UnixOps.download_dir, original)
+
+
+class RootlessEngineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_every_environment_uses_the_engine_mode_found_at_startup(self):
+        from kraai_harbor.cli import detect_rootless_engine
+
+        for options, rootless in [
+            (b'["name=seccomp,profile=default","name=rootless"]', True),
+            (b'["name=seccomp,profile=default"]', False),
+        ]:
+            environment = object.__new__(DockerEnvironment)
+            with (
+                patch("subprocess.run", return_value=SimpleNamespace(stdout=options)),
+                patch("asyncio.create_subprocess_exec", side_effect=TimeoutError),
+                detect_rootless_engine(),
+            ):
+                self.assertIs(await environment._is_rootless_docker(), rootless)
+        self.assertIsNone(DockerEnvironment._rootless_docker)

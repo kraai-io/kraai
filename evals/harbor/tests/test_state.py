@@ -302,9 +302,9 @@ class StateTests(Fixture):
                 select_tasks("test@1", tasks, count)
 
     def test_disabled_tasks_are_excluded_and_cannot_be_requested(self):
-        available = {"cad-model", "shadow-relay", "jax-speedrun-gpu"}
+        available = {"cad-model", "roy-polymorph-cn", "jax-speedrun-gpu"}
         eligible = eligible_tasks(TERMINAL_BENCH, available, [])
-        self.assertEqual(eligible, {"cad-model", "shadow-relay"})
+        self.assertEqual(eligible, {"cad-model", "roy-polymorph-cn"})
         with self.assertRaisesRegex(ValueError, "temporarily disabled"):
             eligible_tasks(TERMINAL_BENCH, available, ["jax-speedrun-gpu"])
 
@@ -322,8 +322,8 @@ class StateTests(Fixture):
         eligible = list(eligible_tasks(TERMINAL_BENCH, set(tasks), []))
         first = select_tasks(TERMINAL_BENCH, eligible, 5)
         self.assertEqual(first, [
-            "glycan-ms2-elucidation", "roy-polymorph-cn", "shadow-relay",
-            "mvcc-lsm-compaction", "foodstuff-beta-activity",
+            "glycan-ms2-elucidation", "roy-polymorph-cn", "mvcc-lsm-compaction",
+            "foodstuff-beta-activity", "cad-model",
         ])
         self.assertEqual(first, select_tasks(TERMINAL_BENCH, eligible[::-1], 10)[:5])
         costs = [stats[task]["mean_cost_usd"] for task in order_tasks(TERMINAL_BENCH, tasks)]

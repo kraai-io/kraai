@@ -12,6 +12,9 @@ pub(super) async fn open_persistence(data_dir: &Path) -> kraai_persistence::Pers
     .unwrap()
 }
 
+/// A model of the mock provider that takes four images per request.
+pub(super) const FEW_IMAGES: &str = "few-images";
+
 pub(super) struct MockProvider {
     id: ProviderId,
 }
@@ -28,6 +31,18 @@ impl Provider for MockProvider {
 
     fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
         payload.get("encrypted_content").is_some()
+    }
+
+    async fn image_limits(&self, model_id: &ModelId) -> kraai_provider_core::ImageLimits {
+        kraai_provider_core::ImageLimits {
+            count: if model_id.as_str() == FEW_IMAGES {
+                4
+            } else {
+                100
+            },
+            bytes: u64::MAX,
+            each: None,
+        }
     }
 
     async fn list_models(&self) -> Vec<Model> {

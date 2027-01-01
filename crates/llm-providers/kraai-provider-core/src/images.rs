@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use color_eyre::eyre::{Result, ensure, eyre};
 use futures::{StreamExt, TryStreamExt, stream};
 use kraai_execution_types::ImageAttachment;
-use kraai_execution_types::image::{MAX_REQUEST_IMAGE_BYTES, MAX_REQUEST_IMAGES};
+use kraai_execution_types::image::ImageBounds;
 use kraai_types::{ContentPart, ConversationItem, ModelId};
 
 use crate::ProviderRequestContext;
@@ -14,7 +14,12 @@ const CONCURRENT_IMAGE_READS: usize = 4;
 
 #[async_trait::async_trait]
 pub trait ImageResolver: Send + Sync {
-    async fn resolve(&self, image: &ImageAttachment) -> Result<Vec<u8>>;
+    /// Returns the image's file, or a smaller copy in the same format when it exceeds `bounds`.
+    async fn resolve(
+        &self,
+        image: &ImageAttachment,
+        bounds: Option<ImageBounds>,
+    ) -> Result<Vec<u8>>;
 }
 
 fn attachments(
@@ -67,9 +72,10 @@ pub(crate) fn script_result_images(
     Some(output)
 }
 
-fn encode(image: &ImageAttachment, bytes: Vec<u8>) -> Result<String> {
+fn encode(image: &ImageAttachment, bounds: Option<ImageBounds>, bytes: Vec<u8>) -> Result<String> {
     ensure!(
-        bytes.len() as u64 == image.byte_length,
+        bounds.is_some_and(|bounds| !bounds.allow(image))
+            || bytes.len() as u64 == image.byte_length,
         "Image attachment size does not match metadata"
     );
     let mut url = format!("data:{};base64,", image.mime_type);
@@ -86,31 +92,21 @@ impl ResolvedImages {
         messages: &[impl Borrow<ConversationItem> + Sync],
         model: &ModelId,
         supports_images: bool,
+        bounds: Option<ImageBounds>,
         context: &ProviderRequestContext,
     ) -> Result<Self> {
         validate_image_support(messages, model, supports_images)?;
-        Self::resolve(messages, context).await
+        Self::resolve(messages, bounds, context).await
     }
 
     pub async fn resolve(
         messages: &[impl Borrow<ConversationItem> + Sync],
+        bounds: Option<ImageBounds>,
         context: &ProviderRequestContext,
     ) -> Result<Self> {
         let mut images = BTreeMap::<String, ImageAttachment>::new();
-        let mut total = 0u64;
-        for (index, image) in attachments(messages).enumerate() {
+        for image in attachments(messages) {
             image.validate().map_err(|error| eyre!(error))?;
-            ensure!(
-                index < MAX_REQUEST_IMAGES,
-                "Too many images in model request"
-            );
-            total = total
-                .checked_add(image.byte_length)
-                .ok_or_else(|| eyre!("Image request size overflow"))?;
-            ensure!(
-                total <= MAX_REQUEST_IMAGE_BYTES,
-                "Images exceed the 32 MiB request limit"
-            );
             if let Some(existing) = images.get(&image.id) {
                 ensure!(
                     existing == image,
@@ -129,7 +125,7 @@ impl ResolvedImages {
             .ok_or_else(|| eyre!("Image attachments require an image resolver"))?;
         stream::iter(images)
             .map(|(id, image)| async move {
-                let url = encode(&image, resolver.resolve(&image).await?)?;
+                let url = encode(&image, bounds, resolver.resolve(&image, bounds).await?)?;
                 Ok((id, (image, url)))
             })
             .buffered(CONCURRENT_IMAGE_READS)

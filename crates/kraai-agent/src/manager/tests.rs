@@ -6,6 +6,7 @@ mod context_usage;
 mod continuation;
 mod file_context;
 mod history;
+mod image_budget;
 mod intercepted;
 mod managed_order;
 mod measured_input;

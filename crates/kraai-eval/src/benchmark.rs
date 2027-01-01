@@ -130,6 +130,7 @@ fn build_runner_bundle(store_root: &Path, artifact_dir: &Path) -> Result<String>
             String::from("--sort=name"),
             String::from("--exclude=nix/store/*-glibc-*/etc/ld.so.cache"),
             String::from("--exclude=nix/store/*-glibc-*/etc/ld.so.conf"),
+            String::from("--exclude=nix/store/*-systemd-*/lib/environment.d/99-environment.conf"),
             String::from("--mtime=@0"),
             String::from("--owner=0"),
             String::from("--group=0"),

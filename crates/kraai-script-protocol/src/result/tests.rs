@@ -100,25 +100,28 @@ fn rewrites_are_announced_before_the_output() {
 }
 
 #[test]
-fn invalid_utf8_is_marked_without_lossy_decoding_or_base64() {
-    let rendered = render_tool_call_result(ToolCallResultView {
-        status: ScriptExecutionStatus::Completed,
-        exit_code: None,
-        elapsed_millis: None,
-        stdout: &[0xff, 0x00, 0xfe],
-        stderr: &[],
-        output_bytes: Default::default(),
-        diagnostic: None,
-        stdout_file: None,
-        stderr_file: None,
-        sandbox_blocked: None,
-        sandbox_hint: None,
-        rewrites: &ScriptRewrites::default(),
-        notices: &[],
-    });
-    assert!(rendered.contains("encoding=\"binary\" byte_count=\"3\""));
+fn short_binary_output_keeps_its_text_and_escapes_the_other_bytes() {
+    assert_eq!(
+        render_stdout(b"a.xls\n\xd0\xcf\x11\xe0\x00\tcaf\xc3\xa9\r\n", 0, None),
+        "<tool_call_result status=\"completed\" exit_code=\"0\">\n\
+<stdout encoding=\"binary\" byte_count=\"19\">a.xls\n\\xd0\\xcf\\x11\\xe0\\x00\tcaf\u{e9}\r\n</stdout>\n\
+</tool_call_result>"
+    );
+}
+
+#[test]
+fn escaped_bytes_differ_from_text_that_looks_like_them() {
+    assert!(render_stdout(b"\xff\\xff", 0, None).contains(">\\xff\\\\xff<"));
+    assert!(render_stdout(b"\\xff\xff", 0, None).contains(">\\\\xff\\xff<"));
+}
+
+#[test]
+fn long_binary_output_is_not_shown() {
+    assert!(render_stdout(&[0xff; 1024], 0, None).contains("\\xff"));
+    let rendered = render_stdout(&[0xff; 1025], 0, None);
+    assert!(rendered.contains("encoding=\"binary\" byte_count=\"1025\""));
     assert!(rendered.contains(super::BINARY_OUTPUT_MESSAGE));
-    assert!(!rendered.contains("/wD+"));
+    assert!(!rendered.contains("\\xff"));
 }
 
 #[test]
