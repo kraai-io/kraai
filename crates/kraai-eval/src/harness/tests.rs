@@ -284,6 +284,22 @@ fn rejects_unavailable_runtime_placeholders() {
 }
 
 #[test]
+fn resolves_the_programs_a_harness_needs_and_rejects_missing_ones() {
+    let fixture = Fixture::new();
+    let program = fixture.executable("agent", "#!/bin/sh\n");
+    let resolve = |needed: &str| {
+        HarnessProfile {
+            programs: vec![PathBuf::from(needed)],
+            ..kraai()
+        }
+        .resolve("test-model", None, false, Some(&program))
+    };
+    let programs = resolve("sh").unwrap().programs;
+    assert!(programs.len() == 1 && programs.iter().all(|program| program.is_absolute()));
+    assert!(resolve("absent-program").is_err());
+}
+
+#[test]
 fn rejects_non_executable_programs() {
     let fixture = Fixture::new();
     let program = fixture.0.join("agent");

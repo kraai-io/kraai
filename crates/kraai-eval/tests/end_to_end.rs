@@ -43,9 +43,10 @@ command = ["sh", "-c", "read -r actual < answer.txt; [ \"$actual\" = fixed ]"]
     let harness = kraai_eval::HarnessProfile {
         name: String::from(" external-shell "),
         program: shell,
+        programs: vec![PathBuf::from("git")],
         args: vec![
             String::from("-c"),
-            String::from("printf 'fixed\\n' > answer.txt"),
+            String::from("command -v git > /dev/null && printf 'fixed\\n' > answer.txt"),
         ],
         reasoning_args: Vec::new(),
         web_args: Vec::new(),
@@ -271,6 +272,7 @@ timeout_seconds = {timeout}
     let request = RunRequest {
         task_path: task_dir.join("task.toml"),
         runner_program: shell.clone(),
+        runner_programs: Vec::new(),
         runner_args: vec![
             String::from("-c"),
             String::from(
@@ -363,6 +365,7 @@ timeout_seconds = {timeout}
     let failed = kraai_eval::run(&RunRequest {
         task_path: task_dir.join("task.toml"),
         runner_program: shell.clone(),
+        runner_programs: Vec::new(),
         runner_args: vec![String::from("-c"), String::from("exit 7")],
         runner_files: Default::default(),
         runner_env: Default::default(),
@@ -395,6 +398,7 @@ timeout_seconds = {timeout}
     let controller_failed = kraai_eval::run(&RunRequest {
         task_path: task_dir.join("task.toml"),
         runner_program: shell.clone(),
+        runner_programs: Vec::new(),
         runner_args: vec![String::from("{base_url}")],
         runner_files: Default::default(),
         runner_env: Default::default(),
@@ -426,6 +430,7 @@ timeout_seconds = {timeout}
         kraai_eval::run(&RunRequest {
             task_path: task_dir.join("task.toml"),
             runner_program: shell.clone(),
+            runner_programs: Vec::new(),
             runner_args: vec![String::from("{base_url}")],
             runner_files: Default::default(),
             runner_env: Default::default(),
@@ -510,6 +515,7 @@ timeout_seconds = {timeout}
     let launch_error = kraai_eval::run(&RunRequest {
         task_path: task_dir.join("missing.toml"),
         runner_program: PathBuf::from("/bin/sh"),
+        runner_programs: Vec::new(),
         runner_args: Vec::new(),
         runner_files: Default::default(),
         runner_env: Default::default(),

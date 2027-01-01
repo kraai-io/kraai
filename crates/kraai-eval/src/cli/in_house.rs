@@ -45,6 +45,7 @@ pub(super) fn run(
             "max_reruns": args.max_reruns,
             "harness": harness.name,
             "program": harness.program,
+            "programs": harness.programs,
             "args": harness.args,
             "files": harness.files,
             "env": harness.env,
@@ -75,6 +76,7 @@ pub(super) fn run(
             runs.push(RunRequest {
                 task_path: task.path.clone(),
                 runner_program: harness.program.clone(),
+                runner_programs: harness.programs.clone(),
                 runner_args: harness.args.clone(),
                 runner_files: harness.files.clone(),
                 runner_env: harness.env.clone(),

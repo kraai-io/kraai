@@ -15,6 +15,8 @@ pub struct HarnessProfile {
     pub name: String,
     pub program: PathBuf,
     #[serde(default)]
+    pub programs: Vec<PathBuf>,
+    #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
     pub reasoning_args: Vec<String>,
@@ -59,6 +61,7 @@ impl ProxyKind {
 pub struct ResolvedHarness {
     pub name: String,
     pub program: PathBuf,
+    pub programs: Vec<PathBuf>,
     pub args: Vec<String>,
     pub files: BTreeMap<String, String>,
     pub env: BTreeMap<String, String>,
@@ -135,6 +138,11 @@ impl HarnessProfile {
             name: self.name.trim().to_owned(),
             version: sha256_file(&program)?,
             program,
+            programs: self
+                .programs
+                .iter()
+                .map(|program| resolve_program(program))
+                .collect::<Result<_>>()?,
             args: reasoning_args
                 .iter()
                 .chain(web_args)

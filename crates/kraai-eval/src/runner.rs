@@ -19,6 +19,7 @@ use crate::{
 pub struct RunRequest {
     pub task_path: PathBuf,
     pub runner_program: PathBuf,
+    pub runner_programs: Vec<PathBuf>,
     pub runner_args: Vec<String>,
     pub runner_files: BTreeMap<String, String>,
     pub runner_env: BTreeMap<String, String>,
@@ -130,6 +131,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         harness_name,
         model_label,
         attempt: request.attempt,
+        runner_programs: request.runner_programs.clone(),
         runner_args: request.runner_args.clone(),
         runner_files: request.runner_files.clone(),
         runner_env: request.runner_env.clone(),
@@ -484,6 +486,7 @@ fn identity_json(
     Ok(serde_json::json!({
         "task_path": request.task_path,
         "runner_program": request.runner_program,
+        "runner_programs": request.runner_programs,
         "runner_args": request.runner_args,
         "runner_files": request.runner_files,
         "runner_env": request.runner_env,
