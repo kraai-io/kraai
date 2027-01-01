@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from progress import Progress
-from resources import ONE_TERMINAL, main, measure_idle, measure_switches
+from resources import KEYS, ONE_TERMINAL, main, measure_idle, measure_switches
 from task_clock import Usage
 
 
@@ -119,6 +119,12 @@ class MainTest(unittest.TestCase):
         switches = [data["switch_diagnostic"]["results"] for data in (before, after)]
         self.assertEqual(switches[0]["old"], switches[1]["old"])
         self.assertNotEqual(switches[0]["new"], switches[1]["new"])
+
+    def test_results_without_measurement_keys_are_measured_again(self):
+        self.output.write_text(json.dumps({"keys": len(KEYS), "runs": {}}))
+        data = self.measure()
+        self.assertEqual(len(self.measured), 12)
+        self.assertEqual(data["keys"], len(KEYS))
 
     def test_progress_from_another_setup_is_ignored(self):
         with patch("progress.ROOT", self.root):

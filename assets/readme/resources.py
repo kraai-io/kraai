@@ -347,7 +347,7 @@ def reusable(keys: dict[str, str]) -> dict[str, dict]:
             "switches": saved["switch_diagnostic"]["results"][agent],
         }
         for agent, key in keys.items()
-        if saved.get("keys", {}).get(agent) == key
+        if saved.get("measurement_keys", {}).get(agent) == key
     }
 
 
@@ -410,7 +410,7 @@ def main() -> None:
                 "process_cpu_clock": "Linux inherited task-clock",
                 "instructions": "Linux inherited hardware counter, user space only",
                 "versions": versions,
-                "keys": keys,
+                "measurement_keys": keys,
                 "runs": runs,
                 "switch_diagnostic": {
                     "process_context_switches": (
