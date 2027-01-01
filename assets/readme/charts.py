@@ -397,7 +397,8 @@ def resources(active=False) -> Figure:
             difference = values["kraai"] / closest - 1
             if abs(difference) >= 0.005:
                 headline = f"{abs(difference):.0%}"
-                caption = ("less " if difference < 0 else "more ") + caption
+                less = "fewer " if caption.startswith("instructions") else "less "
+                caption = (less if difference < 0 else "more ") + caption
         return Panel(
             headline,
             caption,
