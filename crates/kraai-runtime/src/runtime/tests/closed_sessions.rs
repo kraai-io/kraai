@@ -54,7 +54,6 @@ async fn stream(
     reply: &Reply,
     text: &str,
 ) {
-    let before = revision(owner, session).await;
     reply
         .send(Ok(ProviderStreamEvent::TextDelta {
             item_id: "text".into(),
@@ -63,7 +62,7 @@ async fn stream(
         }))
         .unwrap();
     hang_guard(async {
-        while revision(owner, session).await == before {
+        while !stored(observers[0], session, text).await {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -72,6 +71,15 @@ async fn stream(
     for observer in observers {
         catch_up(owner, observer, session).await;
     }
+}
+
+async fn stored(observer: &RuntimeTestHarness, session: &SessionId, text: &str) -> bool {
+    let manager = &observer.runtime.agent_manager;
+    let reader = manager.capture_session_snapshot(session).await.unwrap();
+    let history = reader.load().await.unwrap().history;
+    history
+        .values()
+        .any(|message| message.display_text().ends_with(text))
 }
 
 async fn revision(owner: &RuntimeTestHarness, session: &SessionId) -> i64 {
