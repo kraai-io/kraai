@@ -43,6 +43,12 @@ class ProviderTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected auxiliary"):
             self.provider.route({**request, "text": {}}, 3)
 
+    def test_tools_declared_in_the_input_are_not_an_auxiliary_request(self):
+        turn = self.provider.plan()
+        tools = {"type": "additional_tools", "role": "developer", "tools": [{"name": "read"}]}
+        request = {"model": "fixture", "input": [tools, {"role": "user", "content": turn.prompt}]}
+        self.assertIs(self.provider.route(request, 1)[0], turn)
+
     def test_distinct_prompts_may_arrive_in_any_order_but_only_once(self):
         first, second = self.provider.plan(), self.provider.plan()
         self.assertIs(self.route(second.prompt)[0], second)

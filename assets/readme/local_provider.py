@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from fixture_tools import FIXTURE_NAME, has_tool_result, read_tool
+from fixture_tools import FIXTURE_NAME, declared_tools, has_tool_result, read_tool
 from fixture_wire import Frames, frames
 
 MODEL = "gpt-5"
@@ -103,7 +103,7 @@ class Provider(ThreadingHTTPServer):
             raise ValueError("Request has no fixture prompt")
         with self.lock:
             turn = self.turns[prompts[-1]]
-            if not request.get("tools"):
+            if not declared_tools(request):
                 output = request.get("text", {}).get("format", {})
                 if ("input" not in request or output.get("type") != "json_schema"
                         or output.get("schema", {}).get("required") != ["title"]):

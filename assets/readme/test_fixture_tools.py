@@ -35,6 +35,11 @@ class ReadToolTest(unittest.TestCase):
                     tools = [{"name": "Edit", "input_schema": schema(key)}, tool]
                     self.assertEqual(read_tool(agent, {"tools": tools}, self.path), (name, {key: str(self.path)}))
 
+    def test_tools_declared_in_the_input(self):
+        tool = {"name": "read", "type": "function", "parameters": schema("path")}
+        request = {"input": [{"type": "additional_tools", "role": "developer", "tools": [tool]}]}
+        self.assertEqual(read_tool("pi", request, self.path), ("read", {"path": str(self.path)}))
+
     def test_required_nullable_options(self):
         params = schema("path")
         params["required"].append("offset")
