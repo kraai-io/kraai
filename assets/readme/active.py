@@ -47,22 +47,24 @@ def main():
         raise SystemExit(f"Expected names from {AGENTS}")
     programs, versions, tools = installations()
 
-    def measure_round(index):
+    def measure_round(label):
         results = {}
         for agent in agents:
-            print(f"--- {agent}, run {index + 1}", flush=True)
+            print(f"--- {agent}, {label}", flush=True)
             results[agent] = trial(agent, programs[agent], tools)
             print(json.dumps(results[agent]), flush=True)
         return results
 
     if sys.argv[1:]:
-        measure_round(0)
+        measure_round("single run")
     else:
         shared = [pinned("tmux"), pinned("bwrap"), *tools.values()]
         keys = {agent: measurement_key(ACTIVE_SOURCES, [programs[agent], *shared]) for agent in agents}
         rounds = Progress("active-resources", keys)
+        if len(rounds.done) < RUNS:
+            measure_round("warm-up")
         for index in range(len(rounds.done), RUNS):
-            rounds.add(measure_round(index))
+            rounds.add(measure_round(f"run {index + 1} of {RUNS}"))
         runs = {agent: [results[agent] for results in rounds.done] for agent in agents}
         output = {
             "terminal": f"{COLUMNS}x{ROWS}", "terminals": PANES, "network": "loopback only",
