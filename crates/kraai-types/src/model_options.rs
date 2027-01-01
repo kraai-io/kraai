@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+mod context;
+pub use context::{compact_tokens, context_limit};
 mod validation;
 pub use validation::{
     reconcile_model_option_values, validate_model_option_values, validate_model_options,
@@ -11,6 +13,8 @@ pub type ModelOptionValues = BTreeMap<String, ModelOptionValue>;
 
 pub const REASONING_EFFORT_OPTION_ID: &str = "reasoning_effort";
 pub const REASONING_TOGGLE_OPTION_ID: &str = "reasoning_enabled";
+pub const MAX_CONTEXT_OPTION_ID: &str = "max_context";
+pub const SERVICE_TIER_OPTION_ID: &str = "service_tier";
 pub const THINKING_OFF: &str = "off";
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -77,6 +81,8 @@ pub enum ModelOptionKind {
 pub struct ModelOptionChoice {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub patch: ModelRequestPatch,
 }
@@ -135,6 +141,35 @@ impl ModelOptionDefinition {
                 .map_err(|error| format!("{} must be an integer: {error}", self.label)),
         }
     }
+}
+
+pub fn fill_starting_effort(
+    definitions: &[ModelOptionDefinition],
+    values: &mut ModelOptionValues,
+) -> bool {
+    let effort = definitions
+        .iter()
+        .find(|option| {
+            option.id == REASONING_EFFORT_OPTION_ID
+                && option.required
+                && option.is_active(values)
+                && !values.contains_key(&option.id)
+        })
+        .and_then(|option| match &option.kind {
+            ModelOptionKind::Choice { choices } => choices
+                .iter()
+                .find(|choice| choice.id == "medium")
+                .or_else(|| choices.get(choices.len().saturating_sub(1) / 2)),
+            ModelOptionKind::Boolean { .. } | ModelOptionKind::Integer { .. } => None,
+        });
+    let Some(effort) = effort else {
+        return false;
+    };
+    values.insert(
+        REASONING_EFFORT_OPTION_ID.into(),
+        ModelOptionValue::Choice(effort.id.clone()),
+    );
+    true
 }
 
 pub fn parse_model_option_assignments(

@@ -263,7 +263,11 @@ fn agent_label(state: &AppState) -> String {
 
 fn context_facts(state: &AppState) -> (String, Option<String>) {
     let max_context = match state.selected_model() {
-        Some(model) => model.max_context,
+        Some(model) => kraai_types::context_limit(
+            &model.options,
+            &state.models.selected_options,
+            model.max_context,
+        ),
         None => state
             .turn
             .context_usage

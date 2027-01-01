@@ -1,4 +1,6 @@
 use super::*;
+use kraai_types::ModelId;
+use serde_json::json;
 
 #[tokio::test]
 async fn proxy_models_resolve_canonical_metadata_and_rates() {
@@ -305,4 +307,20 @@ async fn reasoning_options_and_modes_follow_the_serving_provider_without_manufac
 
 fn base_input(cost: &CatalogCost) -> Option<Usd> {
     cost.base.as_ref().map(|rates| rates.input)
+}
+
+#[tokio::test]
+async fn catalog_price_steps_reach_the_resolved_model() {
+    let catalog = catalog_from(json!({"fetched_at": 123, "providers": {"openai": {"models": {
+        "stepped": {"limit": {"context": 1_050_000}, "cost": {"input": 2, "output": 10,
+            "tiers": [{"tier": {"type": "context", "size": 272_000}, "input": 4, "output": 15}]}},
+        "flat": {"limit": {"context": 1_050_000}, "cost": {"input": 2, "output": 10}}
+    }}}}))
+    .await;
+    for (id, limit) in [("stepped", 272_000), ("flat", 1_050_000)] {
+        let metadata = catalog.metadata(Some("openai"), None, id).await;
+        let model = crate::ConfiguredModelMetadata::default().resolve(ModelId::new(id), metadata);
+        assert_eq!(model.max_context, Some(1_050_000));
+        assert_eq!(model.context_limit(&Default::default()), Some(limit));
+    }
 }

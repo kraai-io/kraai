@@ -21,6 +21,15 @@ impl ConfiguredModelMetadata {
     ) -> crate::Model {
         let catalog = catalog.unwrap_or_default();
         let max_context = self.max_context.or(catalog.max_context);
+        let mut options = catalog.options;
+        if self.max_context.is_none() {
+            options.extend(
+                catalog
+                    .cost
+                    .zip(max_context)
+                    .and_then(|(cost, max_context)| cost.max_context_option(max_context)),
+            );
+        }
         crate::Model {
             name: self
                 .name
@@ -34,7 +43,7 @@ impl ConfiguredModelMetadata {
                 .supports_images
                 .or(catalog.supports_images)
                 .unwrap_or(false),
-            options: self.merge_options(catalog.options),
+            options: self.merge_options(options),
         }
     }
 

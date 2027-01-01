@@ -123,7 +123,7 @@ async fn optional_controls_clear_and_persist_omission_across_restart() {
             option(&configured, &format!("option:{id}")).unwrap_or_else(|| panic!("missing {id}"));
         assert_eq!(control.get("type"), Some(&json!("select")));
         assert_eq!(control.pointer("/options/0/value"), Some(&json!("")));
-        assert_eq!(control.pointer("/options/0/name"), Some(&json!("Unset")));
+        assert_eq!(control.pointer("/options/0/name"), Some(&json!("Default")));
     }
     harness
         .request(21, "session/prompt", prompt(&session))

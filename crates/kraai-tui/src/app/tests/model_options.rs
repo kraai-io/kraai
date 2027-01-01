@@ -248,6 +248,7 @@ fn a_choice_named_like_a_flag_or_with_spaces_can_be_selected() {
         choices.push(kraai_types::ModelOptionChoice {
             id: "--clear".into(),
             label: "Literal clear".into(),
+            description: None,
             patch: kraai_types::ModelRequestPatch::default(),
         });
     }

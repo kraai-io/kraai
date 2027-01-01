@@ -114,19 +114,18 @@ impl DiscoveredModels {
                     .map(|level| level.effort.clone()),
             ));
         }
-        if !entry.service_tiers.is_empty() {
-            options.extend(kraai_provider_core::service_tier_options(
-                entry
-                    .service_tiers
-                    .iter()
-                    .map(|tier| ModelOptionChoice {
-                        id: tier.id.clone(),
-                        label: tier.name.clone(),
-                        patch: ModelRequestPatch::default(),
-                    })
-                    .collect(),
-            ));
-        }
+        options.extend(kraai_provider_core::service_tier_option(
+            entry
+                .service_tiers
+                .iter()
+                .map(|tier| ModelOptionChoice {
+                    id: tier.id.clone(),
+                    label: tier.name.clone(),
+                    description: None,
+                    patch: ModelRequestPatch::default(),
+                })
+                .collect(),
+        ));
         with_reasoning_fallback(&mut options);
         let max_context = config.max_context.or(entry.context_window);
         Model {

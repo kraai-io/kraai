@@ -75,7 +75,8 @@ impl Responses {
         mut request: ProviderRequest,
         request_context: &ProviderRequestContext,
     ) -> Result<BoxStream<'static, Result<ProviderStreamEvent>>> {
-        crate::compaction::trim_tool_outputs(&mut request, model.max_context);
+        let limit = model.context_limit(&request.options);
+        crate::compaction::trim_tool_outputs(&mut request, limit);
         let context = request_context.clone().with_max_attempts(3);
         let response = self.send(transport, model, request, &context, true).await?;
         Ok(adapt_responses_stream(stream_sse_data(response)))
@@ -95,7 +96,9 @@ impl Responses {
             &model.options,
             &provider_request.options,
         )?;
-        let input_tokens = provider_request.input_tokens();
+        let max_output_tokens = (!compact)
+            .then(|| model.output_limit(&provider_request))
+            .flatten();
         let options = provider_request.options;
         let images = ResolvedImages::for_model(
             &provider_request.messages,
@@ -115,9 +118,6 @@ impl Responses {
                 description: tool.description,
             })
             .collect();
-        let max_output_tokens = (!compact)
-            .then(|| model.output_limit(input_tokens))
-            .flatten();
         let history: Vec<_> = prepare_history(
             &provider_request.messages,
             &self.provider_id,

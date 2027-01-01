@@ -17,6 +17,7 @@ fn effort(values: &[&str]) -> ModelOptionDefinition {
                 .map(|id| ModelOptionChoice {
                     id: (*id).into(),
                     label: (*id).into(),
+                    description: None,
                     patch: Default::default(),
                 })
                 .collect(),

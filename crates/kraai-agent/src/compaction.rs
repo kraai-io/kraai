@@ -221,9 +221,13 @@ impl ContextCompaction {
             Some(provider) => provider.get_model(model_id).await,
             None => None,
         };
+        let mut options = original.options.clone();
+        if let Some(model) = &model {
+            model.use_full_context(&mut options);
+        }
         let mut limit = model
             .as_ref()
-            .and_then(kraai_provider_core::Model::compaction_point);
+            .and_then(|model| model.compaction_point(&options));
         let mut requests = Vec::new();
         let mut previous_boundary = self.previous_boundary.clone();
         let mut rebuilt: Option<(ProviderRequest, Vec<usize>)> = None;
@@ -251,7 +255,7 @@ impl ContextCompaction {
             let request = ProviderRequest {
                 messages: source.messages.get(..items).unwrap_or_default().to_vec(),
                 script_tool: source.script_tool.clone(),
-                options: source.options.clone(),
+                options: options.clone(),
                 measured,
             };
             let summary = match self
@@ -334,7 +338,9 @@ impl ContextCompaction {
                     .map(|message| message.id.clone())
                     .collect(),
                 context_tokens: None,
-                max_context: model.as_ref().and_then(|model| model.max_context),
+                max_context: model
+                    .as_ref()
+                    .and_then(|model| model.context_limit(&original.options)),
                 previous_boundary: previous_boundary.clone(),
                 replacement,
                 provider_id: provider_id.clone(),

@@ -86,6 +86,7 @@ impl Budget {
 pub(crate) struct ClientFeatures {
     pub(crate) notices: bool,
     pub(crate) compaction: bool,
+    pub(crate) boolean_options: bool,
 }
 
 #[derive(Clone)]
@@ -206,14 +207,24 @@ fn client_features(line: &str) -> Option<ClientFeatures> {
     if frame.method != Some("initialize") {
         return None;
     }
-    let session = frame
+    let request = frame
         .params
-        .and_then(|params| serde_json::from_str::<acp::InitializeRequest>(params.get()).ok())
+        .and_then(|params| serde_json::from_str::<acp::InitializeRequest>(params.get()).ok());
+    // T3 Code draws boolean options as switches but does not advertise them.
+    let is_t3_code = request
+        .as_ref()
+        .and_then(|request| request.client_info.as_ref())
+        .is_some_and(|client| client.name.starts_with("t3-code"));
+    let session = request
         .and_then(|request| request.client_capabilities.session)
         .unwrap_or_default();
     Some(ClientFeatures {
         notices: session.notices.is_some(),
         compaction: session.compaction.is_some(),
+        boolean_options: is_t3_code
+            || session
+                .config_options
+                .is_some_and(|options| options.boolean.is_some()),
     })
 }
 

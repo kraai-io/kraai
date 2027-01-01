@@ -54,6 +54,7 @@ impl Provider for ConfigurableProvider {
                             .map(|id| ModelOptionChoice {
                                 id: id.into(),
                                 label: id.into(),
+                                description: None,
                                 patch: Default::default(),
                             })
                             .collect(),

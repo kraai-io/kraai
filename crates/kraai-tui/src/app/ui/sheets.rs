@@ -134,11 +134,14 @@ fn models(state: &AppState) -> Sheet {
                 ),
                 None => option_summary(model, &values),
             },
-            chosen: effort.and_then(|effort| chosen_choice(&choices, values.get(&effort.id))),
+            chosen: effort
+                .and_then(|effort| chosen_choice(effort, &choices, values.get(&effort.id))),
             waiting: effort
                 .is_some_and(|effort| effort.required && !values.contains_key(&effort.id)),
             choices: choices.into_iter().map(|(_, label)| label).collect(),
-            meta: model.max_context.map(compact_tokens).unwrap_or_default(),
+            meta: kraai_types::context_limit(&model.options, &values, model.max_context)
+                .map(kraai_types::compact_tokens)
+                .unwrap_or_default(),
             tag: if current {
                 String::from("current")
             } else {
@@ -192,7 +195,7 @@ fn model_settings(state: &AppState) -> Sheet {
                 } else {
                     String::new()
                 },
-                chosen: chosen_choice(&choices, value),
+                chosen: chosen_choice(option, &choices, value),
                 choices: choices.into_iter().map(|(_, label)| label).collect(),
                 detail: option.description.clone().unwrap_or_default(),
                 meta: match option.kind {
@@ -259,21 +262,6 @@ fn age(seconds: u64) -> String {
 
 fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
-fn compact_tokens(tokens: usize) -> String {
-    if tokens >= 1_000_000 {
-        let tenths = tokens / 100_000;
-        if tenths.is_multiple_of(10) {
-            format!("{}M", tenths / 10)
-        } else {
-            format!("{}.{}M", tenths / 10, tenths % 10)
-        }
-    } else if tokens >= 1000 {
-        format!("{}k", tokens / 1000)
-    } else {
-        tokens.to_string()
-    }
 }
 
 #[cfg(test)]

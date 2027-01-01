@@ -45,7 +45,10 @@ pub(crate) async fn prepare(
         .map_err(|errors| eyre!("Invalid model options: {errors:?}"))?;
     kraai_provider_core::validate_model_option_effects(&model.options, &request.options)?;
     let input_tokens = request.input_tokens();
-    let max_tokens = match (model.output_limit(input_tokens), model.max_context) {
+    let max_tokens = match (
+        model.output_limit(&request),
+        model.context_limit(&request.options),
+    ) {
         (Some(tokens), _) => tokens,
         (None, Some(context)) => {
             return Err(ProviderError::ContextWindowExceeded(format!(

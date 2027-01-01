@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
-use crate::support::{Harness, PROFILE_ID, PROFILE_PROMPT, Reply, text_prompt};
+use crate::support::{Harness, PROFILE_ID, PROFILE_PROMPT, Reply, profile_option, text_prompt};
 
 #[tokio::test]
 async fn undo_rewinds_persisted_context_without_reverting_files_or_the_selected_profile() {
@@ -34,7 +34,8 @@ async fn undo_rewinds_persisted_context_without_reverting_files_or_the_selected_
     assert_eq!(
         selected
             .last()
-            .and_then(|value| value.pointer("/result/configOptions/1/currentValue")),
+            .and_then(profile_option)
+            .and_then(|option| option.get("currentValue")),
         Some(&json!(PROFILE_ID))
     );
     harness.send(json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":text_prompt(&session,"Discard this turn")})).await;
@@ -92,7 +93,8 @@ async fn undo_rewinds_persisted_context_without_reverting_files_or_the_selected_
     assert_eq!(
         loaded
             .last()
-            .and_then(|value| value.pointer("/result/configOptions/1/currentValue")),
+            .and_then(profile_option)
+            .and_then(|option| option.get("currentValue")),
         Some(&json!(PROFILE_ID))
     );
     assert!(has_text(&loaded, "Keep this turn"));

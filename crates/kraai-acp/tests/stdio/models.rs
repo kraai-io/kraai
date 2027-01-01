@@ -147,7 +147,7 @@ path = "/custom/token_budget"
     harness
         .restart_with_selection(Some("mock"), Some("mock-alternate"))
         .await;
-    harness.initialize().await;
+    harness.initialize_like_t3_code().await;
     let session = harness.session().await;
     harness
         .request(
@@ -201,7 +201,7 @@ path = "/custom/token_budget"
     assert_selected_options(&reselected);
     assert!(harness.provider_payloads.lock().await.is_empty());
     harness.restart_with_selection(None, None).await;
-    harness.initialize().await;
+    harness.initialize_like_t3_code().await;
     let restored = harness.load_session(&session, 15).await;
     assert_selected_options(&restored);
     assert!(harness.provider_payloads.lock().await.is_empty());

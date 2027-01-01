@@ -4,9 +4,10 @@ mod model;
 mod model_options;
 pub use model::ModelSelection;
 pub use model_options::{
-    ModelOptionBinding, ModelOptionChoice, ModelOptionCondition, ModelOptionDefinition,
-    ModelOptionError, ModelOptionKind, ModelOptionValue, ModelOptionValues, ModelRequestPatch,
-    REASONING_EFFORT_OPTION_ID, REASONING_TOGGLE_OPTION_ID, THINKING_OFF,
+    MAX_CONTEXT_OPTION_ID, ModelOptionBinding, ModelOptionChoice, ModelOptionCondition,
+    ModelOptionDefinition, ModelOptionError, ModelOptionKind, ModelOptionValue, ModelOptionValues,
+    ModelRequestPatch, REASONING_EFFORT_OPTION_ID, REASONING_TOGGLE_OPTION_ID,
+    SERVICE_TIER_OPTION_ID, THINKING_OFF, compact_tokens, context_limit, fill_starting_effort,
     parse_model_option_assignments, reconcile_model_option_values, validate_model_option_values,
     validate_model_options,
 };

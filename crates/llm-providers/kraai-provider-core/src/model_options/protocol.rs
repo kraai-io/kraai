@@ -1,6 +1,6 @@
 use kraai_types::{
-    ModelOptionBinding, ModelOptionChoice, ModelOptionCondition, ModelOptionDefinition,
-    ModelOptionKind, ModelOptionValue, ModelRequestPatch,
+    ModelOptionBinding, ModelOptionChoice, ModelOptionDefinition, ModelOptionKind,
+    ModelRequestPatch,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,7 @@ pub fn reasoning_effort_option(
                 .map(|value| ModelOptionChoice {
                     label: value.clone(),
                     id: value,
+                    description: None,
                     patch: ModelRequestPatch::default(),
                 })
                 .collect(),
@@ -109,30 +110,16 @@ pub fn optional_reasoning_options(
     })
 }
 
-pub fn service_tier_options(choices: Vec<ModelOptionChoice>) -> Vec<ModelOptionDefinition> {
-    if choices.is_empty() {
-        return Vec::new();
-    }
-    let enabled = option(
-        "processing_mode_enabled",
-        "Override processing mode",
-        None,
-        ModelOptionKind::Boolean {
-            enabled: ModelRequestPatch::default(),
-            disabled: ModelRequestPatch::default(),
-        },
-    );
-    let mut tier = option(
-        "service_tier",
-        "Processing mode",
-        Some("/service_tier"),
-        ModelOptionKind::Choice { choices },
-    );
-    tier.active_when = Some(ModelOptionCondition {
-        option: enabled.id.clone(),
-        value: ModelOptionValue::Boolean(true),
-    });
-    vec![enabled, tier]
+pub fn service_tier_option(choices: Vec<ModelOptionChoice>) -> Option<ModelOptionDefinition> {
+    (!choices.is_empty()).then(|| ModelOptionDefinition {
+        required: false,
+        ..option(
+            kraai_types::SERVICE_TIER_OPTION_ID,
+            "Speed",
+            Some("/service_tier"),
+            ModelOptionKind::Choice { choices },
+        )
+    })
 }
 
 fn option(

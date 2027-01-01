@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
-use crate::support::{Harness, PROFILE_ID, PROFILE_PROMPT, prompt};
+use crate::support::{Harness, PROFILE_ID, PROFILE_PROMPT, profile_option, prompt};
 
 #[tokio::test]
 async fn workspace_profile_configuration_persists_and_controls_the_model_prompt() {
@@ -47,12 +47,13 @@ async fn workspace_profile_configuration_persists_and_controls_the_model_prompt(
     assert_eq!(
         selected
             .last()
-            .and_then(|value| value.pointer("/result/configOptions/1/currentValue")),
+            .and_then(profile_option)
+            .and_then(|option| option.get("currentValue")),
         Some(&json!(PROFILE_ID))
     );
     assert!(selected.iter().any(|value| {
         value.pointer("/params/update/sessionUpdate") == Some(&json!("config_option_update"))
-            && value.pointer("/params/update/configOptions/1/currentValue")
+            && profile_option(value).and_then(|option| option.get("currentValue"))
                 == Some(&json!(PROFILE_ID))
     }));
 
@@ -68,7 +69,7 @@ async fn workspace_profile_configuration_persists_and_controls_the_model_prompt(
     let response = loaded.last().expect("missing load response");
     assert_profile_options(response);
     assert_eq!(
-        response.pointer("/result/configOptions/1/currentValue"),
+        profile_option(response).and_then(|option| option.get("currentValue")),
         Some(&json!(PROFILE_ID))
     );
     assert_commands(&loaded);
@@ -105,13 +106,9 @@ fn assert_profile_options(response: &Value) {
         response.pointer("/result/configOptions/0/id"),
         Some(&json!("model"))
     );
-    assert_eq!(
-        response.pointer("/result/configOptions/1/id"),
-        Some(&json!("profile"))
-    );
     assert!(
-        response
-            .pointer("/result/configOptions/1/options")
+        profile_option(response)
+            .and_then(|option| option.get("options"))
             .and_then(Value::as_array)
             .is_some_and(|options| {
                 options

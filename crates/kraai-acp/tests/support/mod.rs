@@ -390,3 +390,12 @@ pub fn updates<'a>(response: &'a [Value], kind: &'a str) -> impl Iterator<Item =
         .filter_map(|value| value.pointer("/params/update"))
         .filter(move |update| update.get("sessionUpdate") == Some(&json!(kind)))
 }
+
+pub fn profile_option(message: &Value) -> Option<&Value> {
+    message
+        .pointer("/result/configOptions")
+        .or_else(|| message.pointer("/params/update/configOptions"))?
+        .as_array()?
+        .iter()
+        .find(|option| option.get("id") == Some(&json!("profile")))
+}

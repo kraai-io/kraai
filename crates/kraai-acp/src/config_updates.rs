@@ -175,7 +175,14 @@ pub(crate) async fn run(
             if !session.ready.load(Ordering::Acquire) {
                 continue;
             }
-            let config = match config::options_with_models(&runtime, &id, &models).await {
+            let config = match config::options_with_models(
+                &runtime,
+                &id,
+                &models,
+                connection.client,
+            )
+            .await
+            {
                 Ok(config) => config,
                 Err(error) => {
                     tracing::warn!(%error, session_id = %id, "Could not refresh ACP session configuration");

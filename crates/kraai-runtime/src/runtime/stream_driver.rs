@@ -326,16 +326,15 @@ impl StreamReader {
                         Some(provider) => provider.get_model(&model_id).await,
                         None => None,
                     };
-                    let context_bound = model.as_ref().is_some_and(|model| {
-                        model.output_limited_by_context(outgoing.request.input_tokens())
-                    });
+                    let context_bound = model
+                        .as_ref()
+                        .is_some_and(|model| model.output_limited_by_context(&outgoing.request));
                     let compaction = match compaction.take_if(|_| context_bound) {
                         Some(compaction) => Some(compaction),
                         None if !warned_about_output_limit && response.is_empty() => {
                             warned_about_output_limit = true;
-                            let limit = model.and_then(|model| {
-                                model.output_limit(outgoing.request.input_tokens())
-                            });
+                            let limit =
+                                model.and_then(|model| model.output_limit(&outgoing.request));
                             outgoing.request.messages.push(
                                 ConversationItem::FileContext {
                                     text: output_limit_notice(limit),

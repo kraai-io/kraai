@@ -10,7 +10,7 @@ use serde_json::Value;
 mod protocol;
 pub use protocol::{
     ModelOptionsProtocol, optional_reasoning_options, reasoning_budget_option,
-    reasoning_effort_option, reasoning_toggle_option, service_tier_options,
+    reasoning_effort_option, reasoning_toggle_option, service_tier_option,
 };
 
 pub fn apply_model_options(

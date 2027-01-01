@@ -28,17 +28,21 @@ pub(super) fn model_option_choices(option: &ModelOptionDefinition) -> Vec<(Strin
             .collect(),
         ModelOptionKind::Integer { .. } => return Vec::new(),
     };
-    if !option.required {
+    if !option.required && option.default_choice().is_none() {
         choices.insert(0, (String::new(), String::from("unset")));
     }
     choices
 }
 
 pub(super) fn chosen_choice(
+    option: &ModelOptionDefinition,
     choices: &[(String, String)],
     value: Option<&ModelOptionValue>,
 ) -> Option<usize> {
-    let current = value.map(ToString::to_string).unwrap_or_default();
+    let current = value
+        .map(ToString::to_string)
+        .or_else(|| Some(option.default_choice()?.id.clone()))
+        .unwrap_or_default();
     choices.iter().position(|(id, _)| *id == current)
 }
 
@@ -48,7 +52,7 @@ fn stepped_choice(
     forward: bool,
 ) -> Option<String> {
     let choices = model_option_choices(option);
-    let next = match (chosen_choice(&choices, value), forward) {
+    let next = match (chosen_choice(option, &choices, value), forward) {
         (Some(position), false) => previous_wrapping(position, choices.len()),
         (Some(position), true) => next_wrapping(position, choices.len()),
         (None, false) => choices.len().saturating_sub(1),
@@ -66,28 +70,6 @@ pub(super) fn inline_option<'a>(
             && matches!(option.kind, ModelOptionKind::Choice { .. })
             && option.is_active(values)
     })
-}
-
-fn starting_effort(option: &ModelOptionDefinition) -> Option<String> {
-    let ModelOptionKind::Choice { choices } = &option.kind else {
-        return None;
-    };
-    choices
-        .iter()
-        .find(|choice| choice.id == "medium")
-        .or_else(|| choices.get(choices.len().saturating_sub(1) / 2))
-        .map(|choice| choice.id.clone())
-}
-
-fn fill_starting_effort(model: &Model, values: &mut ModelOptionValues) -> bool {
-    let Some((id, effort)) = inline_option(model, values)
-        .filter(|option| option.required && !values.contains_key(&option.id))
-        .and_then(|option| Some((option.id.clone(), starting_effort(option)?)))
-    else {
-        return false;
-    };
-    values.insert(id, ModelOptionValue::Choice(effort));
-    true
 }
 
 pub(super) fn active_options<'a>(
@@ -260,7 +242,7 @@ impl App {
             self.state.model_option_values(provider_id, model_id),
         )?;
         kraai_types::reconcile_model_option_values(&model.options, &mut values);
-        fill_starting_effort(model, &mut values);
+        kraai_types::fill_starting_effort(&model.options, &mut values);
         self.store_model_options(provider_id, model_id, values);
         Ok(())
     }
@@ -293,7 +275,7 @@ impl App {
             return;
         };
         let mut values = self.state.model_option_values(provider_id, &model.id);
-        if !fill_starting_effort(model, &mut values) {
+        if !kraai_types::fill_starting_effort(&model.options, &mut values) {
             return;
         }
         let (provider_id, model_id) = (provider_id.to_owned(), model.id.clone());
