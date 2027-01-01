@@ -1,24 +1,30 @@
 import json
+import tempfile
 import unittest
 from contextlib import nullcontext
 from itertools import count
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from resources import main, measure_idle, measure_switches
+from progress import Progress
+from resources import ONE_TERMINAL, main, measure_idle, measure_switches
+from task_clock import Usage
 
 
 class IdleTest(unittest.TestCase):
     def test_task_clock_excludes_startup_and_uses_fixed_minute_deadlines(self):
-        seconds = Mock(side_effect=[1, 1.01, 1.04, 1.06])
+        usage = Mock(side_effect=[Usage(1, 100), Usage(1.01, 110), Usage(1.04, 140), Usage(1.06, 160)])
         with patch("resources.time") as clock:
             clock.monotonic.side_effect = [6, 35, 35, 96, 155, 215]
-            idle = measure_idle(5, seconds)
+            idle = measure_idle(5, usage)
 
         self.assertEqual(clock.sleep.call_args_list, [call(29), call(60), call(59), call(60)])
+        self.assertEqual({"memory_mib", *idle}, set(ONE_TERMINAL))
         self.assertEqual(idle["startup_cpu_s"], 1)
         self.assertEqual(idle["idle_minute_cpu_ms"], [10, 30, 20])
         self.assertEqual(idle["idle_cpu_ms"], 60)
+        self.assertEqual(idle["startup_instructions"], 100)
+        self.assertEqual(idle["idle_instructions"], 60)
         self.assertEqual(idle["idle_elapsed_s"], 180)
         self.assertEqual(idle["idle_cpu_percent"], 0.033333)
 
@@ -38,52 +44,87 @@ class IdleTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "No descendant context switches"):
             measure_switches(5, lambda deadline: (0, 0))
 
-    def test_diagnostic_uses_a_separately_warmed_home_and_no_task_clock(self):
+
+class MainTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.output = self.root / "resources.json"
+        self.measured = []
+
+    def measure(self, programs=None, stop_after=None):
+        programs = programs or {"old": "old-1", "new": "new-1"}
+        self.measured = []
         homes = []
+
+        def record(kind, result):
+            def run(tmux, program, *_):
+                if len(self.measured) == stop_after:
+                    raise KeyboardInterrupt
+                self.measured.append((kind, str(program)))
+                return result(len(self.measured))
+            return run
 
         def terminal(binary, bwrap, home, env):
             homes.append(home)
             return nullcontext((["tmux"], len(homes)))
 
-        cpu = Mock(return_value=nullcontext(Mock(side_effect=count(1))))
-        switches = Mock(return_value=nullcontext(Mock(return_value=(1, 0))))
-        output = Mock()
-        clock = Mock()
-        clock.monotonic.side_effect = count()
         with patch.multiple(
             "resources",
-            AGENTS=["test"],
-            OUTPUT=output,
+            AGENTS=list(programs), ROOT=self.root, OUTPUT=self.output,
             pinned=Path,
-            installations=lambda: ({"test": Path("test")}, {}, {}),
+            installations=lambda: ({agent: Path(program) for agent, program in programs.items()}, {}, {}),
             environment=Mock(return_value={}),
-            terminal=terminal,
+            terminal=terminal, launch=Mock(), show_prompt=Mock(),
             server_pid=lambda root, binary: root,
-            child_clock=cpu,
-            child_switches=switches,
-            time=clock,
-            run=Mock(return_value="prompt"),
-            memory_mib=Mock(return_value=1),
-            typing=Mock(return_value={"typing_cpu_s": 1}),
-        ), patch("builtins.print"):
+            child_usage=Mock(return_value=nullcontext(Mock())),
+            child_switches=Mock(return_value=nullcontext(Mock())),
+            time=Mock(),
+            measure_one=record("one", lambda n: dict.fromkeys(ONE_TERMINAL, n)),
+            measure_many=record("many", lambda n: {"key_p50_ms": n}),
+            measure_switches=lambda start, until: {"home": str(homes[-1])},
+        ), patch("progress.ROOT", self.root), patch("builtins.print"):
             main()
+        return json.loads(self.output.read_text())
 
-        self.assertEqual(homes[:4], [homes[0]] * 4)
-        self.assertEqual(homes[4:], [homes[4]] * 2)
-        self.assertNotEqual(homes[0], homes[4])
-        self.assertEqual(cpu.call_args_list, [call(2), call(3), call(4)])
-        switches.assert_called_once_with(6)
-        data = json.loads(output.write_text.call_args.args[0])
-        self.assertEqual(len(data["runs"]["test"]), 3)
-        for trial in data["runs"]["test"]:
-            self.assertIn("idle_cpu_ms", trial)
-            self.assertFalse(any("switches" in key for key in trial))
-        diagnostic = data["switch_diagnostic"]
-        self.assertEqual(diagnostic["startup_seconds"], 30)
-        self.assertEqual(diagnostic["idle_seconds"], 180)
-        result = diagnostic["results"]["test"]
-        self.assertEqual(result["idle_minute_voluntary_switches"], [1, 1, 1])
-        self.assertFalse(any("cpu" in key for key in result))
+    def test_measures_every_agent_in_turn_and_the_diagnostic_in_a_separate_home(self):
+        data = self.measure()
+        self.assertEqual(self.measured, 3 * [("one", "old-1"), ("many", "old-1"), ("one", "new-1"), ("many", "new-1")])
+        self.assertEqual([len(runs) for runs in data["runs"].values()], [3, 3])
+        self.assertEqual(data["switch_diagnostic"]["results"].keys(), {"old", "new"})
+        self.assertEqual(list((self.root / "target" / "readme").iterdir()), [])
+
+    def test_a_cancelled_measurement_keeps_its_complete_rounds(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.measure(stop_after=6)
+        data = self.measure()
+        self.assertEqual(len(self.measured), 8)
+        self.assertEqual([run["key_p50_ms"] for run in data["runs"]["old"]], [2, 2, 6])
+
+    def test_a_cancelled_measurement_starts_over_when_a_program_changes(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.measure(stop_after=6)
+        self.measure({"old": "old-1", "new": "new-2"})
+        self.assertEqual(len(self.measured), 12)
+
+    def test_an_unchanged_agent_keeps_its_one_terminal_results_but_not_its_latency(self):
+        before = self.measure()
+        after = self.measure({"old": "old-1", "new": "new-2"})
+        self.assertEqual([kind for kind, program in self.measured if program == "old-1"], ["many"] * 3)
+        self.assertEqual([kind for kind, program in self.measured if program == "new-2"], ["one", "many"] * 3)
+        for old, new in zip(before["runs"]["old"], after["runs"]["old"]):
+            self.assertEqual([old[field] for field in ONE_TERMINAL], [new[field] for field in ONE_TERMINAL])
+            self.assertNotEqual(old["key_p50_ms"], new["key_p50_ms"])
+        switches = [data["switch_diagnostic"]["results"] for data in (before, after)]
+        self.assertEqual(switches[0]["old"], switches[1]["old"])
+        self.assertNotEqual(switches[0]["new"], switches[1]["new"])
+
+    def test_progress_from_another_setup_is_ignored(self):
+        with patch("progress.ROOT", self.root):
+            Progress("round", {"a": "1"}).add({"a": 1})
+            self.assertEqual(Progress("round", {"a": "1"}).done, [{"a": 1}])
+            self.assertEqual(Progress("round", {"a": "2"}).done, [])
 
 
 if __name__ == "__main__":

@@ -410,6 +410,11 @@ def resources(active=False) -> Figure:
     def memory(value: float) -> str:
         return f"{value:.1f} MiB"
 
+    def instructions(value: float) -> str:
+        if value >= 1e9:
+            return f"{value / 1e9:.2f} B"
+        return f"{value / 1e6:.0f} M" if value >= 1e7 else f"{value / 1e6:.1f} M"
+
     if active:
         title = "Terminal performance with a local streaming fixture for "
         panels = [
@@ -419,7 +424,7 @@ def resources(active=False) -> Figure:
             panel("tools.last_ms", "time for 3 file reads", duration),
             panel("after_history.first_ms", "time to text after 128 KiB", duration),
             panel("reopen_ms", "time to reopen the chat", duration),
-            panel("parallel.cpu_ms", "CPU with 8 replies", duration),
+            panel("parallel.instructions", "instructions, 8 replies", instructions),
             panel("parallel.peak_sampled_mib", "peak PSS with 8 replies", memory),
             panel("parallel.settled_mib", "PSS 2 s after replies", memory),
         ]
@@ -427,10 +432,10 @@ def resources(active=False) -> Figure:
         title = "Terminal memory, CPU and typing latency for "
         panels = [
             panel("memory_mib", "memory with 1 UI", memory),
-            panel("startup_cpu_s", "CPU at startup", lambda value: f"{value:.3f} s"),
-            panel("idle_cpu_ms", f"CPU in {data['idle_seconds']} s idle", lambda value: f"{value:.2f} ms"),
+            panel("startup_instructions", "instructions at startup", instructions),
+            panel("idle_instructions", f"instructions, {data['idle_seconds']} s idle", instructions),
             panel("total_memory_mib", f"memory with {data['terminals']} UIs", memory),
-            panel("typing_cpu_s", f"CPU for {data['keys']} keys", lambda value: f"{value:.3f} s"),
+            panel("typing_instructions", f"instructions, {data['keys']} keys", instructions),
             panel("key_p95_ms", "key latency at p95", lambda value: f"{value:.2f} ms"),
         ]
     return Figure(

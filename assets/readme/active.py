@@ -5,7 +5,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from resources import AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, RUNS, environment, installations, pinned, sandbox, seed
+from progress import Progress, measurement_key
+from resources import (
+    AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, RUNS, SOURCES, environment, installations, pinned, sandbox, seed,
+)
+
+ACTIVE_SOURCES = [
+    *SOURCES, "active.py", "active_session.py", "fixture_tools.py", "fixture_wire.py", "local_provider.py",
+]
 
 
 def trial(agent, program, tools):
@@ -38,19 +45,31 @@ def main():
     if not set(agents) <= set(AGENTS):
         raise SystemExit(f"Expected names from {AGENTS}")
     programs, versions, tools = installations()
-    runs = {agent: [] for agent in agents}
-    for index in range(1 if sys.argv[1:] else RUNS):
+
+    def measure_round(index):
+        results = {}
         for agent in agents:
             print(f"--- {agent}, run {index + 1}", flush=True)
-            result = trial(agent, programs[agent], tools)
-            print(json.dumps(result), flush=True)
-            runs[agent].append(result)
-    if not sys.argv[1:]:
+            results[agent] = trial(agent, programs[agent], tools)
+            print(json.dumps(results[agent]), flush=True)
+        return results
+
+    if sys.argv[1:]:
+        measure_round(0)
+    else:
+        shared = [pinned("tmux"), pinned("bwrap"), *tools.values()]
+        keys = {agent: measurement_key(ACTIVE_SOURCES, [programs[agent], *shared]) for agent in agents}
+        rounds = Progress("active-resources", keys)
+        for index in range(len(rounds.done), RUNS):
+            rounds.add(measure_round(index))
+        runs = {agent: [results[agent] for results in rounds.done] for agent in agents}
         output = {
             "terminal": f"{COLUMNS}x{ROWS}", "terminals": PANES, "network": "loopback only",
+            "instructions": "Linux inherited hardware counter, user space only",
             "versions": versions, "runs": runs,
         }
         (ROOT / "docs/active-resources.json").write_text(json.dumps(output, indent=2) + "\n")
+        rounds.clear()
 
 
 if __name__ == "__main__":

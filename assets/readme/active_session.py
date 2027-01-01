@@ -10,7 +10,7 @@ from pathlib import Path
 
 from local_provider import MODEL, TIMEOUT, Provider
 from resources import COLUMNS, HOME, KEY_INTERVAL, KEYS, PANES, ROWS, processes, pss_mib, run, tmux_server
-from task_clock import child_clock
+from task_clock import child_usage
 from terminal_control import control_session
 
 
@@ -62,8 +62,8 @@ def launch(tmux, server, program, index=0, resume=False):
 
 
 class Terminal:
-    def __init__(self, command, server, seconds):
-        self.seconds = seconds
+    def __init__(self, command, server, usage):
+        self.usage = usage
         self.command = command
         self.server = server
 
@@ -92,15 +92,16 @@ class Terminal:
 
     def prompt(self, turn):
         self.draft(turn)
-        before = self.seconds()
+        before = self.usage()
         start = time.monotonic()
         self.send("Enter")
         first = self.wait(turn.first) if not turn.repeats else None
         end = self.wait(turn.last)
-        cpu = self.seconds() - before
+        spent = self.usage().since(before)
         self.verify(turn)
         result = {"request_ms": ms(turn.arrivals[0] - start), "last_ms": ms(end - start),
-                  "cpu_ms": ms(cpu), "fixture_ms": ms(sum(turn.fixture_seconds))}
+                  "cpu_ms": ms(spent.seconds), "instructions": spent.instructions,
+                  "fixture_ms": ms(sum(turn.fixture_seconds))}
         if first is not None:
             result["first_ms"] = ms(first - start)
         return result
@@ -116,11 +117,12 @@ def memory():
 
 
 @contextmanager
-def measure(result, seconds):
-    before = seconds()
+def measure(result, usage):
+    before = usage()
     start = time.monotonic()
     yield
-    result.update(cpu_ms=ms(seconds() - before), wall_ms=ms(time.monotonic() - start))
+    spent = usage().since(before)
+    result.update(cpu_ms=ms(spent.seconds), instructions=spent.instructions, wall_ms=ms(time.monotonic() - start))
 
 
 def conversation(ui):
@@ -143,6 +145,7 @@ def conversation(ui):
     result["history"] = {"turns": len(turns), "bytes_per_turn": sum(map(len, turn.chunks())),
                          "wall_ms": round(sum(row["last_ms"] for row in turns), 3),
                          "cpu_ms": round(sum(row["cpu_ms"] for row in turns), 3),
+                         "instructions": sum(row["instructions"] for row in turns),
                          "fixture_ms": round(sum(row["fixture_ms"] for row in turns), 3)}
     after = provider.plan(history=history)
     result["after_history"] = ui.prompt(after)
@@ -162,7 +165,7 @@ def typing(ui, history):
     sent = turn.sent
     samples = []
     result = {}
-    with measure(result, ui.seconds):
+    with measure(result, ui.usage):
         for key in KEYS:
             time.sleep(KEY_INTERVAL)
             draft += key
@@ -198,7 +201,7 @@ def concurrent(ui):
     stop = threading.Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
-            with measure(result, ui.seconds):
+            with measure(result, ui.usage):
                 for index in range(PANES):
                     ui.send("Enter", index)
                 for index, turn in enumerate(turns):
@@ -219,17 +222,17 @@ def concurrent(ui):
     return result
 
 
-def exercise(tmux, server, program, seconds):
+def exercise(tmux, server, program, usage):
     launch(tmux, server, program)
     time.sleep(10)
     with control_session(tmux) as command:
-        result, history = conversation(Terminal(command, server, seconds))
+        result, history = conversation(Terminal(command, server, usage))
     run(*tmux, "kill-session", "-t", "ui0")
     time.sleep(2)
     start = time.monotonic()
     launch(tmux, server, program, resume=True)
     with control_session(tmux) as command:
-        ui = Terminal(command, server, seconds)
+        ui = Terminal(command, server, usage)
         if server.agent == "kraai":
             ui.wait(MODEL)
             ui.send("-l /sessions")
@@ -245,7 +248,7 @@ def exercise(tmux, server, program, seconds):
         time.sleep(1)
     time.sleep(10)
     with control_session(tmux) as command:
-        result["parallel"] = concurrent(Terminal(command, server, seconds))
+        result["parallel"] = concurrent(Terminal(command, server, usage))
     server.check()
     result["auxiliary_requests"] = len(server.titles)
     return result
@@ -262,8 +265,8 @@ def main(agent, program, binary, workspace, path):
         socket = HOME / ".tmux.sock"
         try:
             with tmux_server(Path(binary), socket, [binary], socket, env) as (tmux, pid):
-                with child_clock(pid) as seconds:
-                    print(json.dumps(exercise(tmux, server, program, seconds)))
+                with child_usage(pid) as usage:
+                    print(json.dumps(exercise(tmux, server, program, usage)))
         finally:
             server.shutdown()
             thread.join()

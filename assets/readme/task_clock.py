@@ -2,13 +2,14 @@ import ctypes
 import mmap
 import os
 import select
+import struct
 import subprocess
-import sys
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 RING_BYTES = 256 * 1024
 
@@ -32,16 +33,33 @@ def counter(fd: int, name: str):
         os.close(fd)
 
 
-@contextmanager
-def child_clock(pid: int):
-    with counter(library().child_clock(pid), "task-clock") as fd:
-        def seconds() -> float:
-            value = os.read(fd, 8)
-            if len(value) != 8:
-                raise RuntimeError("Incomplete task-clock read")
-            return int.from_bytes(value, sys.byteorder) / 1e9
+class Usage(NamedTuple):
+    seconds: float
+    instructions: int
 
-        yield seconds
+    def since(self, before: "Usage") -> "Usage":
+        return Usage(self.seconds - before.seconds, self.instructions - before.instructions)
+
+
+def read_values(fd: int, count: int) -> tuple[int, ...]:
+    return struct.unpack(f"={count}Q", os.read(fd, 8 * count))
+
+
+@contextmanager
+def child_usage(pid: int):
+    lib = library()
+    with (
+        counter(lib.child_clock(pid), "task-clock") as clock,
+        counter(lib.child_instructions(pid), "instructions") as instructions,
+    ):
+        def usage() -> Usage:
+            nanoseconds, = read_values(clock, 1)
+            count, enabled, running = read_values(instructions, 3)
+            if running < enabled * 0.99:
+                raise RuntimeError("Another profiler is using the instruction counter")
+            return Usage(nanoseconds / 1e9, count)
+
+        yield usage
 
 
 def online_cpus() -> set[int]:

@@ -6,16 +6,16 @@ import sys
 import time
 import unittest
 
-from task_clock import child_clock, child_switches
+from task_clock import child_switches, child_usage
 
 
 class TaskClockTest(unittest.TestCase):
     def test_only_counts_descendants_and_keeps_their_cpu_after_exit(self):
-        with child_clock(os.getpid()) as seconds:
+        with child_usage(os.getpid()) as usage:
             start = time.process_time()
             while time.process_time() - start < 0.005:
                 pass
-            self.assertEqual(seconds(), 0)
+            self.assertEqual(usage(), (0, 0))
             with subprocess.Popen(
                 [sys.executable, "-S", __file__, "child"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -23,15 +23,17 @@ class TaskClockTest(unittest.TestCase):
                 try:
                     self.assertTrue(select.select([child.stdout], [], [], 10)[0])
                     reported = float(child.stdout.readline())
-                    live = seconds()
+                    live = usage()
                     child.communicate("\n", timeout=5)
                 finally:
                     if child.poll() is None:
                         child.kill()
-            reaped = seconds()
-            self.assertGreaterEqual(live, reported * 0.95)
-            self.assertGreaterEqual(reaped, live)
-            self.assertLess(reaped, live * 1.5)
+            reaped = usage()
+            self.assertGreaterEqual(live.seconds, reported * 0.95)
+            self.assertGreater(live.instructions, 0)
+            for before, after in zip(live, reaped):
+                self.assertGreaterEqual(after, before)
+                self.assertLess(after, before * 1.5)
 
     def test_keeps_detached_grandchild_switches_after_exit_and_excludes_root(self):
         with child_switches(os.getpid()) as switches_until:

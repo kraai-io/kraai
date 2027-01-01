@@ -50,11 +50,17 @@ Each agent gets a fresh home directory and one warm-up launch. All its
 200×50 tmux panes share that home and the same checkout. The sandbox has
 dummy API keys and no external network access. No prompts go to a model.
 
-The top row covers one terminal. We measure CPU time for the first 30 seconds,
-then for three idle minutes. An inherited Linux `perf` task clock counts
-CPU time across threads and child processes, including those that exit
-between samples. Memory is the proportional set size of all agent processes
-at the end of the idle period, including background servers.
+The top row covers one terminal. We count the instructions it runs in the
+first 30 seconds, then in three idle minutes. An inherited Linux `perf` counter
+covers threads and child processes, including those that exit between samples.
+It doesn't count work the kernel does for the agent. Memory is the proportional
+set size of all agent processes at the end of the idle period, including
+background servers.
+
+We count instructions because CPU time depends on the clock speed. The same 60
+characters took Kraai 43 ms of CPU time on a quiet machine and 20 ms with five
+cores busy, when the cores ran faster. The instruction counts were 5% apart.
+The raw data has CPU time too.
 
 A shorter idle window missed most of Pi's CPU time. A separate trace showed
 V8 compacting its heap about 106 seconds after launch. The raw data breaks
@@ -62,11 +68,11 @@ CPU time down by minute. We count context switches on a separate warmed
 launch so the probe cannot affect the CPU results. Voluntary switches give
 us a rough idea of how often the client wakes up, not an exact count.
 
-For the bottom row, we open seven more terminals and wait 30 seconds before
+For the bottom row, we open eight new terminals and wait 30 seconds before
 measuring total memory. We verify that all eight accept text, then type 60
 characters into the first. Key latency runs from sending a key until tmux
 shows it, including a 1 ms polling interval. We wait 50 ms after each visible
-character before sending the next. Typing CPU covers all eight terminals.
+character before sending the next. Typing instructions cover all eight terminals.
 Both charts compare Kraai with the lowest result among the other clients.
 
 <details>
@@ -92,8 +98,8 @@ client sends the earlier replies in order as the chat grows. We close the
 terminal, reopen that chat and type 60 keys during a reply paced at 40 chunks
 per second.
 
-For the last row, eight terminals stream at once. We stop the CPU clock when
-all eight final markers appear. We sample proportional memory about every
+For the last row, eight terminals stream at once. We stop counting instructions
+when all eight final markers appear. We sample proportional memory about every
 100 ms during streaming and again two seconds after the replies. We can
 miss peaks between samples.
 

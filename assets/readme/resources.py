@@ -8,6 +8,10 @@ Each agent runs in bubblewrap with a fresh home directory, dummy API keys, and
 just enough config to reach its prompt. One unmeasured launch per agent comes
 first, so first-run setup doesn't count. The last lines of each agent's screen
 are printed after each run, to confirm it reached its prompt.
+
+A cancelled measurement continues from its last complete round. An agent whose
+program and measuring setup haven't changed keeps its one-terminal results. Typing
+latency depends on what else the machine is doing, so every agent's is measured again.
 """
 
 import json
@@ -21,7 +25,8 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from task_clock import child_clock, child_switches
+from progress import Progress, measurement_key
+from task_clock import Usage, child_switches, child_usage
 from terminal_control import control_session
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +45,11 @@ LAUNCH_INTERVAL = 1
 KEYS = "abcdefghijklmnopqrstuvwxyz0123" * 2
 KEY_INTERVAL = 0.05
 SOCKET = ".resources.sock"
+SOURCES = ["resources.py", "task_clock.c", "task_clock.py", "terminal_control.py"]
+ONE_TERMINAL = [
+    "memory_mib", "startup_cpu_s", "startup_instructions", "idle_cpu_percent", "idle_cpu_ms", "idle_instructions",
+    "idle_minute_cpu_ms", "idle_elapsed_s",
+]
 OPENAI_KEY = "dummy-openai-key"
 ANTHROPIC_KEY = "dummy-anthropic-key"
 
@@ -188,7 +198,7 @@ def launch(tmux: list[str], program: Path, index: int = 0) -> None:
     )
 
 
-def typing(tmux: list[str], seconds: Callable[[], float]) -> dict:
+def typing(tmux: list[str], usage: Callable[[], Usage]) -> dict:
     def type_and_wait(index: int, keys: str, expected: str) -> float:
         start = time.monotonic()
         command(f"send-keys -t ui{index} -l {keys}")
@@ -206,39 +216,43 @@ def typing(tmux: list[str], seconds: Callable[[], float]) -> dict:
         for index in range(PANES):
             type_and_wait(index, draft, draft)
         time.sleep(1)
-        before = seconds()
+        before = usage()
         samples = []
         for key in KEYS:
             time.sleep(KEY_INTERVAL)
             draft += key
             samples.append(type_and_wait(0, key, draft))
-        after = seconds()
+        spent = usage().since(before)
         return {
-            "typing_cpu_s": round(after - before, 6),
+            "typing_cpu_s": round(spent.seconds, 6),
+            "typing_instructions": spent.instructions,
             "key_p50_ms": round(sorted(samples)[(len(samples) - 1) // 2], 2),
             "key_p95_ms": round(sorted(samples)[(95 * len(samples) + 99) // 100 - 1], 2),
         }
 
 
-def measure_idle(start: float, seconds: Callable[[], float]) -> dict:
+def measure_idle(start: float, usage: Callable[[], Usage]) -> dict:
     time.sleep(max(0.0, start + STARTUP_SECONDS - time.monotonic()))
-    startup = seconds()
+    startup = usage()
     idle_start = time.monotonic()
     idle = startup
     minutes = []
     for minute in range(1, IDLE_MINUTES + 1):
         time.sleep(max(0.0, idle_start + minute * 60 - time.monotonic()))
         previous = idle
-        idle = seconds()
-        if idle < previous:
-            raise RuntimeError("Task clock decreased during idle")
-        minutes.append(round(1000 * (idle - previous), 3))
+        idle = usage()
+        minute_usage = idle.since(previous)
+        if min(minute_usage) < 0:
+            raise RuntimeError("CPU counters decreased during idle")
+        minutes.append(round(1000 * minute_usage.seconds, 3))
     elapsed = time.monotonic() - idle_start
-    idle_cpu = idle - startup
+    spent = idle.since(startup)
     return {
-        "startup_cpu_s": round(startup, 6),
-        "idle_cpu_percent": round(100 * idle_cpu / elapsed, 6),
-        "idle_cpu_ms": round(idle_cpu * 1000, 3),
+        "startup_cpu_s": round(startup.seconds, 6),
+        "startup_instructions": startup.instructions,
+        "idle_cpu_percent": round(100 * spent.seconds / elapsed, 6),
+        "idle_cpu_ms": round(spent.seconds * 1000, 3),
+        "idle_instructions": spent.instructions,
         "idle_minute_cpu_ms": minutes,
         "idle_elapsed_s": round(elapsed, 6),
     }
@@ -267,26 +281,27 @@ def show_prompt(tmux: list[str]) -> None:
     print("\n".join(run(*tmux, "capture-pane", "-p").splitlines()[-5:]), flush=True)
 
 
-def measure(tmux: list[str], program: Path, root: int, excluded: set[str], seconds: Callable[[], float]) -> dict:
+def measure_one(tmux: list[str], program: Path, root: int, excluded: set[str], usage: Callable[[], Usage]) -> dict:
     start = time.monotonic()
     launch(tmux, program)
-    idle = measure_idle(start, seconds)
+    idle = measure_idle(start, usage)
     memory = memory_mib(root, excluded)
     show_prompt(tmux)
-    for index in range(1, PANES):
-        time.sleep(LAUNCH_INTERVAL)
-        launch(tmux, program, index)
-    time.sleep(STARTUP_SECONDS)
-    total = memory_mib(root, excluded)
-    edits = typing(tmux, seconds)
-    if min(memory, total, idle["startup_cpu_s"]) <= 0 or edits["typing_cpu_s"] < 0:
+    if min(memory, idle["startup_cpu_s"], idle["startup_instructions"]) <= 0:
         raise RuntimeError("Invalid process measurements")
-    return {
-        "memory_mib": round(memory, 1),
-        **idle,
-        "total_memory_mib": round(total, 1),
-        **edits,
-    }
+    return {"memory_mib": round(memory, 1), **idle}
+
+
+def measure_many(tmux: list[str], program: Path, root: int, excluded: set[str], usage: Callable[[], Usage]) -> dict:
+    for index in range(PANES):
+        launch(tmux, program, index)
+        time.sleep(LAUNCH_INTERVAL)
+    time.sleep(STARTUP_SECONDS)
+    memory = memory_mib(root, excluded)
+    edits = typing(tmux, usage)
+    if min(memory, edits["typing_cpu_s"], edits["typing_instructions"]) <= 0:
+        raise RuntimeError("Invalid process measurements")
+    return {"total_memory_mib": round(memory, 1), **edits}
 
 
 def installations():
@@ -300,9 +315,11 @@ def installations():
 
 
 @contextmanager
-def warmed_homes(binary: Path, bwrap: Path, programs: dict[str, Path], envs: dict[str, dict[str, str]]):
+def warmed_homes(
+    binary: Path, bwrap: Path, programs: dict[str, Path], envs: dict[str, dict[str, str]], agents: list[str]
+):
     with tempfile.TemporaryDirectory() as homes:
-        for agent in AGENTS:
+        for agent in agents:
             home = Path(homes) / agent
             home.mkdir()
             env = envs[agent]
@@ -320,25 +337,56 @@ def server_pid(root: int, binary: Path) -> int:
     return server
 
 
+def reusable(keys: dict[str, str]) -> dict[str, dict]:
+    if not OUTPUT.exists():
+        return {}
+    saved = json.loads(OUTPUT.read_text(encoding="utf-8"))
+    return {
+        agent: {
+            "runs": [{field: run[field] for field in ONE_TERMINAL} for run in saved["runs"][agent]],
+            "switches": saved["switch_diagnostic"]["results"][agent],
+        }
+        for agent, key in keys.items()
+        if saved.get("keys", {}).get(agent) == key
+    }
+
+
 def main() -> None:
     binary = pinned("tmux")
     bwrap = pinned("bwrap")
     programs, versions, tools = installations()
     envs = {agent: environment(programs[agent], tools) for agent in AGENTS}
-    runs: dict[str, list[dict]] = {agent: [] for agent in AGENTS}
     excluded = {str(bwrap.resolve()), str(binary.resolve())}
-    with warmed_homes(binary, bwrap, programs, envs) as homes:
-        for index in range(RUNS):
+    keys = {agent: measurement_key(SOURCES, [programs[agent], binary, bwrap, *tools.values()]) for agent in AGENTS}
+    reused = reusable(keys)
+    for agent in reused:
+        print(f"--- {agent}, unchanged, reusing its one-terminal results", flush=True)
+
+    def measured(agent: str, homes: Path, measure: Callable[..., dict]) -> dict:
+        with terminal(binary, bwrap, homes / agent, envs[agent]) as (tmux, root):
+            with child_usage(server_pid(root, binary)) as usage:
+                result = measure(tmux, programs[agent], root, excluded, usage)
+        print(result, flush=True)
+        return result
+
+    rounds = Progress("resources", keys)
+    with warmed_homes(binary, bwrap, programs, envs, AGENTS if len(rounds.done) < RUNS else []) as homes:
+        for index in range(len(rounds.done), RUNS):
+            results = {}
             for agent in AGENTS:
                 print(f"--- {agent}, run {index + 1} of {RUNS}", flush=True)
-                with terminal(binary, bwrap, homes / agent, envs[agent]) as (tmux, root):
-                    with child_clock(server_pid(root, binary)) as seconds:
-                        result = measure(tmux, programs[agent], root, excluded, seconds)
-                print(result, flush=True)
-                runs[agent].append(result)
-    switches = {}
-    with warmed_homes(binary, bwrap, programs, envs) as homes:
-        for agent in AGENTS:
+                one = reused[agent]["runs"][index] if agent in reused else measured(agent, homes, measure_one)
+                results[agent] = {**one, **measured(agent, homes, measure_many)}
+            rounds.add(results)
+    runs = {agent: [results[agent] for results in rounds.done] for agent in AGENTS}
+
+    diagnostics = Progress("resource-switches", keys)
+    switches = {agent: reused[agent]["switches"] for agent in reused}
+    for result in diagnostics.done:
+        switches |= result
+    pending = [agent for agent in AGENTS if agent not in switches]
+    with warmed_homes(binary, bwrap, programs, envs, pending) as homes:
+        for agent in pending:
             print(f"--- {agent}, context switch diagnostic", flush=True)
             with terminal(binary, bwrap, homes / agent, envs[agent]) as (tmux, root):
                 with child_switches(server_pid(root, binary)) as switches_until:
@@ -347,6 +395,7 @@ def main() -> None:
                     switches[agent] = measure_switches(start, switches_until)
                 show_prompt(tmux)
             print(switches[agent], flush=True)
+            diagnostics.add({agent: switches[agent]})
     OUTPUT.write_text(
         json.dumps(
             {
@@ -359,7 +408,9 @@ def main() -> None:
                 "startup_seconds": STARTUP_SECONDS,
                 "idle_seconds": IDLE_MINUTES * 60,
                 "process_cpu_clock": "Linux inherited task-clock",
+                "instructions": "Linux inherited hardware counter, user space only",
                 "versions": versions,
+                "keys": keys,
                 "runs": runs,
                 "switch_diagnostic": {
                     "process_context_switches": (
@@ -379,6 +430,8 @@ def main() -> None:
         + "\n",
         encoding="utf-8",
     )
+    rounds.clear()
+    diagnostics.clear()
     print(OUTPUT.relative_to(ROOT))
 
 

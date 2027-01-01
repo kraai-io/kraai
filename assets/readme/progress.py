@@ -1,0 +1,36 @@
+import hashlib
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def cpu_model() -> str:
+    lines = Path("/proc/cpuinfo").read_text().splitlines()
+    return next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), "")
+
+
+def measurement_key(sources: list[str], programs: list[Path]) -> str:
+    digest = hashlib.sha256()
+    parts = [(Path(__file__).parent / source).read_bytes() for source in sources]
+    for part in [*parts, *(str(program).encode() for program in programs), cpu_model().encode()]:
+        digest.update(len(part).to_bytes(8) + part)
+    return digest.hexdigest()[:16]
+
+
+class Progress:
+    def __init__(self, name: str, keys: dict[str, str]):
+        self.path = ROOT / "target" / "readme" / f"{name}.json"
+        self.keys = keys
+        saved = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.done: list[dict] = saved["done"] if saved.get("keys") == keys else []
+
+    def add(self, result: dict) -> None:
+        self.done.append(result)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        partial = self.path.with_suffix(".tmp")
+        partial.write_text(json.dumps({"keys": self.keys, "done": self.done}))
+        partial.replace(self.path)
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
