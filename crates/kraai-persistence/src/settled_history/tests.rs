@@ -315,6 +315,7 @@ async fn a_message_left_streaming_is_read_until_it_settles() {
             &[StreamDelta::Usage {
                 usage: TokenUsage::default(),
                 request_digest: None,
+                dropped_reasoning: Vec::new(),
             }],
         )
         .await

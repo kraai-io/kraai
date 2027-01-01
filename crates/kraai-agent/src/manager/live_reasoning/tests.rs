@@ -114,6 +114,24 @@ fn dropping_another_models_reasoning_gives_up_nothing() {
 }
 
 #[test]
+fn a_drop_reported_under_another_profile_gives_up_nothing() {
+    let under = |profile: &str, message: HistoryMessage| -> HistoryMessage {
+        let mut message = Message::clone(&message);
+        message.agent_profile_id = Some(profile.into());
+        message.into()
+    };
+    let mut history = vec![
+        under("alpha", user()),
+        under("alpha", reply("a", 1, &[])),
+        under("beta", user()),
+        under("beta", reply("a", 2, &[1])),
+    ];
+    assert_eq!(find(&history), (None, true));
+    history.push(under("alpha", user()));
+    assert_eq!(find(&history), (Some(3), false));
+}
+
+#[test]
 fn a_reply_without_a_report_keeps_the_last_one() {
     let mut cancelled = reply("a", 3, &[]);
     cancelled = {

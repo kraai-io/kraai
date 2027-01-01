@@ -608,9 +608,7 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
                 ..Default::default()
             },
             request_digest: Some(7),
-        },
-        StreamDelta::ReasoningDropped {
-            reasoning: vec![3, 4],
+            dropped_reasoning: vec![3, 4],
         },
     ];
     for delta in &deltas {
@@ -639,7 +637,16 @@ async fn stream_deltas_replay_idempotently_until_a_full_save() {
     assert_eq!(generation.dropped_reasoning, [3, 4]);
     StreamDelta::Reset.apply(&mut message).unwrap();
     let reset = message.generation.as_ref().unwrap();
-    assert!(reset.dropped_reasoning.is_empty());
+    assert_eq!(reset.dropped_reasoning, [3, 4]);
+    StreamDelta::Usage {
+        usage: kraai_types::TokenUsage::default(),
+        request_digest: Some(8),
+        dropped_reasoning: Vec::new(),
+    }
+    .apply(&mut message)
+    .unwrap();
+    let retried = message.generation.as_ref().unwrap();
+    assert!(retried.dropped_reasoning.is_empty());
 
     message.content = ConversationItem::Assistant {
         items: vec![AssistantItem::Text {

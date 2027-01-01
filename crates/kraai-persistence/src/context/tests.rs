@@ -258,26 +258,15 @@ fn layout(latest: &str, item: u64) -> RequestLayout {
 }
 
 #[test]
-fn cache_entries_expire_only_after_a_reported_lifetime() {
+fn cache_entries_expire_only_after_their_lifetime() {
     let sent = RequestLayout {
         sent_at: Some(1_000),
         ..layout("sent", 1)
     };
-    let mut observation = CacheObservation::default();
-    observation.record(&sent, &kraai_types::TokenUsage::default());
-    assert!(!observation.expired(&sent, u64::MAX));
-    observation.record(
-        &sent,
-        &kraai_types::TokenUsage {
-            cache_lifetime_secs: Some(300),
-            ..kraai_types::TokenUsage::default()
-        },
-    );
-    observation.record(&sent, &kraai_types::TokenUsage::default());
-    assert!(!observation.expired(&sent, 0));
-    assert!(!observation.expired(&sent, 1_300));
-    assert!(observation.expired(&sent, 1_301));
-    assert!(!observation.expired(&layout("undated", 1), u64::MAX));
+    assert!(!sent.cache_expired(300, 0));
+    assert!(!sent.cache_expired(300, 1_300));
+    assert!(sent.cache_expired(300, 1_301));
+    assert!(!layout("undated", 1).cache_expired(300, u64::MAX));
 }
 
 fn model_layout(model: &str, latest: &str, item: u64) -> ModelLayout {
@@ -465,7 +454,6 @@ async fn a_reply_is_recorded_once_and_merged_into_the_latest_observation() {
         CacheObservation {
             writes: true,
             tokens_permille: Some(2_000),
-            lifetime_secs: None,
         }
     );
     assert_eq!(
@@ -500,7 +488,6 @@ async fn a_reply_is_recorded_once_and_merged_into_the_latest_observation() {
         CacheObservation {
             writes: true,
             tokens_permille: Some(1_500),
-            lifetime_secs: None,
         }
     );
     assert_eq!(

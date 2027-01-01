@@ -15,13 +15,15 @@ async fn start(manager: &AgentManager, session: &SessionId, text: &str) -> Pendi
         .unwrap()
 }
 
-/// Reports cache entries that live for `lifetime` seconds.
+/// Reports cache entries that live for `lifetime` seconds, and the reasoning in `dropped` as
+/// withheld.
 async fn answer(
     manager: &AgentManager,
     session: &SessionId,
     pending: &PendingStreamRequest,
     lifetime: Option<u32>,
     thinks: bool,
+    dropped: &[u64],
 ) {
     manager
         .record_request_started(&pending.message_id)
@@ -54,7 +56,7 @@ async fn answer(
         ..TokenUsage::default()
     };
     manager
-        .set_streaming_message_usage(&pending.message_id, usage, digest)
+        .set_streaming_message_usage(&pending.message_id, usage, digest, dropped.to_vec())
         .await
         .unwrap();
     manager.complete_message(&pending.message_id).await.unwrap();
@@ -97,7 +99,7 @@ async fn two_turns(
     open(&manager, &session, &path).await;
     for (text, next) in [("one", "v2\n"), ("two", "v3\n")] {
         let pending = start(&manager, &session, text).await;
-        answer(&manager, &session, &pending, lifetime, thinks).await;
+        answer(&manager, &session, &pending, lifetime, thinks, &[]).await;
         tokio::fs::write(&path, next).await.unwrap();
     }
     age_last_request(&manager, &session, age).await;
@@ -139,20 +141,6 @@ async fn an_expired_cache_keeps_what_precedes_opaque_reasoning() {
     cleanup_dir(root).await;
 }
 
-/// Answers a third turn whose response reports the reasoning in `dropped` as withheld.
-async fn answer_reporting(
-    manager: &AgentManager,
-    session: &SessionId,
-    pending: &PendingStreamRequest,
-    dropped: &[u64],
-) {
-    manager
-        .record_dropped_reasoning(&pending.message_id, dropped.to_vec())
-        .await
-        .unwrap();
-    answer(manager, session, pending, Some(300), true).await;
-}
-
 async fn reasoning_ids(manager: &AgentManager, session: &SessionId) -> Vec<u64> {
     manager
         .get_chat_history(session)
@@ -170,13 +158,13 @@ async fn dropped_reasoning_protects_nothing_for_one_request() {
     let dropped = reasoning_ids(&manager, &session).await;
     assert_eq!(dropped.len(), 2);
     let pending = start(&manager, &session, "three").await;
-    answer_reporting(&manager, &session, &pending, &dropped).await;
+    answer(&manager, &session, &pending, Some(300), true, &dropped).await;
     age_last_request(&manager, &session, 400).await;
     let pending = start(&manager, &session, "four").await;
     assert_eq!(versions(&pending.provider_request), ["v3"]);
 
     let all = reasoning_ids(&manager, &session).await;
-    answer_reporting(&manager, &session, &pending, &all).await;
+    answer(&manager, &session, &pending, Some(300), true, &all).await;
     let sent = crate::context_plan::request_hashes(&pending.provider_request);
     let next = start(&manager, &session, "five").await;
     let hashes = crate::context_plan::request_hashes(&next.provider_request);
@@ -190,10 +178,22 @@ async fn reasoning_reported_as_dropped_again_keeps_later_reasoning_protected() {
     let dropped = reasoning_ids(&manager, &session).await;
     for turn in ["three", "four"] {
         let pending = start(&manager, &session, turn).await;
-        answer_reporting(&manager, &session, &pending, &dropped).await;
+        answer(&manager, &session, &pending, Some(300), true, &dropped).await;
     }
     age_last_request(&manager, &session, 400).await;
     let next = start(&manager, &session, "five").await;
+    assert_eq!(versions(&next.provider_request), ["v1", "v2", "v3"]);
+    cleanup_dir(root).await;
+}
+
+#[tokio::test]
+async fn another_sessions_cache_lifetime_does_not_expire_this_ones() {
+    let (manager, session, root) = two_turns(Some(3600), 400, false).await;
+    let other = manager.create_session().await.unwrap();
+    let pending = start(&manager, &other, "short").await;
+    answer(&manager, &other, &pending, Some(300), false, &[]).await;
+    drop(start(&manager, &other, "again").await);
+    let next = start(&manager, &session, "three").await;
     assert_eq!(versions(&next.provider_request), ["v1", "v2", "v3"]);
     cleanup_dir(root).await;
 }

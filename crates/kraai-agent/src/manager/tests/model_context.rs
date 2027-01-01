@@ -134,6 +134,7 @@ async fn model_switches_use_current_context_limits_after_restarting() {
                     ..Default::default()
                 },
                 digest,
+                Vec::new(),
             )
             .await
             .unwrap();

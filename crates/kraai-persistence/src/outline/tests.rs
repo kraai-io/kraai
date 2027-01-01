@@ -105,6 +105,7 @@ async fn stored(directory: &std::path::Path) -> (Persistence, Vec<Message>) {
                         ..Default::default()
                     },
                     request_digest: Some(7),
+                    dropped_reasoning: Vec::new(),
                 },
             ],
         )

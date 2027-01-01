@@ -295,12 +295,11 @@ impl AgentManager {
         let observation = self
             .cache_observation(session_id, history, submitted, selection)
             .await;
-        let cache_expired =
-            submitted
-                .zip(observation.as_ref())
-                .is_some_and(|(layout, observation)| {
-                    observation.expired(layout, current_unix_timestamp())
-                });
+        let cache_expired = submitted
+            .zip(cache_lifetime_secs(history, selection))
+            .is_some_and(|(layout, lifetime)| {
+                layout.cache_expired(lifetime, current_unix_timestamp())
+            });
 
         let base = AssemblyBase {
             prefix: &prompt.prefix,
@@ -818,6 +817,19 @@ fn prefix_tokens(request: &ProviderRequest, items: usize) -> usize {
         .take(items)
         .map(RequestItem::estimated_tokens)
         .fold(0, usize::saturating_add)
+}
+
+/// How long the provider keeps what this session last wrote to its cache, if it says so.
+fn cache_lifetime_secs(
+    history: &[HistoryMessage],
+    selection: &kraai_types::ModelSelection,
+) -> Option<u32> {
+    history.iter().rev().find_map(|message| {
+        let generation = message.generation.as_ref()?;
+        (generation.provider_id == selection.provider_id
+            && generation.model_id == selection.model_id)
+            .then(|| generation.usage.as_ref()?.cache_lifetime_secs)?
+    })
 }
 
 fn last_output_tokens(

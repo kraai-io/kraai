@@ -575,6 +575,7 @@ impl StreamReader {
         let mut stream = stream.peekable();
         let mut previous_text = None;
         let mut drained_events = 0_usize;
+        let mut dropped_reasoning = Vec::new();
         loop {
             let Some(event) = stream.next().await else {
                 return ResponseEnd::Finished;
@@ -615,7 +616,8 @@ impl StreamReader {
                     })
                 }
                 Ok(ProviderStreamEvent::ReasoningDropped(reasoning)) => {
-                    self.forward(StreamEvent::ReasoningDropped(reasoning))
+                    dropped_reasoning = reasoning;
+                    true
                 }
                 Ok(ProviderStreamEvent::TextDelta {
                     item_id,
@@ -663,6 +665,7 @@ impl StreamReader {
                     if !self.forward(StreamEvent::Usage {
                         usage,
                         request_digest,
+                        dropped_reasoning: std::mem::take(&mut dropped_reasoning),
                     }) {
                         return ResponseEnd::Stopped;
                     }

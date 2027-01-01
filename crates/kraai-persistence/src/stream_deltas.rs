@@ -25,9 +25,8 @@ pub enum StreamDelta {
         usage: TokenUsage,
         #[serde(default)]
         request_digest: Option<u64>,
-    },
-    ReasoningDropped {
-        reasoning: Vec<u64>,
+        #[serde(default)]
+        dropped_reasoning: Vec<u64>,
     },
     Reset,
 }
@@ -37,17 +36,13 @@ impl StreamDelta {
         if let Self::Usage {
             usage,
             request_digest,
+            dropped_reasoning,
         } = self
         {
             if let Some(generation) = message.generation.as_mut() {
                 generation.usage = Some(usage.clone());
                 generation.request_digest = *request_digest;
-            }
-            return Ok(());
-        }
-        if let Self::ReasoningDropped { reasoning } = self {
-            if let Some(generation) = message.generation.as_mut() {
-                generation.dropped_reasoning.clone_from(reasoning);
+                generation.dropped_reasoning.clone_from(dropped_reasoning);
             }
             return Ok(());
         }
@@ -58,12 +53,7 @@ impl StreamDelta {
             ));
         };
         match self {
-            Self::Reset => {
-                items.clear();
-                if let Some(generation) = message.generation.as_mut() {
-                    generation.dropped_reasoning.clear();
-                }
-            }
+            Self::Reset => items.clear(),
             Self::Text { index, phase, text } if *index == items.len() => {
                 items.push(AssistantItem::Text {
                     phase: *phase,
@@ -83,7 +73,7 @@ impl StreamDelta {
                 }
             },
             Self::Item { item } => items.push(item.clone()),
-            Self::Usage { .. } | Self::ReasoningDropped { .. } => {}
+            Self::Usage { .. } => {}
         }
         Ok(())
     }

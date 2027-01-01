@@ -23,6 +23,12 @@ impl LiveReasoning {
         reasoning: impl Fn(&Message) -> Vec<u64>,
         replayed: impl Fn(usize) -> bool,
     ) -> Self {
+        // Another profile has another system prompt, and a report only holds for the prompt it was
+        // made under.
+        let profile = history
+            .iter()
+            .rev()
+            .find_map(|message| message.agent_profile_id.as_ref());
         let mut replies = history
             .iter()
             .enumerate()
@@ -30,6 +36,7 @@ impl LiveReasoning {
             .filter_map(|(index, message)| {
                 let generation = message.generation.as_ref()?;
                 (generation.request_digest.is_some()
+                    && message.agent_profile_id.as_ref() == profile
                     && generation.provider_id == selection.provider_id
                     && generation.model_id == selection.model_id)
                     .then_some((index, generation.dropped_reasoning.as_slice()))

@@ -152,6 +152,7 @@ fn reset_discards_content_but_not_usage_from_the_byte_limit() {
             ..Default::default()
         },
         request_digest: Some(9),
+        dropped_reasoning: Vec::new(),
     };
     let usage_bytes = serde_json::to_string(&usage).unwrap().len();
     write(&connection, "stream", 1, usage);

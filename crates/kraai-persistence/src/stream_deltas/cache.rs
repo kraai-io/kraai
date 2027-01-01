@@ -134,9 +134,7 @@ pub(crate) fn read_message(
                     }
                 }
                 StreamDelta::Usage { .. } => usage_bytes = data.len(),
-                StreamDelta::Text { .. }
-                | StreamDelta::Item { .. }
-                | StreamDelta::ReasoningDropped { .. } => {
+                StreamDelta::Text { .. } | StreamDelta::Item { .. } => {
                     content_bytes = content_bytes.saturating_add(data.len());
                 }
             }

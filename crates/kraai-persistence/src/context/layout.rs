@@ -22,6 +22,15 @@ pub struct RequestLayout {
     pub sent_at: Option<u64>,
 }
 
+impl RequestLayout {
+    /// Whether what the request left in the provider's cache is gone, if entries live for
+    /// `lifetime_secs`.
+    pub fn cache_expired(&self, lifetime_secs: u32, now: u64) -> bool {
+        self.sent_at
+            .is_some_and(|sent_at| now.saturating_sub(sent_at) > u64::from(lifetime_secs))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelLayout {
     pub provider_id: ProviderId,
@@ -55,8 +64,6 @@ pub struct CacheObservation {
     pub writes: bool,
     #[serde(default)]
     pub tokens_permille: Option<u32>,
-    #[serde(default)]
-    pub lifetime_secs: Option<u32>,
 }
 
 impl CacheObservation {
@@ -75,15 +82,6 @@ impl CacheObservation {
             });
         }
         self.writes |= usage.cache_write_tokens > 0;
-        self.lifetime_secs = usage.cache_lifetime_secs.or(self.lifetime_secs);
-    }
-
-    /// Whether the provider has dropped what the request `layout` describes left in its cache.
-    /// Never true when the provider does not report how long it keeps entries.
-    pub fn expired(&self, layout: &RequestLayout, now: u64) -> bool {
-        self.lifetime_secs
-            .zip(layout.sent_at)
-            .is_some_and(|(lifetime, sent_at)| now.saturating_sub(sent_at) > u64::from(lifetime))
     }
 }
 

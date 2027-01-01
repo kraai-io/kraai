@@ -624,7 +624,6 @@ fn misses_and_missing_reports_never_stop_the_sent_prefix_from_counting_as_cached
         CacheObservation {
             writes: false,
             tokens_permille: Some(1_000),
-            lifetime_secs: None,
         }
     );
 }

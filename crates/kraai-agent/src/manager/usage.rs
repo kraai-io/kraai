@@ -141,25 +141,14 @@ impl AgentManager {
         Ok(Some(request))
     }
 
-    pub async fn record_dropped_reasoning(
-        &self,
-        message_id: &MessageId,
-        reasoning: Vec<u64>,
-    ) -> AgentResult<()> {
-        let streaming = self.streaming_messages.read().await;
-        if let Some(mut state) = streaming.lock(message_id) {
-            state.record(kraai_persistence::StreamDelta::ReasoningDropped { reasoning })?;
-        }
-        Ok(())
-    }
-
     /// `request_digest` is what [`Self::record_request_sent`] returned for the request that
-    /// reported `usage`.
+    /// reported `usage`, and `dropped_reasoning` is what it reported as withheld from the model.
     pub async fn set_streaming_message_usage(
         &self,
         message_id: &MessageId,
         usage: TokenUsage,
         request_digest: u64,
+        dropped_reasoning: Vec<u64>,
     ) -> AgentResult<Option<kraai_types::RequestUsage>> {
         let Some(_order) = self.usage_order(message_id).await else {
             return Ok(None);
@@ -183,6 +172,7 @@ impl AgentManager {
             state.record(kraai_persistence::StreamDelta::Usage {
                 usage,
                 request_digest: Some(request_digest),
+                dropped_reasoning,
             })?;
         }
         Ok(Some(request))
