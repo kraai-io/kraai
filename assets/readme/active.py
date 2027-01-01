@@ -7,9 +7,10 @@ from pathlib import Path
 
 from progress import Progress, cpu_governor, measurement_key
 from resources import (
-    AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, RUNS, SOURCES, environment, installations, pinned, sandbox, seed,
+    AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, SOURCES, environment, installations, pinned, sandbox, seed,
 )
 
+RUNS = 10
 ACTIVE_SOURCES = [
     *SOURCES, "active.py", "active_session.py", "fixture_tools.py", "fixture_wire.py", "local_provider.py",
 ]
