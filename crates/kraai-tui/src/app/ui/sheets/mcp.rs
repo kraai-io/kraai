@@ -29,7 +29,6 @@ fn servers(state: &AppState) -> Sheet {
             "No servers match"
         }),
         notes: closing_notes(state),
-        align_choices: true,
     }
 }
 
@@ -96,7 +95,6 @@ fn server_sheet(state: &AppState, server: &str) -> Sheet {
             Some(_) => String::from("No actions match"),
         },
         notes,
-        align_choices: true,
     }
 }
 

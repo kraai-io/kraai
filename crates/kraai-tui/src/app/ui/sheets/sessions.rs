@@ -51,7 +51,6 @@ pub(super) fn sessions(state: &AppState) -> Sheet {
         selected: state.sheet.index,
         empty: String::from("No sessions match"),
         notes: notice(state),
-        align_choices: true,
     }
 }
 

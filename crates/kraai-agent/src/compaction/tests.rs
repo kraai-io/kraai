@@ -40,6 +40,7 @@ impl Provider for Summarizer {
             id: ModelId::new("model"),
             name: "model".into(),
             max_context: Some(10_000),
+            price: None,
             max_output: None,
             supports_images: false,
             options: Vec::new(),

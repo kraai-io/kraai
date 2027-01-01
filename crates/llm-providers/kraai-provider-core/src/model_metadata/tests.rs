@@ -10,6 +10,7 @@ fn explicit_settings_override_catalog_capabilities() {
         supports_tools: None,
         model_type: None,
         options: Vec::new(),
+        cost: None,
     };
     let id = kraai_types::ModelId::new("model");
     let discovered = ConfiguredModelMetadata::default().resolve(id.clone(), Some(catalog.clone()));
@@ -159,4 +160,70 @@ fn duplicate_override_and_removal_ids_fail_before_merging() {
     assert!(ConfiguredModelMetadata::from_model_config(&config).is_err());
     config.remove_options = vec!["".into()];
     assert!(ConfiguredModelMetadata::from_model_config(&config).is_err());
+}
+
+#[test]
+fn price_steps_become_context_choices_unless_the_limit_is_configured() {
+    let cost = crate::CatalogCost::from_models_dev(&serde_json::json!({
+        "input": 2, "output": 10,
+        "tiers": [
+            {"tier": {"type": "context", "size": 2_000_000}, "input": 9, "output": 9},
+            {"tier": {"type": "context", "size": 272_000}, "input": 4, "output": 15.5}
+        ]
+    }));
+    let catalog = crate::CatalogModelMetadata {
+        max_context: Some(1_050_000),
+        cost,
+        ..Default::default()
+    };
+    let id = kraai_types::ModelId::new("model");
+    let model = ConfiguredModelMetadata::default().resolve(id.clone(), Some(catalog.clone()));
+    let Some(kraai_types::ModelOptionKind::Choice { choices }) =
+        model.options.first().map(|option| &option.kind)
+    else {
+        panic!("missing context choices: {:?}", model.options);
+    };
+    assert!(
+        choices
+            .iter()
+            .map(|choice| (
+                choice.id.as_str(),
+                choice.label.as_str(),
+                choice.description.as_deref()
+            ))
+            .eq([
+                ("272000", "272k", Some("$2 in, $10 out")),
+                ("1050000", "1.05M", Some("$4 in, $15.50 out past 272k")),
+            ])
+    );
+    assert_eq!(model.context_limit(&Default::default()), Some(272_000));
+    let configured = ConfiguredModelMetadata {
+        max_context: Some(600_000),
+        ..Default::default()
+    }
+    .resolve(id, Some(catalog));
+    assert!(configured.options.is_empty());
+    assert_eq!(
+        configured.price.as_deref(),
+        Some("$4 in, $15.50 out past 272k")
+    );
+    assert_eq!(configured.context_limit(&Default::default()), Some(600_000));
+}
+
+#[test]
+fn a_model_without_price_steps_keeps_its_price() {
+    let price = |cost| {
+        let catalog = crate::CatalogModelMetadata {
+            cost: crate::CatalogCost::from_models_dev(&cost),
+            ..Default::default()
+        };
+        ConfiguredModelMetadata::default()
+            .resolve(kraai_types::ModelId::new("model"), Some(catalog))
+            .price
+    };
+    assert_eq!(
+        price(serde_json::json!({"input": 0.25, "output": 1.5})).as_deref(),
+        Some("$0.25 in, $1.50 out")
+    );
+    assert_eq!(price(serde_json::json!({})), None);
 }

@@ -46,6 +46,7 @@ impl Provider for RecordingProvider {
             id: ModelId::new("mock-model"),
             name: String::from("Mock model"),
             max_context: Some(100_000),
+            price: None,
             max_output: None,
         }]
     }

@@ -36,6 +36,7 @@ impl Provider for ConfigurableProvider {
             id: ModelId::new("model"),
             name: "Configurable model".into(),
             max_context: None,
+            price: None,
             max_output: None,
             supports_images: false,
             options: vec![
@@ -54,6 +55,7 @@ impl Provider for ConfigurableProvider {
                             .map(|id| ModelOptionChoice {
                                 id: id.into(),
                                 label: id.into(),
+                                description: None,
                                 patch: Default::default(),
                             })
                             .collect(),

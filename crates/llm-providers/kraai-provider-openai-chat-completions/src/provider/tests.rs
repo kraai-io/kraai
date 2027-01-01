@@ -290,6 +290,7 @@ async fn model_cache_replacement_preserves_selection_metadata_and_failed_refresh
                         id: ModelId::new("stale"),
                         name: String::from("Stale model"),
                         max_context: None,
+                        price: None,
                         max_output: None,
                         options: Vec::new(),
                     },

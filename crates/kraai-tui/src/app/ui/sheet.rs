@@ -11,7 +11,7 @@ use super::status::fit;
 use crate::components::{display_width, normalize_terminal_text, wrap_words};
 use crate::theme;
 
-const INDENT: usize = 2;
+pub(super) const INDENT: usize = 2;
 const GAP: usize = 2;
 const MAX_NOTE_ROWS: u16 = 8;
 
@@ -83,37 +83,38 @@ pub(super) struct Sheet {
     pub(super) selected: usize,
     pub(super) empty: String,
     pub(super) notes: Vec<Note>,
-    pub(super) align_choices: bool,
 }
 
-pub(super) fn render(
-    sheet: &Sheet,
-    scroll: &Cell<usize>,
+pub(super) fn frame(
+    caption: &str,
+    count: &str,
+    notes: &[Note],
+    rows: usize,
     chat: Rect,
     screen: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let width = usize::from(chat.width);
     let text_width = width.saturating_sub(INDENT + 1);
-    let notes = note_lines(&sheet.notes, text_width);
+    let notes = note_lines(notes, text_width);
     let limit = (screen.height / 2).max(3).min(chat.height);
     let note_rows = u16::try_from(notes.len())
         .unwrap_or(u16::MAX)
         .min(MAX_NOTE_ROWS)
         .min(limit.saturating_sub(2));
-    let wanted = u16::try_from(sheet.rows.len().max(1))
+    let wanted = u16::try_from(rows.max(1))
         .unwrap_or(u16::MAX)
         .saturating_add(1 + note_rows);
     let height = wanted.min(limit);
     if height == 0 || chat.width == 0 {
-        return;
+        return None;
     }
     let area = Rect::new(chat.x, chat.bottom() - height, chat.width, height);
     Clear.render(area, buf);
     buf.set_string(
         area.x,
         area.y,
-        rule(&sheet.caption, &sheet.count, width),
+        rule(caption, count, width),
         Style::default().fg(theme::MUTED),
     );
 
@@ -138,17 +139,38 @@ pub(super) fn render(
             note.tone.over(Style::default()),
         );
     }
+    (body.height > 0).then_some(body)
+}
+
+pub(super) fn render(
+    sheet: &Sheet,
+    scroll: &Cell<usize>,
+    chat: Rect,
+    screen: Rect,
+    buf: &mut Buffer,
+) {
+    let width = usize::from(chat.width);
+    let text_width = width.saturating_sub(INDENT + 1);
+    let Some(body) = frame(
+        &sheet.caption,
+        &sheet.count,
+        &sheet.notes,
+        sheet.rows.len(),
+        chat,
+        screen,
+        buf,
+    ) else {
+        return;
+    };
     if sheet.rows.is_empty() {
-        if body.height > 0 {
-            put(
-                buf,
-                body.x,
-                body.y,
-                INDENT,
-                &fit(&sheet.empty, text_width),
-                Style::default().fg(theme::MUTED),
-            );
-        }
+        put(
+            buf,
+            body.x,
+            body.y,
+            INDENT,
+            &fit(&sheet.empty, text_width),
+            Style::default().fg(theme::MUTED),
+        );
         return;
     }
 
@@ -332,9 +354,7 @@ impl Columns {
                 }
                 columns.label = columns.label.max(display_width(&item.label));
                 columns.value = columns.value.max(display_width(&item.value));
-                if sheet.align_choices {
-                    columns.value = columns.value.max(choices_width(&item.choices));
-                }
+                columns.value = columns.value.max(choices_width(&item.choices));
             }
         }
         columns.label = columns.label.min(width / 2);
@@ -513,7 +533,7 @@ fn render_item(item: &SheetItem, selected: bool, columns: &Columns, area: Rect, 
     );
 }
 
-fn put(buf: &mut Buffer, left: u16, y: u16, column: usize, text: &str, style: Style) {
+pub(super) fn put(buf: &mut Buffer, left: u16, y: u16, column: usize, text: &str, style: Style) {
     if text.is_empty() {
         return;
     }

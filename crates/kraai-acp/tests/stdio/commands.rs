@@ -2,7 +2,9 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
-use crate::support::{Harness, PROFILE_ID, Reply, client_prompt, prompt, text_prompt};
+use crate::support::{
+    Harness, PROFILE_ID, Reply, client_prompt, profile_option, prompt, text_prompt,
+};
 
 #[tokio::test]
 async fn commands_are_rejected_during_active_prompts_and_model_changes_apply_next() {
@@ -21,12 +23,13 @@ async fn commands_are_rejected_during_active_prompts_and_model_changes_apply_nex
     assert_eq!(
         selected
             .last()
-            .and_then(|value| value.pointer("/result/configOptions/1/currentValue")),
+            .and_then(profile_option)
+            .and_then(|option| option.get("currentValue")),
         Some(&json!(PROFILE_ID))
     );
     assert!(selected.iter().any(|value| {
         value.pointer("/params/update/sessionUpdate") == Some(&json!("config_option_update"))
-            && value.pointer("/params/update/configOptions/1/currentValue")
+            && profile_option(value).and_then(|option| option.get("currentValue"))
                 == Some(&json!(PROFILE_ID))
     }));
     assert_eq!(harness.model_requests.load(Ordering::SeqCst), 0);

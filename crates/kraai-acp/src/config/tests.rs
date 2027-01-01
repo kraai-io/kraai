@@ -136,7 +136,13 @@ async fn active_session_metadata_changes_reconcile_controls_and_allow_individual
         .await
         .unwrap();
     fixture.update(changing_definitions("low", 50)).await;
-    let descriptors = options(&fixture.runtime, &fixture.session).await.unwrap();
+    let descriptors = options(
+        &fixture.runtime,
+        &fixture.session,
+        ClientFeatures::default(),
+    )
+    .await
+    .unwrap();
     for id in ["option:effort", "option:budget"] {
         let descriptor = descriptors
             .iter()
@@ -210,6 +216,7 @@ async fn active_session_metadata_changes_reconcile_controls_and_allow_individual
         acp::SessionConfigOptionValue::ValueId {
             value: "4:mock:model".into(),
         },
+        ClientFeatures::default(),
     )
     .await
     .unwrap();

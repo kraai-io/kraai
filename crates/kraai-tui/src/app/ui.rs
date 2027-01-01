@@ -13,6 +13,7 @@ mod sheet;
 mod sheets;
 mod status;
 use script_approval::render_script_approval_panel;
+pub(super) use status::fit;
 use status::render_status;
 pub(super) use status::{activity_text, format_token_count};
 
@@ -65,7 +66,16 @@ impl AppState {
         let [chat_history_area, status_area, input_area] = chat_layout(self, area);
 
         self.draw_chat(chat_history_area, buf);
-        render_status(self, status_area, buf);
+        let mut space = chat_history_area;
+        if self.mode == UiMode::Model {
+            let errors = u16::from(self.errors.last.is_some());
+            let bottom = status_area.bottom() - errors.min(status_area.height);
+            space.height = bottom - space.y;
+            let status_area = Rect::new(area.x, bottom, area.width, status_area.bottom() - bottom);
+            render_status(self, status_area, buf);
+        } else {
+            render_status(self, status_area, buf);
+        }
 
         let cursor = if self.mode == UiMode::Chat && self.has_local_script_approval() {
             render_script_approval_panel(self, input_area, buf);
@@ -73,7 +83,9 @@ impl AppState {
         } else {
             self.composer_input().draw(input_area, buf)
         };
-        if let Some(sheet) = sheets::active(self) {
+        if self.mode == UiMode::Model {
+            sheets::models::render(self, space, area, buf);
+        } else if let Some(sheet) = sheets::active(self) {
             sheet::render(&sheet, &self.sheet.scroll, chat_history_area, area, buf);
         }
 

@@ -1,8 +1,9 @@
 use kraai_types::{
-    ModelOptionDefinition, ModelOptionKind, ModelOptionValue, ModelOptionValues,
-    REASONING_EFFORT_OPTION_ID,
+    MAX_CONTEXT_OPTION_ID, ModelOptionDefinition, ModelOptionKind, ModelOptionValue,
+    ModelOptionValues, REASONING_EFFORT_OPTION_ID,
 };
 
+use super::model_sheet::in_picker;
 use super::types::UiMode;
 use super::ui::{next_wrapping, previous_wrapping};
 use super::{App, AppState};
@@ -28,17 +29,21 @@ pub(super) fn model_option_choices(option: &ModelOptionDefinition) -> Vec<(Strin
             .collect(),
         ModelOptionKind::Integer { .. } => return Vec::new(),
     };
-    if !option.required {
+    if !option.required && option.default_choice().is_none() {
         choices.insert(0, (String::new(), String::from("unset")));
     }
     choices
 }
 
 pub(super) fn chosen_choice(
+    option: &ModelOptionDefinition,
     choices: &[(String, String)],
     value: Option<&ModelOptionValue>,
 ) -> Option<usize> {
-    let current = value.map(ToString::to_string).unwrap_or_default();
+    let current = value
+        .map(ToString::to_string)
+        .or_else(|| Some(option.default_choice()?.id.clone()))
+        .unwrap_or_default();
     choices.iter().position(|(id, _)| *id == current)
 }
 
@@ -48,7 +53,7 @@ fn stepped_choice(
     forward: bool,
 ) -> Option<String> {
     let choices = model_option_choices(option);
-    let next = match (chosen_choice(&choices, value), forward) {
+    let next = match (chosen_choice(option, &choices, value), forward) {
         (Some(position), false) => previous_wrapping(position, choices.len()),
         (Some(position), true) => next_wrapping(position, choices.len()),
         (None, false) => choices.len().saturating_sub(1),
@@ -66,28 +71,6 @@ pub(super) fn inline_option<'a>(
             && matches!(option.kind, ModelOptionKind::Choice { .. })
             && option.is_active(values)
     })
-}
-
-fn starting_effort(option: &ModelOptionDefinition) -> Option<String> {
-    let ModelOptionKind::Choice { choices } = &option.kind else {
-        return None;
-    };
-    choices
-        .iter()
-        .find(|choice| choice.id == "medium")
-        .or_else(|| choices.get(choices.len().saturating_sub(1) / 2))
-        .map(|choice| choice.id.clone())
-}
-
-fn fill_starting_effort(model: &Model, values: &mut ModelOptionValues) -> bool {
-    let Some((id, effort)) = inline_option(model, values)
-        .filter(|option| option.required && !values.contains_key(&option.id))
-        .and_then(|option| Some((option.id.clone(), starting_effort(option)?)))
-    else {
-        return false;
-    };
-    values.insert(id, ModelOptionValue::Choice(effort));
-    true
 }
 
 pub(super) fn active_options<'a>(
@@ -121,7 +104,10 @@ pub(super) fn option_value_label(
 }
 
 pub(super) fn option_summary(model: &Model, values: &ModelOptionValues) -> String {
-    summarize_options(active_options(model, values), values)
+    summarize_options(
+        active_options(model, values).filter(|option| option.id != MAX_CONTEXT_OPTION_ID),
+        values,
+    )
 }
 
 pub(super) fn summarize_options<'a>(
@@ -189,8 +175,8 @@ impl AppState {
     pub(super) fn model_has_more_settings(&self, provider_id: &str, model_id: &str) -> bool {
         self.find_model(provider_id, model_id).is_some_and(|model| {
             let values = self.model_option_values(provider_id, model_id);
-            let inline = inline_option(model, &values).map(|option| option.id.as_str());
-            active_options(model, &values).any(|option| Some(option.id.as_str()) != inline)
+            let effort = inline_option(model, &values).map(|option| option.id.as_str());
+            active_options(model, &values).any(|option| !in_picker(option, effort))
         })
     }
 
@@ -260,7 +246,7 @@ impl App {
             self.state.model_option_values(provider_id, model_id),
         )?;
         kraai_types::reconcile_model_option_values(&model.options, &mut values);
-        fill_starting_effort(model, &mut values);
+        kraai_types::fill_starting_effort(&model.options, &mut values);
         self.store_model_options(provider_id, model_id, values);
         Ok(())
     }
@@ -293,29 +279,11 @@ impl App {
             return;
         };
         let mut values = self.state.model_option_values(provider_id, &model.id);
-        if !fill_starting_effort(model, &mut values) {
+        if !kraai_types::fill_starting_effort(&model.options, &mut values) {
             return;
         }
         let (provider_id, model_id) = (provider_id.to_owned(), model.id.clone());
         self.store_model_options(&provider_id, &model_id, values);
-    }
-
-    pub(super) fn step_inline_option(&mut self, provider_id: &str, model_id: &str, forward: bool) {
-        let values = self.state.model_option_values(provider_id, model_id);
-        let Some((id, value)) = self
-            .state
-            .find_model(provider_id, model_id)
-            .and_then(|model| inline_option(model, &values))
-            .and_then(|option| {
-                let value = stepped_choice(option, values.get(&option.id), forward)?;
-                Some((option.id.clone(), value))
-            })
-        else {
-            return;
-        };
-        if let Err(error) = self.set_model_option(provider_id, model_id, &id, &value) {
-            self.state.sheet.notice = Some(error);
-        }
     }
 
     pub(super) fn open_model_settings(&mut self, provider_id: String, model_id: String) {

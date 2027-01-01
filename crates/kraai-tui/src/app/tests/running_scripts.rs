@@ -152,7 +152,7 @@ fn the_clock_redraws_the_chat_only_when_a_card_would_change() {
 fn the_clock_redraws_a_fading_dot_once_a_frame_and_only_when_its_colour_moves() {
     let (mut harness, start) = clocked_harness();
     let muted = Some(Color::Rgb(88, 82, 115));
-    harness.app.state.palette.muted = muted;
+    harness.app.state.palette.colors.muted = muted;
     let at = |millis: u64| start + Duration::from_millis(millis);
 
     let epoch = harness.app.state.chat.cards_epoch;

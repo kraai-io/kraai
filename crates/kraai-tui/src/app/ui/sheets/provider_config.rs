@@ -75,7 +75,6 @@ pub(super) fn config(state: &AppState) -> Sheet {
         selected: state.sheet.index,
         empty: String::from("This provider is no longer configured"),
         notes,
-        align_choices: true,
     }
 }
 

@@ -89,6 +89,8 @@ pub struct Model {
     pub max_context: Option<usize>,
     #[serde(default)]
     pub max_output: Option<usize>,
+    #[serde(default)]
+    pub price: Option<String>,
     pub supports_images: bool,
     #[serde(default)]
     pub options: Vec<kraai_types::ModelOptionDefinition>,

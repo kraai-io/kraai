@@ -243,6 +243,7 @@ fn model_search_preserves_order_unicode_and_cross_field_matches() {
         id: id.to_owned(),
         name: name.to_owned(),
         max_context: Some(1000),
+        price: None,
     };
     harness.app.state.models.by_provider = HashMap::from([
         (String::from("zeta"), vec![model("z-model", "Last")]),
@@ -305,6 +306,7 @@ fn model_refresh_preserves_selection_and_clamps_missing_or_filtered_entries() {
                     id: (*id).to_owned(),
                     name: (*id).to_owned(),
                     max_context: None,
+                    price: None,
                 })
                 .collect(),
         )])
@@ -359,6 +361,7 @@ fn enter_on_an_empty_model_search_selects_nothing() {
             id: String::from("model-id"),
             name: String::from("Display name"),
             max_context: Some(1000),
+            price: None,
         }],
     );
     harness.app.state.sheet.query.set(String::from("missing"));
@@ -496,7 +499,7 @@ fn animation_and_copy_feedback_expire_without_idle_redraws() {
             .app
             .advance_statusline_animation(now + std::time::Duration::from_millis(300))
     );
-    harness.app.state.palette.muted = Some(ratatui::style::Color::Rgb(88, 82, 115));
+    harness.app.state.palette.colors.muted = Some(ratatui::style::Color::Rgb(88, 82, 115));
     harness.app.state.breath_origin = now;
     assert!(
         harness
@@ -513,7 +516,7 @@ fn animation_and_copy_feedback_expire_without_idle_redraws() {
             .app
             .advance_statusline_animation(now + std::time::Duration::from_millis(600))
     );
-    harness.app.state.palette.muted = None;
+    harness.app.state.palette.colors.muted = None;
     harness.app.state.turn.is_streaming = false;
     assert!(!harness.app.advance_statusline_animation(now));
     harness.app.state.feedback.completion_until = Some(now + std::time::Duration::from_secs(1));

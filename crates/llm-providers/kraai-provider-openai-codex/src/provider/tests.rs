@@ -655,12 +655,8 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
     let provider = provider(base_url);
     provider.refresh_model_list().await.unwrap();
     let model_id = ModelId::new("gpt-6-astra");
-    for options in [Default::default(), reasoning("low"), {
+    for options in [Default::default(), {
         let mut options = reasoning("low");
-        options.insert(
-            "processing_mode_enabled".into(),
-            kraai_types::ModelOptionValue::Boolean(true),
-        );
         options.insert(
             "service_tier".into(),
             kraai_types::ModelOptionValue::Choice(String::new()),
@@ -686,10 +682,6 @@ async fn discovered_processing_tiers_preserve_model_and_reasoning_for_generation
     for tier in [None, Some("priority")] {
         for compact in [false, true] {
             let mut options = reasoning("low");
-            options.insert(
-                "processing_mode_enabled".into(),
-                kraai_types::ModelOptionValue::Boolean(tier.is_some()),
-            );
             if let Some(tier) = tier {
                 options.insert(
                     "service_tier".into(),

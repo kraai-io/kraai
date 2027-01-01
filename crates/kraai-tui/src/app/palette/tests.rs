@@ -21,22 +21,30 @@ fn request_writes_the_query_and_input_after_the_reply_passes_through() {
     let mut palette = TerminalPalette::default();
     let mut query = Vec::new();
     palette.request_with(&mut query);
-    assert_eq!(query, b"\x1b]4;8;?\x07");
-    palette.filter(start());
-    for ch in "4;8;rgb:5858/5252/7373".chars() {
-        palette.filter(character(ch));
+    assert_eq!(query, b"\x1b]4;8;?\x07\x1b]10;?\x07\x1b]11;?\x07");
+    for reply in [
+        "4;8;rgb:5858/5252/7373",
+        "10;rgb:ffff/ffff/ffff",
+        "11;rgb:1414/1515/1616",
+    ] {
+        palette.filter(start());
+        for ch in reply.chars() {
+            palette.filter(character(ch));
+        }
+        assert!(matches!(
+            palette.filter(CrosstermEvent::Key(KeyEvent::new(
+                KeyCode::Char('g'),
+                KeyModifiers::CONTROL,
+            ))),
+            FilteredEvent::Consumed
+        ));
     }
-    assert!(matches!(
-        palette.filter(CrosstermEvent::Key(KeyEvent::new(
-            KeyCode::Char('g'),
-            KeyModifiers::CONTROL,
-        ))),
-        PaletteEvent::Consumed
-    ));
-    assert_eq!(palette.muted, Some(Color::Rgb(88, 82, 115)));
+    assert_eq!(palette.colors.muted, Some(Color::Rgb(88, 82, 115)));
+    assert_eq!(palette.colors.text, Some(Color::Rgb(255, 255, 255)));
+    assert_eq!(palette.colors.background, Some(Color::Rgb(20, 21, 22)));
     assert!(matches!(
         palette.filter(character('x')),
-        PaletteEvent::Pass(_)
+        FilteredEvent::Pass(_)
     ));
 }
 
@@ -48,19 +56,19 @@ fn unrelated_input_does_not_disable_reply_capture() {
     };
     assert!(matches!(
         palette.filter(character('x')),
-        PaletteEvent::Pass(_)
+        FilteredEvent::Pass(_)
     ));
     palette.filter(start());
     let key = character('x');
-    let PaletteEvent::Replay(events) = palette.filter(key.clone()) else {
+    let FilteredEvent::Replay(events) = palette.filter(key.clone()) else {
         unreachable!();
     };
     assert_eq!(events, vec![start(), key]);
-    assert!(matches!(palette.filter(start()), PaletteEvent::Consumed));
+    assert!(matches!(palette.filter(start()), FilteredEvent::Consumed));
     for ch in "4;8;rgb:AAAA/BBBB/CCCC".chars() {
         assert!(matches!(
             palette.filter(character(ch)),
-            PaletteEvent::Consumed
+            FilteredEvent::Consumed
         ));
     }
     assert!(matches!(
@@ -68,9 +76,9 @@ fn unrelated_input_does_not_disable_reply_capture() {
             KeyCode::Char('g'),
             KeyModifiers::CONTROL,
         ))),
-        PaletteEvent::Consumed
+        FilteredEvent::Consumed
     ));
-    assert_eq!(palette.muted, Some(Color::Rgb(170, 187, 204)));
+    assert_eq!(palette.colors.muted, Some(Color::Rgb(170, 187, 204)));
 }
 
 #[test]
@@ -86,9 +94,9 @@ fn unterminated_candidates_have_bounded_buffering() {
     let mut replayed = Vec::new();
     for event in &events {
         match palette.filter(event.clone()) {
-            PaletteEvent::Pass(event) => replayed.push(event),
-            PaletteEvent::Replay(events) => replayed.extend(events),
-            PaletteEvent::Consumed => {}
+            FilteredEvent::Pass(event) => replayed.push(event),
+            FilteredEvent::Replay(events) => replayed.extend(events),
+            FilteredEvent::Consumed => {}
         }
         assert!(palette.reply.held.len() <= 23);
     }
@@ -109,11 +117,11 @@ fn palette_reply_accepts_both_terminators_and_preserves_other_input() {
         let start = CrosstermEvent::Key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT));
         assert!(matches!(
             palette.filter(start.clone()),
-            PaletteEvent::Consumed
+            FilteredEvent::Consumed
         ));
         assert!(matches!(
             palette.filter(CrosstermEvent::Resize(80, 24)),
-            PaletteEvent::Pass(_)
+            FilteredEvent::Pass(_)
         ));
         for ch in "4;8;rgb:5858/5252/7373".chars() {
             assert!(matches!(
@@ -121,28 +129,25 @@ fn palette_reply_accepts_both_terminators_and_preserves_other_input() {
                     KeyCode::Char(ch),
                     KeyModifiers::NONE
                 ))),
-                PaletteEvent::Consumed
+                FilteredEvent::Consumed
             ));
         }
         assert!(matches!(
             palette.filter(CrosstermEvent::Key(terminator)),
-            PaletteEvent::Consumed
+            FilteredEvent::Consumed
         ));
-        assert_eq!(palette.muted, Some(Color::Rgb(88, 82, 115)));
+        assert_eq!(palette.colors.muted, Some(Color::Rgb(88, 82, 115)));
         let mut palette = TerminalPalette {
             reply: TerminalReply::pending(),
             ..Default::default()
         };
         palette.filter(start.clone());
         let key = CrosstermEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-        let PaletteEvent::Replay(events) = palette.filter(key.clone()) else {
+        let FilteredEvent::Replay(events) = palette.filter(key.clone()) else {
             unreachable!();
         };
         assert_eq!(events, vec![start, key]);
     }
-    assert_eq!(
-        parse_color("4;8;rgb:58/52/73"),
-        Some(Color::Rgb(88, 82, 115))
-    );
-    assert_eq!(parse_color("4;8;rgb:gg/52/73"), None);
+    assert_eq!(parse_color("58/52/73"), Some(Color::Rgb(88, 82, 115)));
+    assert_eq!(parse_color("gg/52/73"), None);
 }

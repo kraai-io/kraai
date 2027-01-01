@@ -172,6 +172,35 @@ fn independent_modes_are_optional_allow_explicit_off_and_compose_body_and_header
 }
 
 #[test]
+fn modes_that_only_pick_a_service_tier_share_one_speed_option() {
+    let metadata: DiscoveredModelOptions = serde_json::from_value(json!({
+        "experimental":{"modes":{
+            "fast":{"provider":{"body":{"service_tier":"priority"}}},
+            "flex":{"provider":{"body":{"service_tier":"flex"}}},
+            "priority":{"provider":{"body":{"service_tier":"priority"}}},
+            "pro":{"provider":{"body":{"reasoning":{"mode":"pro"}}}}
+        }}
+    }))
+    .unwrap();
+    let definitions = metadata.definitions(ModelOptionsProtocol::OpenAiResponses);
+    let speed = definitions
+        .iter()
+        .find(|option| option.id == kraai_types::SERVICE_TIER_OPTION_ID)
+        .expect("missing speed option");
+    let ModelOptionKind::Choice { choices } = &speed.kind else {
+        panic!("speed is not a choice: {speed:?}");
+    };
+    assert!(
+        choices
+            .iter()
+            .map(|choice| (choice.id.as_str(), choice.label.as_str()))
+            .eq([("priority", "fast"), ("flex", "flex")])
+    );
+    assert!(definitions.iter().any(|option| option.id == "mode:pro"));
+    assert!(definitions.iter().all(|option| option.id != "mode:fast"));
+}
+
+#[test]
 fn unsupported_protocol_controls_are_not_exposed_and_the_toggle_becomes_an_off_level() {
     let metadata: DiscoveredModelOptions = serde_json::from_value(json!({
         "reasoning_options":[{"type":"toggle"},{"type":"budget_tokens","min":1024,"max":16384}]

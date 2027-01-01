@@ -288,10 +288,12 @@ impl AgentManager {
             .build_turn_system_prompt(session_id, profile, workspace_dir)
             .await?;
         let model = provider.get_model(model_id).await;
-        let max_context = model.as_ref().and_then(|model| model.max_context);
+        let max_context = model
+            .as_ref()
+            .and_then(|model| model.context_limit(&selection.options));
         let compaction_point = model
             .as_ref()
-            .and_then(kraai_provider_core::Model::compaction_point);
+            .and_then(|model| model.compaction_point(&selection.options));
         let mut context = self
             .build_model_context(
                 session_id,

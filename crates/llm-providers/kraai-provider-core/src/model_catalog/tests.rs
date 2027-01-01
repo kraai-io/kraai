@@ -212,6 +212,7 @@ async fn capabilities_are_scoped_to_the_serving_provider_and_preserve_unknowns()
             .await,
         Some(CatalogModelMetadata {
             options: Vec::new(),
+            cost: None,
             name: Some("Vision model".into()),
             max_context: Some(65536),
             max_output: Some(8192),

@@ -29,7 +29,13 @@ fn discovery_lists_base_models_and_requires_explicit_advertised_options() {
     assert_eq!(listed.id.as_str(), "new-model");
     assert_eq!(listed.name, "New Codex Model");
     assert_eq!(listed.max_context, Some(123456));
-    assert!(listed.options.iter().all(|option| option.required));
+    assert!(
+        listed
+            .options
+            .iter()
+            .map(|option| (option.id.as_str(), option.required))
+            .eq([("reasoning_effort", true), ("service_tier", false)])
+    );
     assert!(
         kraai_types::validate_model_options(&listed.options, &ModelOptionValues::new()).is_err()
     );
@@ -37,10 +43,6 @@ fn discovery_lists_base_models_and_requires_explicit_advertised_options() {
         (
             "reasoning_effort".into(),
             ModelOptionValue::Choice("future-effort".into()),
-        ),
-        (
-            "processing_mode_enabled".into(),
-            ModelOptionValue::Boolean(true),
         ),
         (
             "service_tier".into(),
@@ -62,7 +64,7 @@ fn discovery_lists_base_models_and_requires_explicit_advertised_options() {
 }
 
 #[test]
-fn processing_with_only_priority_metadata_allows_explicit_off_and_on() {
+fn a_single_advertised_speed_is_sent_only_when_chosen() {
     let entry: ListModelEntry = serde_json::from_value(json!({
         "slug":"priority-model", "display_name":"Priority Model", "visibility":"list",
         "service_tiers":[{"id":"priority", "name":"Fast"}],
@@ -80,17 +82,10 @@ fn processing_with_only_priority_metadata_allows_explicit_off_and_on() {
         .expect("missing tier choices");
     assert!(matches!(&mode.kind, ModelOptionKind::Choice { choices }
         if choices.len() == 1 && choices.first().is_some_and(|choice| choice.id == "priority" && choice.label == "Fast")));
-    let mut options = ModelOptionValues::from([(
-        "processing_mode_enabled".into(),
-        ModelOptionValue::Boolean(false),
-    )]);
+    let mut options = ModelOptionValues::new();
     let mut body = json!({"model":"priority-model"});
     kraai_provider_core::apply_model_options(&model.options, &options, &mut body).unwrap();
     assert!(body.get("service_tier").is_none());
-    options.insert(
-        "processing_mode_enabled".into(),
-        ModelOptionValue::Boolean(true),
-    );
     options.insert(
         "service_tier".into(),
         ModelOptionValue::Choice("priority".into()),
@@ -148,7 +143,7 @@ fn configured_metadata_and_options_override_discovery_and_can_remove_controls() 
         supports_images: Some(false),
         native_compaction: None,
         options: vec![override_option],
-        remove_options: vec!["processing_mode_enabled".into(), "service_tier".into()],
+        remove_options: vec!["service_tier".into()],
     };
     let configs = BTreeMap::from([(ModelId::new("vision"), config)]);
     let listed = models

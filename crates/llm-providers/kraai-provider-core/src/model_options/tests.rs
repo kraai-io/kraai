@@ -33,31 +33,23 @@ fn effort_encoding_preserves_arbitrary_values_across_apis() {
 }
 
 #[test]
-fn processing_tiers_require_explicit_override_without_forcing_a_tier() {
-    assert!(service_tier_options(Vec::new()).is_empty());
-    let definitions = service_tier_options(vec![ModelOptionChoice {
+fn a_speed_is_sent_only_when_chosen() {
+    assert!(service_tier_option(Vec::new()).is_none());
+    let definitions = Vec::from_iter(service_tier_option(vec![ModelOptionChoice {
         id: "advertised-tier".into(),
         label: "Advertised speed".into(),
+        description: None,
         patch: ModelRequestPatch::default(),
-    }]);
-    let off = ModelOptionValues::from([(
-        "processing_mode_enabled".into(),
-        ModelOptionValue::Boolean(false),
-    )]);
+    }]));
     let mut body = json!({"model":"custom"});
-    apply_model_options(&definitions, &off, &mut body).unwrap();
-    assert!(body == json!({"model":"custom"}));
-    let mut selected = ModelOptionValues::from([(
-        "processing_mode_enabled".into(),
-        ModelOptionValue::Boolean(true),
-    )]);
-    assert!(apply_model_options(&definitions, &selected, &mut body).is_err());
-    selected.insert(
+    apply_model_options(&definitions, &ModelOptionValues::new(), &mut body).unwrap();
+    assert_eq!(body, json!({"model":"custom"}));
+    let selected = ModelOptionValues::from([(
         "service_tier".into(),
         ModelOptionValue::Choice("advertised-tier".into()),
-    );
+    )]);
     apply_model_options(&definitions, &selected, &mut body).unwrap();
-    assert!(body.get("service_tier") == Some(&json!("advertised-tier")));
+    assert_eq!(body.get("service_tier"), Some(&json!("advertised-tier")));
 }
 
 #[test]
@@ -74,6 +66,7 @@ fn supplied_mode_patches_compose_with_reasoning_and_headers() {
             choices: vec![ModelOptionChoice {
                 id: "quick".into(),
                 label: "Quick".into(),
+                description: None,
                 patch: ModelRequestPatch {
                     body: BTreeMap::from([
                         ("service_tier".into(), json!("priority")),
@@ -119,6 +112,7 @@ fn conflicting_settings_fail_without_modifying_the_request() {
         choices: vec![ModelOptionChoice {
             id: "shallow".into(),
             label: "Shallow".into(),
+            description: None,
             patch: Default::default(),
         }],
     };

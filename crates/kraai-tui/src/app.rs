@@ -19,6 +19,7 @@ mod error;
 mod executions;
 mod feedback;
 mod frame_pacer;
+mod image_support;
 mod images;
 mod input;
 mod lifecycle;
@@ -75,6 +76,7 @@ pub struct App {
     sandbox_check: fn() -> Option<String>,
     startup_sync: StartupSync,
     state: AppState,
+    terminal_images: crate::terminal_images::TerminalImages,
     last_statusline_animation_tick: Option<Instant>,
     last_runtime_event_sequence: u64,
     refreshes: refreshes::Refreshes,

@@ -188,8 +188,25 @@ fn initialize_settles_the_client_features_even_without_session_capabilities() {
         Some(ClientFeatures {
             notices: true,
             compaction: true,
+            boolean_options: false,
         })
     );
+    for client in [
+        json!({"clientCapabilities":{"session":{"configOptions":{"boolean":{}}}}}),
+        json!({"clientInfo":{"name":"t3-code","version":"0.0.0"}}),
+    ] {
+        let mut params = json!({"protocolVersion":1,"clientCapabilities":{}});
+        for (key, value) in client.as_object().into_iter().flatten() {
+            params[key] = value.clone();
+        }
+        assert_eq!(
+            initialize(params),
+            Some(ClientFeatures {
+                boolean_options: true,
+                ..ClientFeatures::default()
+            })
+        );
+    }
     assert_eq!(
         initialize(json!({"protocolVersion":2,"capabilities":{}})),
         Some(ClientFeatures::default())

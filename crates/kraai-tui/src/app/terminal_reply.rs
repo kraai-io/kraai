@@ -2,7 +2,7 @@ use ratatui::crossterm::event::{Event as CrosstermEvent, KeyCode, KeyModifiers};
 
 #[derive(Default)]
 pub(super) struct TerminalReply {
-    pub(super) pending: bool,
+    pub(super) pending: usize,
     response: String,
     pub(super) held: Vec<CrosstermEvent>,
 }
@@ -17,14 +17,19 @@ impl TerminalReply {
     #[cfg(test)]
     pub(super) fn pending() -> Self {
         Self {
-            pending: true,
+            pending: 1,
             ..Self::default()
         }
     }
 
     #[cfg(any(unix, test))]
-    pub(super) fn request(&mut self, query: &[u8], output: &mut impl std::io::Write) {
-        self.pending = true;
+    pub(super) fn request(
+        &mut self,
+        query: &[u8],
+        replies: usize,
+        output: &mut impl std::io::Write,
+    ) {
+        self.pending = replies;
         let _ = output.write_all(query).and_then(|()| output.flush());
     }
 
@@ -35,7 +40,7 @@ impl TerminalReply {
         valid_prefix: impl Fn(&str) -> bool,
         mut accept: impl FnMut(&str) -> bool,
     ) -> FilteredEvent {
-        if !self.pending {
+        if self.pending == 0 {
             return FilteredEvent::Pass(event);
         }
         let CrosstermEvent::Key(key) = &event else {
@@ -57,7 +62,7 @@ impl TerminalReply {
         if terminal {
             self.held.push(event);
             if accept(&self.response) {
-                self.pending = false;
+                self.pending -= 1;
                 self.held.clear();
                 self.response.clear();
                 return FilteredEvent::Consumed;

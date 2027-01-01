@@ -145,11 +145,13 @@ async fn updates(
 }
 
 fn has_updated_choices(message: &Value) -> bool {
-    option(message, "option:effort").and_then(|option| option.get("options"))
-        == Some(&json!([
-            {"value":"", "name":"Choose a value"},
-            {"value":"low", "name":"Low"},
-        ]))
+    option(message, "option:effort").is_some_and(|effort| {
+        let mut choices = vec![json!({"value":"low", "name":"Low"})];
+        if effort.get("currentValue") == Some(&json!("")) {
+            choices.insert(0, json!({"value":"", "name":"Choose a value"}));
+        }
+        effort.get("options") == Some(&json!(choices))
+    })
 }
 
 #[tokio::test]

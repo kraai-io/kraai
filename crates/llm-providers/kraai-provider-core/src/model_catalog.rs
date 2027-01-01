@@ -26,6 +26,7 @@ pub struct CatalogModelMetadata {
     pub supports_tools: Option<bool>,
     pub model_type: Option<String>,
     pub options: Vec<kraai_types::ModelOptionDefinition>,
+    pub cost: Option<CatalogCost>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,6 +352,7 @@ fn metadata_with_discovery(
             None => return Ok(None),
         },
     };
+    let cost = entry.cost(connection)?;
     let Entry {
         name,
         max_context,
@@ -368,6 +370,7 @@ fn metadata_with_discovery(
         supports_tools,
         model_type,
         options: Vec::new(),
+        cost,
     };
     Ok(Some((metadata, discovery)))
 }

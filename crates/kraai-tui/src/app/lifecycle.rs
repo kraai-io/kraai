@@ -7,7 +7,10 @@ use crate::components::running_dot;
 use crate::terminal_cursor::CursorOverride;
 use color_eyre::eyre::Result;
 use kraai_runtime::RuntimeHandle;
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use std::collections::HashMap;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 const RUNTIME_EVENT_BATCH_BUDGET: Duration = Duration::from_millis(2);
@@ -40,7 +43,7 @@ impl AppState {
         cursor: &cursor::CursorBlink,
         runtime_frames: &frame_pacer::FramePacer,
     ) -> Option<Duration> {
-        let fading = self.palette.muted.is_some();
+        let fading = self.palette.colors.muted.is_some();
         let animation = self.animating().then_some(if fading {
             crate::theme::BREATH_FRAME
         } else {
@@ -51,11 +54,21 @@ impl AppState {
             animation,
             cursor.timeout(now),
             runtime_frames.timeout(now),
+            self.sheet.motion.timeout(now),
         ]
         .into_iter()
         .flatten()
         .min()
     }
+}
+
+fn show_images(images: &str) -> std::io::Result<()> {
+    if images.is_empty() {
+        return Ok(());
+    }
+    let mut output = std::io::stdout().lock();
+    write!(output, "\x1b[?2026h\x1b7{images}\x1b8\x1b[?2026l")?;
+    output.flush()
 }
 
 impl App {
@@ -83,6 +96,7 @@ impl App {
             sandbox_check: || None,
             startup_sync: StartupSync::WaitingForRuntime,
             state,
+            terminal_images: Default::default(),
             last_statusline_animation_tick: None,
             last_runtime_event_sequence: 0,
             refreshes: refreshes::Refreshes::default(),
@@ -113,6 +127,7 @@ impl App {
         cursor_override: &CursorOverride,
     ) -> Result<()> {
         self.state.palette.request();
+        self.state.images.request();
         let mut needs_redraw = true;
         let mut runtime_frames = frame_pacer::FramePacer::default();
         let mut cursor = cursor::CursorBlink::default();
@@ -128,11 +143,13 @@ impl App {
                     .event_timeout(Instant::now(), &cursor, &runtime_frames)
             };
             let prior_style = self.state.cursor_preferences.style;
-            let prior_muted = self.state.palette.muted;
+            let prior_colors = self.state.palette.colors;
+            let prior_images = self.state.images.accepted;
             let input_changed = self.handle_events(event_timeout)?;
             needs_redraw |= input_changed;
             needs_redraw |= prior_style != self.state.cursor_preferences.style;
-            needs_redraw |= prior_muted != self.state.palette.muted;
+            needs_redraw |= prior_colors != self.state.palette.colors;
+            needs_redraw |= prior_images != self.state.images.accepted;
             let now = Instant::now();
             needs_redraw |= self.advance_statusline_animation(now);
             needs_redraw |= self.advance_script_clock(now);
@@ -144,6 +161,16 @@ impl App {
                 input_changed,
             )?;
             needs_redraw |= runtime_frames.due(now);
+            if needs_redraw && self.state.mode == UiMode::Model {
+                self.state.images.measure();
+            }
+            if self.state.advance_model_picker(now) && !needs_redraw {
+                if self.state.sheet.motion.smooth {
+                    show_images(&self.picker_frame(terminal.size()?))?;
+                } else {
+                    needs_redraw = true;
+                }
+            }
 
             if !needs_redraw {
                 if blink_changed && self.state.composer_cursor_enabled() {
@@ -152,7 +179,11 @@ impl App {
                 continue;
             }
 
-            terminal.draw(|frame| {
+            let picker = self.state.mode == UiMode::Model;
+            if picker {
+                execute!(std::io::stdout(), BeginSynchronizedUpdate)?;
+            }
+            let screen = terminal.draw(|frame| {
                 let area = frame.area();
                 if self.state.mode == UiMode::Chat {
                     self.state.composer.width = area.width;
@@ -167,9 +198,15 @@ impl App {
                     frame.set_cursor_position(position);
                 }
             })?;
+            let images = self.picker_frame(screen.area.as_size());
+            show_images(&images)?;
+            if picker {
+                execute!(std::io::stdout(), EndSynchronizedUpdate)?;
+            }
             needs_redraw = false;
             runtime_frames.drawn(now);
         }
+        show_images(&self.terminal_images.free())?;
         if let Some(error) = self.runtime_bridge_error.take() {
             Err(color_eyre::eyre::eyre!(error))
         } else {
@@ -298,7 +335,7 @@ impl App {
             self.state.turn.script_clock = None;
             return false;
         }
-        let dot = |at: Instant| running_dot(self.state.breath(at), self.state.palette.muted);
+        let dot = |at: Instant| running_dot(self.state.breath(at), self.state.palette.colors.muted);
         let seconds =
             |at: Instant, started: Instant| at.saturating_duration_since(started).as_secs();
         let moved = dot(now) != dot(clock)
@@ -317,8 +354,8 @@ impl App {
 
     pub(super) fn advance_statusline_animation(&mut self, now: Instant) -> bool {
         let expired = self.state.feedback.expire(now);
-        let expired =
-            expired | (self.state.palette.muted.is_some() && self.state.feedback.advance_fade(now));
+        let expired = expired
+            | (self.state.palette.colors.muted.is_some() && self.state.feedback.advance_fade(now));
         let expired = expired
             | self
                 .state

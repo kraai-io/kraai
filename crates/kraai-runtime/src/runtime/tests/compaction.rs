@@ -111,6 +111,7 @@ impl Provider for TestSummarizer {
             id: ModelId::new("mock-model"),
             name: String::from("Mock model"),
             max_context: Some(32768),
+            price: None,
             max_output: None,
         }]
     }

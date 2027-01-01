@@ -220,7 +220,8 @@ async fn sql_resolution_matches_the_in_memory_catalog_on_a_models_dev_fixture() 
             .metadata_with_discovery(provider, api, model, owner)
             .await
         {
-            Some((metadata, discovery)) => {
+            Some((mut metadata, discovery)) => {
+                metadata.cost = None;
                 writeln!(actual, "  {metadata:?}").unwrap();
                 writeln!(actual, "  {}", serde_json::to_string(&discovery).unwrap()).unwrap();
             }

@@ -223,11 +223,8 @@ async fn saved_model(runtime: &RuntimeHandle, id: &SessionId) -> Result<Model> {
 }
 
 pub(crate) async fn selected_model(runtime: &RuntimeHandle, id: &SessionId) -> Result<Model> {
-    let mut selected = saved_model(runtime, id).await?;
-    if !selected.options.is_empty() {
-        selected.reconcile(&runtime.list_models().await.map_err(error::runtime)?);
-    }
-    Ok(selected)
+    let models = runtime.list_models().await.map_err(error::runtime)?;
+    selected_model_with_models(runtime, id, &models).await
 }
 
 pub(crate) async fn selected_model_with_models(
@@ -241,12 +238,13 @@ pub(crate) async fn selected_model_with_models(
 }
 
 impl Model {
-    fn reconcile(&mut self, models: &HashMap<String, Vec<kraai_runtime::Model>>) {
+    pub(crate) fn reconcile(&mut self, models: &HashMap<String, Vec<kraai_runtime::Model>>) {
         if let Some(model) = models
             .get(&self.provider)
             .and_then(|models| models.iter().find(|model| model.id == self.model))
         {
             kraai_types::reconcile_model_option_values(&model.options, &mut self.options);
+            kraai_types::fill_starting_effort(&model.options, &mut self.options);
         }
     }
 
@@ -258,6 +256,18 @@ impl Model {
             options: self.options.clone(),
         })
     }
+}
+
+fn starting_options(
+    model: &kraai_runtime::Model,
+    options: &Options,
+    saved: kraai_types::ModelOptionValues,
+) -> Result<kraai_types::ModelOptionValues> {
+    let mut values =
+        kraai_types::parse_model_option_assignments(&model.options, &options.options, saved)
+            .map_err(error::invalid)?;
+    kraai_types::fill_starting_effort(&model.options, &mut values);
+    Ok(values)
 }
 
 pub(crate) async fn select_model(
@@ -291,12 +301,7 @@ pub(crate) async fn select_model(
             {
                 let mut saved_options = saved.options;
                 kraai_types::reconcile_model_option_values(&model.options, &mut saved_options);
-                let values = kraai_types::parse_model_option_assignments(
-                    &model.options,
-                    &options.options,
-                    saved_options,
-                )
-                .map_err(error::invalid)?;
+                let values = starting_options(model, options, saved_options)?;
                 return Ok(Model {
                     provider: saved.provider_id.to_string(),
                     model: saved.model_id.to_string(),
@@ -325,12 +330,7 @@ pub(crate) async fn select_model(
                 .as_ref()
                 .is_none_or(|selected| selected == &model.id)
             {
-                let values = kraai_types::parse_model_option_assignments(
-                    &model.options,
-                    &options.options,
-                    Default::default(),
-                )
-                .map_err(error::invalid)?;
+                let values = starting_options(&model, options, Default::default())?;
                 return Ok(Model {
                     provider,
                     model: model.id,

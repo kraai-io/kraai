@@ -1,11 +1,22 @@
-pub(super) use super::terminal_reply::FilteredEvent as PaletteEvent;
-use super::terminal_reply::TerminalReply;
+use super::terminal_reply::{FilteredEvent, TerminalReply};
 use ratatui::crossterm::event::Event as CrosstermEvent;
 use ratatui::style::Color;
 
+const TEXT: &str = "10;rgb:";
+const BACKGROUND: &str = "11;rgb:";
+const MUTED: &str = "4;8;rgb:";
+const LONGEST_COLOR: usize = 14;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Colors {
+    pub(super) text: Option<Color>,
+    pub(super) background: Option<Color>,
+    pub(super) muted: Option<Color>,
+}
+
 #[derive(Default)]
 pub(super) struct TerminalPalette {
-    pub(super) muted: Option<Color>,
+    pub(super) colors: Colors,
     reply: TerminalReply,
 }
 
@@ -17,36 +28,42 @@ impl TerminalPalette {
 
     #[cfg(any(unix, test))]
     fn request_with(&mut self, output: &mut impl std::io::Write) {
-        self.reply.request(b"\x1b]4;8;?\x07", output);
+        self.reply
+            .request(b"\x1b]4;8;?\x07\x1b]10;?\x07\x1b]11;?\x07", 3, output);
     }
 
-    pub(super) fn filter(&mut self, event: CrosstermEvent) -> PaletteEvent {
+    pub(super) fn filter(&mut self, event: CrosstermEvent) -> FilteredEvent {
         self.reply.filter(
             event,
             ']',
             |response| {
-                let prefix = "4;8;rgb:";
-                response.len() <= prefix.len() && prefix.starts_with(response)
-                    || response.starts_with(prefix)
-                        && response.len() <= 22
-                        && response.get(prefix.len()..).is_some_and(|value| {
-                            value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '/')
+                [TEXT, BACKGROUND, MUTED].iter().any(|prefix| {
+                    prefix.starts_with(response)
+                        || response.strip_prefix(prefix).is_some_and(|value| {
+                            value.len() <= LONGEST_COLOR
+                                && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '/')
                         })
+                })
             },
             |response| {
-                if let Some(color) = parse_color(response) {
-                    self.muted = Some(color);
-                    true
-                } else {
-                    false
+                for (prefix, slot) in [
+                    (TEXT, &mut self.colors.text),
+                    (BACKGROUND, &mut self.colors.background),
+                    (MUTED, &mut self.colors.muted),
+                ] {
+                    if let Some(color) = response.strip_prefix(prefix).and_then(parse_color) {
+                        *slot = Some(color);
+                        return true;
+                    }
                 }
+                false
             },
         )
     }
 }
 
-fn parse_color(response: &str) -> Option<Color> {
-    let mut parts = response.strip_prefix("4;8;rgb:")?.split('/');
+fn parse_color(value: &str) -> Option<Color> {
+    let mut parts = value.split('/');
     let mut channel = || {
         let value = parts.next()?;
         if value.is_empty() || value.len() > 4 {

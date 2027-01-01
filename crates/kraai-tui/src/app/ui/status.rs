@@ -112,7 +112,7 @@ fn put(buf: &mut Buffer, area: Rect, column: usize, text: &str, style: Style) {
     }
 }
 
-pub(super) fn fit(text: &str, width: usize) -> String {
+pub(in crate::app) fn fit(text: &str, width: usize) -> String {
     let text = normalize_terminal_text(text).replace(['\n', '\r'], " ");
     if display_width(&text) <= width {
         return text;
@@ -164,6 +164,7 @@ pub(in crate::app) fn activity_text(state: &AppState, now: Instant) -> (String, 
         };
         let colour = state
             .palette
+            .colors
             .muted
             .and_then(|muted| theme::breathe(state.breath(now), colour, muted))
             .unwrap_or(colour);
@@ -182,7 +183,9 @@ pub(in crate::app) fn activity_text(state: &AppState, now: Instant) -> (String, 
         (format!("Stopped after {took}"), muted)
     } else {
         let colour = if state.feedback.completion_until.is_some() {
-            state.feedback.completion_color(now, state.palette.muted)
+            state
+                .feedback
+                .completion_color(now, state.palette.colors.muted)
         } else {
             theme::MUTED
         };
@@ -263,7 +266,11 @@ fn agent_label(state: &AppState) -> String {
 
 fn context_facts(state: &AppState) -> (String, Option<String>) {
     let max_context = match state.selected_model() {
-        Some(model) => model.max_context,
+        Some(model) => kraai_types::context_limit(
+            &model.options,
+            &state.models.selected_options,
+            model.max_context,
+        ),
         None => state
             .turn
             .context_usage

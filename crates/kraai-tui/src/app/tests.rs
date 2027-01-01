@@ -52,6 +52,7 @@ fn test_harness() -> TestHarness {
             sandbox_check: || None,
             startup_sync: super::StartupSync::Complete,
             state: AppState::default(),
+            terminal_images: Default::default(),
             last_statusline_animation_tick: None,
             last_runtime_event_sequence: 0,
             refreshes: super::refreshes::Refreshes::default(),
@@ -509,6 +510,7 @@ mod mcp_auth;
 
 mod images;
 mod model_options;
+mod model_picker;
 mod model_selection;
 mod providers;
 mod responsiveness;

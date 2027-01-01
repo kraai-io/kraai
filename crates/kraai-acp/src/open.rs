@@ -9,7 +9,7 @@ use tokio::sync::OwnedRwLockWriteGuard;
 use crate::config_updates::{PreparedSession, Publication};
 use crate::render::Renderer;
 use crate::session::{self, Session};
-use crate::transport::Connection;
+use crate::transport::{ClientFeatures, Connection};
 use crate::{Request, commands, config, config_updates, error, follow, history, mcp};
 
 struct Opening {
@@ -86,7 +86,7 @@ impl Request<'_> {
             .await
             .map_err(error::runtime)?;
         self.or_delete(&id, async {
-            let opening = self.open_new(&id, model, mcp).await?;
+            let opening = self.open_new(&id, model, mcp, connection.client).await?;
             let render = Renderer::new(id.clone(), connection.clone(), 0);
             opening
                 .finish(self, render, None, |config| {
@@ -113,7 +113,7 @@ impl Request<'_> {
             .map_err(error::runtime)?;
         self.or_delete(&id, async {
             let model = self.forked_model(&id).await?;
-            let opening = self.open_new(&id, model, mcp).await?;
+            let opening = self.open_new(&id, model, mcp, connection.client).await?;
             let mut snapshot = self
                 .runtime
                 .get_session_snapshot(id.clone())
@@ -197,7 +197,7 @@ impl crate::Server {
                 .await
                 .map_err(error::runtime)?;
         }
-        let config = config::options(runtime, &id).await?;
+        let config = config::options(runtime, &id, connection.client).await?;
         let mut render = Renderer::new(id.clone(), connection.clone(), snapshot.event_sequence);
         history::replay(runtime, messages, &mut render).await?;
         let usage = render.usage.restore(&mut snapshot);
@@ -325,6 +325,7 @@ impl Request<'_> {
         id: &SessionId,
         model: session::Model,
         mcp: kraai_mcp::McpConfig,
+        client: ClientFeatures,
     ) -> Result<Opening> {
         self.runtime
             .set_session_model(id.clone(), model.selection()?)
@@ -341,7 +342,7 @@ impl Request<'_> {
         let turn = session.turn.clone().write_owned().await;
         let publication = config_updates::lock_new(&session).await;
         let events = self.runtime.subscribe_session(id);
-        let config = config::options(&self.runtime, id).await?;
+        let config = config::options(&self.runtime, id, client).await?;
         self.server
             .sessions
             .lock()

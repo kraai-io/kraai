@@ -107,7 +107,9 @@ where
         kraai_types::validate_model_options(definitions, &provider_request.options)
             .map_err(|errors| eyre!("Invalid model options: {errors:?}"))?;
         kraai_provider_core::validate_model_option_effects(definitions, &provider_request.options)?;
-        let input_tokens = provider_request.input_tokens();
+        let max_completion_tokens = model
+            .as_ref()
+            .and_then(|model| model.output_limit(&provider_request));
         let options = provider_request.options;
         let supports_images = self
             .model_configs
@@ -126,9 +128,6 @@ where
             .script_tool
             .as_ref()
             .map(|tool| tool.name.clone());
-        let max_completion_tokens = model
-            .as_ref()
-            .and_then(|model| model.output_limit(input_tokens));
         let history: Vec<_> =
             prepare_history(&provider_request.messages, &self.id, P::TYPE_ID).collect();
         let mut messages = normalize_chat_messages(&history, &images)?;

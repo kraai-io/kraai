@@ -28,6 +28,7 @@ impl Provider for ContextProvider {
         ]
         .into_iter()
         .map(|(id, max_context)| Model {
+            price: None,
             id: ModelId::new(id),
             name: id.into(),
             max_context,

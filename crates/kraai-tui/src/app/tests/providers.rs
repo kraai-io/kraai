@@ -47,6 +47,7 @@ fn model(id: &str) -> Model {
         id: id.into(),
         name: id.into(),
         max_context: None,
+        price: None,
         options: Vec::new(),
     }
 }

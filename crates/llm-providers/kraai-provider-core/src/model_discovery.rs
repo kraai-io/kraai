@@ -51,6 +51,15 @@ struct CatalogMode {
     provider: ModelRequestPatch,
 }
 
+impl CatalogMode {
+    fn service_tier(&self) -> Option<&str> {
+        let ModelRequestPatch { body, headers } = &self.provider;
+        (headers.is_empty() && body.len() == 1)
+            .then(|| body.get("service_tier")?.as_str())
+            .flatten()
+    }
+}
+
 impl DiscoveredModelOptions {
     pub(crate) fn reasoning_only(&self) -> Self {
         Self {
@@ -152,11 +161,26 @@ impl DiscoveredModelOptions {
                 options.insert(definition.id.clone(), definition);
             }
         }
+        let mut tiers = Vec::new();
         for (id, mode) in self
             .experimental
             .iter()
             .flat_map(|experimental| &experimental.modes)
         {
+            if let Some(tier) = mode.service_tier() {
+                if tiers
+                    .iter()
+                    .all(|known: &ModelOptionChoice| known.id != tier)
+                {
+                    tiers.push(ModelOptionChoice {
+                        id: tier.to_owned(),
+                        label: id.clone(),
+                        description: None,
+                        patch: ModelRequestPatch::default(),
+                    });
+                }
+                continue;
+            }
             let definition = ModelOptionDefinition {
                 id: format!("mode:{id}"),
                 label: id.clone(),
@@ -170,6 +194,9 @@ impl DiscoveredModelOptions {
                 },
             };
             options.insert(definition.id.clone(), definition);
+        }
+        if let Some(speed) = crate::service_tier_option(tiers) {
+            options.insert(speed.id.clone(), speed);
         }
         options
     }
@@ -197,6 +224,7 @@ fn thinking_levels(
     let mut levels = vec![ModelOptionChoice {
         id: THINKING_OFF.into(),
         label: THINKING_OFF.into(),
+        description: None,
         patch: patch(false, None)?,
     }];
     for choice in choices.iter().filter(|choice| choice.id != THINKING_OFF) {

@@ -276,6 +276,7 @@ async fn serve_with(runtimes: Arc<Runtimes>, options: Options, transport: Stdio)
                             &session::runtime_id(&request.session_id)?,
                             request.config_id.0.as_ref(),
                             request.value,
+                            connection.client,
                         )
                         .await?;
                         config::notify(&connection, request.session_id, config.clone())?;
