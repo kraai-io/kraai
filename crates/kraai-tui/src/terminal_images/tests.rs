@@ -102,3 +102,25 @@ fn hiding_keeps_the_upload_and_freeing_drops_it() {
     assert_eq!(images.free().matches("d=I,").count(), 1);
     assert!(images.image("word", || None).is_none());
 }
+
+#[test]
+fn past_the_budget_only_hidden_pictures_are_dropped() {
+    let mut images = ready();
+    let kept = images.image("kept", || sprite(30, 9)).unwrap();
+    let mut ids = HashSet::from([kept.id]);
+    let mut dropped = 0;
+    for word in 0..2000 {
+        let image = images
+            .image(&format!("word {word}"), || sprite(1000, 9))
+            .unwrap();
+        assert!(ids.insert(image.id));
+        images.place(kept, (0, 0), 2, clip());
+        images.place(image, (0, 20), 2, clip());
+        dropped += images.finish().matches("d=I,").count();
+        assert!(images.bytes <= BUDGET + image.bytes());
+    }
+    assert!(dropped > 1000);
+    assert!(images.image("kept", || None).is_some());
+    assert!(images.image("word 1999", || None).is_some());
+    assert!(images.image("word 0", || None).is_none());
+}

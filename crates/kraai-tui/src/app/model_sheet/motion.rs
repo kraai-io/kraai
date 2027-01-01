@@ -74,9 +74,9 @@ impl Reel {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::app) struct Bar {
-    pub(in crate::app) left: Spring,
-    pub(in crate::app) width: Spring,
+struct Bar {
+    left: Spring,
+    width: Spring,
 }
 
 impl Bar {
@@ -92,7 +92,7 @@ impl Bar {
 pub(in crate::app) struct Motion {
     pub(in crate::app) reels: [Reel; 3],
     pub(in crate::app) open: [Spring; 2],
-    pub(in crate::app) bar: Option<Bar>,
+    bar: Option<Bar>,
     last: Option<Instant>,
     moving: bool,
     pub(in crate::app) smooth: bool,
@@ -117,6 +117,17 @@ impl Motion {
         models.follow(view.row, view.rows.len());
         efforts.follow(effort.chosen, effort.items.len());
         limits.follow(limit.chosen, limit.items.len());
+    }
+
+    /// The left edge and the width of the bar in the column that has focus.
+    pub(in crate::app) fn bar(&self, view: &PickerView) -> (f32, f32) {
+        match self.bar.filter(|_| self.moving) {
+            Some(bar) => (bar.left.at, bar.width.at),
+            None => {
+                let (left, width) = view.bars().get(view.column).copied().unwrap_or_default();
+                (f32::from(left), f32::from(width))
+            }
+        }
     }
 
     pub(in crate::app) fn timeout(&self, now: Instant) -> Option<Duration> {

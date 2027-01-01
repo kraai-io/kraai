@@ -197,6 +197,26 @@ fn the_picker_fits_any_screen() {
 }
 
 #[test]
+fn a_long_name_is_cut_so_the_choices_stay_on_a_narrow_screen() {
+    let name = "A model whose name is far too long";
+    let mut harness = open(&[("alpha", &[name, "Two"])]);
+    let row = |harness: &TestHarness| {
+        let rows = screen_rows(&harness.app.state, 40, 30);
+        rows.into_iter().find(|row| row.starts_with('▌')).unwrap()
+    };
+    assert!(row(&harness).ends_with(" medium   272k"));
+    assert!(row(&harness).contains("… current "));
+    key(&mut harness, KeyCode::Right);
+    key(&mut harness, KeyCode::Up);
+    assert!(row(&harness).ends_with(" high     272k"));
+    assert!(
+        screen_rows(&harness.app.state, 90, 30)
+            .iter()
+            .any(|row| row.contains(&format!("{name} current   high")))
+    );
+}
+
+#[test]
 fn without_images_a_key_lands_in_the_next_frame_and_only_the_bar_slides() {
     let mut harness = many();
     let start = Instant::now();

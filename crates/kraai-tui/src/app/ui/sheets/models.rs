@@ -15,15 +15,15 @@ const ROWS: usize = 11;
 const EIGHTHS: [&str; 7] = ["▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 
 pub(in crate::app::ui) fn render(state: &AppState, space: Rect, screen: Rect, buf: &mut Buffer) {
-    let view = state.picker_view();
-    let count = plural(state.filtered_models().len(), "model");
-    let rows = if view.is_some() { ROWS } else { 1 };
+    let models = state.filtered_models().len();
+    let count = plural(models, "model");
+    let rows = if models > 0 { ROWS } else { 1 };
     let notes = notice(state);
     let Some(mut body) = sheet::frame("model", &count, &notes, rows, space, screen, buf) else {
         state.sheet.body.set(Rect::default());
         return;
     };
-    let Some(view) = view else {
+    if models == 0 {
         state.sheet.body.set(Rect::default());
         let empty = if state.models.by_provider.values().all(Vec::is_empty) {
             "No models yet. Connect a provider with /providers"
@@ -34,13 +34,15 @@ pub(in crate::app::ui) fn render(state: &AppState, space: Rect, screen: Rect, bu
         let style = Style::default().fg(theme::MUTED);
         put(buf, body.x, body.y, INDENT, &fit(empty, width), style);
         return;
-    };
+    }
     if body.height.is_multiple_of(2) {
         body.height -= 1;
         body.y += 1;
     }
     state.sheet.body.set(body);
-    if state.picker_images(&view).is_none() {
+    if let Some(view) = state.picker_view()
+        && state.picker_images(&view).is_none()
+    {
         Picker {
             view: &view,
             colors: state.palette.colors,
@@ -135,12 +137,7 @@ impl Picker<'_> {
             let style = self.shade(0, self.colors.text, 0.75);
             self.write(0, column, &self.view.extra, style, buf);
         }
-        let bars = self.view.bars();
-        let target = bars.get(self.view.column).copied().unwrap_or_default();
-        let (left, width) = match &state.sheet.motion.bar {
-            Some(bar) => (bar.left.at, bar.width.at),
-            None => (f32::from(target.0), f32::from(target.1)),
-        };
+        let (left, width) = state.sheet.motion.bar(self.view);
         bar(left, width, stripe, buf);
         buf.set_string(stripe.x, stripe.y, "▌", self.under(0).fg(theme::ACCENT));
     }

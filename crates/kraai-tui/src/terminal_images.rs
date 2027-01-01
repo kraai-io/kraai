@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use base64::Engine;
 use ratatui::layout::{Position, Rect, Size};
@@ -6,12 +6,19 @@ use ratatui::layout::{Position, Rect, Size};
 use crate::glyphs::Sprite;
 
 const CHUNK: usize = 4096;
+const BUDGET: usize = 64 << 20;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Image {
     id: u32,
     pub(crate) width: i32,
     pub(crate) height: i32,
+}
+
+impl Image {
+    fn bytes(self) -> usize {
+        4 * self.width.unsigned_abs() as usize * self.height.unsigned_abs() as usize
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +50,8 @@ pub(crate) struct TerminalImages {
     origin: Position,
     cell: Size,
     images: HashMap<String, Image>,
+    bytes: usize,
+    last_id: u16,
     shown: BTreeMap<(u32, u32), String>,
     next: BTreeMap<(u32, u32), String>,
     out: String,
@@ -71,13 +80,13 @@ impl TerminalImages {
             return Some(*image);
         }
         let sprite = draw()?;
-        let process = (std::process::id() & 0x7fff) + 1;
         let image = Image {
-            id: (process << 16) + u32::try_from(self.images.len()).ok()?,
+            id: self.unused_id(),
             width: i32::from(sprite.width),
             height: i32::from(sprite.height),
         };
         self.images.insert(key.to_owned(), image);
+        self.bytes += image.bytes();
         let data = base64::engine::general_purpose::STANDARD.encode(sprite.png);
         let mut head = format!("a=t,q=2,f=100,i={},", image.id);
         let mut rest = data.as_str();
@@ -90,6 +99,17 @@ impl TerminalImages {
             rest = left;
         }
         Some(image)
+    }
+
+    fn unused_id(&mut self) -> u32 {
+        let process = (std::process::id() & 0x7fff) + 1;
+        loop {
+            self.last_id = self.last_id.wrapping_add(1);
+            let id = (process << 16) + u32::from(self.last_id);
+            if self.images.values().all(|image| image.id != id) {
+                return id;
+            }
+        }
     }
 
     pub(crate) fn place(&mut self, image: Image, at: (i32, i32), layer: i32, clip: Pixels) {
@@ -152,6 +172,10 @@ impl TerminalImages {
             }
         }
         self.shown = std::mem::take(&mut self.next);
+        if self.bytes > BUDGET {
+            let shown: HashSet<u32> = self.shown.keys().map(|(image, _)| *image).collect();
+            frame.push_str(&self.discard(|image| !shown.contains(&image.id)));
+        }
         frame
     }
 
@@ -164,7 +188,16 @@ impl TerminalImages {
 
     pub(crate) fn free(&mut self) -> String {
         self.shown.clear();
-        let mut ids: Vec<_> = self.images.drain().map(|(_, image)| image.id).collect();
+        self.discard(|_| true)
+    }
+
+    fn discard(&mut self, unwanted: impl Fn(&Image) -> bool) -> String {
+        let mut ids: Vec<_> = self
+            .images
+            .extract_if(|_, image| unwanted(image))
+            .map(|(_, image)| image.id)
+            .collect();
+        self.bytes = self.images.values().map(|image| image.bytes()).sum();
         ids.sort_unstable();
         ids.into_iter()
             .map(|id| format!("\x1b_Ga=d,d=I,q=2,i={id}\x1b\\"))

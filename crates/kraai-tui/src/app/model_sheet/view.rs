@@ -4,11 +4,13 @@ use super::super::AppState;
 use super::super::model_options::{
     active_options, chosen_choice, inline_option, model_option_choices, summarize_options,
 };
+use super::super::ui::fit;
 use crate::components::display_width;
 
 pub(in crate::app) const NAME_COLUMN: u16 = 2;
 pub(in crate::app) const TAG: &str = "current";
 const PAD: usize = 3;
+const SHORTEST_NAME: usize = 8;
 
 pub(in crate::app) enum Row {
     Blank,
@@ -182,6 +184,24 @@ impl AppState {
                 limit_width = limit_width.max(kraai_types::compact_tokens(limit).len());
             }
         }
+        let effort_room = if effort_width > 0 {
+            effort_width + PAD
+        } else {
+            0
+        };
+        let screen = usize::from(self.sheet.body.get().width);
+        if screen > 0 {
+            let taken = usize::from(NAME_COLUMN) + PAD + effort_room + limit_width + 1;
+            name_width = name_width.min(screen.saturating_sub(taken).max(SHORTEST_NAME));
+            for row in &mut rows {
+                if let Row::Model { name, current } = row {
+                    let tag = 1 + TAG.len();
+                    let shortest = display_width(name).min(SHORTEST_NAME);
+                    *current &= name_width >= shortest + tag;
+                    *name = fit(name, name_width - if *current { tag } else { 0 });
+                }
+            }
+        }
         let (provider, model) = models.get(highlighted)?;
         let values = self.model_option_values(provider, &model.id);
         let effort = inline_option(model, &values);
@@ -206,9 +226,7 @@ impl AppState {
         let mut left = usize::from(NAME_COLUMN) + name_width + PAD;
         efforts.column = column(left);
         efforts.width = effort_width;
-        if effort_width > 0 {
-            left += effort_width + PAD;
-        }
+        left += effort_room;
         limits.column = column(left);
         limits.width = limit_width;
         limits.detail_column = column(left + limit_width + PAD);

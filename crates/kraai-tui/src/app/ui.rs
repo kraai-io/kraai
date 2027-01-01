@@ -13,6 +13,7 @@ mod sheet;
 mod sheets;
 mod status;
 use script_approval::render_script_approval_panel;
+pub(super) use status::fit;
 use status::render_status;
 pub(super) use status::{activity_text, format_token_count};
 

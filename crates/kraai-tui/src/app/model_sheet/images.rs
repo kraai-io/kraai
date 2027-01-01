@@ -173,20 +173,19 @@ impl Painter<'_> {
                 .place(edge, (0, self.top(0.0)), TEXT_LAYER, whole);
         }
 
-        if let Some(bar) = &motion.bar {
-            let cursor = motion
-                .reels
-                .get(view.column)
-                .map_or(0.0, |reel| reel.cursor);
-            let across = |cells: f32| (cells * f32::from(width)).round() as i32;
-            self.bar = Pixels {
-                x: across(bar.left.at),
-                y: self.top(cursor),
-                width: across(bar.width.at),
-                height: i32::from(height),
-            }
-            .overlap(whole);
+        let (left, across) = motion.bar(view);
+        let cursor = motion
+            .reels
+            .get(view.column)
+            .map_or(0.0, |reel| reel.cursor);
+        let pixels = |cells: f32| (cells * f32::from(width)).round() as i32;
+        self.bar = Pixels {
+            x: pixels(left),
+            y: self.top(cursor),
+            width: pixels(across),
+            height: i32::from(height),
         }
+        .overlap(whole);
         if let Some(bar) = self.bar
             && let Some(block) = self.images.image(&format!("bar {}", self.body.width), || {
                 solid(width.checked_mul(self.body.width)?, height, accent, 1.0)

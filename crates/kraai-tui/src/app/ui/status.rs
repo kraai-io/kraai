@@ -112,7 +112,7 @@ fn put(buf: &mut Buffer, area: Rect, column: usize, text: &str, style: Style) {
     }
 }
 
-pub(super) fn fit(text: &str, width: usize) -> String {
+pub(in crate::app) fn fit(text: &str, width: usize) -> String {
     let text = normalize_terminal_text(text).replace(['\n', '\r'], " ");
     if display_width(&text) <= width {
         return text;
