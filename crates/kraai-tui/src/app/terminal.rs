@@ -1,8 +1,8 @@
 use super::App;
 use super::chat_render::ChatScroll;
 use super::commands::active_command_prefix;
+use super::terminal_reply::FilteredEvent;
 use super::types::{ProvidersView, RuntimeRequest, ScriptPhase, UiMode};
-use super::{palette, terminal_reply};
 use color_eyre::eyre::Result;
 use ratatui::crossterm::event::{
     Event as CrosstermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent,
@@ -52,31 +52,35 @@ impl App {
     }
 
     pub(super) fn handle_terminal_event(&mut self, event: CrosstermEvent) -> bool {
-        match self.state.cursor_preferences.filter(event) {
-            terminal_reply::FilteredEvent::Pass(event) => self.handle_palette_event(event),
-            terminal_reply::FilteredEvent::Consumed => false,
-            terminal_reply::FilteredEvent::Replay(events) => {
-                let mut changed = false;
-                for event in events {
-                    changed |= self.handle_palette_event(event);
-                }
-                changed
-            }
-        }
+        let filtered = self.state.cursor_preferences.filter(event);
+        self.pass_on(filtered, Self::handle_palette_event)
     }
 
     fn handle_palette_event(&mut self, event: CrosstermEvent) -> bool {
-        match self.state.palette.filter(event) {
-            palette::PaletteEvent::Pass(event) => self.handle_input_event(event),
-            palette::PaletteEvent::Consumed => false,
-            palette::PaletteEvent::Replay(events) => {
-                let mut changed = false;
-                for event in events {
-                    changed |= self.handle_input_event(event);
-                }
-                changed
-            }
+        let filtered = self.state.palette.filter(event);
+        self.pass_on(filtered, Self::handle_image_event)
+    }
+
+    fn handle_image_event(&mut self, event: CrosstermEvent) -> bool {
+        let filtered = self.state.images.filter(event);
+        self.pass_on(filtered, Self::handle_input_event)
+    }
+
+    fn pass_on(
+        &mut self,
+        filtered: FilteredEvent,
+        next: fn(&mut Self, CrosstermEvent) -> bool,
+    ) -> bool {
+        let events = match filtered {
+            FilteredEvent::Pass(event) => vec![event],
+            FilteredEvent::Consumed => Vec::new(),
+            FilteredEvent::Replay(events) => events,
+        };
+        let mut changed = false;
+        for event in events {
+            changed |= next(self, event);
         }
+        changed
     }
 
     fn handle_input_event(&mut self, event: CrosstermEvent) -> bool {

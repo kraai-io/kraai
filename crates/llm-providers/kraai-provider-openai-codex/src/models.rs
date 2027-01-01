@@ -139,6 +139,7 @@ impl DiscoveredModels {
             }),
             max_context,
             max_output: config.max_output,
+            price: None,
             supports_images: config.supports_images.unwrap_or_else(|| {
                 entry
                     .input_modalities

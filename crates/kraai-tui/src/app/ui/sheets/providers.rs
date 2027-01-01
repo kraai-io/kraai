@@ -107,7 +107,6 @@ fn list(state: &AppState) -> Sheet {
             "No providers match"
         }),
         notes: notice(state),
-        align_choices: true,
     }
 }
 
@@ -139,7 +138,6 @@ fn connect(state: &AppState) -> Sheet {
             "No kind of provider matches"
         }),
         notes,
-        align_choices: true,
     }
 }
 
@@ -152,7 +150,6 @@ fn provider(state: &AppState) -> Sheet {
             selected: 0,
             empty: String::from("This provider is no longer configured"),
             notes: notice(state),
-            align_choices: true,
         };
     };
     let auth = state.open_provider_auth();
@@ -238,6 +235,5 @@ fn provider(state: &AppState) -> Sheet {
         selected: state.sheet.index,
         empty: String::new(),
         notes,
-        align_choices: true,
     }
 }

@@ -266,6 +266,7 @@ impl RuntimeCore {
                                 id: model.id.to_string(),
                                 name: model.name,
                                 max_context: model.max_context,
+                                price: model.price,
                                 options: model.options,
                             })
                             .collect();

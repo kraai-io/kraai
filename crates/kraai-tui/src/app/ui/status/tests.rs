@@ -67,7 +67,7 @@ fn the_line_starts_one_column_in_with_what_the_turn_is_doing() {
     state.turn.retry_until = Some(Instant::now() + Duration::from_secs(60));
     assert_eq!(colour_at(&state, 60, "Retrying"), Some(theme::WAITING));
 
-    state.palette.muted = Some(Color::Rgb(88, 82, 115));
+    state.palette.colors.muted = Some(Color::Rgb(88, 82, 115));
     state.breath_origin = Instant::now()
         .checked_sub(Duration::from_millis(800))
         .unwrap();
@@ -77,7 +77,7 @@ fn the_line_starts_one_column_in_with_what_the_turn_is_doing() {
         colour_at(&state, 60, "Working"),
         Some(Color::Rgb(101, 97, 129))
     );
-    state.palette.muted = None;
+    state.palette.colors.muted = None;
 
     state.turn.is_streaming = false;
     state.turn.retry_until = None;
@@ -221,12 +221,14 @@ fn context_limit_follows_model_and_provider_selection() {
                             id: String::from("model"),
                             name: String::from("Model"),
                             max_context: Some(100_000),
+                            price: None,
                             options: Vec::new(),
                         },
                         kraai_runtime::Model {
                             id: String::from("other"),
                             name: String::from("Other"),
                             max_context: Some(200_000),
+                            price: None,
                             options: Vec::new(),
                         },
                     ],
@@ -237,6 +239,7 @@ fn context_limit_follows_model_and_provider_selection() {
                         id: String::from("model"),
                         name: String::from("Model"),
                         max_context: Some(50_000),
+                        price: None,
                         options: Vec::new(),
                     }],
                 ),

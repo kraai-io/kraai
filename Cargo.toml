@@ -101,6 +101,7 @@ inherits = "release"
 strip = false
 
 [workspace.dependencies]
+ab_glyph = "0.2.32"
 agent-client-protocol = "5.0.0"
 aho-corasick = "1.1.4"
 baseline-perf = { git = "https://github.com/ominit/baseline" }

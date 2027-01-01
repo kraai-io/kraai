@@ -70,7 +70,7 @@ impl CatalogCost {
         })
     }
 
-    pub(crate) fn max_context_option(&self, max_context: usize) -> Option<ModelOptionDefinition> {
+    fn steps(&self, max_context: usize) -> Vec<(usize, Option<&TokenRates>)> {
         let mut steps = self
             .tiers
             .iter()
@@ -79,6 +79,20 @@ impl CatalogCost {
             .collect::<Vec<_>>();
         steps.sort_by_key(|(size, _)| *size);
         steps.dedup_by_key(|(size, _)| *size);
+        steps
+    }
+
+    pub(crate) fn price(&self, max_context: Option<usize>) -> Option<String> {
+        let steps = self.steps(max_context.unwrap_or(0));
+        let (past, rates) = match steps.last() {
+            Some((size, rates)) => (Some(*size), *rates),
+            None => (None, self.base.as_ref()),
+        };
+        rates.map(|rates| price(rates, past))
+    }
+
+    pub(crate) fn max_context_option(&self, max_context: usize) -> Option<ModelOptionDefinition> {
+        let steps = self.steps(max_context);
         if steps.is_empty() {
             return None;
         }

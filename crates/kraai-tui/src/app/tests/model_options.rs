@@ -20,6 +20,7 @@ pub(super) fn configure(harness: &mut TestHarness) {
             id: "model".into(),
             name: "Model".into(),
             max_context: None,
+            price: None,
             options,
         }],
     );
@@ -308,8 +309,6 @@ fn enter_uses_the_model_and_ctrl_s_opens_its_settings() {
 
     harness.app.handle_command("model");
     key(&mut harness, KeyCode::Tab);
-    let rendered = screen(&harness.app.state, 100, 30);
-    assert!(rendered.contains("tab or ↑↓ select · enter use · esc close"));
     ctrl(&mut harness, 's');
     assert_eq!(harness.app.state.mode, UiMode::Model);
     assert!(screen(&harness.app.state, 100, 30).contains("Plain has no other settings"));
@@ -324,8 +323,6 @@ fn enter_uses_the_model_and_ctrl_s_opens_its_settings() {
 
     harness.app.handle_command("model");
     key(&mut harness, KeyCode::Tab);
-    let rendered = screen(&harness.app.state, 100, 30);
-    assert!(rendered.contains("tab or ↑↓ select · ctrl+s settings · enter use · esc close"));
     key(&mut harness, KeyCode::Enter);
     assert_eq!(harness.app.state.mode, UiMode::Chat);
     assert_eq!(
@@ -357,6 +354,7 @@ fn add_effort_model(harness: &mut TestHarness, extra: bool) {
             id: "reasoner".into(),
             name: "Reasoner".into(),
             max_context: None,
+            price: None,
             options,
         });
 }
@@ -380,26 +378,22 @@ fn arrows_change_reasoning_effort_on_the_highlighted_model_only() {
     let before = harness.app.state.models.selected_options.clone();
 
     harness.app.handle_command("model");
-    let rendered = screen(&harness.app.state, 100, 30);
-    assert!(!rendered.contains("low  medium  high"));
-    assert!(!rendered.contains("←→ effort"));
-    key(&mut harness, KeyCode::Left);
+    key(&mut harness, KeyCode::Right);
+    assert_eq!(harness.app.state.sheet.column, 0);
     assert_eq!(harness.app.state.models.selected_options, before);
 
     key(&mut harness, KeyCode::Down);
-    let rendered = screen(&harness.app.state, 100, 30);
-    assert!(rendered.contains("Reasoner  low  medium  high"));
-    assert!(rendered.contains("tab or ↑↓ select · ←→ effort · enter use · esc close"));
     assert_eq!(
         remembered(&harness, "reasoner", "reasoning_effort"),
         Some(&ModelOptionValue::Choice("medium".into()))
     );
-    key(&mut harness, KeyCode::Left);
+    key(&mut harness, KeyCode::Right);
+    key(&mut harness, KeyCode::Down);
     assert_eq!(
         remembered(&harness, "reasoner", "reasoning_effort"),
         Some(&ModelOptionValue::Choice("low".into()))
     );
-    key(&mut harness, KeyCode::Left);
+    key(&mut harness, KeyCode::Down);
     assert_eq!(
         remembered(&harness, "reasoner", "reasoning_effort"),
         Some(&ModelOptionValue::Choice("high".into()))
@@ -412,10 +406,8 @@ fn arrows_change_reasoning_effort_on_the_highlighted_model_only() {
     );
     assert_eq!(harness.app.state.models.selected_options, before);
 
+    key(&mut harness, KeyCode::Left);
     key(&mut harness, KeyCode::Up);
-    let rendered = screen(&harness.app.state, 100, 30);
-    assert!(!rendered.contains("low  medium  high"));
-    assert!(rendered.contains("Reasoner  high"));
     assert_eq!(
         remembered(&harness, "reasoner", "reasoning_effort"),
         Some(&ModelOptionValue::Choice("high".into()))
@@ -435,6 +427,7 @@ fn arrows_change_reasoning_effort_on_the_highlighted_model_only() {
 
     harness.app.handle_command("model");
     key(&mut harness, KeyCode::Right);
+    key(&mut harness, KeyCode::Up);
     assert_eq!(
         value(&harness, "reasoning_effort"),
         Some(&ModelOptionValue::Choice("low".into()))
@@ -448,16 +441,12 @@ fn arrows_change_reasoning_effort_on_the_highlighted_model_only() {
 }
 
 #[test]
-fn highlighted_model_keeps_its_other_settings_beside_the_effort_choices() {
+fn highlighted_model_shows_its_other_settings_at_the_end_of_its_row() {
     let mut harness = test_harness();
     configure_optional(&mut harness);
     add_effort_model(&mut harness, true);
     harness.app.handle_command("model");
     key(&mut harness, KeyCode::Down);
-    assert!(
-        screen(&harness.app.state, 100, 30)
-            .contains("tab or ↑↓ select · ←→ effort · ctrl+s settings · enter use · esc close")
-    );
     ctrl(&mut harness, 's');
     assert_eq!(harness.app.state.mode, UiMode::ModelSettings);
     key(&mut harness, KeyCode::Down);
@@ -469,12 +458,16 @@ fn highlighted_model_keeps_its_other_settings_beside_the_effort_choices() {
     );
     key(&mut harness, KeyCode::Esc);
     assert_eq!(harness.app.state.mode, UiMode::Model);
-    key(&mut harness, KeyCode::Right);
-    key(&mut harness, KeyCode::Right);
-    let rendered = screen(&harness.app.state, 100, 30);
-    assert!(rendered.contains("Reasoner  low  medium  high  thinking"));
+    let row = |harness: &TestHarness| {
+        screen_rows(&harness.app.state, 100, 30)
+            .into_iter()
+            .find(|row| row.contains("Reasoner"))
+            .unwrap_or_default()
+    };
+    assert!(row(&harness).contains(" medium "));
+    assert!(row(&harness).ends_with(" thinking"));
     key(&mut harness, KeyCode::Up);
-    assert!(screen(&harness.app.state, 100, 30).contains("Reasoner  low, thinking"));
+    assert!(!row(&harness).contains("thinking"));
 }
 
 #[test]
@@ -519,6 +512,7 @@ fn a_highlighted_model_starts_on_medium_and_models_never_highlighted_stay_unset(
 
     harness.app.handle_command("model");
     key(&mut harness, KeyCode::Right);
+    key(&mut harness, KeyCode::Up);
     ctrl(&mut harness, 's');
     key(&mut harness, KeyCode::Down);
     key(&mut harness, KeyCode::Right);
@@ -542,10 +536,10 @@ fn a_highlighted_model_starts_on_medium_and_models_never_highlighted_stay_unset(
             .is_empty()
     );
     assert_eq!(row(&harness, "Fresh"), "Fresh");
-    assert!(row(&harness, "Model").contains("High, thinking, budget 50"));
 
     key(&mut harness, KeyCode::Down);
-    assert_eq!(row(&harness, "Fresh"), "▌ Fresh     low  medium  high");
+    assert!(row(&harness, "Fresh").starts_with("▌ Fresh "));
+    assert!(row(&harness, "Fresh").ends_with(" medium"));
     key(&mut harness, KeyCode::Enter);
     assert_eq!(
         harness.app.state.models.selected_model_id.as_deref(),
@@ -572,6 +566,7 @@ fn an_effort_that_a_toggle_switches_on_starts_in_the_middle_of_its_list() {
             id: "gated".into(),
             name: "Gated".into(),
             max_context: None,
+            price: None,
             options: serde_json::from_value(serde_json::json!([
                 {"id":"reasoning_enabled","label":"Thinking enabled","type":"boolean","required":true},
                 {"id":"reasoning_effort","label":"Reasoning effort","type":"choice","required":true,"active_when":{"option":"reasoning_enabled","value":true},"binding":{"type":"body","path":"/effort"},"choices":[{"id":"minimal","label":"minimal"},{"id":"low","label":"low"},{"id":"high","label":"high"},{"id":"xhigh","label":"xhigh"}]}

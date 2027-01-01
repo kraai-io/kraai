@@ -32,6 +32,7 @@ pub(super) struct AppState {
     pub(super) feedback: super::feedback::VisualFeedback,
     pub(super) cursor_preferences: super::cursor_preferences::CursorPreferences,
     pub(super) palette: super::palette::TerminalPalette,
+    pub(super) images: super::image_support::ImageSupport,
     pub(super) breath_origin: std::time::Instant,
     pub(super) chat: ChatView,
     pub(super) turn: Turn,
@@ -57,6 +58,7 @@ impl Default for AppState {
             feedback: super::feedback::VisualFeedback::default(),
             cursor_preferences: Default::default(),
             palette: super::palette::TerminalPalette::default(),
+            images: super::image_support::ImageSupport::default(),
             breath_origin: std::time::Instant::now(),
             chat: ChatView::default(),
             turn: Turn::default(),
@@ -133,7 +135,7 @@ impl AppState {
                 now.saturating_duration_since(script.started),
                 script.timeout,
                 script.tail.clone(),
-                running_dot(self.breath(now), self.palette.muted),
+                running_dot(self.breath(now), self.palette.colors.muted),
             ));
         }
         if self.turn.script_phase == ScriptPhase::AwaitingApproval

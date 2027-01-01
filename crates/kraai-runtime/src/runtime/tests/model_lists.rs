@@ -165,6 +165,7 @@ impl Provider for ListedProvider {
                 id: ModelId::new(id.clone()),
                 name: id.clone(),
                 max_context: None,
+                price: None,
                 max_output: None,
                 supports_images: false,
                 options: Vec::new(),

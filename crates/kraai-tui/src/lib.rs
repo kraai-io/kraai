@@ -8,8 +8,10 @@ mod app;
 mod clipboard_image;
 mod components;
 mod duration;
+mod glyphs;
 mod terminal_cursor;
 mod terminal_features;
+mod terminal_images;
 mod terminal_loss;
 #[cfg(test)]
 #[cfg(unix)]

@@ -1,8 +1,9 @@
 use kraai_types::{
-    ModelOptionDefinition, ModelOptionKind, ModelOptionValue, ModelOptionValues,
-    REASONING_EFFORT_OPTION_ID,
+    MAX_CONTEXT_OPTION_ID, ModelOptionDefinition, ModelOptionKind, ModelOptionValue,
+    ModelOptionValues, REASONING_EFFORT_OPTION_ID,
 };
 
+use super::model_sheet::in_picker;
 use super::types::UiMode;
 use super::ui::{next_wrapping, previous_wrapping};
 use super::{App, AppState};
@@ -103,7 +104,10 @@ pub(super) fn option_value_label(
 }
 
 pub(super) fn option_summary(model: &Model, values: &ModelOptionValues) -> String {
-    summarize_options(active_options(model, values), values)
+    summarize_options(
+        active_options(model, values).filter(|option| option.id != MAX_CONTEXT_OPTION_ID),
+        values,
+    )
 }
 
 pub(super) fn summarize_options<'a>(
@@ -171,8 +175,8 @@ impl AppState {
     pub(super) fn model_has_more_settings(&self, provider_id: &str, model_id: &str) -> bool {
         self.find_model(provider_id, model_id).is_some_and(|model| {
             let values = self.model_option_values(provider_id, model_id);
-            let inline = inline_option(model, &values).map(|option| option.id.as_str());
-            active_options(model, &values).any(|option| Some(option.id.as_str()) != inline)
+            let effort = inline_option(model, &values).map(|option| option.id.as_str());
+            active_options(model, &values).any(|option| !in_picker(option, effort))
         })
     }
 
@@ -280,24 +284,6 @@ impl App {
         }
         let (provider_id, model_id) = (provider_id.to_owned(), model.id.clone());
         self.store_model_options(&provider_id, &model_id, values);
-    }
-
-    pub(super) fn step_inline_option(&mut self, provider_id: &str, model_id: &str, forward: bool) {
-        let values = self.state.model_option_values(provider_id, model_id);
-        let Some((id, value)) = self
-            .state
-            .find_model(provider_id, model_id)
-            .and_then(|model| inline_option(model, &values))
-            .and_then(|option| {
-                let value = stepped_choice(option, values.get(&option.id), forward)?;
-                Some((option.id.clone(), value))
-            })
-        else {
-            return;
-        };
-        if let Err(error) = self.set_model_option(provider_id, model_id, &id, &value) {
-            self.state.sheet.notice = Some(error);
-        }
     }
 
     pub(super) fn open_model_settings(&mut self, provider_id: String, model_id: String) {

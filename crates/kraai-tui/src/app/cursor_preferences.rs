@@ -12,7 +12,7 @@ impl CursorPreferences {
     pub(super) fn request(&mut self) {
         #[cfg(unix)]
         self.reply
-            .request(b"\x1bP$q q\x1b\\", &mut std::io::stdout().lock());
+            .request(b"\x1bP$q q\x1b\\", 1, &mut std::io::stdout().lock());
     }
 
     pub(super) fn filter(&mut self, event: CrosstermEvent) -> FilteredEvent {

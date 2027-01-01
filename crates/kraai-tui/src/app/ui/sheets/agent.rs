@@ -73,6 +73,5 @@ pub(super) fn agents(state: &AppState) -> Sheet {
             String::from("No agents match")
         },
         notes,
-        align_choices: true,
     }
 }

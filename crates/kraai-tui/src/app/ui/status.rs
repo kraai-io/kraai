@@ -164,6 +164,7 @@ pub(in crate::app) fn activity_text(state: &AppState, now: Instant) -> (String, 
         };
         let colour = state
             .palette
+            .colors
             .muted
             .and_then(|muted| theme::breathe(state.breath(now), colour, muted))
             .unwrap_or(colour);
@@ -182,7 +183,9 @@ pub(in crate::app) fn activity_text(state: &AppState, now: Instant) -> (String, 
         (format!("Stopped after {took}"), muted)
     } else {
         let colour = if state.feedback.completion_until.is_some() {
-            state.feedback.completion_color(now, state.palette.muted)
+            state
+                .feedback
+                .completion_color(now, state.palette.colors.muted)
         } else {
             theme::MUTED
         };

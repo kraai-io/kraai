@@ -155,6 +155,8 @@ pub struct Model {
     pub name: String,
     pub max_context: Option<usize>,
     #[serde(default)]
+    pub price: Option<String>,
+    #[serde(default)]
     pub options: Vec<kraai_types::ModelOptionDefinition>,
 }
 

@@ -295,6 +295,7 @@ pub(super) fn mock_model() -> kraai_provider_core::Model {
         id: ModelId::new("mock-model"),
         name: String::from("Mock Model"),
         max_context: None,
+        price: None,
         max_output: None,
     }
 }

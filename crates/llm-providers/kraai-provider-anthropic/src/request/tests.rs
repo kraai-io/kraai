@@ -10,6 +10,7 @@ fn model(max_output: Option<usize>) -> Model {
         id: ModelId::new("claude-test"),
         name: "Claude Test".into(),
         max_context: Some(200_000),
+        price: None,
         max_output,
         supports_images: false,
         options: kraai_provider_core::DiscoveredModelOptions::default()

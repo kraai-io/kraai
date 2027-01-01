@@ -6,6 +6,7 @@ fn model(max_context: Option<usize>, max_output: Option<usize>) -> crate::Model 
         id: kraai_types::ModelId::new("model"),
         name: String::from("model"),
         max_context,
+        price: None,
         max_output,
         supports_images: false,
         options: Vec::new(),

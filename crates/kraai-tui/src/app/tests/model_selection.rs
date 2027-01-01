@@ -5,6 +5,7 @@ fn model(id: &str) -> kraai_runtime::Model {
         id: id.into(),
         name: id.into(),
         max_context: None,
+        price: None,
         options: Vec::new(),
     }
 }

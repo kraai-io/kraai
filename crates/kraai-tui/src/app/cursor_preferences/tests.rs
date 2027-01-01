@@ -19,7 +19,7 @@ fn finish() -> CrosstermEvent {
 fn pending() -> CursorPreferences {
     let mut preferences = CursorPreferences::default();
     let mut query = Vec::new();
-    preferences.reply.request(b"\x1bP$q q\x1b\\", &mut query);
+    preferences.reply.request(b"\x1bP$q q\x1b\\", 1, &mut query);
     assert_eq!(query, b"\x1bP$q q\x1b\\");
     preferences
 }

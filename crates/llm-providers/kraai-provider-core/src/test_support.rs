@@ -23,6 +23,7 @@ impl MockProvider {
                 id: ModelId::new("mock-model"),
                 name: "Mock Model".to_string(),
                 max_context: Some(4096),
+                price: None,
                 max_output: None,
                 options: Vec::new(),
             }],

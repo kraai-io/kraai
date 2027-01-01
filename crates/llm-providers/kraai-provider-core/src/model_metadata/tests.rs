@@ -203,5 +203,27 @@ fn price_steps_become_context_choices_unless_the_limit_is_configured() {
     }
     .resolve(id, Some(catalog));
     assert!(configured.options.is_empty());
+    assert_eq!(
+        configured.price.as_deref(),
+        Some("$4 in, $15.50 out past 272k")
+    );
     assert_eq!(configured.context_limit(&Default::default()), Some(600_000));
+}
+
+#[test]
+fn a_model_without_price_steps_keeps_its_price() {
+    let price = |cost| {
+        let catalog = crate::CatalogModelMetadata {
+            cost: crate::CatalogCost::from_models_dev(&cost),
+            ..Default::default()
+        };
+        ConfiguredModelMetadata::default()
+            .resolve(kraai_types::ModelId::new("model"), Some(catalog))
+            .price
+    };
+    assert_eq!(
+        price(serde_json::json!({"input": 0.25, "output": 1.5})).as_deref(),
+        Some("$0.25 in, $1.50 out")
+    );
+    assert_eq!(price(serde_json::json!({})), None);
 }

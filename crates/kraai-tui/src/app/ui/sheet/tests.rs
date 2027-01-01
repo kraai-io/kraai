@@ -15,7 +15,6 @@ fn sheet(rows: Vec<SheetRow>, selected: usize) -> Sheet {
         selected,
         empty: String::from("Nothing here"),
         notes: Vec::new(),
-        align_choices: true,
     }
 }
 
