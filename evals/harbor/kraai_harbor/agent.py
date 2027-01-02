@@ -12,6 +12,8 @@ from kraai_harbor.metrics import populate_context
 from kraai_harbor.proxy import TrialProxy
 from kraai_harbor.spec import RunnerSpec
 
+PROGRAMS = PurePosixPath("/installed-agent/programs")
+
 
 class ProfileAgent(BaseInstalledAgent):
     SUPPORTS_TASK_SKILLS = False
@@ -40,9 +42,13 @@ class ProfileAgent(BaseInstalledAgent):
             environment,
             command=f"tar -xf {shlex.quote(bundle_path)} -C / --no-same-owner && rm {shlex.quote(bundle_path)}",
         )
-        await self.exec_as_agent(
-            environment, command=f"test -x {shlex.quote(self.spec.runner_path)}"
-        )
+        for name, path in self.spec.programs.items():
+            await self.exec_as_root(
+                environment,
+                command=f"mkdir -p {PROGRAMS} && ln -sfn {shlex.quote(path)} {shlex.quote(str(PROGRAMS / name))}",
+            )
+        for path in (self.spec.runner_path, *self.spec.programs.values()):
+            await self.exec_as_agent(environment, command=f"test -x {shlex.quote(path)}")
 
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
@@ -121,6 +127,8 @@ class ProfileAgent(BaseInstalledAgent):
                 f"{shlex.join(argv)} < /dev/null > {shlex.quote(str(logs / 'runner.stdout.jsonl'))} "
                 f"2> {shlex.quote(str(logs / 'runner.stderr.log'))}"
             )
+            if self.spec.programs:
+                command = f'PATH={PROGRAMS}:"$PATH" {command}'
             started = time.monotonic_ns()
             await self.exec_as_agent(environment, command=command, env=environment_vars)
             completed = True

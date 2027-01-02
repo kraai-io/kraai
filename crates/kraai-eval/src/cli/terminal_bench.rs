@@ -34,6 +34,7 @@ pub(super) fn run(args: RunArgs, prepared: Prepared, json: bool) -> Result<ExitC
             "max_reruns": args.max_reruns,
             "harness": harness.name,
             "program": harness.program,
+            "programs": harness.programs,
             "args": harness.args,
             "files": harness.files,
             "env": harness.env,

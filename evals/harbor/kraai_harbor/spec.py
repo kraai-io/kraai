@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 
@@ -16,6 +16,7 @@ class RunnerSpec:
     model: str
     proxy_command: tuple[str, ...]
     bundle_sha256: str
+    programs: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "RunnerSpec":
@@ -65,14 +66,14 @@ class RunnerSpec:
             raise ValueError("Proxy command must name an absolute host executable")
         if not re.fullmatch(r"[a-f0-9]{64}", data["bundle_sha256"]):
             raise ValueError("Runner bundle requires a SHA-256 digest")
-        runner_path = PurePosixPath(data["runner_path"])
-        if not runner_path.is_absolute() or ".." in runner_path.parts:
-            raise ValueError("Runner path must be absolute without parent traversal")
-        if not (
-            runner_path.is_relative_to("/nix/store")
-            or runner_path.is_relative_to("/installed-agent/bin")
+        programs = data.get("programs", {})
+        if not isinstance(programs, dict) or any(
+            not valid_home_path(name) or "/" in name or not isinstance(path, str)
+            for name, path in programs.items()
         ):
-            raise ValueError("Runner must be in the installed bundle")
+            raise ValueError("Programs must map file names to paths")
+        for path in (data["runner_path"], *programs.values()):
+            require_bundled(PurePosixPath(path))
         data["runner_bundle"] = Path(data["runner_bundle"]).resolve(strict=True)
         with data["runner_bundle"].open("rb") as bundle:
             if (
@@ -119,6 +120,16 @@ class RunnerSpec:
             path: contents.replace("{base_url}", base_url)
             for path, contents in self.runner_files.items()
         }
+
+
+def require_bundled(path: PurePosixPath) -> None:
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Runner path must be absolute without parent traversal")
+    if not (
+        path.is_relative_to("/nix/store")
+        or path.is_relative_to("/installed-agent/bin")
+    ):
+        raise ValueError("Runner must be in the installed bundle")
 
 
 def valid_home_path(path: str) -> bool:

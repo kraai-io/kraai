@@ -243,7 +243,15 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     path_entries.extend([String::from("/usr/bin"), String::from("/bin")]);
-    let links = program_links(&request.extra_programs, &extra_programs, &path_entries);
+    let mut links = named_programs(&request.extra_programs)?;
+    links.retain(|name, target| {
+        path_entries
+            .iter()
+            .map(|directory| Path::new(directory).join(name))
+            .find(|candidate| candidate.is_file())
+            .as_ref()
+            != Some(&*target)
+    });
     if !links.is_empty() {
         let directory = "/run/kraai-eval/programs";
         path_entries.insert(0, String::from(directory));
@@ -252,7 +260,7 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
             args.extend([
                 String::from("--symlink"),
                 target.to_string_lossy().into_owned(),
-                format!("{directory}/{}", name.to_string_lossy()),
+                format!("{directory}/{name}"),
             ]);
         }
     }
@@ -450,27 +458,16 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     Ok(args)
 }
 
-#[cfg(target_os = "linux")]
-fn program_links<'a>(
-    programs: &'a [PathBuf],
-    targets: &'a [PathBuf],
-    path_entries: &[String],
-) -> BTreeMap<&'a std::ffi::OsStr, &'a Path> {
-    let mut links = BTreeMap::new();
-    for (program, target) in programs.iter().zip(targets) {
+pub(crate) fn named_programs(programs: &[PathBuf]) -> Result<BTreeMap<String, PathBuf>> {
+    let mut named = BTreeMap::new();
+    for program in programs {
         if let Some(name) = program.file_name() {
-            links.entry(name).or_insert(target.as_path());
+            named
+                .entry(name.to_string_lossy().into_owned())
+                .or_insert(program.canonicalize()?);
         }
     }
-    links.retain(|name, target| {
-        path_entries
-            .iter()
-            .map(|directory| Path::new(directory).join(name))
-            .find(|candidate| candidate.is_file())
-            .as_deref()
-            != Some(*target)
-    });
-    links
+    Ok(named)
 }
 
 #[cfg(target_os = "linux")]

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,7 +7,9 @@ use color_eyre::eyre::{Result, ensure};
 use serde::Serialize;
 
 use crate::ResolvedHarness;
+use crate::cache::hash_chunks;
 use crate::command::run_trusted;
+use crate::sandbox::named_programs;
 
 #[derive(Serialize)]
 pub struct BenchmarkSpec {
@@ -15,6 +17,8 @@ pub struct BenchmarkSpec {
     pub harness: String,
     pub runner_bundle: PathBuf,
     pub runner_path: PathBuf,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub programs: BTreeMap<String, PathBuf>,
     pub runner_args: Vec<String>,
     pub runner_files: BTreeMap<String, String>,
     pub runner_env: BTreeMap<String, String>,
@@ -29,13 +33,19 @@ pub fn prepare_benchmark_spec(
     bundles: &Path,
     spec_dir: &Path,
 ) -> Result<PathBuf> {
-    let (runner_bundle, bundle_sha256) = runner_bundle(&harness.program, bundles)?;
+    let programs = named_programs(&harness.programs)?;
+    let roots = std::iter::once(&harness.program)
+        .chain(programs.values())
+        .map(|program| runner_store_root(program))
+        .collect::<Result<BTreeSet<_>>>()?;
+    let (runner_bundle, bundle_sha256) = runner_bundle(&roots, bundles)?;
     let spec = BenchmarkSpec {
         schema_version: 1,
         harness: harness.name.clone(),
         bundle_sha256,
         runner_bundle,
         runner_path: harness.program.clone(),
+        programs,
         runner_args: harness.args.clone(),
         runner_files: harness.files.clone(),
         runner_env: harness.env.clone(),
@@ -48,12 +58,20 @@ pub fn prepare_benchmark_spec(
     Ok(path)
 }
 
-fn runner_bundle(program: &Path, bundles: &Path) -> Result<(PathBuf, String)> {
-    let store_root = runner_store_root(program)?;
-    let name = store_root
-        .file_name()
-        .ok_or_else(|| color_eyre::eyre::eyre!("runner has no Nix store name"))?;
-    let directory = bundles.join(name);
+fn bundle_name(store_roots: &BTreeSet<PathBuf>) -> String {
+    let names = store_roots
+        .iter()
+        .filter_map(|root| root.file_name())
+        .map(|name| name.to_string_lossy())
+        .collect::<Vec<_>>();
+    match names.as_slice() {
+        [name] => name.to_string(),
+        names => hash_chunks(&names.iter().map(|name| name.as_bytes()).collect::<Vec<_>>()),
+    }
+}
+
+fn runner_bundle(store_roots: &BTreeSet<PathBuf>, bundles: &Path) -> Result<(PathBuf, String)> {
+    let directory = bundles.join(bundle_name(store_roots));
     let bundle = directory.join("runner.tar");
     let checksum = directory.join("runner.tar.sha256");
     if let Ok(saved) = fs::read_to_string(&checksum) {
@@ -61,7 +79,7 @@ fn runner_bundle(program: &Path, bundles: &Path) -> Result<(PathBuf, String)> {
     }
     fs::create_dir_all(bundles)?;
     let staging = bundles.join(format!(".{}", ulid::Ulid::generate()));
-    let built = build_runner_bundle(&store_root, &staging).and_then(|digest| {
+    let built = build_runner_bundle(store_roots, &staging).and_then(|digest| {
         fs::write(staging.join("runner.tar.sha256"), format!("{digest}\n"))?;
         match fs::rename(&staging, &directory) {
             Ok(()) => Ok(digest),
@@ -78,19 +96,20 @@ fn runner_bundle(program: &Path, bundles: &Path) -> Result<(PathBuf, String)> {
     Ok((bundle, built?))
 }
 
-fn build_runner_bundle(store_root: &Path, artifact_dir: &Path) -> Result<String> {
+fn build_runner_bundle(store_roots: &BTreeSet<PathBuf>, artifact_dir: &Path) -> Result<String> {
     fs::create_dir_all(artifact_dir)?;
     let artifact_dir = artifact_dir.canonicalize()?;
-    let closure = run_trusted(
-        &[
-            String::from("nix-store"),
-            String::from("--query"),
-            String::from("--requisites"),
-            store_root.to_string_lossy().into_owned(),
-        ],
-        &artifact_dir,
-        Duration::from_secs(120),
-    )?;
+    let mut query = vec![
+        String::from("nix-store"),
+        String::from("--query"),
+        String::from("--requisites"),
+    ];
+    query.extend(
+        store_roots
+            .iter()
+            .map(|root| root.to_string_lossy().into_owned()),
+    );
+    let closure = run_trusted(&query, &artifact_dir, Duration::from_secs(120))?;
     ensure!(
         closure.success(),
         "failed to resolve runner's Nix closure: {}",

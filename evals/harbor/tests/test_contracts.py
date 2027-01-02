@@ -29,6 +29,22 @@ class SpecTests(Fixture):
         self.assertEqual(argv[1], instruction)
         self.assertEqual(shlex.split(shlex.join(argv)), argv)
 
+    def test_programs_must_be_file_names_for_bundled_paths(self):
+        self.assertEqual(RunnerSpec.load(self.spec_path).programs, {})
+        bundled = "/nix/store/example/bin/helper"
+        for programs in (
+            ["helper"],
+            {"../helper": bundled},
+            {"bin/helper": bundled},
+            {"helper": "/usr/bin/helper"},
+            {"helper": "/nix/store/../helper"},
+            {"helper": 1},
+        ):
+            self.spec_data["programs"] = programs
+            self.write_spec()
+            with self.subTest(programs=programs), self.assertRaises(ValueError):
+                RunnerSpec.load(self.spec_path)
+
     def test_bundle_digest_is_verified(self):
         self.bundle.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
