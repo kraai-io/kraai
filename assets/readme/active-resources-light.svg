@@ -1,216 +1,370 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1238" viewBox="0 0 900 1238" font-family="'SF Pro Display', -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', sans-serif" role="img" aria-labelledby="title desc">
-  <title id="title">Terminal performance with a local streaming fixture for Kraai, Codex, Claude Code, Pi, OpenCode</title>
-  <desc id="desc">76% less time to first text: Kraai at 18.45 ms, Codex 0.175.0 at 125.11 ms, Claude Code 2.1.345 at 76.70 ms, Pi 1.10.0 at 105.92 ms, OpenCode 2.5.0 at 243.69 ms. 57% less time to display 32 KiB: Kraai at 26.11 ms, Codex 0.175.0 at 344.30 ms, Claude Code 2.1.345 at 61.00 ms, Pi 1.10.0 at 82.27 ms, OpenCode 2.5.0 at 219.19 ms. 44% less p95 key latency mid-reply: Kraai at 2.91 ms, Codex 0.175.0 at 26.78 ms, Claude Code 2.1.345 at 5.18 ms, Pi 1.10.0 at 5.43 ms, OpenCode 2.5.0 at 19.65 ms. 16% more time for 3 file reads: Kraai at 102.20 ms, Codex 0.175.0 at 691.10 ms, Claude Code 2.1.345 at 155.95 ms, Pi 1.10.0 at 88.07 ms, OpenCode 2.5.0 at 293.00 ms. 28% less time to text after 128 KiB: Kraai at 18.57 ms, Codex 0.175.0 at 105.02 ms, Claude Code 2.1.345 at 47.68 ms, Pi 1.10.0 at 25.72 ms, OpenCode 2.5.0 at 166.51 ms. 69% less time to reopen the chat: Kraai at 60.22 ms, Codex 0.175.0 at 294.90 ms, Claude Code 2.1.345 at 195.16 ms, Pi 1.10.0 at 469.61 ms, OpenCode 2.5.0 at 529.85 ms. 37% less CPU with 8 replies: Kraai at 1.55 s, Codex 0.175.0 at 12.61 s, Claude Code 2.1.345 at 2.45 s, Pi 1.10.0 at 8.75 s, OpenCode 2.5.0 at 17.83 s. 85% less peak PSS with 8 replies: Kraai at 55.7 MiB, Codex 0.175.0 at 620.4 MiB, Claude Code 2.1.345 at 371.1 MiB, Pi 1.10.0 at 819.6 MiB, OpenCode 2.5.0 at 1499.2 MiB. 84% less PSS 2 s after replies: Kraai at 56.7 MiB, Codex 0.175.0 at 627.3 MiB, Claude Code 2.1.345 at 363.3 MiB, Pi 1.10.0 at 821.1 MiB, OpenCode 2.5.0 at 1392.2 MiB.</desc>
-  <defs><linearGradient id="kraai" x1="0" y1="0" x2="1" y2="0"><stop offset="0.00" stop-color="#8e8e93"/><stop offset="0.50" stop-color="#3a3a3c"/><stop offset="1.00" stop-color="#1d1d1f"/></linearGradient><linearGradient id="number" x1="0" y1="0" x2="0" y2="1"><stop offset="0.00" stop-color="#1d1d1f"/><stop offset="1.00" stop-color="#6e6e73"/></linearGradient><radialGradient id="halo" cx="0.5" cy="0" r="0.8"><stop offset="0" stop-color="#000000" stop-opacity="0.03"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient><filter id="glow" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="8"/></filter><symbol id="logo-kraai" viewBox="7.00 -0.11 340.00 241.11"><g fill-rule="evenodd"><g><path d="M8 240L119.403830 160.573195A36 36 0 0 1 159.435035 159.390770L234 206.171974C158.666667 210.781953 83.333333 222.057643 8 240Z"/><path d="M99.363800 164.364843L174.000000 22.000000C186.072322 -1.027354 216.318673 -4.446688 238.000000 8.000000L346 70L258 70C238 70 227.719490 85.161950 237 104L304 240 163.977053 152.151208A44.546414 44.546414 0 0 0 114.442425 153.614342L99.363800 164.364843Z"/></g></g></symbol><symbol id="logo-codex" viewBox="0 0 24 24"><g fill-rule="evenodd"><path clip-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></g></symbol><symbol id="logo-claude" viewBox="0 0 24 24"><g fill-rule="evenodd"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></g></symbol><symbol id="logo-pi" viewBox="0 0 24 24"><g fill-rule="evenodd"><path clip-rule="evenodd" d="M1 1h16.5v11H12v5.5H6.5V23H1V1zm5.5 5.5V12H12V6.5H6.5z"/><path d="M17.5 12H23v11h-5.5V12z"/></g></symbol><symbol id="logo-opencode" viewBox="0 0 24 24"><g fill-rule="evenodd"><path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"/></g></symbol></defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1310" viewBox="0 0 900 1310" font-family="'SF Pro Display', -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">While the agents are working</title>
+  <desc id="desc">While the agents are working. 10 runs of every tool. 68% ±0.6 less time than Claude Code. Time to first text, less is better: Kraai at 17.6 ms ±0.3 ms, Claude Code 2.1.358 at 55.2 ms ±0.4 ms, Codex 0.180.0 at 73.8 ms ±4.4 ms, Pi 1.12.0 at 85.5 ms ±3.1 ms, OpenCode 2.6.7 at 165 ms ±2 ms. 47% ±3 less time than Claude Code. Time to display 32 KiB, less is better: Kraai at 20.4 ms ±0.3 ms, Claude Code 2.1.358 at 38.8 ms ±2.2 ms, Pi 1.12.0 at 43.9 ms ±3.6 ms, OpenCode 2.6.7 at 173 ms ±2 ms, Codex 0.180.0 at 294 ms ±3 ms. Tied with Pi on key latency. Key latency mid-reply, p95, lower is better: Kraai at 2.03 ms ±0.02 ms, Pi 1.12.0 at 1.96 ms ±0.13 ms, Claude Code 2.1.358 at 2.62 ms ±0.47 ms, Codex 0.180.0 at 8.71 ms ±0.37 ms, OpenCode 2.6.7 at 16.7 ms ±0.4 ms. 26% ±2 more time than Pi. Time for 3 file reads, less is better: Pi 1.12.0 at 52.4 ms ±0.6 ms, Kraai at 66.2 ms ±0.2 ms, Claude Code 2.1.358 at 99.0 ms ±0.6 ms, OpenCode 2.6.7 at 185 ms ±2 ms, Codex 0.180.0 at 252 ms ±4 ms. 11% ±2 less time than Pi. First text after 128 KiB, less is better: Kraai at 17.8 ms ±0.2 ms, Pi 1.12.0 at 20.0 ms ±0.3 ms, Claude Code 2.1.358 at 29.8 ms ±1.1 ms, Codex 0.180.0 at 57.4 ms ±0.7 ms, OpenCode 2.6.7 at 120 ms ±6 ms. 68% ±0.2 less time than Claude Code. Time to reopen the chat, less is better: Kraai at 45.2 ms ±0.2 ms, Claude Code 2.1.358 at 142 ms ±1 ms, Codex 0.180.0 at 149 ms ±4 ms, OpenCode 2.6.7 at 408 ms ±6 ms, Pi 1.12.0 at 408 ms ±3 ms. 10% ±0.3 less CPU work than Claude Code. Instructions for 8 replies, fewer is better: Kraai at 2.18B ±0.01B, Claude Code 2.1.358 at 2.43B ±0.01B, Pi 1.12.0 at 13.72B ±0.31B, Codex 0.180.0 at 31.18B ±0.10B, OpenCode 2.6.7 at 34.04B ±2.48B. 86% ±0.1 less memory than Claude Code. Peak with 8 replies, less is better: Kraai at 54.7 MiB ±0.1 MiB, Claude Code 2.1.358 at 390 MiB ±1 MiB, Codex 0.180.0 at 642 MiB ±2 MiB, Pi 1.12.0 at 680 MiB ±7 MiB, OpenCode 2.6.7 at 1590 MiB ±10 MiB. 86% ±0.1 less memory than Claude Code. 2 s after 8 replies, less is better: Kraai at 55.5 MiB ±0.2 MiB, Claude Code 2.1.358 at 384 MiB ±1 MiB, Codex 0.180.0 at 649 MiB ±2 MiB, Pi 1.12.0 at 680 MiB ±5 MiB, OpenCode 2.6.7 at 1410 MiB ±6 MiB.</desc>
+  <defs><symbol id="logo-kraai" viewBox="7.00 -0.11 340.00 241.11"><g fill-rule="evenodd"><g><path d="M8 240L119.403830 160.573195A36 36 0 0 1 159.435035 159.390770L234 206.171974C158.666667 210.781953 83.333333 222.057643 8 240Z"/><path d="M99.363800 164.364843L174.000000 22.000000C186.072322 -1.027354 216.318673 -4.446688 238.000000 8.000000L346 70L258 70C238 70 227.719490 85.161950 237 104L304 240 163.977053 152.151208A44.546414 44.546414 0 0 0 114.442425 153.614342L99.363800 164.364843Z"/></g></g></symbol><symbol id="logo-codex" viewBox="0 0 24 24"><g fill-rule="evenodd"><path clip-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></g></symbol><symbol id="logo-claude" viewBox="0 0 24 24"><g fill-rule="evenodd"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></g></symbol><symbol id="logo-pi" viewBox="0 0 24 24"><g fill-rule="evenodd"><path clip-rule="evenodd" d="M1 1h16.5v11H12v5.5H6.5V23H1V1zm5.5 5.5V12H12V6.5H6.5z"/><path d="M17.5 12H23v11h-5.5V12z"/></g></symbol><symbol id="logo-opencode" viewBox="0 0 24 24"><g fill-rule="evenodd"><path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"/></g></symbol></defs>
   <g style="font-variant-numeric: tabular-nums">
-  <rect x="0.5" y="0.5" width="899" height="1237" rx="20" fill="#ffffff" stroke="#e5e5ea"/>
-  <rect x="0.5" y="0.5" width="899" height="1237" rx="20" fill="url(#halo)"/>
-  <text x="44.0" y="92.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">76%</text>
-  <text x="44.0" y="122.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time to first text</text>
-  <use href="#logo-kraai" x="44.0" y="145.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="69.0" y="160.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="44.0" y="170.0" width="12.4" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="44.0" y="170.0" width="12.4" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="66.4" y="185.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">18.45 ms</text>
-  <use href="#logo-codex" x="44.0" y="197.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="212.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="44.0" y="222.0" width="83.8" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="137.8" y="237.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">125.11 ms</text>
-  <use href="#logo-claude" x="44.0" y="249.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="264.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="44.0" y="274.0" width="51.4" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="105.4" y="289.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">76.70 ms</text>
-  <use href="#logo-pi" x="44.0" y="301.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="316.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="44.0" y="326.0" width="71.0" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="125.0" y="341.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">105.92 ms</text>
-  <use href="#logo-opencode" x="44.0" y="353.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="368.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="44.0" y="378.0" width="163.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="217.3" y="393.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">243.69 ms</text>
-  <text x="329.3" y="92.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">57%</text>
-  <text x="329.3" y="122.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time to display 32 KiB</text>
-  <use href="#logo-kraai" x="329.3" y="145.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="354.3" y="160.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="329.3" y="170.0" width="12.4" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="329.3" y="170.0" width="12.4" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="351.7" y="185.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">26.11 ms</text>
-  <use href="#logo-codex" x="329.3" y="197.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="212.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="329.3" y="222.0" width="163.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="502.6" y="237.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">344.30 ms</text>
-  <use href="#logo-claude" x="329.3" y="249.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="264.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="329.3" y="274.0" width="28.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="368.3" y="289.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">61.00 ms</text>
-  <use href="#logo-pi" x="329.3" y="301.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="316.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="329.3" y="326.0" width="39.0" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="378.3" y="341.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">82.27 ms</text>
-  <use href="#logo-opencode" x="329.3" y="353.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="368.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="329.3" y="378.0" width="103.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="443.3" y="393.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">219.19 ms</text>
-  <text x="614.7" y="92.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">44%</text>
-  <text x="614.7" y="122.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less p95 key latency mid-reply</text>
-  <use href="#logo-kraai" x="614.7" y="145.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="639.7" y="160.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="614.7" y="170.0" width="18.7" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="614.7" y="170.0" width="18.7" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="643.4" y="185.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">2.91 ms</text>
-  <use href="#logo-codex" x="614.7" y="197.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="212.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="614.7" y="222.0" width="172.2" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="796.8" y="237.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">26.78 ms</text>
-  <use href="#logo-claude" x="614.7" y="249.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="264.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="614.7" y="274.0" width="33.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="658.0" y="289.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">5.18 ms</text>
-  <use href="#logo-pi" x="614.7" y="301.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="316.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="614.7" y="326.0" width="34.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="659.6" y="341.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">5.43 ms</text>
-  <use href="#logo-opencode" x="614.7" y="353.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="368.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="614.7" y="378.0" width="126.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="751.0" y="393.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">19.65 ms</text>
-  <text x="44.0" y="490.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">16%</text>
-  <text x="44.0" y="520.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">more time for 3 file reads</text>
-  <use href="#logo-kraai" x="44.0" y="543.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="69.0" y="558.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="44.0" y="568.0" width="24.1" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="44.0" y="568.0" width="24.1" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="78.1" y="583.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">102.20 ms</text>
-  <use href="#logo-codex" x="44.0" y="595.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="610.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="44.0" y="620.0" width="163.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="217.3" y="635.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">691.10 ms</text>
-  <use href="#logo-claude" x="44.0" y="647.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="662.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="44.0" y="672.0" width="36.8" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="90.8" y="687.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">155.95 ms</text>
-  <use href="#logo-pi" x="44.0" y="699.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="714.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="44.0" y="724.0" width="20.8" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="74.8" y="739.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">88.07 ms</text>
-  <use href="#logo-opencode" x="44.0" y="751.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="766.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="44.0" y="776.0" width="69.2" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="123.2" y="791.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">293.00 ms</text>
-  <text x="329.3" y="490.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">28%</text>
-  <text x="329.3" y="520.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time to text after 128 KiB</text>
-  <use href="#logo-kraai" x="329.3" y="543.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="354.3" y="558.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="329.3" y="568.0" width="18.2" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="329.3" y="568.0" width="18.2" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="357.5" y="583.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">18.57 ms</text>
-  <use href="#logo-codex" x="329.3" y="595.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="610.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="329.3" y="620.0" width="103.0" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="442.3" y="635.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">105.02 ms</text>
-  <use href="#logo-claude" x="329.3" y="647.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="662.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="329.3" y="672.0" width="46.8" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="386.1" y="687.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">47.68 ms</text>
-  <use href="#logo-pi" x="329.3" y="699.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="714.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="329.3" y="724.0" width="25.2" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="364.6" y="739.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">25.72 ms</text>
-  <use href="#logo-opencode" x="329.3" y="751.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="766.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="329.3" y="776.0" width="163.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="502.6" y="791.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">166.51 ms</text>
-  <text x="614.7" y="490.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">69%</text>
-  <text x="614.7" y="520.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time to reopen the chat</text>
-  <use href="#logo-kraai" x="614.7" y="543.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="639.7" y="558.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="614.7" y="568.0" width="18.6" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="614.7" y="568.0" width="18.6" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="643.2" y="583.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">60.22 ms</text>
-  <use href="#logo-codex" x="614.7" y="595.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="610.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="614.7" y="620.0" width="90.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="715.5" y="635.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">294.90 ms</text>
-  <use href="#logo-claude" x="614.7" y="647.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="662.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="614.7" y="672.0" width="60.1" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="684.8" y="687.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">195.16 ms</text>
-  <use href="#logo-pi" x="614.7" y="699.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="714.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="614.7" y="724.0" width="144.7" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="769.4" y="739.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">469.61 ms</text>
-  <use href="#logo-opencode" x="614.7" y="751.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="766.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="614.7" y="776.0" width="163.3" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="787.9" y="791.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">529.85 ms</text>
-  <text x="44.0" y="888.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">37%</text>
-  <text x="44.0" y="918.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less CPU with 8 replies</text>
-  <use href="#logo-kraai" x="44.0" y="941.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="69.0" y="956.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="44.0" y="966.0" width="15.8" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="44.0" y="966.0" width="15.8" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="69.8" y="981.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">1.55 s</text>
-  <use href="#logo-codex" x="44.0" y="993.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="1008.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="44.0" y="1018.0" width="128.1" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="182.1" y="1033.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">12.61 s</text>
-  <use href="#logo-claude" x="44.0" y="1045.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="1060.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="44.0" y="1070.0" width="24.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="78.9" y="1085.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">2.45 s</text>
-  <use href="#logo-pi" x="44.0" y="1097.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="1112.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="44.0" y="1122.0" width="88.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="142.9" y="1137.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">8.75 s</text>
-  <use href="#logo-opencode" x="44.0" y="1149.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="69.0" y="1164.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="44.0" y="1174.0" width="181.1" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="235.1" y="1189.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">17.83 s</text>
-  <text x="329.3" y="888.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">85%</text>
-  <text x="329.3" y="918.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less peak PSS with 8 replies</text>
-  <use href="#logo-kraai" x="329.3" y="941.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="354.3" y="956.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="329.3" y="966.0" width="5.5" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="329.3" y="966.0" width="5.5" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="344.9" y="981.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">55.7 MiB</text>
-  <use href="#logo-codex" x="329.3" y="993.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="1008.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="329.3" y="1018.0" width="61.7" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="401.0" y="1033.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">620.4 MiB</text>
-  <use href="#logo-claude" x="329.3" y="1045.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="1060.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="329.3" y="1070.0" width="36.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="376.2" y="1085.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">371.1 MiB</text>
-  <use href="#logo-pi" x="329.3" y="1097.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="1112.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="329.3" y="1122.0" width="81.5" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="420.8" y="1137.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">819.6 MiB</text>
-  <use href="#logo-opencode" x="329.3" y="1149.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="354.3" y="1164.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="329.3" y="1174.0" width="149.1" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="488.4" y="1189.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">1499.2 MiB</text>
-  <text x="614.7" y="888.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">84%</text>
-  <text x="614.7" y="918.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less PSS 2 s after replies</text>
-  <use href="#logo-kraai" x="614.7" y="941.0" width="18" height="18" fill="#1d1d1f"/>
-  <text x="639.7" y="956.0" font-size="13" font-weight="600" fill="#1d1d1f">Kraai</text>
-  <rect x="614.7" y="966.0" width="6.1" height="20" rx="10.0" fill="#000000" opacity="0.18" filter="url(#glow)"/>
-  <rect x="614.7" y="966.0" width="6.1" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="630.7" y="981.0" font-size="14" font-weight="600" fill="#1d1d1f" letter-spacing="-0.2">56.7 MiB</text>
-  <use href="#logo-codex" x="614.7" y="993.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="1008.0" font-size="13" font-weight="400" fill="#6e6e73">Codex 0.175.0</text>
-  <rect x="614.7" y="1018.0" width="67.2" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="691.8" y="1033.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">627.3 MiB</text>
-  <use href="#logo-claude" x="614.7" y="1045.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="1060.0" font-size="13" font-weight="400" fill="#6e6e73">Claude Code 2.1.345</text>
-  <rect x="614.7" y="1070.0" width="38.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="663.6" y="1085.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">363.3 MiB</text>
-  <use href="#logo-pi" x="614.7" y="1097.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="1112.0" font-size="13" font-weight="400" fill="#6e6e73">Pi 1.10.0</text>
-  <rect x="614.7" y="1122.0" width="87.9" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="712.6" y="1137.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">821.1 MiB</text>
-  <use href="#logo-opencode" x="614.7" y="1149.0" width="18" height="18" fill="#6e6e73"/>
-  <text x="639.7" y="1164.0" font-size="13" font-weight="400" fill="#6e6e73">OpenCode 2.5.0</text>
-  <rect x="614.7" y="1174.0" width="149.1" height="20" rx="10.0" fill="#e3e3e8"/>
-  <text x="773.7" y="1189.0" font-size="14" font-weight="400" fill="#6e6e73" letter-spacing="-0.2">1392.2 MiB</text>
+  <rect x="0.5" y="0.5" width="899" height="1309" rx="20" fill="#ffffff" stroke="#e5e5ea"/>
+  <text x="44.0" y="54.0" font-size="20" font-weight="600" fill="#1d1d1f" letter-spacing="-0.4">While the agents are working</text>
+  <text x="44.0" y="76.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">10 runs of every tool</text>
+  <text x="42.0" y="154.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">68%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±0.6</tspan></text>
+  <text x="44.0" y="182.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time than Claude Code</text>
+  <text x="44.0" y="202.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Time to first text, less is better</text>
+  <use href="#logo-kraai" x="44.0" y="226.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="67.0" y="239.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="285.3" y="239.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">17.6 ms</text>
+  <rect x="44.00" y="247.00" width="21.57" height="14.00" fill="#1d1d1f"/>
+  <text x="72.9" y="258.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.3 ms</text>
+  <use href="#logo-claude" x="44.0" y="272.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="285.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="285.3" y="285.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">55.2 ms</text>
+  <rect x="44.00" y="293.00" width="67.52" height="14.00" fill="#b9b9c0"/>
+  <text x="119.0" y="304.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.4 ms</text>
+  <line x1="65.57" x2="65.57" y1="290" y2="310" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-codex" x="44.0" y="318.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="331.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="285.3" y="331.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">73.8 ms</text>
+  <rect x="44.00" y="339.00" width="90.19" height="14.00" fill="#b9b9c0"/>
+  <text x="146.7" y="350.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±4.4 ms</text>
+  <line x1="65.57" x2="65.57" y1="336" y2="356" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="128.96" y="345.10" width="5.22" height="1.80" fill="#1d1d1f"/>
+  <rect x="128.06" y="341.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="134.19" y="345.10" width="5.54" height="1.80" fill="#1d1d1f"/>
+  <rect x="138.83" y="341.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-pi" x="44.0" y="364.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="377.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="285.3" y="377.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">85.5 ms</text>
+  <rect x="44.00" y="385.00" width="104.58" height="14.00" fill="#b9b9c0"/>
+  <text x="159.4" y="396.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±3.1 ms</text>
+  <line x1="65.57" x2="65.57" y1="382" y2="402" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="144.90" y="391.10" width="3.68" height="1.80" fill="#1d1d1f"/>
+  <rect x="144.00" y="387.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="148.58" y="391.10" width="3.81" height="1.80" fill="#1d1d1f"/>
+  <rect x="151.49" y="387.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-opencode" x="44.0" y="410.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="423.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="285.3" y="423.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">165 ms</text>
+  <rect x="44.00" y="431.00" width="201.97" height="14.00" fill="#b9b9c0"/>
+  <text x="255.2" y="442.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2 ms</text>
+  <line x1="65.57" x2="65.57" y1="428" y2="448" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="243.77" y="437.10" width="2.20" height="1.80" fill="#1d1d1f"/>
+  <rect x="242.87" y="433.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="245.97" y="437.10" width="2.22" height="1.80" fill="#1d1d1f"/>
+  <rect x="247.29" y="433.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="327.3" y="154.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">47%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±3</tspan></text>
+  <text x="329.3" y="182.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time than Claude Code</text>
+  <text x="329.3" y="202.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Time to display 32 KiB, less is better</text>
+  <use href="#logo-kraai" x="329.3" y="226.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="352.3" y="239.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="570.7" y="239.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">20.4 ms</text>
+  <rect x="329.33" y="247.00" width="14.08" height="14.00" fill="#1d1d1f"/>
+  <text x="350.6" y="258.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.3 ms</text>
+  <use href="#logo-claude" x="329.3" y="272.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="285.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="570.7" y="285.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">38.8 ms</text>
+  <rect x="329.33" y="293.00" width="26.75" height="14.00" fill="#b9b9c0"/>
+  <text x="364.6" y="304.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2.2 ms</text>
+  <line x1="343.41" x2="343.41" y1="290" y2="310" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="354.61" y="299.10" width="1.47" height="1.80" fill="#1d1d1f"/>
+  <rect x="353.71" y="295.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="356.08" y="299.10" width="1.56" height="1.80" fill="#1d1d1f"/>
+  <rect x="356.74" y="295.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-pi" x="329.3" y="318.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="331.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="570.7" y="331.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">43.9 ms</text>
+  <rect x="329.33" y="339.00" width="30.24" height="14.00" fill="#b9b9c0"/>
+  <text x="369.2" y="350.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±3.6 ms</text>
+  <line x1="343.41" x2="343.41" y1="336" y2="356" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="357.19" y="345.10" width="2.39" height="1.80" fill="#1d1d1f"/>
+  <rect x="356.29" y="341.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="359.57" y="345.10" width="2.59" height="1.80" fill="#1d1d1f"/>
+  <rect x="361.26" y="341.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-opencode" x="329.3" y="364.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="377.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="570.7" y="377.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">173 ms</text>
+  <rect x="329.33" y="385.00" width="119.31" height="14.00" fill="#b9b9c0"/>
+  <text x="456.7" y="396.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2 ms</text>
+  <line x1="343.41" x2="343.41" y1="382" y2="402" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-codex" x="329.3" y="410.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="423.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="570.7" y="423.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">294 ms</text>
+  <rect x="329.33" y="431.00" width="202.37" height="14.00" fill="#b9b9c0"/>
+  <text x="540.5" y="442.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±3 ms</text>
+  <line x1="343.41" x2="343.41" y1="428" y2="448" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="529.90" y="437.10" width="1.81" height="1.80" fill="#1d1d1f"/>
+  <rect x="529.00" y="433.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="531.70" y="437.10" width="1.82" height="1.80" fill="#1d1d1f"/>
+  <rect x="532.63" y="433.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="612.7" y="154.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">Tied</text>
+  <text x="614.7" y="182.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">with Pi on key latency</text>
+  <text x="614.7" y="202.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Key latency mid-reply, p95, lower is better</text>
+  <use href="#logo-kraai" x="614.7" y="226.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="637.7" y="239.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="856.0" y="239.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">2.03 ms</text>
+  <rect x="614.67" y="247.00" width="23.08" height="14.00" fill="#1d1d1f"/>
+  <text x="645.0" y="258.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.02 ms</text>
+  <use href="#logo-pi" x="614.7" y="272.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="285.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="856.0" y="285.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">1.96 ms</text>
+  <rect x="614.67" y="293.00" width="22.27" height="14.00" fill="#b9b9c0"/>
+  <text x="645.5" y="304.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.13 ms</text>
+  <line x1="637.74" x2="637.74" y1="290" y2="310" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-claude" x="614.7" y="318.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="331.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="856.0" y="331.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">2.62 ms</text>
+  <rect x="614.67" y="339.00" width="29.72" height="14.00" fill="#b9b9c0"/>
+  <text x="657.2" y="350.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.47 ms</text>
+  <line x1="637.74" x2="637.74" y1="336" y2="356" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="639.50" y="345.10" width="4.89" height="1.80" fill="#1d1d1f"/>
+  <rect x="638.60" y="341.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="644.39" y="345.10" width="5.85" height="1.80" fill="#1d1d1f"/>
+  <rect x="649.34" y="341.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-codex" x="614.7" y="364.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="377.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="856.0" y="377.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">8.71 ms</text>
+  <rect x="614.67" y="385.00" width="98.84" height="14.00" fill="#b9b9c0"/>
+  <text x="724.7" y="396.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.37 ms</text>
+  <line x1="637.74" x2="637.74" y1="382" y2="402" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="709.45" y="391.10" width="4.06" height="1.80" fill="#1d1d1f"/>
+  <rect x="708.55" y="387.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="713.51" y="391.10" width="4.23" height="1.80" fill="#1d1d1f"/>
+  <rect x="716.84" y="387.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-opencode" x="614.7" y="410.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="423.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="856.0" y="423.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">16.7 ms</text>
+  <rect x="614.67" y="431.00" width="189.23" height="14.00" fill="#b9b9c0"/>
+  <text x="815.7" y="442.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.4 ms</text>
+  <line x1="637.74" x2="637.74" y1="428" y2="448" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="799.17" y="437.10" width="4.72" height="1.80" fill="#1d1d1f"/>
+  <rect x="798.27" y="433.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="803.90" y="437.10" width="4.84" height="1.80" fill="#1d1d1f"/>
+  <rect x="807.84" y="433.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="42.0" y="562.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">26%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±2</tspan></text>
+  <text x="44.0" y="590.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">more time than Pi</text>
+  <text x="44.0" y="610.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Time for 3 file reads, less is better</text>
+  <use href="#logo-pi" x="44.0" y="634.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="647.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="285.3" y="647.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">52.4 ms</text>
+  <rect x="44.00" y="655.00" width="41.83" height="14.00" fill="#b9b9c0"/>
+  <text x="103.8" y="666.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.6 ms</text>
+  <line x1="96.84" x2="96.84" y1="652" y2="672" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-kraai" x="44.0" y="680.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="67.0" y="693.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="285.3" y="693.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">66.2 ms</text>
+  <rect x="44.00" y="701.00" width="52.84" height="14.00" fill="#1d1d1f"/>
+  <text x="104.0" y="712.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.2 ms</text>
+  <use href="#logo-claude" x="44.0" y="726.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="739.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="285.3" y="739.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">99.0 ms</text>
+  <rect x="44.00" y="747.00" width="79.05" height="14.00" fill="#b9b9c0"/>
+  <text x="130.5" y="758.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.6 ms</text>
+  <line x1="96.84" x2="96.84" y1="744" y2="764" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-opencode" x="44.0" y="772.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="785.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="285.3" y="785.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">185 ms</text>
+  <rect x="44.00" y="793.00" width="147.90" height="14.00" fill="#b9b9c0"/>
+  <text x="200.5" y="804.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2 ms</text>
+  <line x1="96.84" x2="96.84" y1="790" y2="810" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="190.31" y="799.10" width="1.60" height="1.80" fill="#1d1d1f"/>
+  <rect x="189.41" y="795.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="191.90" y="799.10" width="1.62" height="1.80" fill="#1d1d1f"/>
+  <rect x="192.62" y="795.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-codex" x="44.0" y="818.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="831.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="285.3" y="831.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">252 ms</text>
+  <rect x="44.00" y="839.00" width="201.03" height="14.00" fill="#b9b9c0"/>
+  <text x="255.2" y="850.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±4 ms</text>
+  <line x1="96.84" x2="96.84" y1="836" y2="856" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="241.92" y="845.10" width="3.11" height="1.80" fill="#1d1d1f"/>
+  <rect x="241.02" y="841.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="245.03" y="845.10" width="3.16" height="1.80" fill="#1d1d1f"/>
+  <rect x="247.29" y="841.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="327.3" y="562.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">11%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±2</tspan></text>
+  <text x="329.3" y="590.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time than Pi</text>
+  <text x="329.3" y="610.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">First text after 128 KiB, less is better</text>
+  <use href="#logo-kraai" x="329.3" y="634.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="352.3" y="647.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="570.7" y="647.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">17.8 ms</text>
+  <rect x="329.33" y="655.00" width="28.85" height="14.00" fill="#1d1d1f"/>
+  <text x="365.5" y="666.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.2 ms</text>
+  <use href="#logo-pi" x="329.3" y="680.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="693.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="570.7" y="693.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">20.0 ms</text>
+  <rect x="329.33" y="701.00" width="32.51" height="14.00" fill="#b9b9c0"/>
+  <text x="369.4" y="712.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.3 ms</text>
+  <line x1="358.18" x2="358.18" y1="698" y2="718" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-claude" x="329.3" y="726.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="739.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="570.7" y="739.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">29.8 ms</text>
+  <rect x="329.33" y="747.00" width="48.37" height="14.00" fill="#b9b9c0"/>
+  <text x="386.5" y="758.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±1.1 ms</text>
+  <line x1="358.18" x2="358.18" y1="744" y2="764" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="375.93" y="753.10" width="1.77" height="1.80" fill="#1d1d1f"/>
+  <rect x="375.03" y="749.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="377.70" y="753.10" width="1.83" height="1.80" fill="#1d1d1f"/>
+  <rect x="378.63" y="749.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-codex" x="329.3" y="772.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="785.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="570.7" y="785.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">57.4 ms</text>
+  <rect x="329.33" y="793.00" width="93.24" height="14.00" fill="#b9b9c0"/>
+  <text x="430.7" y="804.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.7 ms</text>
+  <line x1="358.18" x2="358.18" y1="790" y2="810" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-opencode" x="329.3" y="818.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="831.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="570.7" y="831.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">120 ms</text>
+  <rect x="329.33" y="839.00" width="194.25" height="14.00" fill="#b9b9c0"/>
+  <text x="540.5" y="850.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±6 ms</text>
+  <line x1="358.18" x2="358.18" y1="836" y2="856" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="514.13" y="845.10" width="9.46" height="1.80" fill="#1d1d1f"/>
+  <rect x="513.23" y="841.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="523.59" y="845.10" width="9.94" height="1.80" fill="#1d1d1f"/>
+  <rect x="532.63" y="841.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="612.7" y="562.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">68%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±0.2</tspan></text>
+  <text x="614.7" y="590.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less time than Claude Code</text>
+  <text x="614.7" y="610.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Time to reopen the chat, less is better</text>
+  <use href="#logo-kraai" x="614.7" y="634.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="637.7" y="647.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="856.0" y="647.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">45.2 ms</text>
+  <rect x="614.67" y="655.00" width="22.30" height="14.00" fill="#1d1d1f"/>
+  <text x="644.1" y="666.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.2 ms</text>
+  <use href="#logo-claude" x="614.7" y="680.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="693.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="856.0" y="693.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">142 ms</text>
+  <rect x="614.67" y="701.00" width="69.92" height="14.00" fill="#b9b9c0"/>
+  <text x="692.0" y="712.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±1 ms</text>
+  <line x1="636.96" x2="636.96" y1="698" y2="718" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-codex" x="614.7" y="726.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="739.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="856.0" y="739.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">149 ms</text>
+  <rect x="614.67" y="747.00" width="73.56" height="14.00" fill="#b9b9c0"/>
+  <text x="697.0" y="758.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±4 ms</text>
+  <line x1="636.96" x2="636.96" y1="744" y2="764" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="686.47" y="753.10" width="1.76" height="1.80" fill="#1d1d1f"/>
+  <rect x="685.57" y="749.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="688.23" y="753.10" width="1.80" height="1.80" fill="#1d1d1f"/>
+  <rect x="689.13" y="749.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-opencode" x="614.7" y="772.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="785.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="856.0" y="785.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">408 ms</text>
+  <rect x="614.67" y="793.00" width="201.15" height="14.00" fill="#b9b9c0"/>
+  <text x="825.9" y="804.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±6 ms</text>
+  <line x1="636.96" x2="636.96" y1="790" y2="810" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="812.81" y="799.10" width="3.00" height="1.80" fill="#1d1d1f"/>
+  <rect x="811.91" y="795.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="815.81" y="799.10" width="3.05" height="1.80" fill="#1d1d1f"/>
+  <rect x="817.96" y="795.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-pi" x="614.7" y="818.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="831.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="856.0" y="831.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">408 ms</text>
+  <rect x="614.67" y="839.00" width="201.49" height="14.00" fill="#b9b9c0"/>
+  <text x="824.7" y="850.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±3 ms</text>
+  <line x1="636.96" x2="636.96" y1="836" y2="856" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="814.61" y="845.10" width="1.55" height="1.80" fill="#1d1d1f"/>
+  <rect x="813.71" y="841.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="816.16" y="845.10" width="1.56" height="1.80" fill="#1d1d1f"/>
+  <rect x="816.82" y="841.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="42.0" y="970.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">10%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±0.3</tspan></text>
+  <text x="44.0" y="998.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less CPU work than Claude Code</text>
+  <text x="44.0" y="1018.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Instructions for 8 replies, fewer is better</text>
+  <use href="#logo-kraai" x="44.0" y="1042.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="67.0" y="1055.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="285.3" y="1055.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">2.18B</text>
+  <rect x="44.00" y="1063.00" width="11.66" height="14.00" fill="#1d1d1f"/>
+  <text x="62.7" y="1074.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.01B</text>
+  <use href="#logo-claude" x="44.0" y="1088.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="1101.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="285.3" y="1101.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">2.43B</text>
+  <rect x="44.00" y="1109.00" width="13.00" height="14.00" fill="#b9b9c0"/>
+  <text x="64.0" y="1120.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.01B</text>
+  <line x1="55.66" x2="55.66" y1="1106" y2="1126" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-pi" x="44.0" y="1134.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="1147.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="285.3" y="1147.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">13.72B</text>
+  <rect x="44.00" y="1155.00" width="73.44" height="14.00" fill="#b9b9c0"/>
+  <text x="126.1" y="1166.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.31B</text>
+  <line x1="55.66" x2="55.66" y1="1152" y2="1172" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="115.78" y="1161.10" width="1.66" height="1.80" fill="#1d1d1f"/>
+  <rect x="114.88" y="1157.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="117.44" y="1161.10" width="1.70" height="1.80" fill="#1d1d1f"/>
+  <rect x="118.24" y="1157.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <use href="#logo-codex" x="44.0" y="1180.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="1193.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="285.3" y="1193.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">31.18B</text>
+  <rect x="44.00" y="1201.00" width="166.88" height="14.00" fill="#b9b9c0"/>
+  <text x="218.4" y="1212.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.10B</text>
+  <line x1="55.66" x2="55.66" y1="1198" y2="1218" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-opencode" x="44.0" y="1226.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="67.0" y="1239.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="285.3" y="1239.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">34.04B</text>
+  <rect x="44.00" y="1247.00" width="182.19" height="14.00" fill="#b9b9c0"/>
+  <text x="246.9" y="1258.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2.48B</text>
+  <line x1="55.66" x2="55.66" y1="1244" y2="1264" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="213.40" y="1253.10" width="12.79" height="1.80" fill="#1d1d1f"/>
+  <rect x="212.50" y="1249.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <rect x="226.19" y="1253.10" width="13.75" height="1.80" fill="#1d1d1f"/>
+  <rect x="239.04" y="1249.50" width="1.80" height="9.00" fill="#1d1d1f"/>
+  <text x="327.3" y="970.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">86%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±0.1</tspan></text>
+  <text x="329.3" y="998.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less memory than Claude Code</text>
+  <text x="329.3" y="1018.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Peak with 8 replies, less is better</text>
+  <use href="#logo-kraai" x="329.3" y="1042.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="352.3" y="1055.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="570.7" y="1055.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">54.7 MiB</text>
+  <rect x="329.33" y="1063.00" width="6.51" height="14.00" fill="#1d1d1f"/>
+  <text x="342.9" y="1074.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.1 MiB</text>
+  <use href="#logo-claude" x="329.3" y="1088.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="1101.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="570.7" y="1101.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">390 MiB</text>
+  <rect x="329.33" y="1109.00" width="46.38" height="14.00" fill="#b9b9c0"/>
+  <text x="382.8" y="1120.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±1 MiB</text>
+  <line x1="335.84" x2="335.84" y1="1106" y2="1126" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-codex" x="329.3" y="1134.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="1147.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="570.7" y="1147.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">642 MiB</text>
+  <rect x="329.33" y="1155.00" width="76.33" height="14.00" fill="#b9b9c0"/>
+  <text x="412.9" y="1166.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2 MiB</text>
+  <line x1="335.84" x2="335.84" y1="1152" y2="1172" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-pi" x="329.3" y="1180.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="1193.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="570.7" y="1193.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">680 MiB</text>
+  <rect x="329.33" y="1201.00" width="80.93" height="14.00" fill="#b9b9c0"/>
+  <text x="418.1" y="1212.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±7 MiB</text>
+  <line x1="335.84" x2="335.84" y1="1198" y2="1218" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-opencode" x="329.3" y="1226.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="352.3" y="1239.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="570.7" y="1239.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">1590 MiB</text>
+  <rect x="329.33" y="1247.00" width="189.14" height="14.00" fill="#b9b9c0"/>
+  <text x="526.7" y="1258.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±10 MiB</text>
+  <line x1="335.84" x2="335.84" y1="1244" y2="1264" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <text x="612.7" y="970.0" font-size="54" font-weight="700" fill="#1d1d1f" letter-spacing="-2.5">86%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#6e6e73">±0.1</tspan></text>
+  <text x="614.7" y="998.0" font-size="15" font-weight="500" fill="#1d1d1f" letter-spacing="-0.2">less memory than Claude Code</text>
+  <text x="614.7" y="1018.0" font-size="12.5" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">2 s after 8 replies, less is better</text>
+  <use href="#logo-kraai" x="614.7" y="1042.0" width="16" height="16" fill="#1d1d1f"/>
+  <text x="637.7" y="1055.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1">Kraai</text>
+  <text x="856.0" y="1055.0" font-size="13" font-weight="600" fill="#1d1d1f" letter-spacing="-0.1" text-anchor="end">55.5 MiB</text>
+  <rect x="614.67" y="1063.00" width="7.74" height="14.00" fill="#1d1d1f"/>
+  <text x="629.4" y="1074.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±0.2 MiB</text>
+  <use href="#logo-claude" x="614.7" y="1088.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="1101.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Claude Code</text>
+  <text x="856.0" y="1101.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">384 MiB</text>
+  <rect x="614.67" y="1109.00" width="53.51" height="14.00" fill="#b9b9c0"/>
+  <text x="675.3" y="1120.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±1 MiB</text>
+  <line x1="622.41" x2="622.41" y1="1106" y2="1126" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-codex" x="614.7" y="1134.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="1147.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Codex</text>
+  <text x="856.0" y="1147.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">649 MiB</text>
+  <rect x="614.67" y="1155.00" width="90.45" height="14.00" fill="#b9b9c0"/>
+  <text x="712.4" y="1166.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±2 MiB</text>
+  <line x1="622.41" x2="622.41" y1="1152" y2="1172" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-pi" x="614.7" y="1180.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="1193.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">Pi</text>
+  <text x="856.0" y="1193.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">680 MiB</text>
+  <rect x="614.67" y="1201.00" width="94.90" height="14.00" fill="#b9b9c0"/>
+  <text x="717.2" y="1212.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±5 MiB</text>
+  <line x1="622.41" x2="622.41" y1="1198" y2="1218" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <use href="#logo-opencode" x="614.7" y="1226.0" width="16" height="16" fill="#6e6e73"/>
+  <text x="637.7" y="1239.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1">OpenCode</text>
+  <text x="856.0" y="1239.0" font-size="13" font-weight="400" fill="#6e6e73" letter-spacing="-0.1" text-anchor="end">1410 MiB</text>
+  <rect x="614.67" y="1247.00" width="196.60" height="14.00" fill="#b9b9c0"/>
+  <text x="819.0" y="1258.0" font-size="11" font-weight="400" fill="#6e6e73" letter-spacing="0">±6 MiB</text>
+  <line x1="622.41" x2="622.41" y1="1244" y2="1264" stroke="#1d1d1f" stroke-width="1.25" stroke-dasharray="3 2.5"/>
   </g>
 </svg>

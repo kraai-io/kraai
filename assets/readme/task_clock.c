@@ -3,7 +3,6 @@
 #include <unistd.h>
 
 static int child_event(int pid, int cpu, struct perf_event_attr attr) {
-    attr.type = PERF_TYPE_SOFTWARE;
     attr.size = sizeof(attr);
     attr.disabled = 1;
     attr.inherit = 1;
@@ -14,12 +13,22 @@ static int child_event(int pid, int cpu, struct perf_event_attr attr) {
 
 int child_clock(int pid) {
     return child_event(pid, -1, (struct perf_event_attr){
+        .type = PERF_TYPE_SOFTWARE,
         .config = PERF_COUNT_SW_TASK_CLOCK,
+    });
+}
+
+int child_instructions(int pid) {
+    return child_event(pid, -1, (struct perf_event_attr){
+        .type = PERF_TYPE_HARDWARE,
+        .config = PERF_COUNT_HW_INSTRUCTIONS,
+        .read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING,
     });
 }
 
 int child_switches(int pid, int cpu, unsigned int watermark) {
     return child_event(pid, cpu, (struct perf_event_attr){
+        .type = PERF_TYPE_SOFTWARE,
         .config = PERF_COUNT_SW_DUMMY,
         .context_switch = 1,
         .watermark = 1,

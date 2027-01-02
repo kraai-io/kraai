@@ -61,12 +61,17 @@ class FixtureWireTest(unittest.TestCase):
 
     def test_responses_custom_tool_uses_raw_input(self):
         name = "kraai_nushell"
-        request = {**RESPONSES, "tools": [{"type": "custom", "name": name}]}
-        _, deltas, end = self.stream(request, [], (name, {"input": "ls"}))
-        self.assertEqual(deltas, [])
-        self.assertEqual(end[0]["type"], "response.custom_tool_call_input.delta")
-        self.assertEqual(end[-2]["item"]["type"], "custom_tool_call")
-        self.assertEqual(end[-2]["item"]["input"], "ls")
+        tools = [{"type": "custom", "name": name}]
+        for request in (
+            {**RESPONSES, "tools": tools},
+            {**RESPONSES, "input": [{"type": "additional_tools", "tools": tools}]},
+        ):
+            with self.subTest(request=request):
+                _, deltas, end = self.stream(request, [], (name, {"input": "ls"}))
+                self.assertEqual(deltas, [])
+                self.assertEqual(end[0]["type"], "response.custom_tool_call_input.delta")
+                self.assertEqual(end[-2]["item"]["type"], "custom_tool_call")
+                self.assertEqual(end[-2]["item"]["input"], "ls")
 
     def test_messages_text(self):
         start, deltas, end = self.stream(MESSAGES, CHUNKS)

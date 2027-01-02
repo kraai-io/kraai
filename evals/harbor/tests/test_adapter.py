@@ -67,6 +67,7 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
             "AGENT_KEY": "{api_key}",
             "AGENT_URL": "{base_url}/v1 {model}",
         }
+        self.spec_data["programs"] = {"helper": "/nix/store/example/bin/worker"}
         self.write_spec()
 
         class Environment:
@@ -130,7 +131,16 @@ class AgentTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             any("chown task-user" in command["command"] for command in commands)
         )
+        self.assertTrue(
+            any(
+                "ln -sfn /nix/store/example/bin/worker /installed-agent/programs/helper"
+                in command["command"]
+                and command["user"] == "root"
+                for command in commands
+            )
+        )
         runtime = commands[-1]
+        self.assertIn('PATH=/installed-agent/programs:"$PATH" /nix/store/example/bin/runner', runtime["command"])
         self.assertIsNone(runtime["user"])
         self.assertIsNone(runtime["cwd"])
         self.assertEqual(

@@ -5,17 +5,18 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import Mock, patch
 
-from task_clock import child_clock, child_switches
+from task_clock import child_switches, child_usage
 
 
 class TaskClockTest(unittest.TestCase):
     def test_only_counts_descendants_and_keeps_their_cpu_after_exit(self):
-        with child_clock(os.getpid()) as seconds:
+        with child_usage(os.getpid()) as usage:
             start = time.process_time()
             while time.process_time() - start < 0.005:
                 pass
-            self.assertEqual(seconds(), 0)
+            self.assertEqual(usage(), (0, 0))
             with subprocess.Popen(
                 [sys.executable, "-S", __file__, "child"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -23,15 +24,27 @@ class TaskClockTest(unittest.TestCase):
                 try:
                     self.assertTrue(select.select([child.stdout], [], [], 10)[0])
                     reported = float(child.stdout.readline())
-                    live = seconds()
+                    live = usage()
                     child.communicate("\n", timeout=5)
                 finally:
                     if child.poll() is None:
                         child.kill()
-            reaped = seconds()
-            self.assertGreaterEqual(live, reported * 0.95)
-            self.assertGreaterEqual(reaped, live)
-            self.assertLess(reaped, live * 1.5)
+            reaped = usage()
+            self.assertGreaterEqual(live.seconds, reported * 0.95)
+            self.assertGreater(live.instructions, 0)
+            for before, after in zip(live, reaped):
+                self.assertGreaterEqual(after, before)
+                self.assertLess(after, before * 1.5)
+
+    def test_rejects_a_short_interval_that_missed_instructions(self):
+        lib = Mock(child_clock=lambda pid: os.dup(0), child_instructions=lambda pid: os.dup(0))
+        reads = [(1,), (10, 1000, 1000), (2,), (20, 1100, 1100), (3,), (30, 1105, 1100)]
+        with patch.multiple("task_clock", library=lambda: lib, read_values=Mock(side_effect=reads)):
+            with child_usage(0) as usage:
+                usage()
+                usage()
+                with self.assertRaisesRegex(RuntimeError, "Another profiler"):
+                    usage()
 
     def test_keeps_detached_grandchild_switches_after_exit_and_excludes_root(self):
         with child_switches(os.getpid()) as switches_until:

@@ -2,180 +2,644 @@
   "terminal": "200x50",
   "terminals": 8,
   "network": "loopback only",
+  "instructions": "Linux inherited hardware counter, user space only",
+  "cpu_governor": "performance",
   "versions": {
-    "kraai": "653db4fe",
-    "codex": "0.175.0",
-    "claude": "2.1.345",
-    "pi": "1.10.0",
-    "opencode": "2.5.0"
+    "kraai": "067b7648",
+    "codex": "0.180.0",
+    "claude": "2.1.358",
+    "pi": "1.12.0",
+    "opencode": "2.6.7"
   },
   "runs": {
     "kraai": [
       {
         "first": {
-          "request_ms": 8.055,
-          "last_ms": 18.639,
-          "cpu_ms": 14.188,
-          "fixture_ms": 0.566,
-          "first_ms": 18.449
+          "request_ms": 4.833,
+          "last_ms": 18.107,
+          "cpu_ms": 7.344,
+          "instructions": 8440016,
+          "fixture_ms": 0.213,
+          "first_ms": 17.956
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 5.98,
-          "last_ms": 26.69,
-          "cpu_ms": 27.22,
-          "fixture_ms": 0.211
+          "request_ms": 3.534,
+          "last_ms": 20.71,
+          "cpu_ms": 10.895,
+          "instructions": 41258330,
+          "fixture_ms": 0.073
         },
         "tools": {
           "reads": 3,
-          "request_ms": 6.586,
-          "last_ms": 102.197,
-          "cpu_ms": 112.813,
-          "fixture_ms": 4.27,
-          "first_ms": 101.869
+          "request_ms": 4.903,
+          "last_ms": 66.678,
+          "cpu_ms": 53.285,
+          "instructions": 72367246,
+          "fixture_ms": 1.351,
+          "first_ms": 66.479
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 250.836,
-          "cpu_ms": 238.195,
-          "fixture_ms": 11.644
+          "wall_ms": 220.074,
+          "cpu_ms": 103.225,
+          "instructions": 336616834,
+          "fixture_ms": 3.979
         },
         "after_history": {
-          "request_ms": 9.006,
-          "last_ms": 19.348,
-          "cpu_ms": 18.017,
-          "fixture_ms": 1.649,
-          "first_ms": 18.985
+          "request_ms": 6.178,
+          "last_ms": 18.057,
+          "cpu_ms": 8.383,
+          "instructions": 25602491,
+          "fixture_ms": 0.585,
+          "first_ms": 17.847
         },
-        "history_mib": 39.5,
-        "reopen_ms": 60.186,
+        "history_mib": 38.7,
+        "reopen_ms": 45.501,
         "typing": {
-          "cpu_ms": 182.203,
-          "wall_ms": 3172.841,
-          "key_p95_ms": 2.904,
+          "cpu_ms": 81.247,
+          "instructions": 373073880,
+          "wall_ms": 3127.516,
+          "key_p95_ms": 2.027,
           "keys": 60,
-          "streamed_chunks": 127
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 48.8,
-          "cpu_ms": 1471.411,
-          "wall_ms": 3272.617,
-          "samples": 30,
-          "peak_sampled_mib": 55.2,
-          "settled_mib": 56.2
+          "before_mib": 47.7,
+          "cpu_ms": 521.56,
+          "instructions": 2182519739,
+          "wall_ms": 3255.972,
+          "samples": 31,
+          "peak_sampled_mib": 54.5,
+          "settled_mib": 55.3
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 7.976,
-          "last_ms": 18.374,
-          "cpu_ms": 13.916,
-          "fixture_ms": 0.557,
-          "first_ms": 18.184
+          "request_ms": 5.753,
+          "last_ms": 17.978,
+          "cpu_ms": 6.692,
+          "instructions": 8400877,
+          "fixture_ms": 0.187,
+          "first_ms": 17.797
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 5.812,
-          "last_ms": 25.286,
-          "cpu_ms": 26.69,
-          "fixture_ms": 0.197
+          "request_ms": 4.192,
+          "last_ms": 19.487,
+          "cpu_ms": 11.102,
+          "instructions": 41496248,
+          "fixture_ms": 0.069
         },
         "tools": {
           "reads": 3,
-          "request_ms": 5.219,
-          "last_ms": 101.596,
-          "cpu_ms": 113.405,
-          "fixture_ms": 3.678,
-          "first_ms": 101.258
+          "request_ms": 4.443,
+          "last_ms": 66.735,
+          "cpu_ms": 50.04,
+          "instructions": 72264579,
+          "fixture_ms": 1.355,
+          "first_ms": 66.548
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 251.243,
-          "cpu_ms": 236.857,
-          "fixture_ms": 11.512
+          "wall_ms": 222.498,
+          "cpu_ms": 99.025,
+          "instructions": 336898908,
+          "fixture_ms": 3.881
         },
         "after_history": {
-          "request_ms": 8.399,
-          "last_ms": 18.457,
-          "cpu_ms": 18.005,
-          "fixture_ms": 1.652,
-          "first_ms": 18.114
+          "request_ms": 6.105,
+          "last_ms": 17.673,
+          "cpu_ms": 7.943,
+          "instructions": 25605019,
+          "fixture_ms": 0.58,
+          "first_ms": 17.462
         },
-        "history_mib": 39.6,
-        "reopen_ms": 62.606,
+        "history_mib": 37.8,
+        "reopen_ms": 44.964,
         "typing": {
-          "cpu_ms": 180.101,
-          "wall_ms": 3170.006,
-          "key_p95_ms": 2.926,
+          "cpu_ms": 81.896,
+          "instructions": 371226801,
+          "wall_ms": 3126.869,
+          "key_p95_ms": 2.059,
           "keys": 60,
-          "streamed_chunks": 127
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 49.2,
-          "cpu_ms": 1550.755,
-          "wall_ms": 3270.255,
-          "samples": 30,
-          "peak_sampled_mib": 55.7,
-          "settled_mib": 56.7
+          "before_mib": 48.1,
+          "cpu_ms": 511.513,
+          "instructions": 2181790238,
+          "wall_ms": 3254.618,
+          "samples": 31,
+          "peak_sampled_mib": 55.0,
+          "settled_mib": 55.8
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 8.3,
-          "last_ms": 19.015,
-          "cpu_ms": 13.747,
-          "fixture_ms": 0.552,
-          "first_ms": 18.819
+          "request_ms": 5.006,
+          "last_ms": 17.133,
+          "cpu_ms": 6.5,
+          "instructions": 8408601,
+          "fixture_ms": 0.194,
+          "first_ms": 16.981
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 6.245,
-          "last_ms": 26.109,
-          "cpu_ms": 27.307,
-          "fixture_ms": 0.191
+          "request_ms": 3.164,
+          "last_ms": 20.476,
+          "cpu_ms": 11.468,
+          "instructions": 41733754,
+          "fixture_ms": 0.073
         },
         "tools": {
           "reads": 3,
-          "request_ms": 7.233,
-          "last_ms": 102.94,
-          "cpu_ms": 114.573,
-          "fixture_ms": 4.127,
-          "first_ms": 102.62
+          "request_ms": 4.842,
+          "last_ms": 66.221,
+          "cpu_ms": 51.565,
+          "instructions": 72403145,
+          "fixture_ms": 1.335,
+          "first_ms": 66.076
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 249.802,
-          "cpu_ms": 239.664,
-          "fixture_ms": 11.178
+          "wall_ms": 221.783,
+          "cpu_ms": 103.247,
+          "instructions": 336605330,
+          "fixture_ms": 3.887
         },
         "after_history": {
-          "request_ms": 10.082,
-          "last_ms": 18.945,
-          "cpu_ms": 19.058,
-          "fixture_ms": 1.66,
-          "first_ms": 18.571
+          "request_ms": 5.282,
+          "last_ms": 18.445,
+          "cpu_ms": 7.948,
+          "instructions": 25612249,
+          "fixture_ms": 0.549,
+          "first_ms": 18.22
         },
-        "history_mib": 40.0,
-        "reopen_ms": 60.219,
+        "history_mib": 37.0,
+        "reopen_ms": 45.342,
         "typing": {
-          "cpu_ms": 182.539,
-          "wall_ms": 3172.144,
-          "key_p95_ms": 2.913,
+          "cpu_ms": 81.255,
+          "instructions": 373071951,
+          "wall_ms": 3129.641,
+          "key_p95_ms": 2.052,
           "keys": 60,
-          "streamed_chunks": 127
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 49.4,
-          "cpu_ms": 1602.055,
-          "wall_ms": 3271.336,
-          "samples": 29,
-          "peak_sampled_mib": 55.7,
-          "settled_mib": 56.9
+          "before_mib": 47.9,
+          "cpu_ms": 515.483,
+          "instructions": 2181630537,
+          "wall_ms": 3254.923,
+          "samples": 31,
+          "peak_sampled_mib": 55.1,
+          "settled_mib": 55.9
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.334,
+          "last_ms": 18.27,
+          "cpu_ms": 6.966,
+          "instructions": 8401063,
+          "fixture_ms": 0.208,
+          "first_ms": 18.203
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 4.537,
+          "last_ms": 20.738,
+          "cpu_ms": 11.176,
+          "instructions": 41595223,
+          "fixture_ms": 0.069
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.783,
+          "last_ms": 65.964,
+          "cpu_ms": 51.842,
+          "instructions": 72314423,
+          "fixture_ms": 1.376,
+          "first_ms": 65.77
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 222.892,
+          "cpu_ms": 101.973,
+          "instructions": 336998612,
+          "fixture_ms": 4.021
+        },
+        "after_history": {
+          "request_ms": 5.851,
+          "last_ms": 17.796,
+          "cpu_ms": 8.114,
+          "instructions": 25588589,
+          "fixture_ms": 0.578,
+          "first_ms": 17.595
+        },
+        "history_mib": 38.0,
+        "reopen_ms": 45.438,
+        "typing": {
+          "cpu_ms": 80.963,
+          "instructions": 374876548,
+          "wall_ms": 3127.223,
+          "key_p95_ms": 2.027,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 48.0,
+          "cpu_ms": 514.594,
+          "instructions": 2166473496,
+          "wall_ms": 3242.049,
+          "samples": 31,
+          "peak_sampled_mib": 54.7,
+          "settled_mib": 55.3
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.388,
+          "last_ms": 17.367,
+          "cpu_ms": 7.095,
+          "instructions": 8382827,
+          "fixture_ms": 0.192,
+          "first_ms": 17.211
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 4.662,
+          "last_ms": 20.53,
+          "cpu_ms": 10.882,
+          "instructions": 41401489,
+          "fixture_ms": 0.069
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.708,
+          "last_ms": 66.24,
+          "cpu_ms": 50.787,
+          "instructions": 72289933,
+          "fixture_ms": 1.362,
+          "first_ms": 66.04
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 221.269,
+          "cpu_ms": 101.384,
+          "instructions": 336967364,
+          "fixture_ms": 3.994
+        },
+        "after_history": {
+          "request_ms": 5.076,
+          "last_ms": 18.069,
+          "cpu_ms": 7.457,
+          "instructions": 25585812,
+          "fixture_ms": 0.545,
+          "first_ms": 17.858
+        },
+        "history_mib": 37.8,
+        "reopen_ms": 45.068,
+        "typing": {
+          "cpu_ms": 80.852,
+          "instructions": 371178643,
+          "wall_ms": 3127.013,
+          "key_p95_ms": 2.042,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 48.0,
+          "cpu_ms": 518.435,
+          "instructions": 2182247747,
+          "wall_ms": 3253.505,
+          "samples": 31,
+          "peak_sampled_mib": 54.7,
+          "settled_mib": 55.4
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.109,
+          "last_ms": 18.209,
+          "cpu_ms": 6.667,
+          "instructions": 8370893,
+          "fixture_ms": 0.188,
+          "first_ms": 18.027
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 3.996,
+          "last_ms": 20.643,
+          "cpu_ms": 10.905,
+          "instructions": 41627416,
+          "fixture_ms": 0.071
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.779,
+          "last_ms": 66.196,
+          "cpu_ms": 50.197,
+          "instructions": 71736589,
+          "fixture_ms": 1.336,
+          "first_ms": 66.0
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 219.293,
+          "cpu_ms": 103.603,
+          "instructions": 336787641,
+          "fixture_ms": 3.975
+        },
+        "after_history": {
+          "request_ms": 5.134,
+          "last_ms": 18.037,
+          "cpu_ms": 8.037,
+          "instructions": 25582074,
+          "fixture_ms": 0.602,
+          "first_ms": 17.813
+        },
+        "history_mib": 37.8,
+        "reopen_ms": 44.731,
+        "typing": {
+          "cpu_ms": 81.066,
+          "instructions": 373063680,
+          "wall_ms": 3127.197,
+          "key_p95_ms": 2.049,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 48.2,
+          "cpu_ms": 512.112,
+          "instructions": 2159939573,
+          "wall_ms": 3239.878,
+          "samples": 31,
+          "peak_sampled_mib": 54.8,
+          "settled_mib": 55.8
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.539,
+          "last_ms": 18.12,
+          "cpu_ms": 6.74,
+          "instructions": 8423927,
+          "fixture_ms": 0.188,
+          "first_ms": 17.967
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 4.589,
+          "last_ms": 20.539,
+          "cpu_ms": 11.283,
+          "instructions": 41693102,
+          "fixture_ms": 0.08
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.794,
+          "last_ms": 66.073,
+          "cpu_ms": 53.433,
+          "instructions": 72315064,
+          "fixture_ms": 1.474,
+          "first_ms": 65.865
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 219.807,
+          "cpu_ms": 103.963,
+          "instructions": 336870387,
+          "fixture_ms": 4.01
+        },
+        "after_history": {
+          "request_ms": 6.021,
+          "last_ms": 17.902,
+          "cpu_ms": 8.14,
+          "instructions": 25593332,
+          "fixture_ms": 0.543,
+          "first_ms": 17.698
+        },
+        "history_mib": 38.3,
+        "reopen_ms": 45.125,
+        "typing": {
+          "cpu_ms": 81.317,
+          "instructions": 373055772,
+          "wall_ms": 3127.522,
+          "key_p95_ms": 1.967,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 47.6,
+          "cpu_ms": 517.967,
+          "instructions": 2181343947,
+          "wall_ms": 3255.018,
+          "samples": 31,
+          "peak_sampled_mib": 54.6,
+          "settled_mib": 55.2
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.496,
+          "last_ms": 17.535,
+          "cpu_ms": 7.15,
+          "instructions": 8404383,
+          "fixture_ms": 0.211,
+          "first_ms": 17.382
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 4.234,
+          "last_ms": 20.718,
+          "cpu_ms": 11.163,
+          "instructions": 41714578,
+          "fixture_ms": 0.07
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 3.713,
+          "last_ms": 66.159,
+          "cpu_ms": 52.359,
+          "instructions": 72351383,
+          "fixture_ms": 1.376,
+          "first_ms": 65.964
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 221.252,
+          "cpu_ms": 103.854,
+          "instructions": 336845339,
+          "fixture_ms": 4.054
+        },
+        "after_history": {
+          "request_ms": 5.008,
+          "last_ms": 18.346,
+          "cpu_ms": 8.385,
+          "instructions": 25562102,
+          "fixture_ms": 0.549,
+          "first_ms": 18.146
+        },
+        "history_mib": 38.1,
+        "reopen_ms": 45.032,
+        "typing": {
+          "cpu_ms": 81.935,
+          "instructions": 373089847,
+          "wall_ms": 3128.925,
+          "key_p95_ms": 2.059,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 47.9,
+          "cpu_ms": 531.07,
+          "instructions": 2181628582,
+          "wall_ms": 3255.945,
+          "samples": 31,
+          "peak_sampled_mib": 54.6,
+          "settled_mib": 55.4
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.624,
+          "last_ms": 17.519,
+          "cpu_ms": 7.355,
+          "instructions": 8411232,
+          "fixture_ms": 0.194,
+          "first_ms": 17.336
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 4.159,
+          "last_ms": 20.755,
+          "cpu_ms": 10.628,
+          "instructions": 41608347,
+          "fixture_ms": 0.075
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.585,
+          "last_ms": 66.119,
+          "cpu_ms": 54.18,
+          "instructions": 72438400,
+          "fixture_ms": 1.445,
+          "first_ms": 65.959
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 220.77,
+          "cpu_ms": 102.254,
+          "instructions": 336608477,
+          "fixture_ms": 3.983
+        },
+        "after_history": {
+          "request_ms": 5.682,
+          "last_ms": 17.956,
+          "cpu_ms": 8.198,
+          "instructions": 25588679,
+          "fixture_ms": 0.551,
+          "first_ms": 17.75
+        },
+        "history_mib": 37.0,
+        "reopen_ms": 45.526,
+        "typing": {
+          "cpu_ms": 80.639,
+          "instructions": 373085954,
+          "wall_ms": 3127.193,
+          "key_p95_ms": 2.015,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 47.9,
+          "cpu_ms": 520.401,
+          "instructions": 2182187696,
+          "wall_ms": 3255.438,
+          "samples": 31,
+          "peak_sampled_mib": 54.5,
+          "settled_mib": 55.5
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 5.701,
+          "last_ms": 17.744,
+          "cpu_ms": 7.414,
+          "instructions": 8373054,
+          "fixture_ms": 0.187,
+          "first_ms": 17.592
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 4.31,
+          "last_ms": 19.637,
+          "cpu_ms": 10.931,
+          "instructions": 41480757,
+          "fixture_ms": 0.07
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 3.911,
+          "last_ms": 65.617,
+          "cpu_ms": 52.954,
+          "instructions": 72299864,
+          "fixture_ms": 1.508,
+          "first_ms": 65.423
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 219.256,
+          "cpu_ms": 104.471,
+          "instructions": 336504029,
+          "fixture_ms": 3.972
+        },
+        "after_history": {
+          "request_ms": 5.939,
+          "last_ms": 17.421,
+          "cpu_ms": 8.036,
+          "instructions": 25608707,
+          "fixture_ms": 0.549,
+          "first_ms": 17.234
+        },
+        "history_mib": 37.5,
+        "reopen_ms": 45.282,
+        "typing": {
+          "cpu_ms": 81.63,
+          "instructions": 371302296,
+          "wall_ms": 3128.794,
+          "key_p95_ms": 2.052,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 47.9,
+          "cpu_ms": 519.218,
+          "instructions": 2181770459,
+          "wall_ms": 3253.351,
+          "samples": 31,
+          "peak_sampled_mib": 54.6,
+          "settled_mib": 55.5
         },
         "auxiliary_requests": 0
       }
@@ -183,169 +647,631 @@
     "codex": [
       {
         "first": {
-          "request_ms": 111.1,
-          "last_ms": 125.545,
-          "cpu_ms": 226.533,
-          "fixture_ms": 1.451,
-          "first_ms": 125.115
+          "request_ms": 59.608,
+          "last_ms": 64.582,
+          "cpu_ms": 119.658,
+          "instructions": 560068739,
+          "fixture_ms": 0.459,
+          "first_ms": 64.43
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 90.143,
-          "last_ms": 344.597,
-          "cpu_ms": 488.869,
-          "fixture_ms": 0.932
+          "request_ms": 46.68,
+          "last_ms": 289.026,
+          "cpu_ms": 346.253,
+          "instructions": 2439972148,
+          "fixture_ms": 0.274
         },
         "tools": {
           "reads": 3,
-          "request_ms": 83.347,
-          "last_ms": 691.102,
-          "cpu_ms": 765.134,
-          "fixture_ms": 6.832,
-          "first_ms": 690.57
+          "request_ms": 48.281,
+          "last_ms": 253.952,
+          "cpu_ms": 262.874,
+          "instructions": 779815599,
+          "fixture_ms": 2.898,
+          "first_ms": 253.78
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 2114.104,
-          "cpu_ms": 2925.149,
-          "fixture_ms": 20.088
+          "wall_ms": 1366.992,
+          "cpu_ms": 1691.506,
+          "instructions": 10443827709,
+          "fixture_ms": 8.931
         },
         "after_history": {
-          "request_ms": 89.145,
-          "last_ms": 103.379,
-          "cpu_ms": 127.556,
-          "fixture_ms": 2.991,
-          "first_ms": 102.676
+          "request_ms": 47.56,
+          "last_ms": 55.619,
+          "cpu_ms": 62.966,
+          "instructions": 328856700,
+          "fixture_ms": 1.098,
+          "first_ms": 55.351
         },
-        "history_mib": 261.4,
-        "reopen_ms": 294.904,
+        "history_mib": 267.1,
+        "reopen_ms": 151.363,
         "typing": {
-          "cpu_ms": 1758.984,
-          "wall_ms": 4418.462,
-          "key_p95_ms": 26.706,
+          "cpu_ms": 666.057,
+          "instructions": 4165353283,
+          "wall_ms": 3410.731,
+          "key_p95_ms": 8.866,
           "keys": 60,
-          "streamed_chunks": 177
+          "streamed_chunks": 136
         },
         "parallel": {
-          "before_mib": 540.1,
-          "cpu_ms": 12610.845,
-          "wall_ms": 3401.035,
-          "samples": 21,
-          "peak_sampled_mib": 620.4,
-          "settled_mib": 627.3
+          "before_mib": 572.4,
+          "cpu_ms": 5586.86,
+          "instructions": 31169634412,
+          "wall_ms": 3463.737,
+          "samples": 25,
+          "peak_sampled_mib": 643.1,
+          "settled_mib": 650.6
         },
         "auxiliary_requests": 9
       },
       {
         "first": {
-          "request_ms": 114.198,
-          "last_ms": 127.609,
-          "cpu_ms": 233.364,
-          "fixture_ms": 0.489,
-          "first_ms": 127.228
+          "request_ms": 61.747,
+          "last_ms": 76.742,
+          "cpu_ms": 144.635,
+          "instructions": 638763997,
+          "fixture_ms": 0.475,
+          "first_ms": 76.576
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 87.54,
-          "last_ms": 344.301,
-          "cpu_ms": 480.81,
-          "fixture_ms": 0.873
+          "request_ms": 51.374,
+          "last_ms": 298.607,
+          "cpu_ms": 357.64,
+          "instructions": 2453438879,
+          "fixture_ms": 0.269
         },
         "tools": {
           "reads": 3,
-          "request_ms": 81.79,
-          "last_ms": 668.535,
-          "cpu_ms": 715.456,
-          "fixture_ms": 6.898,
-          "first_ms": 668.037
+          "request_ms": 46.164,
+          "last_ms": 240.941,
+          "cpu_ms": 251.22,
+          "instructions": 750229118,
+          "fixture_ms": 2.755,
+          "first_ms": 240.735
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 2192.542,
-          "cpu_ms": 2997.254,
-          "fixture_ms": 23.298
+          "wall_ms": 1380.736,
+          "cpu_ms": 1709.101,
+          "instructions": 10434702208,
+          "fixture_ms": 8.924
         },
         "after_history": {
-          "request_ms": 85.207,
-          "last_ms": 105.661,
-          "cpu_ms": 137.433,
-          "fixture_ms": 2.969,
-          "first_ms": 105.016
+          "request_ms": 47.943,
+          "last_ms": 57.986,
+          "cpu_ms": 66.49,
+          "instructions": 329062173,
+          "fixture_ms": 1.047,
+          "first_ms": 57.7
         },
-        "history_mib": 260.0,
-        "reopen_ms": 275.709,
+        "history_mib": 276.6,
+        "reopen_ms": 148.305,
         "typing": {
-          "cpu_ms": 1765.975,
-          "wall_ms": 4413.986,
-          "key_p95_ms": 26.779,
+          "cpu_ms": 662.082,
+          "instructions": 4176414114,
+          "wall_ms": 3454.371,
+          "key_p95_ms": 8.976,
           "keys": 60,
-          "streamed_chunks": 177
+          "streamed_chunks": 138
         },
         "parallel": {
-          "before_mib": 545.1,
-          "cpu_ms": 12431.316,
-          "wall_ms": 3388.045,
-          "samples": 20,
-          "peak_sampled_mib": 620.8,
-          "settled_mib": 627.3
+          "before_mib": 574.3,
+          "cpu_ms": 5619.35,
+          "instructions": 31226663613,
+          "wall_ms": 3456.59,
+          "samples": 25,
+          "peak_sampled_mib": 641.0,
+          "settled_mib": 647.6
         },
         "auxiliary_requests": 9
       },
       {
         "first": {
-          "request_ms": 111.537,
-          "last_ms": 124.447,
-          "cpu_ms": 225.937,
-          "fixture_ms": 1.428,
-          "first_ms": 124.003
+          "request_ms": 62.067,
+          "last_ms": 77.143,
+          "cpu_ms": 135.625,
+          "instructions": 605265421,
+          "fixture_ms": 0.548,
+          "first_ms": 76.936
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 101.778,
-          "last_ms": 338.336,
-          "cpu_ms": 470.825,
-          "fixture_ms": 0.866
+          "request_ms": 48.777,
+          "last_ms": 290.666,
+          "cpu_ms": 352.431,
+          "instructions": 2439920264,
+          "fixture_ms": 0.312
         },
         "tools": {
           "reads": 3,
-          "request_ms": 79.114,
-          "last_ms": 691.535,
-          "cpu_ms": 767.531,
-          "fixture_ms": 6.152,
-          "first_ms": 690.983
+          "request_ms": 48.034,
+          "last_ms": 253.715,
+          "cpu_ms": 262.813,
+          "instructions": 778330864,
+          "fixture_ms": 2.824,
+          "first_ms": 253.529
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 2117.558,
-          "cpu_ms": 2914.876,
-          "fixture_ms": 24.015
+          "wall_ms": 1386.13,
+          "cpu_ms": 1713.699,
+          "instructions": 10436734791,
+          "fixture_ms": 9.017
         },
         "after_history": {
-          "request_ms": 87.948,
-          "last_ms": 107.16,
-          "cpu_ms": 135.034,
-          "fixture_ms": 2.977,
-          "first_ms": 106.526
+          "request_ms": 45.757,
+          "last_ms": 57.269,
+          "cpu_ms": 66.747,
+          "instructions": 333227079,
+          "fixture_ms": 1.058,
+          "first_ms": 57.05
         },
-        "history_mib": 262.9,
-        "reopen_ms": 299.932,
+        "history_mib": 273.5,
+        "reopen_ms": 142.684,
         "typing": {
-          "cpu_ms": 1768.561,
-          "wall_ms": 4418.337,
-          "key_p95_ms": 27.204,
+          "cpu_ms": 668.777,
+          "instructions": 4174776216,
+          "wall_ms": 3457.358,
+          "key_p95_ms": 9.008,
           "keys": 60,
-          "streamed_chunks": 177
+          "streamed_chunks": 138
         },
         "parallel": {
-          "before_mib": 545.5,
-          "cpu_ms": 13017.028,
-          "wall_ms": 3401.727,
-          "samples": 21,
-          "peak_sampled_mib": 615.2,
-          "settled_mib": 621.9
+          "before_mib": 569.7,
+          "cpu_ms": 5589.977,
+          "instructions": 31352932282,
+          "wall_ms": 3435.373,
+          "samples": 25,
+          "peak_sampled_mib": 637.6,
+          "settled_mib": 644.1
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 62.582,
+          "last_ms": 74.828,
+          "cpu_ms": 123.392,
+          "instructions": 510419040,
+          "fixture_ms": 0.46,
+          "first_ms": 74.694
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 48.947,
+          "last_ms": 294.386,
+          "cpu_ms": 352.954,
+          "instructions": 2451397110,
+          "fixture_ms": 0.27
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 48.016,
+          "last_ms": 253.094,
+          "cpu_ms": 263.078,
+          "instructions": 777755441,
+          "fixture_ms": 2.773,
+          "first_ms": 252.867
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1388.229,
+          "cpu_ms": 1713.928,
+          "instructions": 10451260902,
+          "fixture_ms": 8.814
+        },
+        "after_history": {
+          "request_ms": 47.163,
+          "last_ms": 57.011,
+          "cpu_ms": 66.907,
+          "instructions": 331974426,
+          "fixture_ms": 1.08,
+          "first_ms": 56.79
+        },
+        "history_mib": 276.8,
+        "reopen_ms": 141.887,
+        "typing": {
+          "cpu_ms": 667.564,
+          "instructions": 4170482263,
+          "wall_ms": 3456.544,
+          "key_p95_ms": 8.964,
+          "keys": 60,
+          "streamed_chunks": 138
+        },
+        "parallel": {
+          "before_mib": 570.7,
+          "cpu_ms": 5493.912,
+          "instructions": 31168255765,
+          "wall_ms": 3434.233,
+          "samples": 25,
+          "peak_sampled_mib": 642.4,
+          "settled_mib": 649.9
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 61.592,
+          "last_ms": 74.999,
+          "cpu_ms": 124.68,
+          "instructions": 518831192,
+          "fixture_ms": 0.473,
+          "first_ms": 74.818
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 47.408,
+          "last_ms": 291.807,
+          "cpu_ms": 352.329,
+          "instructions": 2452569621,
+          "fixture_ms": 0.27
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 48.632,
+          "last_ms": 253.89,
+          "cpu_ms": 264.089,
+          "instructions": 778596510,
+          "fixture_ms": 2.832,
+          "first_ms": 253.66
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1374.792,
+          "cpu_ms": 1702.03,
+          "instructions": 10395071155,
+          "fixture_ms": 8.762
+        },
+        "after_history": {
+          "request_ms": 48.101,
+          "last_ms": 58.824,
+          "cpu_ms": 68.077,
+          "instructions": 336574692,
+          "fixture_ms": 1.048,
+          "first_ms": 58.631
+        },
+        "history_mib": 274.0,
+        "reopen_ms": 159.115,
+        "typing": {
+          "cpu_ms": 670.097,
+          "instructions": 4180257695,
+          "wall_ms": 3463.765,
+          "key_p95_ms": 9.091,
+          "keys": 60,
+          "streamed_chunks": 138
+        },
+        "parallel": {
+          "before_mib": 574.5,
+          "cpu_ms": 5506.028,
+          "instructions": 30964825995,
+          "wall_ms": 3434.155,
+          "samples": 25,
+          "peak_sampled_mib": 641.6,
+          "settled_mib": 649.6
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 60.391,
+          "last_ms": 74.155,
+          "cpu_ms": 135.62,
+          "instructions": 622387282,
+          "fixture_ms": 0.538,
+          "first_ms": 73.934
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 51.28,
+          "last_ms": 299.937,
+          "cpu_ms": 362.637,
+          "instructions": 2461537305,
+          "fixture_ms": 0.283
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 51.32,
+          "last_ms": 258.026,
+          "cpu_ms": 267.071,
+          "instructions": 779868403,
+          "fixture_ms": 2.83,
+          "first_ms": 257.803
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1394.707,
+          "cpu_ms": 1720.549,
+          "instructions": 10468112101,
+          "fixture_ms": 8.898
+        },
+        "after_history": {
+          "request_ms": 49.058,
+          "last_ms": 57.522,
+          "cpu_ms": 66.042,
+          "instructions": 330602206,
+          "fixture_ms": 1.075,
+          "first_ms": 57.325
+        },
+        "history_mib": 278.9,
+        "reopen_ms": 154.394,
+        "typing": {
+          "cpu_ms": 666.977,
+          "instructions": 4167055270,
+          "wall_ms": 3405.727,
+          "key_p95_ms": 7.792,
+          "keys": 60,
+          "streamed_chunks": 136
+        },
+        "parallel": {
+          "before_mib": 567.4,
+          "cpu_ms": 5745.997,
+          "instructions": 31348777887,
+          "wall_ms": 3493.14,
+          "samples": 25,
+          "peak_sampled_mib": 646.1,
+          "settled_mib": 652.7
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 61.171,
+          "last_ms": 73.313,
+          "cpu_ms": 139.199,
+          "instructions": 628285716,
+          "fixture_ms": 0.469,
+          "first_ms": 73.178
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 46.067,
+          "last_ms": 288.94,
+          "cpu_ms": 346.644,
+          "instructions": 2443755929,
+          "fixture_ms": 0.272
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 49.704,
+          "last_ms": 248.689,
+          "cpu_ms": 258.252,
+          "instructions": 757634557,
+          "fixture_ms": 2.935,
+          "first_ms": 248.432
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1392.624,
+          "cpu_ms": 1700.965,
+          "instructions": 10476487157,
+          "fixture_ms": 8.999
+        },
+        "after_history": {
+          "request_ms": 49.323,
+          "last_ms": 58.888,
+          "cpu_ms": 67.331,
+          "instructions": 331932335,
+          "fixture_ms": 1.058,
+          "first_ms": 58.64
+        },
+        "history_mib": 273.8,
+        "reopen_ms": 148.164,
+        "typing": {
+          "cpu_ms": 666.07,
+          "instructions": 4168803486,
+          "wall_ms": 3403.888,
+          "key_p95_ms": 7.825,
+          "keys": 60,
+          "streamed_chunks": 136
+        },
+        "parallel": {
+          "before_mib": 573.6,
+          "cpu_ms": 5683.099,
+          "instructions": 31216749267,
+          "wall_ms": 3445.64,
+          "samples": 25,
+          "peak_sampled_mib": 643.1,
+          "settled_mib": 651.2
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 59.158,
+          "last_ms": 65.333,
+          "cpu_ms": 122.488,
+          "instructions": 570460385,
+          "fixture_ms": 0.507,
+          "first_ms": 65.188
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 47.52,
+          "last_ms": 295.043,
+          "cpu_ms": 356.17,
+          "instructions": 2454118938,
+          "fixture_ms": 0.276
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 49.8,
+          "last_ms": 256.316,
+          "cpu_ms": 264.984,
+          "instructions": 779723126,
+          "fixture_ms": 2.79,
+          "first_ms": 256.1
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1378.91,
+          "cpu_ms": 1704.304,
+          "instructions": 10407950642,
+          "fixture_ms": 8.982
+        },
+        "after_history": {
+          "request_ms": 49.019,
+          "last_ms": 57.727,
+          "cpu_ms": 65.867,
+          "instructions": 329002299,
+          "fixture_ms": 1.108,
+          "first_ms": 57.372
+        },
+        "history_mib": 280.0,
+        "reopen_ms": 148.933,
+        "typing": {
+          "cpu_ms": 666.474,
+          "instructions": 4173168645,
+          "wall_ms": 3459.496,
+          "key_p95_ms": 9.049,
+          "keys": 60,
+          "streamed_chunks": 138
+        },
+        "parallel": {
+          "before_mib": 572.4,
+          "cpu_ms": 5622.197,
+          "instructions": 31257223344,
+          "wall_ms": 3449.333,
+          "samples": 25,
+          "peak_sampled_mib": 643.5,
+          "settled_mib": 649.3
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 77.01,
+          "last_ms": 86.656,
+          "cpu_ms": 139.788,
+          "instructions": 641565830,
+          "fixture_ms": 0.44,
+          "first_ms": 86.503
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 49.607,
+          "last_ms": 293.525,
+          "cpu_ms": 353.567,
+          "instructions": 2447785097,
+          "fixture_ms": 0.272
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 48.523,
+          "last_ms": 244.783,
+          "cpu_ms": 254.652,
+          "instructions": 758807297,
+          "fixture_ms": 2.697,
+          "first_ms": 244.611
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1371.656,
+          "cpu_ms": 1697.054,
+          "instructions": 10455844041,
+          "fixture_ms": 9.043
+        },
+        "after_history": {
+          "request_ms": 47.647,
+          "last_ms": 58.36,
+          "cpu_ms": 68.382,
+          "instructions": 336524473,
+          "fixture_ms": 1.049,
+          "first_ms": 58.119
+        },
+        "history_mib": 275.6,
+        "reopen_ms": 149.76,
+        "typing": {
+          "cpu_ms": 669.804,
+          "instructions": 4170499256,
+          "wall_ms": 3432.088,
+          "key_p95_ms": 8.847,
+          "keys": 60,
+          "streamed_chunks": 137
+        },
+        "parallel": {
+          "before_mib": 568.4,
+          "cpu_ms": 5503.571,
+          "instructions": 30979676877,
+          "wall_ms": 3439.242,
+          "samples": 25,
+          "peak_sampled_mib": 639.6,
+          "settled_mib": 647.4
+        },
+        "auxiliary_requests": 9
+      },
+      {
+        "first": {
+          "request_ms": 62.114,
+          "last_ms": 73.761,
+          "cpu_ms": 140.567,
+          "instructions": 631800784,
+          "fixture_ms": 0.469,
+          "first_ms": 73.618
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 52.258,
+          "last_ms": 293.369,
+          "cpu_ms": 350.52,
+          "instructions": 2445951084,
+          "fixture_ms": 0.28
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 49.449,
+          "last_ms": 255.858,
+          "cpu_ms": 267.996,
+          "instructions": 776425536,
+          "fixture_ms": 3.147,
+          "first_ms": 255.657
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1403.597,
+          "cpu_ms": 1726.546,
+          "instructions": 10480484651,
+          "fixture_ms": 9.518
+        },
+        "after_history": {
+          "request_ms": 48.7,
+          "last_ms": 57.305,
+          "cpu_ms": 65.641,
+          "instructions": 330219549,
+          "fixture_ms": 1.049,
+          "first_ms": 57.052
+        },
+        "history_mib": 272.6,
+        "reopen_ms": 147.377,
+        "typing": {
+          "cpu_ms": 665.115,
+          "instructions": 4163179690,
+          "wall_ms": 3417.854,
+          "key_p95_ms": 8.86,
+          "keys": 60,
+          "streamed_chunks": 137
+        },
+        "parallel": {
+          "before_mib": 561.6,
+          "cpu_ms": 5522.887,
+          "instructions": 31100989810,
+          "wall_ms": 3436.37,
+          "samples": 25,
+          "peak_sampled_mib": 637.2,
+          "settled_mib": 643.0
         },
         "auxiliary_requests": 9
       }
@@ -353,169 +1279,631 @@
     "claude": [
       {
         "first": {
-          "request_ms": 43.729,
-          "last_ms": 65.202,
-          "cpu_ms": 66.192,
-          "fixture_ms": 1.478,
-          "first_ms": 64.964
+          "request_ms": 36.366,
+          "last_ms": 55.273,
+          "cpu_ms": 86.2,
+          "instructions": 196627503,
+          "fixture_ms": 0.647,
+          "first_ms": 55.067
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 34.739,
-          "last_ms": 57.32,
-          "cpu_ms": 68.361,
-          "fixture_ms": 1.182
+          "request_ms": 18.046,
+          "last_ms": 35.619,
+          "cpu_ms": 36.677,
+          "instructions": 94010029,
+          "fixture_ms": 0.443
         },
         "tools": {
           "reads": 3,
-          "request_ms": 32.786,
-          "last_ms": 155.95,
-          "cpu_ms": 161.236,
-          "fixture_ms": 7.713,
-          "first_ms": 155.671
+          "request_ms": 18.789,
+          "last_ms": 100.054,
+          "cpu_ms": 100.382,
+          "instructions": 199573269,
+          "fixture_ms": 2.666,
+          "first_ms": 99.861
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 634.962,
-          "cpu_ms": 720.798,
-          "fixture_ms": 28.276
+          "wall_ms": 357.712,
+          "cpu_ms": 399.206,
+          "instructions": 952169648,
+          "fixture_ms": 10.177
         },
         "after_history": {
-          "request_ms": 32.574,
-          "last_ms": 50.39,
-          "cpu_ms": 82.442,
-          "fixture_ms": 3.234,
-          "first_ms": 49.981
+          "request_ms": 19.198,
+          "last_ms": 29.865,
+          "cpu_ms": 35.712,
+          "instructions": 85903475,
+          "fixture_ms": 1.095,
+          "first_ms": 29.613
         },
-        "history_mib": 162.3,
-        "reopen_ms": 219.744,
+        "history_mib": 165.8,
+        "reopen_ms": 141.346,
         "typing": {
-          "cpu_ms": 297.829,
-          "wall_ms": 3239.696,
-          "key_p95_ms": 3.963,
+          "cpu_ms": 139.875,
+          "instructions": 287417821,
+          "wall_ms": 3125.612,
+          "key_p95_ms": 3.166,
           "keys": 60,
-          "streamed_chunks": 130
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 315.4,
-          "cpu_ms": 2450.52,
-          "wall_ms": 3332.904,
-          "samples": 24,
-          "peak_sampled_mib": 371.7,
-          "settled_mib": 363.3
+          "before_mib": 322.5,
+          "cpu_ms": 1184.074,
+          "instructions": 2428121854,
+          "wall_ms": 3338.943,
+          "samples": 27,
+          "peak_sampled_mib": 389.4,
+          "settled_mib": 382.2
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 47.421,
-          "last_ms": 80.337,
-          "cpu_ms": 89.312,
-          "fixture_ms": 1.53,
-          "first_ms": 80.104
+          "request_ms": 35.77,
+          "last_ms": 55.089,
+          "cpu_ms": 85.764,
+          "instructions": 196960913,
+          "fixture_ms": 0.644,
+          "first_ms": 54.911
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 33.801,
-          "last_ms": 66.414,
-          "cpu_ms": 83.676,
-          "fixture_ms": 1.114
+          "request_ms": 17.452,
+          "last_ms": 39.663,
+          "cpu_ms": 51.82,
+          "instructions": 147472544,
+          "fixture_ms": 0.496
         },
         "tools": {
           "reads": 3,
-          "request_ms": 31.417,
-          "last_ms": 149.294,
-          "cpu_ms": 152.995,
-          "fixture_ms": 7.65,
-          "first_ms": 149.002
+          "request_ms": 16.956,
+          "last_ms": 98.665,
+          "cpu_ms": 98.975,
+          "instructions": 190151157,
+          "fixture_ms": 2.664,
+          "first_ms": 98.48
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 624.589,
-          "cpu_ms": 700.028,
-          "fixture_ms": 27.891
+          "wall_ms": 352.95,
+          "cpu_ms": 381.947,
+          "instructions": 907605490,
+          "fixture_ms": 10.641
         },
         "after_history": {
-          "request_ms": 29.612,
-          "last_ms": 46.262,
-          "cpu_ms": 47.052,
-          "fixture_ms": 3.214,
-          "first_ms": 45.981
+          "request_ms": 20.524,
+          "last_ms": 31.379,
+          "cpu_ms": 42.15,
+          "instructions": 109753998,
+          "fixture_ms": 1.173,
+          "first_ms": 31.185
         },
-        "history_mib": 159.5,
-        "reopen_ms": 179.658,
+        "history_mib": 163.4,
+        "reopen_ms": 140.789,
         "typing": {
-          "cpu_ms": 304.339,
-          "wall_ms": 3247.51,
-          "key_p95_ms": 5.179,
+          "cpu_ms": 141.729,
+          "instructions": 287087991,
+          "wall_ms": 3125.961,
+          "key_p95_ms": 3.124,
           "keys": 60,
-          "streamed_chunks": 130
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 315.2,
-          "cpu_ms": 2452.544,
-          "wall_ms": 3332.72,
-          "samples": 24,
-          "peak_sampled_mib": 371.1,
-          "settled_mib": 364.2
+          "before_mib": 323.5,
+          "cpu_ms": 1219.137,
+          "instructions": 2437939710,
+          "wall_ms": 3332.947,
+          "samples": 27,
+          "peak_sampled_mib": 389.3,
+          "settled_mib": 382.3
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 44.857,
-          "last_ms": 76.917,
-          "cpu_ms": 87.523,
-          "fixture_ms": 1.53,
-          "first_ms": 76.703
+          "request_ms": 35.278,
+          "last_ms": 55.683,
+          "cpu_ms": 86.73,
+          "instructions": 198603702,
+          "fixture_ms": 0.605,
+          "first_ms": 55.512
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 32.41,
-          "last_ms": 61.004,
-          "cpu_ms": 80.787,
-          "fixture_ms": 1.104
+          "request_ms": 18.283,
+          "last_ms": 36.396,
+          "cpu_ms": 40.035,
+          "instructions": 102049115,
+          "fixture_ms": 0.412
         },
         "tools": {
           "reads": 3,
-          "request_ms": 33.101,
-          "last_ms": 163.237,
-          "cpu_ms": 160.034,
-          "fixture_ms": 7.703,
-          "first_ms": 162.968
+          "request_ms": 17.636,
+          "last_ms": 99.652,
+          "cpu_ms": 100.932,
+          "instructions": 195272121,
+          "fixture_ms": 2.721,
+          "first_ms": 99.462
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 642.315,
-          "cpu_ms": 764.121,
-          "fixture_ms": 27.35
+          "wall_ms": 353.264,
+          "cpu_ms": 397.261,
+          "instructions": 958369620,
+          "fixture_ms": 10.614
         },
         "after_history": {
-          "request_ms": 31.045,
-          "last_ms": 48.012,
-          "cpu_ms": 48.799,
-          "fixture_ms": 3.159,
-          "first_ms": 47.68
+          "request_ms": 19.941,
+          "last_ms": 30.787,
+          "cpu_ms": 31.111,
+          "instructions": 69364046,
+          "fixture_ms": 1.216,
+          "first_ms": 30.545
         },
-        "history_mib": 158.4,
-        "reopen_ms": 195.165,
+        "history_mib": 167.4,
+        "reopen_ms": 142.807,
         "typing": {
-          "cpu_ms": 299.304,
-          "wall_ms": 3242.662,
-          "key_p95_ms": 5.237,
+          "cpu_ms": 125.654,
+          "instructions": 235566414,
+          "wall_ms": 3124.194,
+          "key_p95_ms": 3.07,
           "keys": 60,
-          "streamed_chunks": 130
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 313.9,
-          "cpu_ms": 2433.803,
-          "wall_ms": 3330.259,
-          "samples": 24,
-          "peak_sampled_mib": 369.3,
-          "settled_mib": 363.0
+          "before_mib": 324.0,
+          "cpu_ms": 1191.584,
+          "instructions": 2423893043,
+          "wall_ms": 3337.466,
+          "samples": 27,
+          "peak_sampled_mib": 390.5,
+          "settled_mib": 383.9
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 35.637,
+          "last_ms": 56.396,
+          "cpu_ms": 86.904,
+          "instructions": 198781857,
+          "fixture_ms": 0.599,
+          "first_ms": 56.227
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 18.007,
+          "last_ms": 39.212,
+          "cpu_ms": 52.372,
+          "instructions": 146417897,
+          "fixture_ms": 0.4
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 16.899,
+          "last_ms": 98.78,
+          "cpu_ms": 100.249,
+          "instructions": 193313495,
+          "fixture_ms": 2.595,
+          "first_ms": 98.587
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 358.159,
+          "cpu_ms": 402.804,
+          "instructions": 978138640,
+          "fixture_ms": 10.467
+        },
+        "after_history": {
+          "request_ms": 17.366,
+          "last_ms": 28.031,
+          "cpu_ms": 27.978,
+          "instructions": 61760220,
+          "fixture_ms": 1.204,
+          "first_ms": 27.834
+        },
+        "history_mib": 165.7,
+        "reopen_ms": 141.84,
+        "typing": {
+          "cpu_ms": 126.349,
+          "instructions": 236193687,
+          "wall_ms": 3118.632,
+          "key_p95_ms": 1.805,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 323.8,
+          "cpu_ms": 1192.123,
+          "instructions": 2433594135,
+          "wall_ms": 3339.468,
+          "samples": 27,
+          "peak_sampled_mib": 389.4,
+          "settled_mib": 383.1
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 35.458,
+          "last_ms": 56.169,
+          "cpu_ms": 86.823,
+          "instructions": 199059957,
+          "fixture_ms": 0.612,
+          "first_ms": 55.995
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 18.105,
+          "last_ms": 39.027,
+          "cpu_ms": 51.96,
+          "instructions": 145169681,
+          "fixture_ms": 0.418
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 16.925,
+          "last_ms": 97.945,
+          "cpu_ms": 99.395,
+          "instructions": 194451646,
+          "fixture_ms": 2.653,
+          "first_ms": 97.758
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 352.529,
+          "cpu_ms": 398.118,
+          "instructions": 963603420,
+          "fixture_ms": 10.46
+        },
+        "after_history": {
+          "request_ms": 20.773,
+          "last_ms": 31.552,
+          "cpu_ms": 42.543,
+          "instructions": 110729962,
+          "fixture_ms": 1.225,
+          "first_ms": 31.358
+        },
+        "history_mib": 168.4,
+        "reopen_ms": 140.686,
+        "typing": {
+          "cpu_ms": 139.599,
+          "instructions": 286976529,
+          "wall_ms": 3125.689,
+          "key_p95_ms": 1.869,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 324.6,
+          "cpu_ms": 1178.499,
+          "instructions": 2409804987,
+          "wall_ms": 3332.561,
+          "samples": 27,
+          "peak_sampled_mib": 390.2,
+          "settled_mib": 383.7
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 34.446,
+          "last_ms": 54.835,
+          "cpu_ms": 85.237,
+          "instructions": 199320746,
+          "fixture_ms": 0.631,
+          "first_ms": 54.651
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 17.763,
+          "last_ms": 36.223,
+          "cpu_ms": 47.628,
+          "instructions": 135583134,
+          "fixture_ms": 0.409
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 17.566,
+          "last_ms": 100.303,
+          "cpu_ms": 100.213,
+          "instructions": 193329223,
+          "fixture_ms": 2.56,
+          "first_ms": 100.133
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 358.744,
+          "cpu_ms": 405.388,
+          "instructions": 987104514,
+          "fixture_ms": 10.028
+        },
+        "after_history": {
+          "request_ms": 18.861,
+          "last_ms": 29.648,
+          "cpu_ms": 30.927,
+          "instructions": 70420125,
+          "fixture_ms": 1.133,
+          "first_ms": 29.446
+        },
+        "history_mib": 164.6,
+        "reopen_ms": 142.624,
+        "typing": {
+          "cpu_ms": 126.766,
+          "instructions": 237172558,
+          "wall_ms": 3123.769,
+          "key_p95_ms": 2.791,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 323.9,
+          "cpu_ms": 1179.095,
+          "instructions": 2425656161,
+          "wall_ms": 3334.088,
+          "samples": 27,
+          "peak_sampled_mib": 390.6,
+          "settled_mib": 384.3
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 34.843,
+          "last_ms": 55.359,
+          "cpu_ms": 86.115,
+          "instructions": 198808775,
+          "fixture_ms": 0.602,
+          "first_ms": 55.136
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 17.844,
+          "last_ms": 36.531,
+          "cpu_ms": 48.59,
+          "instructions": 135377252,
+          "fixture_ms": 0.405
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 17.286,
+          "last_ms": 97.824,
+          "cpu_ms": 99.226,
+          "instructions": 193174289,
+          "fixture_ms": 2.661,
+          "first_ms": 97.633
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 356.548,
+          "cpu_ms": 400.374,
+          "instructions": 965463902,
+          "fixture_ms": 10.602
+        },
+        "after_history": {
+          "request_ms": 17.095,
+          "last_ms": 27.87,
+          "cpu_ms": 28.047,
+          "instructions": 60725094,
+          "fixture_ms": 1.197,
+          "first_ms": 27.672
+        },
+        "history_mib": 168.0,
+        "reopen_ms": 139.558,
+        "typing": {
+          "cpu_ms": 143.091,
+          "instructions": 290212972,
+          "wall_ms": 3132.299,
+          "key_p95_ms": 3.173,
+          "keys": 60,
+          "streamed_chunks": 126
+        },
+        "parallel": {
+          "before_mib": 322.7,
+          "cpu_ms": 1177.032,
+          "instructions": 2425229096,
+          "wall_ms": 3334.525,
+          "samples": 27,
+          "peak_sampled_mib": 389.1,
+          "settled_mib": 386.7
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 36.022,
+          "last_ms": 55.03,
+          "cpu_ms": 85.75,
+          "instructions": 196631374,
+          "fixture_ms": 0.623,
+          "first_ms": 54.825
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 21.058,
+          "last_ms": 46.685,
+          "cpu_ms": 61.658,
+          "instructions": 144735015,
+          "fixture_ms": 0.488
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 17.529,
+          "last_ms": 98.984,
+          "cpu_ms": 99.413,
+          "instructions": 190956148,
+          "fixture_ms": 2.729,
+          "first_ms": 98.787
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 357.464,
+          "cpu_ms": 402.469,
+          "instructions": 978342925,
+          "fixture_ms": 9.977
+        },
+        "after_history": {
+          "request_ms": 17.249,
+          "last_ms": 28.112,
+          "cpu_ms": 28.208,
+          "instructions": 61977893,
+          "fixture_ms": 1.254,
+          "first_ms": 27.932
+        },
+        "history_mib": 165.2,
+        "reopen_ms": 141.505,
+        "typing": {
+          "cpu_ms": 142.859,
+          "instructions": 290443615,
+          "wall_ms": 3128.107,
+          "key_p95_ms": 3.117,
+          "keys": 60,
+          "streamed_chunks": 126
+        },
+        "parallel": {
+          "before_mib": 324.4,
+          "cpu_ms": 1186.844,
+          "instructions": 2428368863,
+          "wall_ms": 3339.54,
+          "samples": 27,
+          "peak_sampled_mib": 390.1,
+          "settled_mib": 383.7
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 35.18,
+          "last_ms": 55.575,
+          "cpu_ms": 86.342,
+          "instructions": 196650989,
+          "fixture_ms": 0.601,
+          "first_ms": 55.401
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 18.097,
+          "last_ms": 40.397,
+          "cpu_ms": 53.088,
+          "instructions": 148102560,
+          "fixture_ms": 0.396
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 17.711,
+          "last_ms": 99.555,
+          "cpu_ms": 100.975,
+          "instructions": 193998065,
+          "fixture_ms": 2.747,
+          "first_ms": 99.344
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 350.456,
+          "cpu_ms": 379.494,
+          "instructions": 898526554,
+          "fixture_ms": 10.003
+        },
+        "after_history": {
+          "request_ms": 20.594,
+          "last_ms": 31.398,
+          "cpu_ms": 44.057,
+          "instructions": 119205756,
+          "fixture_ms": 1.111,
+          "first_ms": 31.21
+        },
+        "history_mib": 163.5,
+        "reopen_ms": 144.194,
+        "typing": {
+          "cpu_ms": 127.682,
+          "instructions": 235153409,
+          "wall_ms": 3120.918,
+          "key_p95_ms": 1.813,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 323.0,
+          "cpu_ms": 1188.738,
+          "instructions": 2441879199,
+          "wall_ms": 3341.761,
+          "samples": 27,
+          "peak_sampled_mib": 389.7,
+          "settled_mib": 383.4
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 35.428,
+          "last_ms": 54.649,
+          "cpu_ms": 84.251,
+          "instructions": 196301835,
+          "fixture_ms": 0.667,
+          "first_ms": 54.516
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 17.956,
+          "last_ms": 39.349,
+          "cpu_ms": 51.747,
+          "instructions": 145265385,
+          "fixture_ms": 0.406
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 17.389,
+          "last_ms": 98.747,
+          "cpu_ms": 99.562,
+          "instructions": 191719355,
+          "fixture_ms": 2.657,
+          "first_ms": 98.549
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 354.463,
+          "cpu_ms": 401.8,
+          "instructions": 984456809,
+          "fixture_ms": 10.117
+        },
+        "after_history": {
+          "request_ms": 19.422,
+          "last_ms": 31.459,
+          "cpu_ms": 31.508,
+          "instructions": 59159998,
+          "fixture_ms": 1.186,
+          "first_ms": 31.296
+        },
+        "history_mib": 162.0,
+        "reopen_ms": 142.023,
+        "typing": {
+          "cpu_ms": 127.097,
+          "instructions": 237115386,
+          "wall_ms": 3126.826,
+          "key_p95_ms": 2.981,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 325.0,
+          "cpu_ms": 1191.584,
+          "instructions": 2435147741,
+          "wall_ms": 3333.965,
+          "samples": 27,
+          "peak_sampled_mib": 389.9,
+          "settled_mib": 383.6
         },
         "auxiliary_requests": 0
       }
@@ -523,169 +1911,631 @@
     "pi": [
       {
         "first": {
-          "request_ms": 91.599,
-          "last_ms": 124.939,
-          "cpu_ms": 143.172,
-          "fixture_ms": 0.592,
-          "first_ms": 124.717
+          "request_ms": 52.895,
+          "last_ms": 83.436,
+          "cpu_ms": 129.712,
+          "instructions": 614549077,
+          "fixture_ms": 0.256,
+          "first_ms": 83.26
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 13.775,
-          "last_ms": 84.849,
-          "cpu_ms": 164.783,
-          "fixture_ms": 0.226
+          "request_ms": 5.998,
+          "last_ms": 48.989,
+          "cpu_ms": 74.129,
+          "instructions": 330852053,
+          "fixture_ms": 0.09
         },
         "tools": {
           "reads": 3,
-          "request_ms": 13.089,
-          "last_ms": 83.985,
-          "cpu_ms": 159.263,
-          "fixture_ms": 3.581,
-          "first_ms": 83.773
-        },
-        "history": {
-          "turns": 12,
-          "bytes_per_turn": 8214,
-          "wall_ms": 351.589,
-          "cpu_ms": 459.717,
-          "fixture_ms": 12.304
-        },
-        "after_history": {
-          "request_ms": 10.759,
-          "last_ms": 25.609,
-          "cpu_ms": 16.258,
-          "fixture_ms": 1.696,
-          "first_ms": 25.325
-        },
-        "history_mib": 174.6,
-        "reopen_ms": 475.7,
-        "typing": {
-          "cpu_ms": 978.581,
-          "wall_ms": 3250.861,
-          "key_p95_ms": 5.431,
-          "keys": 60,
-          "streamed_chunks": 130
-        },
-        "parallel": {
-          "before_mib": 632.5,
-          "cpu_ms": 8465.343,
-          "wall_ms": 3365.343,
-          "samples": 24,
-          "peak_sampled_mib": 819.6,
-          "settled_mib": 821.1
-        },
-        "auxiliary_requests": 0
-      },
-      {
-        "first": {
-          "request_ms": 71.53,
-          "last_ms": 102.494,
-          "cpu_ms": 235.087,
-          "fixture_ms": 0.629,
-          "first_ms": 102.336
-        },
-        "stream": {
-          "bytes": 32790,
-          "request_ms": 14.413,
-          "last_ms": 67.36,
-          "cpu_ms": 142.427,
-          "fixture_ms": 0.228
-        },
-        "tools": {
-          "reads": 3,
-          "request_ms": 13.75,
-          "last_ms": 88.073,
-          "cpu_ms": 171.469,
-          "fixture_ms": 4.171,
-          "first_ms": 87.816
-        },
-        "history": {
-          "turns": 12,
-          "bytes_per_turn": 8214,
-          "wall_ms": 389.505,
-          "cpu_ms": 497.8,
-          "fixture_ms": 12.36
-        },
-        "after_history": {
-          "request_ms": 11.448,
-          "last_ms": 25.99,
-          "cpu_ms": 20.674,
+          "request_ms": 5.597,
+          "last_ms": 52.133,
+          "cpu_ms": 101.873,
+          "instructions": 423722638,
           "fixture_ms": 1.767,
-          "first_ms": 25.719
+          "first_ms": 51.949
         },
-        "history_mib": 175.3,
-        "reopen_ms": 455.13,
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 229.523,
+          "cpu_ms": 184.663,
+          "instructions": 822660766,
+          "fixture_ms": 4.14
+        },
+        "after_history": {
+          "request_ms": 3.969,
+          "last_ms": 19.651,
+          "cpu_ms": 7.022,
+          "instructions": 23529024,
+          "fixture_ms": 0.571,
+          "first_ms": 19.443
+        },
+        "history_mib": 129.3,
+        "reopen_ms": 407.617,
         "typing": {
-          "cpu_ms": 981.844,
-          "wall_ms": 3254.482,
-          "key_p95_ms": 5.766,
+          "cpu_ms": 346.486,
+          "instructions": 1354097847,
+          "wall_ms": 3117.602,
+          "key_p95_ms": 1.84,
           "keys": 60,
-          "streamed_chunks": 130
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 632.7,
-          "cpu_ms": 8749.3,
-          "wall_ms": 3369.591,
-          "samples": 24,
-          "peak_sampled_mib": 816.3,
-          "settled_mib": 816.8
+          "before_mib": 607.8,
+          "cpu_ms": 3192.124,
+          "instructions": 13886552257,
+          "wall_ms": 3416.531,
+          "samples": 28,
+          "peak_sampled_mib": 677.5,
+          "settled_mib": 679.6
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 81.363,
-          "last_ms": 106.159,
-          "cpu_ms": 142.86,
-          "fixture_ms": 0.588,
-          "first_ms": 105.921
+          "request_ms": 52.184,
+          "last_ms": 83.218,
+          "cpu_ms": 130.264,
+          "instructions": 620197146,
+          "fixture_ms": 0.223,
+          "first_ms": 83.043
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 13.56,
-          "last_ms": 82.266,
-          "cpu_ms": 157.811,
-          "fixture_ms": 0.232
+          "request_ms": 5.843,
+          "last_ms": 39.077,
+          "cpu_ms": 72.257,
+          "instructions": 309126963,
+          "fixture_ms": 0.087
         },
         "tools": {
           "reads": 3,
-          "request_ms": 13.433,
-          "last_ms": 96.216,
-          "cpu_ms": 168.225,
-          "fixture_ms": 3.41,
-          "first_ms": 95.877
+          "request_ms": 5.059,
+          "last_ms": 51.645,
+          "cpu_ms": 87.212,
+          "instructions": 352315449,
+          "fixture_ms": 1.49,
+          "first_ms": 51.443
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 351.576,
-          "cpu_ms": 460.485,
-          "fixture_ms": 12.656
+          "wall_ms": 228.582,
+          "cpu_ms": 185.512,
+          "instructions": 819643304,
+          "fixture_ms": 4.173
         },
         "after_history": {
-          "request_ms": 10.641,
-          "last_ms": 26.058,
-          "cpu_ms": 16.619,
-          "fixture_ms": 1.697,
-          "first_ms": 25.792
+          "request_ms": 3.877,
+          "last_ms": 20.465,
+          "cpu_ms": 6.747,
+          "instructions": 23636623,
+          "fixture_ms": 0.57,
+          "first_ms": 20.283
         },
-        "history_mib": 173.1,
-        "reopen_ms": 469.612,
+        "history_mib": 132.9,
+        "reopen_ms": 405.668,
         "typing": {
-          "cpu_ms": 978.913,
-          "wall_ms": 3255.259,
-          "key_p95_ms": 5.277,
+          "cpu_ms": 373.972,
+          "instructions": 1666933397,
+          "wall_ms": 3121.394,
+          "key_p95_ms": 1.85,
           "keys": 60,
-          "streamed_chunks": 130
+          "streamed_chunks": 125
         },
         "parallel": {
-          "before_mib": 629.7,
-          "cpu_ms": 8952.545,
-          "wall_ms": 3392.024,
-          "samples": 24,
-          "peak_sampled_mib": 828.3,
-          "settled_mib": 829.8
+          "before_mib": 605.8,
+          "cpu_ms": 3254.627,
+          "instructions": 14105263363,
+          "wall_ms": 3394.911,
+          "samples": 28,
+          "peak_sampled_mib": 681.8,
+          "settled_mib": 683.5
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 52.765,
+          "last_ms": 82.763,
+          "cpu_ms": 129.967,
+          "instructions": 615742521,
+          "fixture_ms": 0.236,
+          "first_ms": 82.588
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 5.765,
+          "last_ms": 38.808,
+          "cpu_ms": 70.34,
+          "instructions": 309272005,
+          "fixture_ms": 0.087
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.968,
+          "last_ms": 53.266,
+          "cpu_ms": 88.297,
+          "instructions": 352917400,
+          "fixture_ms": 1.568,
+          "first_ms": 53.065
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 227.666,
+          "cpu_ms": 184.137,
+          "instructions": 819582543,
+          "fixture_ms": 4.149
+        },
+        "after_history": {
+          "request_ms": 4.088,
+          "last_ms": 20.729,
+          "cpu_ms": 6.57,
+          "instructions": 22416303,
+          "fixture_ms": 0.565,
+          "first_ms": 20.553
+        },
+        "history_mib": 125.3,
+        "reopen_ms": 407.73,
+        "typing": {
+          "cpu_ms": 376.245,
+          "instructions": 1685500379,
+          "wall_ms": 3120.42,
+          "key_p95_ms": 1.937,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 601.5,
+          "cpu_ms": 3265.344,
+          "instructions": 14113766194,
+          "wall_ms": 3414.203,
+          "samples": 28,
+          "peak_sampled_mib": 662.9,
+          "settled_mib": 673.6
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 68.063,
+          "last_ms": 97.443,
+          "cpu_ms": 138.749,
+          "instructions": 659318819,
+          "fixture_ms": 0.231,
+          "first_ms": 97.268
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 5.948,
+          "last_ms": 39.957,
+          "cpu_ms": 72.416,
+          "instructions": 310891969,
+          "fixture_ms": 0.088
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 5.142,
+          "last_ms": 52.712,
+          "cpu_ms": 86.978,
+          "instructions": 351445195,
+          "fixture_ms": 1.502,
+          "first_ms": 52.513
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 229.553,
+          "cpu_ms": 183.493,
+          "instructions": 813214979,
+          "fixture_ms": 4.131
+        },
+        "after_history": {
+          "request_ms": 4.008,
+          "last_ms": 20.267,
+          "cpu_ms": 6.98,
+          "instructions": 23511370,
+          "fixture_ms": 0.639,
+          "first_ms": 20.062
+        },
+        "history_mib": 132.0,
+        "reopen_ms": 411.049,
+        "typing": {
+          "cpu_ms": 373.568,
+          "instructions": 1672954377,
+          "wall_ms": 3120.949,
+          "key_p95_ms": 2.377,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 603.5,
+          "cpu_ms": 3178.105,
+          "instructions": 13435714812,
+          "wall_ms": 3411.243,
+          "samples": 28,
+          "peak_sampled_mib": 675.2,
+          "settled_mib": 676.6
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 67.554,
+          "last_ms": 83.909,
+          "cpu_ms": 130.739,
+          "instructions": 621184667,
+          "fixture_ms": 0.252,
+          "first_ms": 83.735
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 5.935,
+          "last_ms": 39.358,
+          "cpu_ms": 71.361,
+          "instructions": 306646433,
+          "fixture_ms": 0.084
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 5.323,
+          "last_ms": 52.48,
+          "cpu_ms": 86.951,
+          "instructions": 344578564,
+          "fixture_ms": 1.724,
+          "first_ms": 52.281
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 225.696,
+          "cpu_ms": 184.534,
+          "instructions": 788969882,
+          "fixture_ms": 4.234
+        },
+        "after_history": {
+          "request_ms": 3.972,
+          "last_ms": 19.379,
+          "cpu_ms": 6.689,
+          "instructions": 20278232,
+          "fixture_ms": 0.567,
+          "first_ms": 19.199
+        },
+        "history_mib": 134.6,
+        "reopen_ms": 418.379,
+        "typing": {
+          "cpu_ms": 349.571,
+          "instructions": 1356270088,
+          "wall_ms": 3120.356,
+          "key_p95_ms": 2.299,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 598.0,
+          "cpu_ms": 3193.838,
+          "instructions": 13360043363,
+          "wall_ms": 3387.451,
+          "samples": 28,
+          "peak_sampled_mib": 678.6,
+          "settled_mib": 680.3
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 54.82,
+          "last_ms": 85.757,
+          "cpu_ms": 133.623,
+          "instructions": 619706220,
+          "fixture_ms": 0.274,
+          "first_ms": 85.581
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 6.072,
+          "last_ms": 49.75,
+          "cpu_ms": 74.107,
+          "instructions": 331117412,
+          "fixture_ms": 0.091
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 5.362,
+          "last_ms": 52.965,
+          "cpu_ms": 102.381,
+          "instructions": 423996724,
+          "fixture_ms": 1.673,
+          "first_ms": 52.764
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 228.694,
+          "cpu_ms": 183.338,
+          "instructions": 822064159,
+          "fixture_ms": 4.232
+        },
+        "after_history": {
+          "request_ms": 3.787,
+          "last_ms": 20.327,
+          "cpu_ms": 6.675,
+          "instructions": 23537269,
+          "fixture_ms": 0.564,
+          "first_ms": 20.146
+        },
+        "history_mib": 123.8,
+        "reopen_ms": 406.663,
+        "typing": {
+          "cpu_ms": 375.07,
+          "instructions": 1682949921,
+          "wall_ms": 3119.144,
+          "key_p95_ms": 1.907,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 600.8,
+          "cpu_ms": 3195.313,
+          "instructions": 13605890054,
+          "wall_ms": 3421.669,
+          "samples": 28,
+          "peak_sampled_mib": 690.8,
+          "settled_mib": 687.8
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 52.981,
+          "last_ms": 83.031,
+          "cpu_ms": 130.022,
+          "instructions": 615198873,
+          "fixture_ms": 0.239,
+          "first_ms": 82.843
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 6.37,
+          "last_ms": 50.251,
+          "cpu_ms": 76.451,
+          "instructions": 330335553,
+          "fixture_ms": 0.087
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 5.337,
+          "last_ms": 53.589,
+          "cpu_ms": 104.193,
+          "instructions": 424211513,
+          "fixture_ms": 1.509,
+          "first_ms": 53.398
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 232.043,
+          "cpu_ms": 184.209,
+          "instructions": 818774016,
+          "fixture_ms": 4.31
+        },
+        "after_history": {
+          "request_ms": 4.012,
+          "last_ms": 19.743,
+          "cpu_ms": 7.157,
+          "instructions": 23522337,
+          "fixture_ms": 0.564,
+          "first_ms": 19.538
+        },
+        "history_mib": 125.9,
+        "reopen_ms": 409.262,
+        "typing": {
+          "cpu_ms": 347.562,
+          "instructions": 1352397469,
+          "wall_ms": 3118.983,
+          "key_p95_ms": 1.864,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 600.3,
+          "cpu_ms": 3259.725,
+          "instructions": 14182381339,
+          "wall_ms": 3409.654,
+          "samples": 28,
+          "peak_sampled_mib": 668.6,
+          "settled_mib": 670.0
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 53.05,
+          "last_ms": 83.374,
+          "cpu_ms": 129.907,
+          "instructions": 613699413,
+          "fixture_ms": 0.236,
+          "first_ms": 83.201
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 5.85,
+          "last_ms": 50.459,
+          "cpu_ms": 75.444,
+          "instructions": 332311145,
+          "fixture_ms": 0.085
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 5.266,
+          "last_ms": 52.613,
+          "cpu_ms": 104.225,
+          "instructions": 423324374,
+          "fixture_ms": 1.736,
+          "first_ms": 52.426
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 227.41,
+          "cpu_ms": 184.873,
+          "instructions": 825290971,
+          "fixture_ms": 4.214
+        },
+        "after_history": {
+          "request_ms": 4.008,
+          "last_ms": 20.676,
+          "cpu_ms": 7.001,
+          "instructions": 23704265,
+          "fixture_ms": 0.578,
+          "first_ms": 20.472
+        },
+        "history_mib": 125.3,
+        "reopen_ms": 403.58,
+        "typing": {
+          "cpu_ms": 371.286,
+          "instructions": 1670254153,
+          "wall_ms": 3118.191,
+          "key_p95_ms": 1.9,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 599.3,
+          "cpu_ms": 3355.964,
+          "instructions": 12839768749,
+          "wall_ms": 3438.537,
+          "samples": 27,
+          "peak_sampled_mib": 693.2,
+          "settled_mib": 676.2
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 51.531,
+          "last_ms": 87.346,
+          "cpu_ms": 95.187,
+          "instructions": 442947757,
+          "fixture_ms": 0.207,
+          "first_ms": 87.122
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 6.851,
+          "last_ms": 41.237,
+          "cpu_ms": 74.137,
+          "instructions": 316201162,
+          "fixture_ms": 0.086
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 4.991,
+          "last_ms": 50.525,
+          "cpu_ms": 86.474,
+          "instructions": 351876624,
+          "fixture_ms": 1.575,
+          "first_ms": 50.326
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 229.462,
+          "cpu_ms": 184.419,
+          "instructions": 818456618,
+          "fixture_ms": 4.248
+        },
+        "after_history": {
+          "request_ms": 3.839,
+          "last_ms": 20.271,
+          "cpu_ms": 6.623,
+          "instructions": 23200903,
+          "fixture_ms": 0.642,
+          "first_ms": 20.093
+        },
+        "history_mib": 125.6,
+        "reopen_ms": 403.391,
+        "typing": {
+          "cpu_ms": 370.154,
+          "instructions": 1673471204,
+          "wall_ms": 3119.617,
+          "key_p95_ms": 1.877,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 607.5,
+          "cpu_ms": 3188.318,
+          "instructions": 13634132618,
+          "wall_ms": 3413.634,
+          "samples": 28,
+          "peak_sampled_mib": 683.3,
+          "settled_mib": 685.0
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 52.008,
+          "last_ms": 87.823,
+          "cpu_ms": 92.828,
+          "instructions": 432173636,
+          "fixture_ms": 0.217,
+          "first_ms": 87.65
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 6.882,
+          "last_ms": 43.32,
+          "cpu_ms": 74.733,
+          "instructions": 315750940,
+          "fixture_ms": 0.087
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 5.285,
+          "last_ms": 52.216,
+          "cpu_ms": 89.111,
+          "instructions": 352099506,
+          "fixture_ms": 1.489,
+          "first_ms": 52.019
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 227.381,
+          "cpu_ms": 193.428,
+          "instructions": 834449673,
+          "fixture_ms": 4.196
+        },
+        "after_history": {
+          "request_ms": 4.076,
+          "last_ms": 20.56,
+          "cpu_ms": 6.132,
+          "instructions": 21649375,
+          "fixture_ms": 0.577,
+          "first_ms": 20.381
+        },
+        "history_mib": 123.6,
+        "reopen_ms": 411.409,
+        "typing": {
+          "cpu_ms": 306.237,
+          "instructions": 1125678913,
+          "wall_ms": 3118.301,
+          "key_p95_ms": 1.862,
+          "keys": 60,
+          "streamed_chunks": 125
+        },
+        "parallel": {
+          "before_mib": 608.7,
+          "cpu_ms": 3269.895,
+          "instructions": 14107479144,
+          "wall_ms": 3418.753,
+          "samples": 28,
+          "peak_sampled_mib": 690.2,
+          "settled_mib": 692.0
         },
         "auxiliary_requests": 0
       }
@@ -693,169 +2543,631 @@
     "opencode": [
       {
         "first": {
-          "request_ms": 145.485,
-          "last_ms": 249.995,
-          "cpu_ms": 728.54,
-          "fixture_ms": 0.85,
-          "first_ms": 249.753
+          "request_ms": 108.897,
+          "last_ms": 167.492,
+          "cpu_ms": 362.423,
+          "instructions": 1098223064,
+          "fixture_ms": 0.404,
+          "first_ms": 167.19
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 76.528,
-          "last_ms": 211.923,
-          "cpu_ms": 626.518,
-          "fixture_ms": 0.175
+          "request_ms": 45.848,
+          "last_ms": 170.803,
+          "cpu_ms": 380.162,
+          "instructions": 1278135159,
+          "fixture_ms": 0.205
         },
         "tools": {
           "reads": 3,
-          "request_ms": 72.707,
-          "last_ms": 328.059,
-          "cpu_ms": 778.142,
-          "fixture_ms": 4.222,
-          "first_ms": 327.581
+          "request_ms": 44.57,
+          "last_ms": 182.636,
+          "cpu_ms": 419.161,
+          "instructions": 1288291735,
+          "fixture_ms": 2.415,
+          "first_ms": 182.348
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 2083.895,
-          "cpu_ms": 4948.647,
-          "fixture_ms": 13.253
+          "wall_ms": 1405.891,
+          "cpu_ms": 2767.573,
+          "instructions": 9904625940,
+          "fixture_ms": 7.742
         },
         "after_history": {
-          "request_ms": 83.673,
-          "last_ms": 157.873,
-          "cpu_ms": 248.146,
-          "fixture_ms": 1.628,
-          "first_ms": 157.272
+          "request_ms": 57.836,
+          "last_ms": 126.653,
+          "cpu_ms": 179.357,
+          "instructions": 680202282,
+          "fixture_ms": 0.858,
+          "first_ms": 126.366
         },
-        "history_mib": 546.0,
-        "reopen_ms": 488.711,
+        "history_mib": 556.8,
+        "reopen_ms": 414.775,
         "typing": {
-          "cpu_ms": 2113.691,
-          "wall_ms": 3794.944,
-          "key_p95_ms": 19.647,
+          "cpu_ms": 874.698,
+          "instructions": 2750018111,
+          "wall_ms": 3522.194,
+          "key_p95_ms": 17.451,
           "keys": 60,
-          "streamed_chunks": 152
+          "streamed_chunks": 141
         },
         "parallel": {
-          "before_mib": 1080.9,
-          "cpu_ms": 17674.762,
-          "wall_ms": 3989.551,
-          "samples": 21,
-          "peak_sampled_mib": 1499.2,
-          "settled_mib": 1391.8
+          "before_mib": 1092.8,
+          "cpu_ms": 11828.452,
+          "instructions": 34984895000,
+          "wall_ms": 4479.443,
+          "samples": 23,
+          "peak_sampled_mib": 1577.0,
+          "settled_mib": 1418.1
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 146.591,
-          "last_ms": 244.285,
-          "cpu_ms": 717.981,
-          "fixture_ms": 0.899,
-          "first_ms": 243.692
+          "request_ms": 105.473,
+          "last_ms": 165.498,
+          "cpu_ms": 355.737,
+          "instructions": 1081981747,
+          "fixture_ms": 0.377,
+          "first_ms": 165.193
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 78.654,
-          "last_ms": 219.186,
-          "cpu_ms": 656.992,
-          "fixture_ms": 0.489
+          "request_ms": 45.634,
+          "last_ms": 173.368,
+          "cpu_ms": 403.456,
+          "instructions": 1406498885,
+          "fixture_ms": 0.233
         },
         "tools": {
           "reads": 3,
-          "request_ms": 80.6,
-          "last_ms": 293.0,
-          "cpu_ms": 704.634,
-          "fixture_ms": 5.148,
-          "first_ms": 292.725
+          "request_ms": 43.818,
+          "last_ms": 183.757,
+          "cpu_ms": 421.605,
+          "instructions": 1282139805,
+          "fixture_ms": 2.373,
+          "first_ms": 183.466
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 1978.22,
-          "cpu_ms": 4624.8,
-          "fixture_ms": 12.532
+          "wall_ms": 1434.698,
+          "cpu_ms": 2922.538,
+          "instructions": 10331720112,
+          "fixture_ms": 7.507
         },
         "after_history": {
-          "request_ms": 81.165,
-          "last_ms": 178.369,
-          "cpu_ms": 385.512,
-          "fixture_ms": 0.834,
-          "first_ms": 177.84
+          "request_ms": 47.848,
+          "last_ms": 122.326,
+          "cpu_ms": 173.585,
+          "instructions": 632840323,
+          "fixture_ms": 0.912,
+          "first_ms": 122.039
         },
-        "history_mib": 561.2,
-        "reopen_ms": 543.916,
+        "history_mib": 557.6,
+        "reopen_ms": 411.202,
         "typing": {
-          "cpu_ms": 2143.835,
-          "wall_ms": 3768.872,
-          "key_p95_ms": 18.258,
+          "cpu_ms": 862.89,
+          "instructions": 2667477875,
+          "wall_ms": 3526.991,
+          "key_p95_ms": 16.155,
           "keys": 60,
-          "streamed_chunks": 151
+          "streamed_chunks": 141
         },
         "parallel": {
-          "before_mib": 1076.4,
-          "cpu_ms": 18024.321,
-          "wall_ms": 4077.92,
-          "samples": 21,
-          "peak_sampled_mib": 1479.8,
-          "settled_mib": 1392.2
+          "before_mib": 1094.3,
+          "cpu_ms": 11662.226,
+          "instructions": 34581416803,
+          "wall_ms": 4403.884,
+          "samples": 22,
+          "peak_sampled_mib": 1577.0,
+          "settled_mib": 1409.0
         },
         "auxiliary_requests": 0
       },
       {
         "first": {
-          "request_ms": 135.11,
-          "last_ms": 215.409,
-          "cpu_ms": 674.151,
-          "fixture_ms": 0.88,
-          "first_ms": 214.758
+          "request_ms": 104.044,
+          "last_ms": 169.314,
+          "cpu_ms": 353.499,
+          "instructions": 1066833333,
+          "fixture_ms": 0.355,
+          "first_ms": 169.024
         },
         "stream": {
           "bytes": 32790,
-          "request_ms": 96.471,
-          "last_ms": 237.987,
-          "cpu_ms": 699.258,
-          "fixture_ms": 0.497
+          "request_ms": 44.603,
+          "last_ms": 171.925,
+          "cpu_ms": 406.716,
+          "instructions": 1431265185,
+          "fixture_ms": 0.202
         },
         "tools": {
           "reads": 3,
-          "request_ms": 81.144,
-          "last_ms": 283.194,
-          "cpu_ms": 689.911,
-          "fixture_ms": 4.096,
-          "first_ms": 282.615
+          "request_ms": 44.684,
+          "last_ms": 187.032,
+          "cpu_ms": 450.326,
+          "instructions": 1400561973,
+          "fixture_ms": 2.383,
+          "first_ms": 186.736
         },
         "history": {
           "turns": 12,
           "bytes_per_turn": 8214,
-          "wall_ms": 1931.599,
-          "cpu_ms": 4551.5,
-          "fixture_ms": 11.918
+          "wall_ms": 1409.093,
+          "cpu_ms": 2838.376,
+          "instructions": 10080153142,
+          "fixture_ms": 7.433
         },
         "after_history": {
-          "request_ms": 81.408,
-          "last_ms": 167.131,
-          "cpu_ms": 333.625,
-          "fixture_ms": 2.421,
-          "first_ms": 166.513
+          "request_ms": 50.214,
+          "last_ms": 117.883,
+          "cpu_ms": 184.262,
+          "instructions": 704964747,
+          "fixture_ms": 1.007,
+          "first_ms": 117.502
         },
-        "history_mib": 564.8,
-        "reopen_ms": 529.852,
+        "history_mib": 564.3,
+        "reopen_ms": 394.659,
         "typing": {
-          "cpu_ms": 2154.08,
-          "wall_ms": 3781.696,
-          "key_p95_ms": 20.752,
+          "cpu_ms": 858.987,
+          "instructions": 2699608240,
+          "wall_ms": 3474.664,
+          "key_p95_ms": 17.463,
           "keys": 60,
-          "streamed_chunks": 151
+          "streamed_chunks": 139
         },
         "parallel": {
-          "before_mib": 1079.6,
-          "cpu_ms": 17826.422,
-          "wall_ms": 3989.066,
+          "before_mib": 1092.2,
+          "cpu_ms": 11818.507,
+          "instructions": 34677048226,
+          "wall_ms": 4393.447,
+          "samples": 23,
+          "peak_sampled_mib": 1590.9,
+          "settled_mib": 1413.1
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 104.706,
+          "last_ms": 164.595,
+          "cpu_ms": 352.165,
+          "instructions": 1065262102,
+          "fixture_ms": 0.396,
+          "first_ms": 164.332
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 45.928,
+          "last_ms": 173.546,
+          "cpu_ms": 377.397,
+          "instructions": 1291887853,
+          "fixture_ms": 0.209
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 45.595,
+          "last_ms": 185.362,
+          "cpu_ms": 450.737,
+          "instructions": 1421821571,
+          "fixture_ms": 2.511,
+          "first_ms": 185.072
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1479.799,
+          "cpu_ms": 2910.932,
+          "instructions": 10424081542,
+          "fixture_ms": 7.428
+        },
+        "after_history": {
+          "request_ms": 46.806,
+          "last_ms": 133.987,
+          "cpu_ms": 203.616,
+          "instructions": 682597738,
+          "fixture_ms": 0.917,
+          "first_ms": 133.655
+        },
+        "history_mib": 597.5,
+        "reopen_ms": 406.821,
+        "typing": {
+          "cpu_ms": 864.432,
+          "instructions": 2700492464,
+          "wall_ms": 3500.169,
+          "key_p95_ms": 16.252,
+          "keys": 60,
+          "streamed_chunks": 140
+        },
+        "parallel": {
+          "before_mib": 1092.9,
+          "cpu_ms": 12362.306,
+          "instructions": 36046114974,
+          "wall_ms": 4508.447,
           "samples": 21,
-          "peak_sampled_mib": 1583.3,
-          "settled_mib": 1408.7
+          "peak_sampled_mib": 1616.5,
+          "settled_mib": 1411.5
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 104.341,
+          "last_ms": 163.968,
+          "cpu_ms": 349.703,
+          "instructions": 1076828483,
+          "fixture_ms": 0.397,
+          "first_ms": 163.658
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 44.601,
+          "last_ms": 171.505,
+          "cpu_ms": 407.674,
+          "instructions": 1432682236,
+          "fixture_ms": 0.202
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 44.461,
+          "last_ms": 182.281,
+          "cpu_ms": 428.341,
+          "instructions": 1367582574,
+          "fixture_ms": 2.673,
+          "first_ms": 182.008
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1418.111,
+          "cpu_ms": 2851.93,
+          "instructions": 10114589752,
+          "fixture_ms": 7.204
+        },
+        "after_history": {
+          "request_ms": 48.451,
+          "last_ms": 115.799,
+          "cpu_ms": 180.311,
+          "instructions": 676192449,
+          "fixture_ms": 0.909,
+          "first_ms": 115.512
+        },
+        "history_mib": 580.2,
+        "reopen_ms": 403.908,
+        "typing": {
+          "cpu_ms": 893.664,
+          "instructions": 2801162111,
+          "wall_ms": 3506.146,
+          "key_p95_ms": 16.595,
+          "keys": 60,
+          "streamed_chunks": 140
+        },
+        "parallel": {
+          "before_mib": 1092.7,
+          "cpu_ms": 12841.377,
+          "instructions": 38056284514,
+          "wall_ms": 4577.365,
+          "samples": 23,
+          "peak_sampled_mib": 1591.2,
+          "settled_mib": 1413.3
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 104.22,
+          "last_ms": 162.728,
+          "cpu_ms": 356.367,
+          "instructions": 1097394192,
+          "fixture_ms": 0.417,
+          "first_ms": 162.436
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 45.369,
+          "last_ms": 169.691,
+          "cpu_ms": 373.019,
+          "instructions": 1262328923,
+          "fixture_ms": 0.173
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 43.121,
+          "last_ms": 185.951,
+          "cpu_ms": 435.466,
+          "instructions": 1303414554,
+          "fixture_ms": 2.452,
+          "first_ms": 185.703
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1487.625,
+          "cpu_ms": 2876.171,
+          "instructions": 10274694636,
+          "fixture_ms": 7.548
+        },
+        "after_history": {
+          "request_ms": 49.788,
+          "last_ms": 103.598,
+          "cpu_ms": 152.134,
+          "instructions": 504157739,
+          "fixture_ms": 1.07,
+          "first_ms": 103.349
+        },
+        "history_mib": 557.1,
+        "reopen_ms": 412.874,
+        "typing": {
+          "cpu_ms": 959.316,
+          "instructions": 3050295646,
+          "wall_ms": 3537.552,
+          "key_p95_ms": 16.498,
+          "keys": 60,
+          "streamed_chunks": 141
+        },
+        "parallel": {
+          "before_mib": 1092.3,
+          "cpu_ms": 11459.462,
+          "instructions": 33954056539,
+          "wall_ms": 4381.856,
+          "samples": 22,
+          "peak_sampled_mib": 1589.1,
+          "settled_mib": 1400.2
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 105.058,
+          "last_ms": 163.435,
+          "cpu_ms": 347.297,
+          "instructions": 1043989720,
+          "fixture_ms": 0.363,
+          "first_ms": 163.134
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 45.403,
+          "last_ms": 173.081,
+          "cpu_ms": 410.99,
+          "instructions": 1416188532,
+          "fixture_ms": 0.234
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 44.582,
+          "last_ms": 184.637,
+          "cpu_ms": 412.658,
+          "instructions": 1250590626,
+          "fixture_ms": 2.725,
+          "first_ms": 184.351
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1447.82,
+          "cpu_ms": 2848.272,
+          "instructions": 10157613019,
+          "fixture_ms": 7.31
+        },
+        "after_history": {
+          "request_ms": 50.007,
+          "last_ms": 117.661,
+          "cpu_ms": 158.604,
+          "instructions": 575041874,
+          "fixture_ms": 0.914,
+          "first_ms": 117.371
+        },
+        "history_mib": 559.9,
+        "reopen_ms": 393.722,
+        "typing": {
+          "cpu_ms": 850.611,
+          "instructions": 2654019635,
+          "wall_ms": 3506.863,
+          "key_p95_ms": 17.432,
+          "keys": 60,
+          "streamed_chunks": 140
+        },
+        "parallel": {
+          "before_mib": 1089.6,
+          "cpu_ms": 11486.099,
+          "instructions": 34199400421,
+          "wall_ms": 4455.496,
+          "samples": 22,
+          "peak_sampled_mib": 1585.3,
+          "settled_mib": 1421.5
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 106.392,
+          "last_ms": 165.224,
+          "cpu_ms": 348.819,
+          "instructions": 1043286547,
+          "fixture_ms": 0.522,
+          "first_ms": 164.921
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 45.749,
+          "last_ms": 176.678,
+          "cpu_ms": 409.745,
+          "instructions": 1418157730,
+          "fixture_ms": 0.201
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 44.976,
+          "last_ms": 185.027,
+          "cpu_ms": 425.294,
+          "instructions": 1321495274,
+          "fixture_ms": 2.496,
+          "first_ms": 184.743
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1448.207,
+          "cpu_ms": 2855.044,
+          "instructions": 10134281806,
+          "fixture_ms": 7.476
+        },
+        "after_history": {
+          "request_ms": 47.332,
+          "last_ms": 122.52,
+          "cpu_ms": 188.759,
+          "instructions": 707564224,
+          "fixture_ms": 0.912,
+          "first_ms": 122.235
+        },
+        "history_mib": 584.1,
+        "reopen_ms": 417.593,
+        "typing": {
+          "cpu_ms": 858.042,
+          "instructions": 2665332870,
+          "wall_ms": 3500.705,
+          "key_p95_ms": 15.948,
+          "keys": 60,
+          "streamed_chunks": 140
+        },
+        "parallel": {
+          "before_mib": 1091.2,
+          "cpu_ms": 8844.725,
+          "instructions": 25883803265,
+          "wall_ms": 4383.455,
+          "samples": 23,
+          "peak_sampled_mib": 1596.4,
+          "settled_mib": 1400.0
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 103.83,
+          "last_ms": 162.946,
+          "cpu_ms": 351.562,
+          "instructions": 1075959171,
+          "fixture_ms": 0.347,
+          "first_ms": 162.63
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 44.785,
+          "last_ms": 175.895,
+          "cpu_ms": 385.45,
+          "instructions": 1308252749,
+          "fixture_ms": 0.196
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 50.336,
+          "last_ms": 192.327,
+          "cpu_ms": 460.074,
+          "instructions": 1401732252,
+          "fixture_ms": 3.211,
+          "first_ms": 192.077
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1452.872,
+          "cpu_ms": 2980.83,
+          "instructions": 10594451257,
+          "fixture_ms": 7.623
+        },
+        "after_history": {
+          "request_ms": 49.145,
+          "last_ms": 126.054,
+          "cpu_ms": 207.04,
+          "instructions": 767159594,
+          "fixture_ms": 0.919,
+          "first_ms": 125.756
+        },
+        "history_mib": 560.3,
+        "reopen_ms": 416.813,
+        "typing": {
+          "cpu_ms": 857.632,
+          "instructions": 2639223590,
+          "wall_ms": 3498.557,
+          "key_p95_ms": 16.166,
+          "keys": 60,
+          "streamed_chunks": 140
+        },
+        "parallel": {
+          "before_mib": 1092.3,
+          "cpu_ms": 12045.199,
+          "instructions": 35105315711,
+          "wall_ms": 4588.387,
+          "samples": 24,
+          "peak_sampled_mib": 1604.6,
+          "settled_mib": 1410.3
+        },
+        "auxiliary_requests": 0
+      },
+      {
+        "first": {
+          "request_ms": 103.641,
+          "last_ms": 169.723,
+          "cpu_ms": 361.516,
+          "instructions": 1100486787,
+          "fixture_ms": 0.367,
+          "first_ms": 169.42
+        },
+        "stream": {
+          "bytes": 32790,
+          "request_ms": 45.763,
+          "last_ms": 174.123,
+          "cpu_ms": 376.397,
+          "instructions": 1253841075,
+          "fixture_ms": 0.219
+        },
+        "tools": {
+          "reads": 3,
+          "request_ms": 45.277,
+          "last_ms": 184.304,
+          "cpu_ms": 414.027,
+          "instructions": 1265645635,
+          "fixture_ms": 2.489,
+          "first_ms": 184.01
+        },
+        "history": {
+          "turns": 12,
+          "bytes_per_turn": 8214,
+          "wall_ms": 1434.52,
+          "cpu_ms": 2774.032,
+          "instructions": 9886431763,
+          "fixture_ms": 7.81
+        },
+        "after_history": {
+          "request_ms": 48.093,
+          "last_ms": 114.89,
+          "cpu_ms": 162.117,
+          "instructions": 596430447,
+          "fixture_ms": 0.905,
+          "first_ms": 114.598
+        },
+        "history_mib": 582.0,
+        "reopen_ms": 405.971,
+        "typing": {
+          "cpu_ms": 846.252,
+          "instructions": 2584288283,
+          "wall_ms": 3529.425,
+          "key_p95_ms": 16.974,
+          "keys": 60,
+          "streamed_chunks": 141
+        },
+        "parallel": {
+          "before_mib": 1091.8,
+          "cpu_ms": 11576.281,
+          "instructions": 34376258631,
+          "wall_ms": 4456.162,
+          "samples": 22,
+          "peak_sampled_mib": 1568.8,
+          "settled_mib": 1398.8
         },
         "auxiliary_requests": 0
       }

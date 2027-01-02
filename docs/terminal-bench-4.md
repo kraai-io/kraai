@@ -27,9 +27,13 @@ Means per trial:
 Kraai costs 19% less per trial and is cheaper on 46 of the 50 tasks. Output is
 most of the difference, $0.55 of the $0.80.
 
-The gap in pass rate is within the margin of error. Resampling the 50 tasks
-puts Kraai between 1.6 points behind and 7.6 points ahead, 95% of the time. The
-same method puts the cost saving between 16% and 23%.
+The margins in the README chart cover repeating these 50 tasks. By that
+measure Kraai costs 15.5% to 22.8% less per trial, and the gaps in pass rate and
+cached input are ties.
+
+The choice of tasks matters too. Resampling the 50 tasks puts Kraai's pass rate
+between 1.6 points behind and 7.6 points ahead, 95% of the time. The same method
+puts the cost saving between 16% and 23%.
 
 | Task | Kraai passed | Kraai cost | Codex passed | Codex cost |
 |---|---|---|---|---|
@@ -106,5 +110,5 @@ The benchmark has 66 tasks. These 16 are not in any number above:
 
 ## Data
 
-[`terminal-bench-4.json`](terminal-bench-4.json) has each Kraai trial's result,
-tokens and estimated cost, and Codex's per-task means.
+[`terminal-bench-4.json`](terminal-bench-4.json) has each trial's result, tokens
+and estimated cost, for Kraai and Codex.

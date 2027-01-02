@@ -1,6 +1,8 @@
 import json
 from itertools import count
 
+from fixture_tools import declared_tools
+
 
 type Frames = tuple[list[bytes], list[bytes], list[bytes]]
 type Tool = tuple[str, dict]
@@ -79,7 +81,7 @@ def _responses(request: dict, reply_id: str, chunks: list[str], tool: Tool | Non
         name, args = tool
         custom = any(
             spec.get("type") == "custom" and spec.get("name") == name
-            for spec in request.get("tools", [])
+            for spec in declared_tools(request)
         )
         field = "input" if custom else "arguments"
         item = {

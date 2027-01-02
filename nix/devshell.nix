@@ -38,10 +38,10 @@
       nativeBuildInputs =
         old.nativeBuildInputs
         ++ [
-          multiverse.versions.claude-code."2.1.345"
-          multiverse.fast.versions.codex."0.175.0"
-          multiverse.fast.versions.opencode."2.5.0"
-          multiverse.fast.versions.pi-coding-agent."1.10.0"
+          multiverse.versions.claude-code."2.1.358"
+          multiverse.fast.versions.codex."0.180.0"
+          multiverse.fast.versions.opencode."2.6.7"
+          multiverse.fast.versions.pi-coding-agent."1.12.0"
           config.packages.kraai-headless
           pkgs.git
           pkgs.tmux

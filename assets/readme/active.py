@@ -5,7 +5,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-from resources import AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, RUNS, environment, installations, pinned, sandbox, seed
+from busy_core import busy_core, check_running
+from progress import Progress, cpu_governor, measurement_key
+from resources import (
+    AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, SOURCES, environment, installations, pinned, sandbox, seed,
+)
+
+RUNS = 10
+ACTIVE_SOURCES = [
+    *SOURCES, "active.py", "active_session.py", "fixture_tools.py", "fixture_wire.py", "local_provider.py",
+]
 
 
 def trial(agent, program, tools):
@@ -33,25 +42,41 @@ def trial(agent, program, tools):
         return json.loads(result.stdout)
 
 
-def main():
+def main(check):
     agents = sys.argv[1:] or AGENTS
     if not set(agents) <= set(AGENTS):
         raise SystemExit(f"Expected names from {AGENTS}")
     programs, versions, tools = installations()
-    runs = {agent: [] for agent in agents}
-    for index in range(1 if sys.argv[1:] else RUNS):
+
+    def measure_round(label):
+        results = {}
         for agent in agents:
-            print(f"--- {agent}, run {index + 1}", flush=True)
-            result = trial(agent, programs[agent], tools)
-            print(json.dumps(result), flush=True)
-            runs[agent].append(result)
-    if not sys.argv[1:]:
+            print(f"--- {agent}, {label}", flush=True)
+            results[agent] = trial(agent, programs[agent], tools)
+            print(json.dumps(results[agent]), flush=True)
+        return results
+
+    if sys.argv[1:]:
+        measure_round("single run")
+    else:
+        governor = cpu_governor()
+        shared = [pinned("tmux"), pinned("bwrap"), *tools.values()]
+        keys = {agent: measurement_key(ACTIVE_SOURCES, [programs[agent], *shared], governor) for agent in agents}
+        rounds = Progress("active-resources", keys, governor, check)
+        if len(rounds.done) < RUNS:
+            measure_round("warm-up")
+        for index in range(len(rounds.done), RUNS):
+            rounds.add(measure_round(f"run {index + 1} of {RUNS}"))
+        runs = {agent: [results[agent] for results in rounds.done] for agent in agents}
         output = {
             "terminal": f"{COLUMNS}x{ROWS}", "terminals": PANES, "network": "loopback only",
-            "versions": versions, "runs": runs,
+            "instructions": "Linux inherited hardware counter, user space only",
+            "cpu_governor": governor, "versions": versions, "runs": runs,
         }
         (ROOT / "docs/active-resources.json").write_text(json.dumps(output, indent=2) + "\n")
+        rounds.clear()
 
 
 if __name__ == "__main__":
-    main()
+    with busy_core() as loop:
+        main(lambda: check_running(loop))

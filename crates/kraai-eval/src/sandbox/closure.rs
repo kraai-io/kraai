@@ -10,9 +10,7 @@ use object::elf::{DT_RPATH, DT_RUNPATH, FileHeader64};
 use object::read::ReadCache;
 use object::read::elf::{Dyn, FileHeader, ProgramHeader};
 
-use super::find_program;
-
-const NIX_STORE: &str = "/nix/store";
+use super::{NIX_STORE, find_program};
 
 pub(super) fn runtime_roots(program: &Path) -> Result<Vec<PathBuf>> {
     if program.starts_with(NIX_STORE) {

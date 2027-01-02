@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use color_eyre::eyre::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::sha256_file;
+use crate::cache::{hash_chunks, sha256_file};
+use crate::runner::runner_program_identity;
 use crate::{EvalUpstream, KraaiProviderConfig, KraaiProviderKind, ModelProxyRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,6 +15,8 @@ pub struct HarnessProfile {
     pub schema_version: u32,
     pub name: String,
     pub program: PathBuf,
+    #[serde(default)]
+    pub programs: Vec<PathBuf>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -59,6 +62,7 @@ impl ProxyKind {
 pub struct ResolvedHarness {
     pub name: String,
     pub program: PathBuf,
+    pub programs: Vec<PathBuf>,
     pub args: Vec<String>,
     pub files: BTreeMap<String, String>,
     pub env: BTreeMap<String, String>,
@@ -84,12 +88,15 @@ impl HarnessProfile {
         let mut profile: Self = toml::from_str(&contents)
             .wrap_err_with(|| format!("parse harness profile {}", path.display()))?;
         profile.validate()?;
-        if profile.program.is_relative() && !is_bare_program(&profile.program) {
-            let directory = path
-                .parent()
-                .filter(|directory| !directory.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            profile.program = std::path::absolute(directory)?.join(&profile.program);
+        let directory = path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let directory = std::path::absolute(directory)?;
+        for program in std::iter::once(&mut profile.program).chain(&mut profile.programs) {
+            if program.is_relative() && !is_bare_program(program) {
+                *program = directory.join(&program);
+            }
         }
         Ok(profile)
     }
@@ -114,6 +121,11 @@ impl HarnessProfile {
             );
         }
         let program = resolve_program(program_override.unwrap_or(&self.program))?;
+        let programs = self
+            .programs
+            .iter()
+            .map(|program| locate_program(program))
+            .collect::<Result<Vec<_>>>()?;
         let reasoning_args = reasoning.map_or_else(Vec::new, |reasoning| {
             self.reasoning_args
                 .iter()
@@ -133,8 +145,9 @@ impl HarnessProfile {
         });
         Ok(ResolvedHarness {
             name: self.name.trim().to_owned(),
-            version: sha256_file(&program)?,
+            version: harness_version(&program, &programs)?,
             program,
+            programs,
             args: reasoning_args
                 .iter()
                 .chain(web_args)
@@ -291,6 +304,16 @@ impl HarnessProfile {
     }
 }
 
+fn harness_version(program: &Path, programs: &[PathBuf]) -> Result<String> {
+    let program = sha256_file(program)?;
+    if programs.is_empty() {
+        return Ok(program);
+    }
+    let mut parts = vec![program];
+    parts.extend(runner_program_identity(programs)?);
+    Ok(hash_chunks(&parts))
+}
+
 fn template_value<'a>(name: &str, value: &'a str) -> Result<&'a str> {
     let value = value.trim();
     if value.is_empty() || value.contains('\0') {
@@ -323,15 +346,20 @@ fn is_bare_program(program: &Path) -> bool {
 }
 
 fn resolve_program(program: &Path) -> Result<PathBuf> {
+    let program = locate_program(program)?;
+    program
+        .canonicalize()
+        .wrap_err_with(|| format!("resolve harness program {}", program.display()))
+}
+
+fn locate_program(program: &Path) -> Result<PathBuf> {
     if is_bare_program(program) {
         let path = std::env::var_os("PATH")
             .ok_or_else(|| color_eyre::eyre::eyre!("PATH is unavailable"))?;
         for directory in std::env::split_paths(&path) {
             let candidate = directory.join(program);
             if is_executable(&candidate) {
-                return candidate
-                    .canonicalize()
-                    .wrap_err_with(|| format!("resolve harness program {}", candidate.display()));
+                return Ok(std::path::absolute(candidate)?);
             }
         }
         bail!("harness program not found on PATH: {}", program.display());
@@ -342,9 +370,7 @@ fn resolve_program(program: &Path) -> Result<PathBuf> {
             program.display()
         );
     }
-    program
-        .canonicalize()
-        .wrap_err_with(|| format!("resolve harness program {}", program.display()))
+    Ok(std::path::absolute(program)?)
 }
 
 fn is_executable(path: &Path) -> bool {

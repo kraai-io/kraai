@@ -1,75 +1,142 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="528" viewBox="0 0 900 528" font-family="'SF Pro Display', -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', sans-serif" role="img" aria-labelledby="title desc">
-  <title id="title">Kraai and Codex on 50 Terminal-Bench 4.1 tasks</title>
-  <desc id="desc">19% lower cost per trial: Kraai at $3.37, Codex 0.177.1 at $4.17. 22% lower cost per passed trial: Kraai at $4.84, Codex 0.177.1 at $6.24. 4% more trials passed: Kraai at 70%, Codex 0.177.1 at 67%. 30% fewer output tokens: Kraai at 33k, Codex 0.177.1 at 47k. 16% less uncached input: Kraai at 97k, Codex 0.177.1 at 115k. 7% less cached input: Kraai at 3.19M, Codex 0.177.1 at 3.44M.</desc>
-  <defs><linearGradient id="kraai" x1="0" y1="0" x2="1" y2="0"><stop offset="0.00" stop-color="#636366"/><stop offset="0.50" stop-color="#c7c7cc"/><stop offset="1.00" stop-color="#ffffff"/></linearGradient><linearGradient id="number" x1="0" y1="0" x2="0" y2="1"><stop offset="0.00" stop-color="#ffffff"/><stop offset="1.00" stop-color="#8e8e93"/></linearGradient><radialGradient id="halo" cx="0.5" cy="0" r="0.8"><stop offset="0" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient><filter id="glow" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="8"/></filter><symbol id="logo-kraai" viewBox="7.00 -0.11 340.00 241.11"><g fill-rule="evenodd"><g><path d="M8 240L119.403830 160.573195A36 36 0 0 1 159.435035 159.390770L234 206.171974C158.666667 210.781953 83.333333 222.057643 8 240Z"/><path d="M99.363800 164.364843L174.000000 22.000000C186.072322 -1.027354 216.318673 -4.446688 238.000000 8.000000L346 70L258 70C238 70 227.719490 85.161950 237 104L304 240 163.977053 152.151208A44.546414 44.546414 0 0 0 114.442425 153.614342L99.363800 164.364843Z"/></g></g></symbol><symbol id="logo-codex" viewBox="0 0 24 24"><g fill-rule="evenodd"><path clip-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></g></symbol></defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="626" viewBox="0 0 900 626" font-family="'SF Pro Display', -apple-system, BlinkMacSystemFont, Inter, 'Segoe UI', sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">Terminal-Bench 4.1</title>
+  <desc id="desc">Terminal-Bench 4.1. 50 tasks, each run 5 times with both tools. 19% ±4 lower cost than Codex. Cost per trial, lower is better: Kraai at $3.37 ±$0.12, Codex 0.177.1 at $4.17 ±$0.12. 22% ±5 lower cost than Codex. Cost per passed trial, lower is better: Kraai at $4.84 ±$0.22, Codex 0.177.1 at $6.24 ±$0.29. Tied with Codex on passes. Trials passed, more is better: Kraai at 70% ±2%, Codex 0.177.1 at 67% ±2%. 30% ±2 fewer output tokens than Codex. Output tokens per trial, fewer is better: Kraai at 33k ±1k, Codex 0.177.1 at 47k ±1k. 16% ±3 less uncached input than Codex. Uncached input per trial, less is better: Kraai at 97k ±2k, Codex 0.177.1 at 115k ±3k. Tied with Codex on cached input. Cached input per trial, less is better: Kraai at 3.19M ±0.23M, Codex 0.177.1 at 3.44M ±0.17M.</desc>
+  <defs><symbol id="logo-kraai" viewBox="7.00 -0.11 340.00 241.11"><g fill-rule="evenodd"><g><path d="M8 240L119.403830 160.573195A36 36 0 0 1 159.435035 159.390770L234 206.171974C158.666667 210.781953 83.333333 222.057643 8 240Z"/><path d="M99.363800 164.364843L174.000000 22.000000C186.072322 -1.027354 216.318673 -4.446688 238.000000 8.000000L346 70L258 70C238 70 227.719490 85.161950 237 104L304 240 163.977053 152.151208A44.546414 44.546414 0 0 0 114.442425 153.614342L99.363800 164.364843Z"/></g></g></symbol><symbol id="logo-codex" viewBox="0 0 24 24"><g fill-rule="evenodd"><path clip-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></g></symbol></defs>
   <g style="font-variant-numeric: tabular-nums">
-  <rect x="0.5" y="0.5" width="899" height="527" rx="20" fill="#000000" stroke="#1d1d1f"/>
-  <rect x="0.5" y="0.5" width="899" height="527" rx="20" fill="url(#halo)"/>
-  <text x="44.0" y="92.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">19%</text>
-  <text x="44.0" y="122.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">lower cost per trial</text>
-  <use href="#logo-kraai" x="44.0" y="145.0" width="18" height="18" fill="#f5f5f7"/>
-  <text x="69.0" y="160.0" font-size="13" font-weight="600" fill="#f5f5f7">Kraai</text>
-  <rect x="44.0" y="170.0" width="155.2" height="20" rx="10.0" fill="#ffffff" opacity="0.3" filter="url(#glow)"/>
-  <rect x="44.0" y="170.0" width="155.2" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="209.2" y="185.0" font-size="14" font-weight="600" fill="#f5f5f7" letter-spacing="-0.2">$3.37</text>
-  <use href="#logo-codex" x="44.0" y="197.0" width="18" height="18" fill="#86868b"/>
-  <text x="69.0" y="212.0" font-size="13" font-weight="400" fill="#86868b">Codex 0.177.1</text>
-  <rect x="44.0" y="222.0" width="192.2" height="20" rx="10.0" fill="#333336"/>
-  <text x="246.2" y="237.0" font-size="14" font-weight="400" fill="#86868b" letter-spacing="-0.2">$4.17</text>
-  <text x="329.3" y="92.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">22%</text>
-  <text x="329.3" y="122.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">lower cost per passed trial</text>
-  <use href="#logo-kraai" x="329.3" y="145.0" width="18" height="18" fill="#f5f5f7"/>
-  <text x="354.3" y="160.0" font-size="13" font-weight="600" fill="#f5f5f7">Kraai</text>
-  <rect x="329.3" y="170.0" width="148.9" height="20" rx="10.0" fill="#ffffff" opacity="0.3" filter="url(#glow)"/>
-  <rect x="329.3" y="170.0" width="148.9" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="488.3" y="185.0" font-size="14" font-weight="600" fill="#f5f5f7" letter-spacing="-0.2">$4.84</text>
-  <use href="#logo-codex" x="329.3" y="197.0" width="18" height="18" fill="#86868b"/>
-  <text x="354.3" y="212.0" font-size="13" font-weight="400" fill="#86868b">Codex 0.177.1</text>
-  <rect x="329.3" y="222.0" width="192.2" height="20" rx="10.0" fill="#333336"/>
-  <text x="531.5" y="237.0" font-size="14" font-weight="400" fill="#86868b" letter-spacing="-0.2">$6.24</text>
-  <text x="614.7" y="92.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">4%</text>
-  <text x="614.7" y="122.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">more trials passed</text>
-  <use href="#logo-kraai" x="614.7" y="145.0" width="18" height="18" fill="#f5f5f7"/>
-  <text x="639.7" y="160.0" font-size="13" font-weight="600" fill="#f5f5f7">Kraai</text>
-  <rect x="614.7" y="170.0" width="199.7" height="20" rx="10.0" fill="#ffffff" opacity="0.3" filter="url(#glow)"/>
-  <rect x="614.7" y="170.0" width="199.7" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="824.4" y="185.0" font-size="14" font-weight="600" fill="#f5f5f7" letter-spacing="-0.2">70%</text>
-  <use href="#logo-codex" x="614.7" y="197.0" width="18" height="18" fill="#86868b"/>
-  <text x="639.7" y="212.0" font-size="13" font-weight="400" fill="#86868b">Codex 0.177.1</text>
-  <rect x="614.7" y="222.0" width="191.7" height="20" rx="10.0" fill="#333336"/>
-  <text x="816.4" y="237.0" font-size="14" font-weight="400" fill="#86868b" letter-spacing="-0.2">67%</text>
-  <text x="44.0" y="334.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">30%</text>
-  <text x="44.0" y="364.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">fewer output tokens</text>
-  <use href="#logo-kraai" x="44.0" y="387.0" width="18" height="18" fill="#f5f5f7"/>
-  <text x="69.0" y="402.0" font-size="13" font-weight="600" fill="#f5f5f7">Kraai</text>
-  <rect x="44.0" y="412.0" width="144.6" height="20" rx="10.0" fill="#ffffff" opacity="0.3" filter="url(#glow)"/>
-  <rect x="44.0" y="412.0" width="144.6" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="198.6" y="427.0" font-size="14" font-weight="600" fill="#f5f5f7" letter-spacing="-0.2">33k</text>
-  <use href="#logo-codex" x="44.0" y="439.0" width="18" height="18" fill="#86868b"/>
-  <text x="69.0" y="454.0" font-size="13" font-weight="400" fill="#86868b">Codex 0.177.1</text>
-  <rect x="44.0" y="464.0" width="205.8" height="20" rx="10.0" fill="#333336"/>
-  <text x="259.8" y="479.0" font-size="14" font-weight="400" fill="#86868b" letter-spacing="-0.2">47k</text>
-  <text x="329.3" y="334.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">16%</text>
-  <text x="329.3" y="364.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">less uncached input</text>
-  <use href="#logo-kraai" x="329.3" y="387.0" width="18" height="18" fill="#f5f5f7"/>
-  <text x="354.3" y="402.0" font-size="13" font-weight="600" fill="#f5f5f7">Kraai</text>
-  <rect x="329.3" y="412.0" width="165.8" height="20" rx="10.0" fill="#ffffff" opacity="0.3" filter="url(#glow)"/>
-  <rect x="329.3" y="412.0" width="165.8" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="505.2" y="427.0" font-size="14" font-weight="600" fill="#f5f5f7" letter-spacing="-0.2">97k</text>
-  <use href="#logo-codex" x="329.3" y="439.0" width="18" height="18" fill="#86868b"/>
-  <text x="354.3" y="454.0" font-size="13" font-weight="400" fill="#86868b">Codex 0.177.1</text>
-  <rect x="329.3" y="464.0" width="196.9" height="20" rx="10.0" fill="#333336"/>
-  <text x="536.2" y="479.0" font-size="14" font-weight="400" fill="#86868b" letter-spacing="-0.2">115k</text>
-  <text x="614.7" y="334.0" font-size="68" font-weight="700" fill="url(#number)" letter-spacing="-2.5">7%</text>
-  <text x="614.7" y="364.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">less cached input</text>
-  <use href="#logo-kraai" x="614.7" y="387.0" width="18" height="18" fill="#f5f5f7"/>
-  <text x="639.7" y="402.0" font-size="13" font-weight="600" fill="#f5f5f7">Kraai</text>
-  <rect x="614.7" y="412.0" width="174.4" height="20" rx="10.0" fill="#ffffff" opacity="0.3" filter="url(#glow)"/>
-  <rect x="614.7" y="412.0" width="174.4" height="20" rx="10.0" fill="url(#kraai)"/>
-  <text x="799.1" y="427.0" font-size="14" font-weight="600" fill="#f5f5f7" letter-spacing="-0.2">3.19M</text>
-  <use href="#logo-codex" x="614.7" y="439.0" width="18" height="18" fill="#86868b"/>
-  <text x="639.7" y="454.0" font-size="13" font-weight="400" fill="#86868b">Codex 0.177.1</text>
-  <rect x="614.7" y="464.0" width="188.4" height="20" rx="10.0" fill="#333336"/>
-  <text x="813.0" y="479.0" font-size="14" font-weight="400" fill="#86868b" letter-spacing="-0.2">3.44M</text>
+  <rect x="0.5" y="0.5" width="899" height="625" rx="20" fill="#000000" stroke="#1d1d1f"/>
+  <text x="44.0" y="54.0" font-size="20" font-weight="600" fill="#f5f5f7" letter-spacing="-0.4">Terminal-Bench 4.1</text>
+  <text x="44.0" y="76.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">50 tasks, each run 5 times with both tools</text>
+  <text x="42.0" y="154.0" font-size="54" font-weight="700" fill="#f5f5f7" letter-spacing="-2.5">19%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#8e8e93">±4</tspan></text>
+  <text x="44.0" y="182.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">lower cost than Codex</text>
+  <text x="44.0" y="202.0" font-size="12.5" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Cost per trial, lower is better</text>
+  <use href="#logo-kraai" x="44.0" y="226.0" width="16" height="16" fill="#f5f5f7"/>
+  <text x="67.0" y="239.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1">Kraai</text>
+  <text x="285.3" y="239.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1" text-anchor="end">$3.37</text>
+  <rect x="44.00" y="247.00" width="153.68" height="14.00" fill="#ffffff"/>
+  <text x="210.3" y="258.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±$0.12</text>
+  <rect x="192.29" y="253.10" width="5.39" height="1.80" fill="#000000"/>
+  <rect x="191.39" y="249.50" width="1.80" height="9.00" fill="#000000"/>
+  <rect x="197.68" y="253.10" width="5.58" height="1.80" fill="#f5f5f7"/>
+  <rect x="202.36" y="249.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <use href="#logo-codex" x="44.0" y="272.0" width="16" height="16" fill="#8e8e93"/>
+  <text x="67.0" y="285.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Codex</text>
+  <text x="285.3" y="285.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1" text-anchor="end">$4.17</text>
+  <rect x="44.00" y="293.00" width="190.30" height="14.00" fill="#5a5a5f"/>
+  <text x="247.1" y="304.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±$0.12</text>
+  <line x1="197.68" x2="197.68" y1="290" y2="310" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="228.72" y="299.10" width="5.58" height="1.80" fill="#f5f5f7"/>
+  <rect x="227.82" y="295.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <rect x="234.30" y="299.10" width="5.75" height="1.80" fill="#f5f5f7"/>
+  <rect x="239.15" y="295.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <text x="327.3" y="154.0" font-size="54" font-weight="700" fill="#f5f5f7" letter-spacing="-2.5">22%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#8e8e93">±5</tspan></text>
+  <text x="329.3" y="182.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">lower cost than Codex</text>
+  <text x="329.3" y="202.0" font-size="12.5" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Cost per passed trial, lower is better</text>
+  <use href="#logo-kraai" x="329.3" y="226.0" width="16" height="16" fill="#f5f5f7"/>
+  <text x="352.3" y="239.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1">Kraai</text>
+  <text x="570.7" y="239.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1" text-anchor="end">$4.84</text>
+  <rect x="329.33" y="247.00" width="145.10" height="14.00" fill="#ffffff"/>
+  <text x="488.3" y="258.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±$0.22</text>
+  <rect x="467.88" y="253.10" width="6.55" height="1.80" fill="#000000"/>
+  <rect x="466.98" y="249.50" width="1.80" height="9.00" fill="#000000"/>
+  <rect x="474.43" y="253.10" width="6.86" height="1.80" fill="#f5f5f7"/>
+  <rect x="480.39" y="249.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <use href="#logo-codex" x="329.3" y="272.0" width="16" height="16" fill="#8e8e93"/>
+  <text x="352.3" y="285.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Codex</text>
+  <text x="570.7" y="285.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1" text-anchor="end">$6.24</text>
+  <rect x="329.33" y="293.00" width="187.20" height="14.00" fill="#5a5a5f"/>
+  <text x="532.4" y="304.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±$0.29</text>
+  <line x1="474.43" x2="474.43" y1="290" y2="310" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="508.09" y="299.10" width="8.45" height="1.80" fill="#f5f5f7"/>
+  <rect x="507.19" y="295.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <rect x="516.54" y="299.10" width="8.85" height="1.80" fill="#f5f5f7"/>
+  <rect x="524.49" y="295.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <text x="612.7" y="154.0" font-size="54" font-weight="700" fill="#f5f5f7" letter-spacing="-2.5">Tied</text>
+  <text x="614.7" y="182.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">with Codex on passes</text>
+  <text x="614.7" y="202.0" font-size="12.5" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Trials passed, more is better</text>
+  <use href="#logo-kraai" x="614.7" y="226.0" width="16" height="16" fill="#f5f5f7"/>
+  <text x="637.7" y="239.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1">Kraai</text>
+  <text x="856.0" y="239.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1" text-anchor="end">70%</text>
+  <rect x="614.67" y="247.00" width="202.99" height="14.00" fill="#ffffff"/>
+  <text x="831.1" y="258.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±2%</text>
+  <rect x="811.37" y="253.10" width="6.29" height="1.80" fill="#000000"/>
+  <rect x="810.47" y="249.50" width="1.80" height="9.00" fill="#000000"/>
+  <rect x="817.65" y="253.10" width="6.49" height="1.80" fill="#f5f5f7"/>
+  <rect x="823.24" y="249.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <use href="#logo-codex" x="614.7" y="272.0" width="16" height="16" fill="#8e8e93"/>
+  <text x="637.7" y="285.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Codex</text>
+  <text x="856.0" y="285.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1" text-anchor="end">67%</text>
+  <rect x="614.67" y="293.00" width="194.82" height="14.00" fill="#5a5a5f"/>
+  <text x="824.7" y="304.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±2%</text>
+  <line x1="817.65" x2="817.65" y1="290" y2="310" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="802.44" y="299.10" width="7.05" height="1.80" fill="#f5f5f7"/>
+  <rect x="801.54" y="295.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <rect x="809.49" y="299.10" width="7.32" height="1.80" fill="#f5f5f7"/>
+  <rect x="815.90" y="295.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <text x="42.0" y="424.0" font-size="54" font-weight="700" fill="#f5f5f7" letter-spacing="-2.5">30%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#8e8e93">±2</tspan></text>
+  <text x="44.0" y="452.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">fewer output tokens than Codex</text>
+  <text x="44.0" y="472.0" font-size="12.5" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Output tokens per trial, fewer is better</text>
+  <use href="#logo-kraai" x="44.0" y="496.0" width="16" height="16" fill="#f5f5f7"/>
+  <text x="67.0" y="509.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1">Kraai</text>
+  <text x="285.3" y="509.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1" text-anchor="end">33k</text>
+  <rect x="44.00" y="517.00" width="146.71" height="14.00" fill="#ffffff"/>
+  <text x="201.3" y="528.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±1k</text>
+  <rect x="187.21" y="523.10" width="3.50" height="1.80" fill="#000000"/>
+  <rect x="186.31" y="519.50" width="1.80" height="9.00" fill="#000000"/>
+  <rect x="190.71" y="523.10" width="3.58" height="1.80" fill="#f5f5f7"/>
+  <rect x="193.39" y="519.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <use href="#logo-codex" x="44.0" y="542.0" width="16" height="16" fill="#8e8e93"/>
+  <text x="67.0" y="555.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Codex</text>
+  <text x="285.3" y="555.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1" text-anchor="end">47k</text>
+  <rect x="44.00" y="563.00" width="208.73" height="14.00" fill="#5a5a5f"/>
+  <text x="265.1" y="574.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±1k</text>
+  <line x1="190.71" x2="190.71" y1="560" y2="580" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="247.49" y="569.10" width="5.23" height="1.80" fill="#f5f5f7"/>
+  <rect x="246.59" y="565.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <rect x="252.73" y="569.10" width="5.37" height="1.80" fill="#f5f5f7"/>
+  <rect x="257.19" y="565.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <text x="327.3" y="424.0" font-size="54" font-weight="700" fill="#f5f5f7" letter-spacing="-2.5">16%<tspan dx="9" font-size="22" font-weight="500" letter-spacing="0" fill="#8e8e93">±3</tspan></text>
+  <text x="329.3" y="452.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">less uncached input than Codex</text>
+  <text x="329.3" y="472.0" font-size="12.5" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Uncached input per trial, less is better</text>
+  <use href="#logo-kraai" x="329.3" y="496.0" width="16" height="16" fill="#f5f5f7"/>
+  <text x="352.3" y="509.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1">Kraai</text>
+  <text x="570.7" y="509.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1" text-anchor="end">97k</text>
+  <rect x="329.33" y="517.00" width="176.07" height="14.00" fill="#ffffff"/>
+  <text x="516.7" y="528.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±2k</text>
+  <rect x="501.21" y="523.10" width="4.20" height="1.80" fill="#000000"/>
+  <rect x="500.31" y="519.50" width="1.80" height="9.00" fill="#000000"/>
+  <rect x="505.41" y="523.10" width="4.30" height="1.80" fill="#f5f5f7"/>
+  <rect x="508.80" y="519.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <use href="#logo-codex" x="329.3" y="542.0" width="16" height="16" fill="#8e8e93"/>
+  <text x="352.3" y="555.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Codex</text>
+  <text x="570.7" y="555.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1" text-anchor="end">115k</text>
+  <rect x="329.33" y="563.00" width="209.00" height="14.00" fill="#5a5a5f"/>
+  <text x="550.4" y="574.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±3k</text>
+  <line x1="505.41" x2="505.41" y1="560" y2="580" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="533.37" y="569.10" width="4.97" height="1.80" fill="#f5f5f7"/>
+  <rect x="532.47" y="565.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <rect x="538.34" y="569.10" width="5.09" height="1.80" fill="#f5f5f7"/>
+  <rect x="542.53" y="565.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <text x="612.7" y="424.0" font-size="54" font-weight="700" fill="#f5f5f7" letter-spacing="-2.5">Tied</text>
+  <text x="614.7" y="452.0" font-size="15" font-weight="500" fill="#f5f5f7" letter-spacing="-0.2">with Codex on cached input</text>
+  <text x="614.7" y="472.0" font-size="12.5" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Cached input per trial, less is better</text>
+  <use href="#logo-kraai" x="614.7" y="496.0" width="16" height="16" fill="#f5f5f7"/>
+  <text x="637.7" y="509.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1">Kraai</text>
+  <text x="856.0" y="509.0" font-size="13" font-weight="600" fill="#f5f5f7" letter-spacing="-0.1" text-anchor="end">3.19M</text>
+  <rect x="614.67" y="517.00" width="170.09" height="14.00" fill="#ffffff"/>
+  <text x="804.4" y="528.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±0.23M</text>
+  <rect x="773.03" y="523.10" width="11.73" height="1.80" fill="#000000"/>
+  <rect x="772.13" y="519.50" width="1.80" height="9.00" fill="#000000"/>
+  <rect x="784.76" y="523.10" width="12.60" height="1.80" fill="#f5f5f7"/>
+  <rect x="796.45" y="519.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <use href="#logo-codex" x="614.7" y="542.0" width="16" height="16" fill="#8e8e93"/>
+  <text x="637.7" y="555.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1">Codex</text>
+  <text x="856.0" y="555.0" font-size="13" font-weight="400" fill="#8e8e93" letter-spacing="-0.1" text-anchor="end">3.44M</text>
+  <rect x="614.67" y="563.00" width="183.68" height="14.00" fill="#5a5a5f"/>
+  <text x="814.9" y="574.0" font-size="11" font-weight="400" fill="#8e8e93" letter-spacing="0">±0.17M</text>
+  <line x1="784.76" x2="784.76" y1="560" y2="580" stroke="#f5f5f7" stroke-width="1.25" stroke-dasharray="3 2.5"/>
+  <rect x="789.31" y="569.10" width="9.04" height="1.80" fill="#f5f5f7"/>
+  <rect x="788.41" y="565.50" width="1.80" height="9.00" fill="#f5f5f7"/>
+  <rect x="798.35" y="569.10" width="9.51" height="1.80" fill="#f5f5f7"/>
+  <rect x="806.96" y="565.50" width="1.80" height="9.00" fill="#f5f5f7"/>
   </g>
 </svg>

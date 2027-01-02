@@ -19,6 +19,7 @@ use crate::{
 pub struct RunRequest {
     pub task_path: PathBuf,
     pub runner_program: PathBuf,
+    pub runner_programs: Vec<PathBuf>,
     pub runner_args: Vec<String>,
     pub runner_files: BTreeMap<String, String>,
     pub runner_env: BTreeMap<String, String>,
@@ -130,6 +131,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         harness_name,
         model_label,
         attempt: request.attempt,
+        runner_programs: runner_program_identity(&request.runner_programs)?,
         runner_args: request.runner_args.clone(),
         runner_files: request.runner_files.clone(),
         runner_env: request.runner_env.clone(),
@@ -466,6 +468,23 @@ pub(crate) fn write_process_logs(dir: &Path, name: &str, outcome: &CommandOutcom
     Ok(())
 }
 
+pub(crate) fn runner_program_identity(programs: &[PathBuf]) -> Result<Vec<String>> {
+    let mut identity = Vec::new();
+    for program in programs {
+        let target = program.canonicalize()?;
+        if let Some(name) = program.file_name()
+            && target.file_name() != Some(name)
+        {
+            identity.push(name.to_string_lossy().into_owned());
+        }
+        identity.push(target.to_string_lossy().into_owned());
+        if !target.starts_with(sandbox::NIX_STORE) {
+            identity.push(cache::sha256_file(&target)?);
+        }
+    }
+    Ok(identity)
+}
+
 pub(crate) fn outcome_json(outcome: &CommandOutcome) -> serde_json::Value {
     serde_json::json!({
         "command": outcome.command,
@@ -484,6 +503,7 @@ fn identity_json(
     Ok(serde_json::json!({
         "task_path": request.task_path,
         "runner_program": request.runner_program,
+        "runner_programs": request.runner_programs,
         "runner_args": request.runner_args,
         "runner_files": request.runner_files,
         "runner_env": request.runner_env,

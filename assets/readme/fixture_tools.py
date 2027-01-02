@@ -20,6 +20,11 @@ def _objects(value):
                 yield item
 
 
+def declared_tools(request: dict) -> list[dict]:
+    items = [item for item in _objects(request.get("input")) if item.get("type") == "additional_tools"]
+    return [tool for source in (request, *items) for tool in _objects(source.get("tools"))]
+
+
 def _check_path(path: Path) -> None:
     if path.name != FIXTURE_NAME or not path.is_relative_to(Path.cwd()) or path.resolve() != path:
         raise ValueError(f"Expected an absolute {FIXTURE_NAME} path inside the working directory")
@@ -68,7 +73,7 @@ def _arguments(agent: str, tool: dict, path: Path) -> dict | None:
 def read_tool(agent: str, request: dict, path: Path) -> tuple[str, dict]:
     _check_path(path)
     for name in READ_TOOLS.get(agent, ()):
-        for tool in _objects(request.get("tools")):
+        for tool in declared_tools(request):
             if tool.get("name") == name:
                 arguments = _arguments(agent, tool, path)
                 if arguments:

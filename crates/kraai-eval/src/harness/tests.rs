@@ -37,15 +37,17 @@ fn kraai() -> HarnessProfile {
 }
 
 #[test]
-fn resolves_relative_profile_program_and_preserves_argument_boundaries() {
+fn resolves_relative_profile_programs_and_preserves_argument_boundaries() {
     let fixture = Fixture::new();
     let executable = fixture.executable("agent with spaces", "#!/bin/sh\nexit 0\n");
+    let helper = fixture.executable("helper", "#!/bin/sh\nexit 0\n");
     let path = fixture.0.join("harness.toml");
     fs::write(
         &path,
         r#"schema_version = 1
 name = "custom"
 program = "./agent with spaces"
+programs = ["./helper", "sh"]
 args = ["--model={model}", "{prompt}", "{model}", "{base_url}"]
 proxy = "openai"
 "#,
@@ -56,6 +58,7 @@ proxy = "openai"
         .resolve("model with spaces", None, false, None)
         .unwrap();
     assert!(resolved.program == executable.canonicalize().unwrap());
+    assert!(resolved.programs[0] == helper);
     assert!(resolved.name == "custom");
     assert!(resolved.model_label() == "model with spaces");
     assert!(
@@ -84,6 +87,28 @@ fn version_is_the_program_sha256() {
         .resolve("test-model", None, false, Some(&program))
         .unwrap();
     assert!(initial.version != changed.version);
+}
+
+#[test]
+fn version_changes_with_the_programs_a_harness_needs() {
+    let fixture = Fixture::new();
+    let program = fixture.executable("agent", "abc");
+    let helper = fixture.executable("helper", "before");
+    let version = |programs: &[&PathBuf]| {
+        HarnessProfile {
+            programs: programs.iter().copied().cloned().collect(),
+            ..kraai()
+        }
+        .resolve("test-model", None, false, Some(&program))
+        .unwrap()
+        .version
+    };
+    let alone = version(&[]);
+    let before = version(&[&helper]);
+    assert!(before == version(&[&helper]));
+    fs::write(&helper, "after").unwrap();
+    let after = version(&[&helper]);
+    assert!(alone != before && before != after);
 }
 
 #[test]
@@ -284,6 +309,22 @@ fn rejects_unavailable_runtime_placeholders() {
 }
 
 #[test]
+fn resolves_the_programs_a_harness_needs_and_rejects_missing_ones() {
+    let fixture = Fixture::new();
+    let program = fixture.executable("agent", "#!/bin/sh\n");
+    let resolve = |needed: &str| {
+        HarnessProfile {
+            programs: vec![PathBuf::from(needed)],
+            ..kraai()
+        }
+        .resolve("test-model", None, false, Some(&program))
+    };
+    let programs = resolve("sh").unwrap().programs;
+    assert!(programs.len() == 1 && programs.iter().all(|program| program.is_absolute()));
+    assert!(resolve("absent-program").is_err());
+}
+
+#[test]
 fn rejects_non_executable_programs() {
     let fixture = Fixture::new();
     let program = fixture.0.join("agent");
@@ -380,11 +421,6 @@ fn kraai_profiles_pick_the_provider_type_that_matches_their_proxy() {
         ),
         (
             "kraai-anthropic-messages.toml",
-            KraaiProviderKind::AnthropicMessages,
-            ProxyKind::Anthropic,
-        ),
-        (
-            "kraai-no-open-file-tool-anthropic-messages.toml",
             KraaiProviderKind::AnthropicMessages,
             ProxyKind::Anthropic,
         ),

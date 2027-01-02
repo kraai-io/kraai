@@ -50,6 +50,68 @@ fn sandbox_keeps_host_shell_aliases_executable_for_native_runners() {
 }
 
 #[test]
+fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(shell) = find_program("sh") else {
+        return;
+    };
+    if find_program("bwrap").is_none() || !Path::new("/bin/sh").is_file() {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!(
+        "kraai-eval-sandbox-helper-{}",
+        ulid::Ulid::generate()
+    ));
+    let workspace = root.join("workspace");
+    let helper = root.join("tools/eval-helper");
+    let renamed = root.join("bin/eval-renamed");
+    let shadowed = root.join("bin/eval-helper");
+    let other_worker = root.join("other/worker");
+    fs::create_dir_all(workspace.join(".git")).unwrap();
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+    fs::create_dir_all(other_worker.parent().unwrap()).unwrap();
+    for (program, output) in [
+        (&helper, "helped"),
+        (&root.join("tools/worker"), "worked"),
+        (&other_worker, "other"),
+    ] {
+        fs::write(program, format!("#!/bin/sh\nprintf {output}")).unwrap();
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for link in [&renamed, &shadowed] {
+        std::os::unix::fs::symlink("../tools/worker", link).unwrap();
+    }
+    let outcome = run_sandboxed(SandboxRequest {
+        command: vec![
+            shell.to_string_lossy().into_owned(),
+            String::from("-c"),
+            String::from("eval-helper && eval-renamed && worker"),
+        ],
+        workspace,
+        timeout: kraai_test_support::HANG_TIMEOUT,
+        network: NetworkPolicy::Disabled,
+        proxy_bridge: None,
+        environment: BTreeMap::new(),
+        home_files: Vec::new(),
+        extra_programs: vec![helper, renamed, shadowed, other_worker],
+        cargo_home: None,
+        metrics_output: None,
+        transcript_output: None,
+        script_output_dir: None,
+        resource_limits: None,
+    })
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert!(
+        outcome.success() && outcome.stdout == b"helpedworkedother",
+        "requested programs did not run by name: {}",
+        String::from_utf8_lossy(&outcome.stderr)
+    );
+}
+
+#[test]
 fn sandbox_clears_host_environment_and_passes_only_explicit_values() {
     let Some(shell) = find_program("sh") else {
         return;
@@ -264,6 +326,14 @@ fn runner_args(
     Some(args)
 }
 
+fn mounted_shell() -> PathBuf {
+    let shell = find_program("sh").unwrap().canonicalize().unwrap();
+    if shell.starts_with("/nix/store") {
+        return shell;
+    }
+    Path::new("/runner").join(shell.file_name().unwrap())
+}
+
 fn sandboxed_command(args: &[String]) -> &[String] {
     let separator = args
         .iter()
@@ -301,7 +371,7 @@ fn disabled_network_reaches_only_the_model_proxy_bridge() {
         command.starts_with(&prefix)
             && command
                 .get(prefix.len())
-                .is_some_and(|program| program.starts_with("/runner/")),
+                .is_some_and(|program| Path::new(program) == mounted_shell()),
         "the runner does not start behind the proxy bridge: {command:?}"
     );
 }
@@ -320,7 +390,7 @@ fn enabled_network_runs_the_runner_on_the_host_network() {
     assert!(
         command
             .first()
-            .is_some_and(|program| program.starts_with("/runner/")),
+            .is_some_and(|program| Path::new(program) == mounted_shell()),
         "the networked runner was wrapped: {command:?}"
     );
     let Some(shell) = find_program("sh") else {
@@ -368,6 +438,7 @@ fn sandbox_path_puts_requested_programs_before_the_runner_directory() {
     });
     fs::remove_dir_all(&root).unwrap();
     let args = args.unwrap();
+    assert!(sandboxed_command(&args) == ["/runner/sh"]);
     let path = args
         .windows(3)
         .find(|window| window[0] == "--setenv" && window[1] == "PATH")

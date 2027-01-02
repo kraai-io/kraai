@@ -16,6 +16,8 @@ mod closure;
 pub(crate) use bridge::{BridgeMount, ProxyBridge};
 pub use bridge::{PROXY_BRIDGE_COMMAND, ProxyBridgeRequest, run_proxy_bridge};
 
+pub(crate) const NIX_STORE: &str = "/nix/store";
+
 #[cfg_attr(
     not(target_os = "linux"),
     expect(dead_code, reason = "only the Linux sandbox reads these fields")
@@ -228,11 +230,12 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     .into_iter()
     .map(String::from)
     .collect::<Vec<_>>();
-    let mut executable_roots = request
+    let extra_programs = request
         .extra_programs
         .iter()
         .map(|program| program.canonicalize())
         .collect::<std::io::Result<Vec<_>>>()?;
+    let mut executable_roots = extra_programs.clone();
     executable_roots.push(runner.clone());
     let mut path_entries = executable_roots
         .iter()
@@ -240,12 +243,38 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     path_entries.extend([String::from("/usr/bin"), String::from("/bin")]);
+    let mut links = named_programs(&request.extra_programs)?;
+    links.retain(|name, target| {
+        path_entries
+            .iter()
+            .map(|directory| Path::new(directory).join(name))
+            .find(|candidate| candidate.is_file())
+            .as_ref()
+            != Some(&*target)
+    });
+    if !links.is_empty() {
+        let directory = "/run/kraai-eval/programs";
+        path_entries.insert(0, String::from(directory));
+        args.extend([String::from("--dir"), String::from(directory)]);
+        for (name, target) in links {
+            args.extend([
+                String::from("--symlink"),
+                target.to_string_lossy().into_owned(),
+                format!("{directory}/{name}"),
+            ]);
+        }
+    }
     let runner_name = runner
         .file_name()
-        .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?
-        .to_string_lossy()
-        .into_owned();
-    let mounted_runner = format!("/runner/{runner_name}");
+        .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?;
+    let runner_in_store = runner.starts_with(NIX_STORE);
+    let mounted_runner = if runner_in_store {
+        runner.clone()
+    } else {
+        Path::new("/runner").join(runner_name)
+    }
+    .to_string_lossy()
+    .into_owned();
     args.extend([
         String::from("--setenv"),
         String::from("PATH"),
@@ -370,6 +399,11 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     }
     closure_roots.sort();
     closure_roots.dedup();
+    closure_roots.extend(
+        extra_programs
+            .into_iter()
+            .filter(|program| !program.starts_with(NIX_STORE)),
+    );
     for root in closure_roots {
         args.extend([
             String::from("--ro-bind"),
@@ -384,10 +418,14 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         String::from("--ro-bind"),
         workspace.join(".git").to_string_lossy().into_owned(),
         String::from("/workspace/.git"),
-        String::from("--ro-bind"),
-        runner.to_string_lossy().into_owned(),
-        mounted_runner.clone(),
     ]);
+    if !runner_in_store {
+        args.extend([
+            String::from("--ro-bind"),
+            runner.to_string_lossy().into_owned(),
+            mounted_runner.clone(),
+        ]);
+    }
     if request.network == NetworkPolicy::Disabled {
         args.push(String::from("--unshare-net"));
     } else {
@@ -418,6 +456,18 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
             .map(|arg| arg.replace(&workspace.to_string_lossy().to_string(), "/workspace")),
     );
     Ok(args)
+}
+
+pub(crate) fn named_programs(programs: &[PathBuf]) -> Result<BTreeMap<String, PathBuf>> {
+    let mut named = BTreeMap::new();
+    for program in programs {
+        if let Some(name) = program.file_name() {
+            named
+                .entry(name.to_string_lossy().into_owned())
+                .or_insert(program.canonicalize()?);
+        }
+    }
+    Ok(named)
 }
 
 #[cfg(target_os = "linux")]

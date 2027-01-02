@@ -17,8 +17,8 @@ args = [
   'model_providers.eval.env_key="OPENAI_API_KEY"',
   "--config",
   'model_providers.eval.wire_api="responses"',
-  "--config",
-  'web_search="disabled"',
+  "--web-search",
+  "disabled",
   "{prompt}",
 ]
 name = "codex"

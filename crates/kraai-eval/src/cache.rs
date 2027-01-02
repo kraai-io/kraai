@@ -22,6 +22,8 @@ pub struct ExperimentIdentity {
     pub harness_name: String,
     pub model_label: Option<String>,
     pub attempt: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runner_programs: Vec<String>,
     pub runner_args: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub runner_files: BTreeMap<String, String>,

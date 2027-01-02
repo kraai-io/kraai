@@ -104,6 +104,7 @@ timeout_seconds = {timeout}
     let result = kraai_eval::run(&RunRequest {
         task_path: task_dir.join("task.toml"),
         runner_program: bash,
+        runner_programs: Vec::new(),
         runner_args: vec![String::from("probe.sh")],
         runner_files: Default::default(),
         runner_env: std::collections::BTreeMap::from([

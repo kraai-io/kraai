@@ -189,7 +189,10 @@ pub(crate) fn execute(execution: Execution<'_>) -> Result<RunResult> {
         home_files,
         extra_programs: rust_environment
             .map(|environment| environment.programs.clone())
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .into_iter()
+            .chain(request.runner_programs.clone())
+            .collect(),
         cargo_home: cargo_dependencies
             .as_ref()
             .map(|dependencies| dependencies.home.clone()),
