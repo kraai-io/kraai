@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use color_eyre::eyre::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::sha256_file;
+use crate::cache::{hash_chunks, sha256_file};
+use crate::runner::runner_program_identity;
 use crate::{EvalUpstream, KraaiProviderConfig, KraaiProviderKind, ModelProxyRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +121,11 @@ impl HarnessProfile {
             );
         }
         let program = resolve_program(program_override.unwrap_or(&self.program))?;
+        let programs = self
+            .programs
+            .iter()
+            .map(|program| locate_program(program))
+            .collect::<Result<Vec<_>>>()?;
         let reasoning_args = reasoning.map_or_else(Vec::new, |reasoning| {
             self.reasoning_args
                 .iter()
@@ -139,13 +145,9 @@ impl HarnessProfile {
         });
         Ok(ResolvedHarness {
             name: self.name.trim().to_owned(),
-            version: sha256_file(&program)?,
+            version: harness_version(&program, &programs)?,
             program,
-            programs: self
-                .programs
-                .iter()
-                .map(|program| locate_program(program))
-                .collect::<Result<_>>()?,
+            programs,
             args: reasoning_args
                 .iter()
                 .chain(web_args)
@@ -300,6 +302,16 @@ impl HarnessProfile {
             .chain(&self.web_args)
             .chain(&self.no_web_args)
     }
+}
+
+fn harness_version(program: &Path, programs: &[PathBuf]) -> Result<String> {
+    let program = sha256_file(program)?;
+    if programs.is_empty() {
+        return Ok(program);
+    }
+    let mut parts = vec![program];
+    parts.extend(runner_program_identity(programs)?);
+    Ok(hash_chunks(&parts))
 }
 
 fn template_value<'a>(name: &str, value: &'a str) -> Result<&'a str> {

@@ -90,6 +90,28 @@ fn version_is_the_program_sha256() {
 }
 
 #[test]
+fn version_changes_with_the_programs_a_harness_needs() {
+    let fixture = Fixture::new();
+    let program = fixture.executable("agent", "abc");
+    let helper = fixture.executable("helper", "before");
+    let version = |programs: &[&PathBuf]| {
+        HarnessProfile {
+            programs: programs.iter().copied().cloned().collect(),
+            ..kraai()
+        }
+        .resolve("test-model", None, false, Some(&program))
+        .unwrap()
+        .version
+    };
+    let alone = version(&[]);
+    let before = version(&[&helper]);
+    assert!(before == version(&[&helper]));
+    fs::write(&helper, "after").unwrap();
+    let after = version(&[&helper]);
+    assert!(alone != before && before != after);
+}
+
+#[test]
 fn reasoning_args_come_first_and_only_with_reasoning() {
     let program = std::env::current_exe().unwrap();
     let profile = kraai();

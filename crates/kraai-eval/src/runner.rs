@@ -468,7 +468,7 @@ pub(crate) fn write_process_logs(dir: &Path, name: &str, outcome: &CommandOutcom
     Ok(())
 }
 
-fn runner_program_identity(programs: &[PathBuf]) -> Result<Vec<String>> {
+pub(crate) fn runner_program_identity(programs: &[PathBuf]) -> Result<Vec<String>> {
     let mut identity = Vec::new();
     for program in programs {
         let target = program.canonicalize()?;
