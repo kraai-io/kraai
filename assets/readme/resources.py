@@ -25,6 +25,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
+from busy_core import busy_core
 from progress import Progress, cpu_governor, measurement_key
 from task_clock import Usage, child_switches, child_usage
 from terminal_control import control_session
@@ -45,7 +46,7 @@ LAUNCH_INTERVAL = 1
 KEYS = "abcdefghijklmnopqrstuvwxyz0123" * 2
 KEY_INTERVAL = 0.05
 SOCKET = ".resources.sock"
-SOURCES = ["resources.py", "task_clock.c", "task_clock.py", "terminal_control.py"]
+SOURCES = ["busy_core.py", "resources.py", "task_clock.c", "task_clock.py", "terminal_control.py"]
 ONE_TERMINAL = [
     "memory_mib", "startup_cpu_s", "startup_instructions", "idle_cpu_percent", "idle_cpu_ms", "idle_instructions",
     "idle_minute_cpu_ms", "idle_elapsed_s",
@@ -351,6 +352,7 @@ def reusable(keys: dict[str, str]) -> dict[str, dict]:
     }
 
 
+@busy_core()
 def main() -> None:
     binary = pinned("tmux")
     bwrap = pinned("bwrap")

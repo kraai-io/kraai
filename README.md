@@ -51,9 +51,10 @@ Each agent gets a fresh home directory and one warm-up launch. All its
 200×50 tmux panes share that home and the same checkout. The sandbox has
 dummy API keys and no external network access. No prompts go to a model.
 
-Both charts use the `performance` CPU frequency governor. Under `powersave`
-the clock dropped while a client waited for input, and Kraai's file reads
-took 179 ms, not 66 ms.
+We measured both charts with the `performance` CPU frequency governor. Under
+`powersave` the clock dropped while a client waited for input, and Kraai's
+file reads took 179 ms, not 66 ms. The scripts now keep one core busy with a
+lowest-priority loop, which brought them to 65 ms under `powersave`.
 
 The top row covers one terminal. We count the instructions it runs in the
 first 30 seconds, then in three idle minutes. An inherited Linux `perf` counter

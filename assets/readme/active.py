@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from busy_core import busy_core
 from progress import Progress, cpu_governor, measurement_key
 from resources import (
     AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, SOURCES, environment, installations, pinned, sandbox, seed,
@@ -41,6 +42,7 @@ def trial(agent, program, tools):
         return json.loads(result.stdout)
 
 
+@busy_core()
 def main():
     agents = sys.argv[1:] or AGENTS
     if not set(agents) <= set(AGENTS):
