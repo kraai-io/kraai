@@ -6,12 +6,11 @@ use color_eyre::eyre::{Result, eyre};
 use kraai_execution_types::image::ImageBounds;
 use kraai_provider_core::{
     Model, ProviderError, ProviderRequest, ProviderRequestContext, ResolvedImages,
-    ScriptToolDefinition,
+    ScriptToolDefinition, reasoning_id,
 };
 use kraai_types::ProviderId;
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use tracing::{error, info, warn};
 
 use crate::messages::normalize_conversation;
@@ -155,8 +154,10 @@ fn thinking_signature(block: &Value) -> Option<&str> {
     Some(block.get(field).and_then(Value::as_str).unwrap_or_default())
 }
 
-pub(crate) fn reasoning_is_opaque(payload: &Value) -> bool {
-    thinking_signature(payload).is_some_and(|signature| !signature.is_empty())
+pub(crate) fn opaque_reasoning(payload: &Value) -> Option<u64> {
+    thinking_signature(payload)
+        .filter(|signature| !signature.is_empty())
+        .map(reasoning_id)
 }
 
 /// A replayed thinking block, identified by its signature and a digest of the system prompt,
@@ -164,7 +165,7 @@ pub(crate) fn reasoning_is_opaque(payload: &Value) -> bool {
 /// removing one leaves the digests of the blocks after it unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct BoundThinking {
-    signature_digest: [u8; 32],
+    id: u64,
     prefix: u64,
 }
 
@@ -226,7 +227,7 @@ fn thinking_blocks(body: &Value) -> Vec<(usize, usize, BoundThinking)> {
                     index,
                     position,
                     BoundThinking {
-                        signature_digest: Sha256::digest(signature.as_bytes()).into(),
+                        id: reasoning_id(signature),
                         prefix: digest.0.finish(),
                     },
                 )),
@@ -280,33 +281,35 @@ struct ThinkingCache {
 pub(crate) struct StaleThinking(Arc<RwLock<ThinkingCache>>);
 
 impl StaleThinking {
-    pub fn remove_from(&self, body: &mut Value) {
+    /// Returns the ids of the blocks it removed.
+    pub fn remove_from(&self, body: &mut Value) -> Vec<u64> {
         let stale = self.0.read().unwrap_or_else(PoisonError::into_inner);
         if stale.blocks.is_empty() {
-            return;
+            return Vec::new();
         }
-        let positions = thinking_blocks(body)
+        let blocks: Vec<_> = thinking_blocks(body)
             .into_iter()
             .filter(|(.., block)| stale.blocks.contains(block))
-            .map(|(index, position, _)| (index, position))
             .collect();
         drop(stale);
-        remove_blocks(body, &positions);
-    }
-
-    /// Removes every thinking block and marks each one stale. Returns false when there were none.
-    pub fn reject_all(&self, body: &mut Value) -> bool {
-        let blocks = thinking_blocks(body);
-        if blocks.is_empty() {
-            return false;
-        }
         let positions = blocks
             .iter()
             .map(|(index, position, _)| (*index, *position))
             .collect();
         remove_blocks(body, &positions);
-        self.extend(blocks.into_iter().map(|(.., block)| block));
-        true
+        blocks.into_iter().map(|(.., block)| block.id).collect()
+    }
+
+    /// Removes every thinking block, marks each one stale and returns their ids.
+    pub fn reject_all(&self, body: &mut Value) -> Vec<u64> {
+        let blocks = thinking_blocks(body);
+        let positions = blocks
+            .iter()
+            .map(|(index, position, _)| (*index, *position))
+            .collect();
+        remove_blocks(body, &positions);
+        self.extend(blocks.iter().map(|(.., block)| *block));
+        blocks.into_iter().map(|(.., block)| block.id).collect()
     }
 
     fn extend(&self, blocks: impl IntoIterator<Item = BoundThinking>) {
@@ -327,37 +330,53 @@ impl StaleThinking {
 #[derive(Default)]
 pub(crate) struct ThinkingDrops {
     sent: HashMap<String, BoundThinking>,
+    removed: Vec<u64>,
     stale: StaleThinking,
 }
 
 impl ThinkingDrops {
-    pub fn new(body: &Value, stale: StaleThinking) -> Self {
+    /// `removed` holds the ids of the blocks left out of `body`.
+    pub fn new(body: &Value, removed: Vec<u64>, stale: StaleThinking) -> Self {
         let sent = thinking_blocks(body)
             .into_iter()
             .map(|(index, position, block)| (format!("messages.{index}.content.{position}"), block))
             .collect();
-        Self { sent, stale }
+        Self {
+            sent,
+            removed,
+            stale,
+        }
     }
 
-    pub fn record(&self, transformations: Option<&Value>) {
-        let dropped = transformations
+    /// Returns the ids of every thinking block of the history the model did not read.
+    pub fn record(&self, transformations: Option<&Value>) -> Vec<u64> {
+        let mut ids = self.removed.clone();
+        let mut mismatched = Vec::new();
+        for entry in transformations
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter(|entry| {
-                entry.get("type").and_then(Value::as_str) == Some("thinking_dropped")
-                    && entry.get("reason").and_then(Value::as_str)
-                        == Some("prefix_binding_mismatch")
-            })
-            .filter_map(|entry| self.sent.get(entry.get("path")?.as_str()?).copied())
-            .collect::<Vec<_>>();
-        if !dropped.is_empty() {
+        {
+            let field = |name| entry.get(name).and_then(Value::as_str);
+            if field("type") != Some("thinking_dropped") {
+                continue;
+            }
+            let Some(block) = field("path").and_then(|path| self.sent.get(path)) else {
+                continue;
+            };
+            ids.push(block.id);
+            if field("reason") == Some("prefix_binding_mismatch") {
+                mismatched.push(*block);
+            }
+        }
+        if !mismatched.is_empty() {
             info!(
-                count = dropped.len(),
+                count = mismatched.len(),
                 "Anthropic dropped replayed thinking blocks that no longer match the history"
             );
-            self.stale.extend(dropped);
+            self.stale.extend(mismatched);
         }
+        ids
     }
 }
 

@@ -26,6 +26,7 @@ async fn reply_with(
             input_tokens,
             ..TokenUsage::default()
         }),
+        dropped_reasoning: Vec::new(),
         request_digest: Some(crate::context_plan::request_digest(
             &crate::context_plan::request_hashes(answered),
         )),

@@ -25,6 +25,8 @@ pub enum StreamDelta {
         usage: TokenUsage,
         #[serde(default)]
         request_digest: Option<u64>,
+        #[serde(default)]
+        dropped_reasoning: Vec<u64>,
     },
     Reset,
 }
@@ -34,11 +36,13 @@ impl StreamDelta {
         if let Self::Usage {
             usage,
             request_digest,
+            dropped_reasoning,
         } = self
         {
             if let Some(generation) = message.generation.as_mut() {
                 generation.usage = Some(usage.clone());
                 generation.request_digest = *request_digest;
+                generation.dropped_reasoning.clone_from(dropped_reasoning);
             }
             return Ok(());
         }

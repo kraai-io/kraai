@@ -79,6 +79,8 @@ pub enum ProviderStreamEvent {
         delta: String,
     },
     ScriptCall(ScriptCall),
+    /// The [`crate::reasoning_id`] of every replayed reasoning item withheld from the model.
+    ReasoningDropped(Vec<u64>),
     Usage(TokenUsage),
     /// Sent once, after the response's content.
     Finished {

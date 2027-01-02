@@ -93,13 +93,8 @@ pub(crate) fn plan(
         .find(|option| cached(option.cut) == full_cache)
         .or(options.last());
     let free_cut = free.map_or(reusable, |option| option.cut);
-    let cost = |option: &Cleanup| {
-        economics.request_cost(
-            option.applied_to(total),
-            reused.min(at(option.cut)),
-            economics.output_tokens,
-        )
-    };
+    let cost =
+        |option: &Cleanup| economics.run_cost(option.applied_to(total), reused.min(at(option.cut)));
     let priced: Option<Vec<_>> = options
         .iter()
         .map(|option| cost(option).map(|cost| (cost, option)))
@@ -130,11 +125,8 @@ pub(crate) fn plan(
             reused.min(at(free_cut)),
             estimate.summary_tokens,
         )?;
-        let result = economics.request_cost(
-            estimate.result_tokens,
-            reused.min(estimate.kept_tokens),
-            economics.output_tokens,
-        )?;
+        let result =
+            economics.run_cost(estimate.result_tokens, reused.min(estimate.kept_tokens))?;
         operation.checked_add(result)
     });
     if let Some((cost, cut)) = cheapest(&viable) {

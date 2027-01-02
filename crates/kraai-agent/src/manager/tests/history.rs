@@ -38,6 +38,7 @@ async fn context_usage_selects_the_latest_complete_assistant_and_validates_older
                 ..Default::default()
             }),
             request_digest: None,
+            dropped_reasoning: Vec::new(),
         });
         manager.message_store.save(&message).await.unwrap();
     }

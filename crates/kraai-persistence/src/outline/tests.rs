@@ -13,6 +13,7 @@ fn generation() -> MessageGeneration {
         options: Default::default(),
         max_context: Some(100),
         usage: None,
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     }
 }
@@ -104,6 +105,7 @@ async fn stored(directory: &std::path::Path) -> (Persistence, Vec<Message>) {
                         ..Default::default()
                     },
                     request_digest: Some(7),
+                    dropped_reasoning: Vec::new(),
                 },
             ],
         )

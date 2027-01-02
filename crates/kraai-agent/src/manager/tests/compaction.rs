@@ -365,6 +365,7 @@ async fn compaction_triggers_at_the_compaction_point_of_reported_usage_and_unrep
                 ..Default::default()
             }),
             request_digest: digest,
+            dropped_reasoning: Vec::new(),
         });
         manager.message_store.save(&message).await.unwrap();
         let displayed = manager
@@ -452,6 +453,7 @@ async fn usage_reported_by_another_model_is_not_reused_as_a_measurement() {
             ..Default::default()
         }),
         request_digest: digest,
+        dropped_reasoning: Vec::new(),
     });
     manager.message_store.save(&message).await.unwrap();
     for (model, measured) in [("mock-model", true), ("other-model", false)] {
@@ -530,6 +532,7 @@ async fn compaction_does_not_reuse_usage_before_a_checkpoint() {
             ..Default::default()
         }),
         request_digest: digest,
+        dropped_reasoning: Vec::new(),
     });
     manager.message_store.save(&message).await.unwrap();
     let store = SqliteCompactionStore::new(&data_dir);
@@ -788,6 +791,7 @@ async fn compaction_triggers_on_the_projected_size_of_content_without_reported_u
             ..Default::default()
         }),
         request_digest: digest,
+        dropped_reasoning: Vec::new(),
     });
     manager.message_store.save(&message).await.unwrap();
     manager
@@ -841,6 +845,7 @@ async fn exchange(manager: &AgentManager, session: &SessionId, usage: Option<usi
             ..Default::default()
         }),
         request_digest: None,
+        dropped_reasoning: Vec::new(),
     });
     manager.message_store.save(&message).await.unwrap();
     reply

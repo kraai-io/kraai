@@ -260,3 +260,38 @@ async fn failed_responses_are_classified_by_error_code() {
         assert_eq!(events.len(), 1);
     }
 }
+
+#[tokio::test]
+async fn reasoning_withheld_from_the_model_is_reported_before_usage() {
+    for (kind, details) in [
+        ("response.completed", serde_json::Value::Null),
+        (
+            "response.incomplete",
+            serde_json::json!({"reason":"max_output_tokens"}),
+        ),
+    ] {
+        let source = stream::iter(vec![Ok(SseEvent::Data(
+            serde_json::json!({"type":kind,"response":{
+                "incomplete_details":details,
+                "usage":{"input_tokens":10,"output_tokens":5},
+                "input_transformations":[
+                    {"id":"rs-1","action":"removed","reason":"prefix_mismatch","type":"reasoning"},
+                    {"id":"rs-2","action":"kept","reason":"unknown","type":"reasoning"},
+                    {"id":"rs-3","action":"removed","reason":"turn_boundary","type":"reasoning"}
+                ]
+            }})
+            .to_string(),
+        ))])
+        .boxed();
+        let events = adapt_responses_stream(source).collect::<Vec<_>>().await;
+        let dropped = ["rs-1", "rs-3"].map(kraai_provider_core::reasoning_id);
+        assert!(
+            matches!(events.first(), Some(Ok(ProviderStreamEvent::ReasoningDropped(ids))) if *ids == dropped),
+            "{events:?}"
+        );
+        assert!(matches!(
+            events.get(1),
+            Some(Ok(ProviderStreamEvent::Usage(_)))
+        ));
+    }
+}

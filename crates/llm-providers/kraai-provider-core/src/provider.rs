@@ -51,10 +51,10 @@ pub trait Provider: Send + Sync {
         crate::ImageLimits::OPENAI
     }
 
-    /// Whether replayed reasoning carries content kraai cannot read, which the provider may
-    /// discard once anything before it in the conversation changes.
-    fn reasoning_is_opaque(&self, _payload: &serde_json::Value) -> bool {
-        false
+    /// The [`crate::reasoning_id`] of replayed reasoning with content kraai cannot read, which
+    /// the provider may discard once anything before it in the conversation changes.
+    fn opaque_reasoning(&self, _payload: &serde_json::Value) -> Option<u64> {
+        None
     }
 
     async fn compact_stream(

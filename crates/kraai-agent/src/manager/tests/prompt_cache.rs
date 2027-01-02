@@ -33,7 +33,7 @@ async fn turn(
         .await;
     if let Some(usage) = usage {
         manager
-            .set_streaming_message_usage(&pending.message_id, usage, digest)
+            .set_streaming_message_usage(&pending.message_id, usage, digest, Vec::new())
             .await
             .unwrap();
     }

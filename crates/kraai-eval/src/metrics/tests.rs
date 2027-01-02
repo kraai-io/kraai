@@ -62,6 +62,7 @@ fn loads_native_request_costs_keyed_by_message_id() {
                 "usage": {
                     "total_tokens": 2243, "input_tokens": 2108, "output_tokens": 135,
                     "reasoning_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
+                    "cache_lifetime_secs": null,
                     "cost": {
                         "amount": 11132000, "source": "models.dev/openai/gpt-5.6-sol",
                         "priced_at": 1789315143, "upstream": null,

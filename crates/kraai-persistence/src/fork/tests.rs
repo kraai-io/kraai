@@ -52,6 +52,7 @@ async fn append(persistence: &Persistence, session: &str) -> color_eyre::Result<
             options: Default::default(),
             max_context: Some(100),
             usage: Some(TokenUsage::default()),
+            dropped_reasoning: Vec::new(),
             request_digest: None,
         }),
     };
@@ -198,6 +199,7 @@ async fn a_fork_starts_with_the_history_context_and_usage_of_its_source() {
             items: vec![1, 2],
             estimated_tokens: 10,
             observed: false,
+            sent_at: None,
         },
     };
     assert!(

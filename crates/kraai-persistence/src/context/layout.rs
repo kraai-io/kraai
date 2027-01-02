@@ -17,6 +17,18 @@ pub struct RequestLayout {
     pub estimated_tokens: usize,
     #[serde(default)]
     pub observed: bool,
+    /// Unix time in seconds.
+    #[serde(default)]
+    pub sent_at: Option<u64>,
+}
+
+impl RequestLayout {
+    /// Whether what the request left in the provider's cache is gone, if entries live for
+    /// `lifetime_secs`.
+    pub fn cache_expired(&self, lifetime_secs: u32, now: u64) -> bool {
+        self.sent_at
+            .is_some_and(|sent_at| now.saturating_sub(sent_at) > u64::from(lifetime_secs))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

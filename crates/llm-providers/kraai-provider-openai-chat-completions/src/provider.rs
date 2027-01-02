@@ -265,8 +265,9 @@ where
         self.image_limits.or(ImageLimits::OPENAI)
     }
 
-    fn reasoning_is_opaque(&self, payload: &serde_json::Value) -> bool {
+    fn opaque_reasoning(&self, payload: &serde_json::Value) -> Option<u64> {
         crate::reasoning::is_opaque(payload)
+            .then(|| kraai_provider_core::reasoning_id(&payload.to_string()))
     }
 
     async fn generate_reply_stream(

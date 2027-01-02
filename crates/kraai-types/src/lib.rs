@@ -94,6 +94,9 @@ pub struct TokenUsage {
     pub cache_read_tokens: usize,
     #[serde(default)]
     pub cache_write_tokens: usize,
+    /// How long the provider reported keeping what this request wrote to its prompt cache.
+    #[serde(default)]
+    pub cache_lifetime_secs: Option<u32>,
     #[serde(default)]
     pub cost: Option<RequestCost>,
 }
@@ -127,6 +130,9 @@ pub struct MessageGeneration {
     /// Identifies the exact request `usage` was reported for.
     #[serde(default)]
     pub request_digest: Option<u64>,
+    /// Identifies the replayed reasoning the provider withheld from the model for this reply.
+    #[serde(default)]
+    pub dropped_reasoning: Vec<u64>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

@@ -16,11 +16,12 @@ use crate::rejected_reasoning::RejectedReasoning;
 use crate::streaming::adapt_responses_stream;
 use crate::wire::{ResponsesCustomTool, ResponsesRequest};
 
-pub fn reasoning_is_opaque(payload: &serde_json::Value) -> bool {
-    payload
-        .get("encrypted_content")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|content| !content.is_empty())
+pub fn opaque_reasoning(payload: &serde_json::Value) -> Option<u64> {
+    let field = |name| payload.get(name).and_then(serde_json::Value::as_str);
+    field("encrypted_content").filter(|content| !content.is_empty())?;
+    Some(kraai_provider_core::reasoning_id(
+        field("id").unwrap_or_default(),
+    ))
 }
 
 #[async_trait::async_trait]

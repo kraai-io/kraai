@@ -46,6 +46,7 @@ pub(super) async fn replace(
         model_id: ModelId::new(model),
         max_context: None,
         usage: None,
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     });
     manager.message_store.save(&message).await.unwrap();

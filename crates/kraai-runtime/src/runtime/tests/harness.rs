@@ -19,6 +19,7 @@ use crate::{Event, EventCallback, RuntimeHandle};
 #[derive(Clone, Debug)]
 enum ScriptedChunkKind {
     Reasoning(serde_json::Value),
+    ReasoningDropped(Vec<u64>),
     Text {
         phase: AssistantPhase,
         text: String,
@@ -43,6 +44,12 @@ pub(super) struct ScriptedChunk {
 }
 
 impl ScriptedChunk {
+    pub(super) fn reasoning_dropped(ids: Vec<u64>) -> Self {
+        Self {
+            kind: ScriptedChunkKind::ReasoningDropped(ids),
+        }
+    }
+
     pub(super) fn reasoning(payload: serde_json::Value) -> Self {
         Self {
             kind: ScriptedChunkKind::Reasoning(payload),
@@ -199,6 +206,9 @@ impl kraai_provider_core::Provider for ScriptedProvider {
                 ScriptedChunkKind::Reasoning(payload) => {
                     Ok(kraai_provider_core::ProviderStreamEvent::Reasoning { payload })
                 }
+                ScriptedChunkKind::ReasoningDropped(ids) => Ok(
+                    kraai_provider_core::ProviderStreamEvent::ReasoningDropped(ids),
+                ),
                 ScriptedChunkKind::Text { phase, text } => {
                     Ok(kraai_provider_core::ProviderStreamEvent::TextDelta {
                         item_id: String::from("scripted-message"),

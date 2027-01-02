@@ -68,7 +68,12 @@ impl AgentManager {
         let layout = kraai_persistence::ModelLayout {
             provider_id: provider_id.clone(),
             model_id: model_id.clone(),
-            layout: crate::context_plan::request_layout(request, items, saved.latest.clone()),
+            layout: crate::context_plan::request_layout(
+                request,
+                items,
+                saved.latest.clone(),
+                current_unix_timestamp(),
+            ),
         };
         match self
             .context_state_store
@@ -137,12 +142,13 @@ impl AgentManager {
     }
 
     /// `request_digest` is what [`Self::record_request_sent`] returned for the request that
-    /// reported `usage`.
+    /// reported `usage`, and `dropped_reasoning` is what it reported as withheld from the model.
     pub async fn set_streaming_message_usage(
         &self,
         message_id: &MessageId,
         usage: TokenUsage,
         request_digest: u64,
+        dropped_reasoning: Vec<u64>,
     ) -> AgentResult<Option<kraai_types::RequestUsage>> {
         let Some(_order) = self.usage_order(message_id).await else {
             return Ok(None);
@@ -166,6 +172,7 @@ impl AgentManager {
             state.record(kraai_persistence::StreamDelta::Usage {
                 usage,
                 request_digest: Some(request_digest),
+                dropped_reasoning,
             })?;
         }
         Ok(Some(request))

@@ -154,6 +154,7 @@ fn token_usage(usage: &UsageMetrics) -> Option<TokenUsage> {
         reasoning_tokens: count(usage.reasoning_tokens)?,
         cache_read_tokens: count(usage.cache_read_tokens)?,
         cache_write_tokens: count(usage.cache_write_tokens)?,
+        cache_lifetime_secs: None,
         cost: None,
     })
 }

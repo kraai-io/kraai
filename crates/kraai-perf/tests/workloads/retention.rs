@@ -171,6 +171,7 @@ async fn long_history_churn() -> Result<()> {
             output_tokens: 64,
             ..Default::default()
         }),
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     };
     let seed = history::store(

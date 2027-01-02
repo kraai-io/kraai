@@ -62,6 +62,7 @@ async fn failed_compaction_preserves_the_underlying_provider_error() {
                     ..Default::default()
                 },
                 digest,
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -193,6 +194,7 @@ async fn stalled_compaction_allows_other_sessions_and_cancels_without_losing_his
                     ..Default::default()
                 },
                 digest,
+                Vec::new(),
             )
             .await
             .unwrap();
@@ -290,6 +292,7 @@ async fn summary_usage_cannot_cross_a_snapshot_barrier() {
                     ..Default::default()
                 },
                 digest,
+                Vec::new(),
             )
             .await
             .unwrap();

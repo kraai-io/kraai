@@ -175,6 +175,7 @@ fn completed_call_projection_preserves_message_metadata_and_item_order() {
             output_tokens: 45,
             ..TokenUsage::default()
         }),
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     });
     let completed = HashSet::from([String::from("completed")]);

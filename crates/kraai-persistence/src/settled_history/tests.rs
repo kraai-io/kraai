@@ -25,6 +25,7 @@ fn generation(usage: bool) -> MessageGeneration {
         options: Default::default(),
         max_context: Some(100),
         usage: usage.then(TokenUsage::default),
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     }
 }
@@ -314,6 +315,7 @@ async fn a_message_left_streaming_is_read_until_it_settles() {
             &[StreamDelta::Usage {
                 usage: TokenUsage::default(),
                 request_digest: None,
+                dropped_reasoning: Vec::new(),
             }],
         )
         .await

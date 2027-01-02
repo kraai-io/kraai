@@ -30,6 +30,7 @@ use crate::turn_history::TurnHistory;
 mod ancestry;
 mod history_changes;
 mod intercepted;
+mod live_reasoning;
 mod mcp;
 mod model_context;
 mod prompts;

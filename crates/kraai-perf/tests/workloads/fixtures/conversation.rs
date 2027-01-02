@@ -36,6 +36,7 @@ pub(crate) async fn store(directory: &Path) -> Result<SessionId> {
             cache_read_tokens: 88_000,
             ..TokenUsage::default()
         }),
+        dropped_reasoning: Vec::new(),
         request_digest: None,
     };
     history::store(directory, contents, Some(&generation)).await

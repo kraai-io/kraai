@@ -60,7 +60,7 @@ fn rates(input: f64, output: f64, cache_read: Option<f64>, cache_write: Option<f
 }
 
 fn economics<'a>(price: Option<PriceFn<'a>>) -> Economics<'a> {
-    Economics::new(price, None, 0)
+    Economics::new(price, None, false, 0, 1)
 }
 
 struct Case {
@@ -135,6 +135,38 @@ fn prices_decide_whether_dropping_outdated_snapshots_beats_reading_them_from_cac
     assert_eq!(two_stale(1_000, 1_000, 5_000, 5).plan(&priced).cut, 5);
     assert_eq!(two_stale(5_000, 5_000, 400, 5).plan(&priced).cut, 1);
     assert_eq!(two_stale(1_000, 5_000, 400, 5).plan(&priced).cut, 3);
+}
+
+#[test]
+fn a_cleanup_can_pay_for_itself_over_the_expected_requests() {
+    let rates = rates(1.0, 4.0, Some(0.1), Some(1.25));
+    let price = |usage: &TokenUsage| rates.estimate(usage);
+    let case = two_stale(50_000, 50_000, 50_000, 5);
+    for (requests, cut) in [(1, 5), (5, 5), (40, 1)] {
+        let economics = Economics::new(Some(&price), None, false, 0, requests);
+        assert_eq!(case.plan(&economics).cut, cut, "{requests}");
+    }
+}
+
+#[test]
+fn an_expired_cache_makes_the_fullest_cleanup_the_cheapest() {
+    let rates = rates(1.0, 4.0, Some(0.1), None);
+    let price = |usage: &TokenUsage| rates.estimate(usage);
+    let case = two_stale(1_000, 1_000, 5_000, 5);
+    for price in [None, Some(&price as PriceFn<'_>)] {
+        assert_eq!(case.plan(&Economics::new(price, None, false, 0, 1)).cut, 5);
+        assert_eq!(case.plan(&Economics::new(price, None, true, 0, 1)).cut, 1);
+    }
+    let after_reasoning = Case {
+        opaque_reasoning: Some(2),
+        ..case
+    };
+    assert_eq!(
+        after_reasoning
+            .plan(&Economics::new(Some(&price), None, true, 0, 1))
+            .cut,
+        3
+    );
 }
 
 #[test]
@@ -524,6 +556,7 @@ fn reuse_ends_at_the_first_changed_item_or_anything_sent_before_the_messages() {
         &sent_request,
         request_hashes(&sent_request),
         MessageId::new("m"),
+        0,
     );
     let reuse =
         |items: &[&str], tool| reusable_items(&request_hashes(&request(items, tool)), Some(&sent));
@@ -546,6 +579,7 @@ fn layout(estimated_tokens: usize) -> RequestLayout {
         items: Vec::new(),
         estimated_tokens,
         observed: false,
+        sent_at: None,
     }
 }
 
@@ -565,9 +599,16 @@ fn misses_and_missing_reports_never_stop_the_sent_prefix_from_counting_as_cached
     let case = two_stale(1_000, 1_000, 5_000, 5);
     let cut = |observation: &CacheObservation| {
         (
-            case.plan(&Economics::new(Some(&price), Some(observation), 0))
+            case.plan(&Economics::new(
+                Some(&price),
+                Some(observation),
+                false,
+                0,
+                1,
+            ))
+            .cut,
+            case.plan(&Economics::new(None, Some(observation), false, 0, 1))
                 .cut,
-            case.plan(&Economics::new(None, Some(observation), 0)).cut,
         )
     };
     let mut observation = CacheObservation::default();

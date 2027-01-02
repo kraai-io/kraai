@@ -18,6 +18,7 @@ async fn native_custom_call_preserves_phase_call_identity_and_usage() {
                 "openai-call-1",
                 "# timeout=30sec permissions=workspace-write\n^cargo test",
             ),
+            ScriptedChunk::reasoning_dropped(vec![5]),
             ScriptedChunk::usage(TokenUsage {
                 total_tokens: 25,
                 input_tokens: 12,
@@ -88,6 +89,7 @@ async fn native_custom_call_preserves_phase_call_identity_and_usage() {
         .unwrap()
         .remove(&assistant.id)
         .expect("stored assistant message");
+    assert_eq!(stored.generation.as_ref().unwrap().dropped_reasoning, [5]);
     assert!(matches!(
         stored.content.assistant_items().and_then(<[_]>::first),
         Some(AssistantItem::Reasoning { payload, .. }) if payload == &reasoning

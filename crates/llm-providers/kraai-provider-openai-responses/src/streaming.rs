@@ -8,7 +8,7 @@ use kraai_provider_core::{
 };
 use kraai_types::{AssistantPhase, ScriptCall, ToolCallId};
 
-use crate::wire::{ResponsesStreamEvent, ResponsesUsage};
+use crate::wire::{ResponsesCompletedResponse, ResponsesStreamEvent, ResponsesUsage};
 
 pub(crate) fn adapt_responses_stream(
     source: BoxStream<'static, Result<SseEvent>>,
@@ -164,9 +164,10 @@ impl Completion {
                 }
             }
             "response.completed" => {
-                let usage = event
-                    .response
-                    .and_then(|response| response.usage)
+                let response = event.response.unwrap_or_default();
+                push_dropped_reasoning(&response, pending);
+                let usage = response
+                    .usage
                     .and_then(normalize_usage)
                     .ok_or_else(|| eyre!("OpenAI response.completed event omitted usage"))?;
                 pending.push_back(ProviderStreamEvent::Usage(usage));
@@ -188,11 +189,9 @@ impl Completion {
                     .and_then(serde_json::Value::as_str)
                     == Some("max_output_tokens") =>
             {
-                if let Some(usage) = event
-                    .response
-                    .and_then(|response| response.usage)
-                    .and_then(normalize_usage)
-                {
+                let response = event.response.unwrap_or_default();
+                push_dropped_reasoning(&response, pending);
+                if let Some(usage) = response.usage.and_then(normalize_usage) {
                     pending.push_back(ProviderStreamEvent::Usage(usage));
                 }
                 pending.push_back(ProviderStreamEvent::Finished {
@@ -212,6 +211,27 @@ impl Completion {
             _ => {}
         }
         Ok(StreamStatus::Continue)
+    }
+}
+
+fn push_dropped_reasoning(
+    response: &ResponsesCompletedResponse,
+    pending: &mut VecDeque<ProviderStreamEvent>,
+) {
+    let dropped: Vec<_> = response
+        .input_transformations
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let field = |name| entry.get(name).and_then(serde_json::Value::as_str);
+            (field("type") == Some("reasoning") && field("action") == Some("removed"))
+                .then(|| field("id").map(kraai_provider_core::reasoning_id))?
+        })
+        .collect();
+    if !dropped.is_empty() {
+        pending.push_back(ProviderStreamEvent::ReasoningDropped(dropped));
     }
 }
 

@@ -34,6 +34,7 @@ async fn start(path: &Path) -> (Persistence, Message) {
                 options: Default::default(),
                 max_context: None,
                 usage: None,
+                dropped_reasoning: Vec::new(),
                 request_digest: None,
             }),
             title_if_first_message: None,
@@ -235,6 +236,7 @@ async fn snapshots_replay_only_new_deltas_across_retries_resets_and_owner_change
                         ..Default::default()
                     },
                     request_digest: Some(9),
+                    dropped_reasoning: Vec::new(),
                 },
             ],
         )

@@ -168,6 +168,7 @@ impl AgentManager {
             options,
             max_context,
             usage: None,
+            dropped_reasoning: Vec::new(),
             request_digest: None,
         });
         let assistant_msg_id = self

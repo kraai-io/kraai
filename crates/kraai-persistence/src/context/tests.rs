@@ -253,7 +253,20 @@ fn layout(latest: &str, item: u64) -> RequestLayout {
         items: vec![item],
         estimated_tokens: 10,
         observed: false,
+        sent_at: None,
     }
+}
+
+#[test]
+fn cache_entries_expire_only_after_their_lifetime() {
+    let sent = RequestLayout {
+        sent_at: Some(1_000),
+        ..layout("sent", 1)
+    };
+    assert!(!sent.cache_expired(300, 0));
+    assert!(!sent.cache_expired(300, 1_300));
+    assert!(sent.cache_expired(300, 1_301));
+    assert!(!layout("undated", 1).cache_expired(300, u64::MAX));
 }
 
 fn model_layout(model: &str, latest: &str, item: u64) -> ModelLayout {

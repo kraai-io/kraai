@@ -100,6 +100,7 @@ impl ContextCompaction {
                         }
                         ProviderStreamEvent::Reasoning { .. }
                         | ProviderStreamEvent::ReasoningDelta { .. }
+                        | ProviderStreamEvent::ReasoningDropped(_)
                         | ProviderStreamEvent::TextDelta { .. }
                         | ProviderStreamEvent::Finished { .. } => {}
                     }

@@ -76,6 +76,7 @@ struct Message {
     compact: bool,
     tool_name: Option<String>,
     drops: ThinkingDrops,
+    dropped: Vec<u64>,
     id: String,
     blocks: BTreeMap<usize, Block>,
     calls: Vec<(String, String, String)>,
@@ -101,7 +102,7 @@ impl Message {
                     .unwrap_or("message")
                     .to_string();
                 self.merge_usage(message.get("usage").and_then(Value::as_object));
-                self.drops.record(message.get("input_transformations"));
+                self.dropped = self.drops.record(message.get("input_transformations"));
             }
             "content_block_start" => {
                 let index = event
@@ -356,6 +357,11 @@ impl Message {
             let call = script_call(id, name, arguments, self.tool_name.as_deref(), truncated)?;
             pending.push_back(ProviderStreamEvent::ScriptCall(call));
         }
+        if !self.dropped.is_empty() {
+            pending.push_back(ProviderStreamEvent::ReasoningDropped(std::mem::take(
+                &mut self.dropped,
+            )));
+        }
         if let Some(usage) = normalize_usage(&self.usage) {
             pending.push_back(ProviderStreamEvent::Usage(usage));
         }
@@ -433,6 +439,7 @@ fn normalize_usage(usage: &Map<String, Value>) -> Option<TokenUsage> {
                 cache_write_tokens: total
                     .cache_write_tokens
                     .saturating_add(usage.cache_write_tokens),
+                cache_lifetime_secs: usage.cache_lifetime_secs.or(total.cache_lifetime_secs),
                 ..TokenUsage::default()
             })
     })
@@ -459,8 +466,26 @@ fn count_usage(usage: &Map<String, Value>) -> Option<TokenUsage> {
         output_tokens,
         cache_read_tokens,
         cache_write_tokens,
+        cache_lifetime_secs: cache_lifetime_secs(usage),
         ..TokenUsage::default()
     })
+}
+
+/// The longest lifetime among the cache entries the request wrote.
+fn cache_lifetime_secs(usage: &Map<String, Value>) -> Option<u32> {
+    let written = usage.get("cache_creation")?;
+    [
+        ("ephemeral_1h_input_tokens", 3600),
+        ("ephemeral_5m_input_tokens", 300),
+    ]
+    .into_iter()
+    .find(|(name, _)| {
+        written
+            .get(name)
+            .and_then(Value::as_u64)
+            .is_some_and(|tokens| tokens > 0)
+    })
+    .map(|(_, seconds)| seconds)
 }
 
 #[cfg(test)]
