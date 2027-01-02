@@ -67,10 +67,16 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
     let helper = root.join("tools/eval-helper");
     let renamed = root.join("bin/eval-renamed");
     let shadowed = root.join("bin/eval-helper");
+    let other_worker = root.join("other/worker");
     fs::create_dir_all(workspace.join(".git")).unwrap();
     fs::create_dir_all(helper.parent().unwrap()).unwrap();
     fs::create_dir_all(renamed.parent().unwrap()).unwrap();
-    for (program, output) in [(&helper, "helped"), (&root.join("tools/worker"), "worked")] {
+    fs::create_dir_all(other_worker.parent().unwrap()).unwrap();
+    for (program, output) in [
+        (&helper, "helped"),
+        (&root.join("tools/worker"), "worked"),
+        (&other_worker, "other"),
+    ] {
         fs::write(program, format!("#!/bin/sh\nprintf {output}")).unwrap();
         fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -81,7 +87,7 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
         command: vec![
             shell.to_string_lossy().into_owned(),
             String::from("-c"),
-            String::from("eval-helper && eval-renamed"),
+            String::from("eval-helper && eval-renamed && worker"),
         ],
         workspace,
         timeout: kraai_test_support::HANG_TIMEOUT,
@@ -89,7 +95,7 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
         proxy_bridge: None,
         environment: BTreeMap::new(),
         home_files: Vec::new(),
-        extra_programs: vec![helper, renamed, shadowed],
+        extra_programs: vec![helper, renamed, shadowed, other_worker],
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
@@ -99,7 +105,7 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
     .unwrap();
     fs::remove_dir_all(root).unwrap();
     assert!(
-        outcome.success() && outcome.stdout == b"helpedworked",
+        outcome.success() && outcome.stdout == b"helpedworkedother",
         "requested programs did not run by name: {}",
         String::from_utf8_lossy(&outcome.stderr)
     );

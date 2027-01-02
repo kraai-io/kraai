@@ -16,6 +16,8 @@ mod closure;
 pub(crate) use bridge::{BridgeMount, ProxyBridge};
 pub use bridge::{PROXY_BRIDGE_COMMAND, ProxyBridgeRequest, run_proxy_bridge};
 
+pub(crate) const NIX_STORE: &str = "/nix/store";
+
 #[cfg_attr(
     not(target_os = "linux"),
     expect(dead_code, reason = "only the Linux sandbox reads these fields")
@@ -241,7 +243,7 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     path_entries.extend([String::from("/usr/bin"), String::from("/bin")]);
-    let links = renamed_programs(&request.extra_programs, &extra_programs);
+    let links = program_links(&request.extra_programs, &extra_programs, &path_entries);
     if !links.is_empty() {
         let directory = "/run/kraai-eval/programs";
         path_entries.insert(0, String::from(directory));
@@ -257,7 +259,7 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     let runner_name = runner
         .file_name()
         .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?;
-    let runner_in_store = runner.starts_with(closure::NIX_STORE);
+    let runner_in_store = runner.starts_with(NIX_STORE);
     let mounted_runner = if runner_in_store {
         runner.clone()
     } else {
@@ -392,7 +394,7 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     closure_roots.extend(
         extra_programs
             .into_iter()
-            .filter(|program| !program.starts_with(closure::NIX_STORE)),
+            .filter(|program| !program.starts_with(NIX_STORE)),
     );
     for root in closure_roots {
         args.extend([
@@ -449,18 +451,26 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
 }
 
 #[cfg(target_os = "linux")]
-fn renamed_programs<'a>(
+fn program_links<'a>(
     programs: &'a [PathBuf],
     targets: &'a [PathBuf],
+    path_entries: &[String],
 ) -> BTreeMap<&'a std::ffi::OsStr, &'a Path> {
-    let mut named = BTreeMap::new();
+    let mut links = BTreeMap::new();
     for (program, target) in programs.iter().zip(targets) {
         if let Some(name) = program.file_name() {
-            named.entry(name).or_insert(target.as_path());
+            links.entry(name).or_insert(target.as_path());
         }
     }
-    named.retain(|name, target| target.file_name() != Some(name));
-    named
+    links.retain(|name, target| {
+        path_entries
+            .iter()
+            .map(|directory| Path::new(directory).join(name))
+            .find(|candidate| candidate.is_file())
+            .as_deref()
+            != Some(*target)
+    });
+    links
 }
 
 #[cfg(target_os = "linux")]

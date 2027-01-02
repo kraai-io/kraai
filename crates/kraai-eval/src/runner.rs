@@ -468,16 +468,19 @@ pub(crate) fn write_process_logs(dir: &Path, name: &str, outcome: &CommandOutcom
     Ok(())
 }
 
-fn runner_program_identity(programs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+fn runner_program_identity(programs: &[PathBuf]) -> Result<Vec<String>> {
     let mut identity = Vec::new();
     for program in programs {
         let target = program.canonicalize()?;
         if let Some(name) = program.file_name()
             && target.file_name() != Some(name)
         {
-            identity.push(PathBuf::from(name));
+            identity.push(name.to_string_lossy().into_owned());
         }
-        identity.push(target);
+        identity.push(target.to_string_lossy().into_owned());
+        if !target.starts_with(sandbox::NIX_STORE) {
+            identity.push(cache::sha256_file(&target)?);
+        }
     }
     Ok(identity)
 }
