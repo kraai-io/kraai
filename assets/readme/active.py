@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from busy_core import busy_core
+from busy_core import busy_core, check_running
 from progress import Progress, cpu_governor, measurement_key
 from resources import (
     AGENTS, COLUMNS, HOME, PANES, ROOT, ROWS, SOURCES, environment, installations, pinned, sandbox, seed,
@@ -42,8 +42,7 @@ def trial(agent, program, tools):
         return json.loads(result.stdout)
 
 
-@busy_core()
-def main():
+def main(check):
     agents = sys.argv[1:] or AGENTS
     if not set(agents) <= set(AGENTS):
         raise SystemExit(f"Expected names from {AGENTS}")
@@ -62,7 +61,7 @@ def main():
     else:
         shared = [pinned("tmux"), pinned("bwrap"), *tools.values()]
         keys = {agent: measurement_key(ACTIVE_SOURCES, [programs[agent], *shared]) for agent in agents}
-        rounds = Progress("active-resources", keys)
+        rounds = Progress("active-resources", keys, check)
         if len(rounds.done) < RUNS:
             measure_round("warm-up")
         for index in range(len(rounds.done), RUNS):
@@ -78,4 +77,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with busy_core() as loop:
+        main(lambda: check_running(loop))

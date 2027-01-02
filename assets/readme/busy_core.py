@@ -4,13 +4,17 @@ import sys
 from contextlib import contextmanager
 
 
+def check_running(loop: subprocess.Popen) -> None:
+    if loop.poll() is not None:
+        raise RuntimeError("The loop that keeps the CPU clock up stopped early")
+
+
 @contextmanager
 def busy_core():
     loop = subprocess.Popen([sys.executable, __file__, str(os.getpid())], start_new_session=True)
     try:
-        yield loop.pid
-        if loop.poll() is not None:
-            raise RuntimeError("The loop that keeps the CPU clock up stopped early")
+        yield loop
+        check_running(loop)
     finally:
         loop.kill()
         loop.wait()

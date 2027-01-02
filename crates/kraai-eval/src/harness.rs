@@ -87,12 +87,15 @@ impl HarnessProfile {
         let mut profile: Self = toml::from_str(&contents)
             .wrap_err_with(|| format!("parse harness profile {}", path.display()))?;
         profile.validate()?;
-        if profile.program.is_relative() && !is_bare_program(&profile.program) {
-            let directory = path
-                .parent()
-                .filter(|directory| !directory.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            profile.program = std::path::absolute(directory)?.join(&profile.program);
+        let directory = path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let directory = std::path::absolute(directory)?;
+        for program in std::iter::once(&mut profile.program).chain(&mut profile.programs) {
+            if program.is_relative() && !is_bare_program(program) {
+                *program = directory.join(&program);
+            }
         }
         Ok(profile)
     }

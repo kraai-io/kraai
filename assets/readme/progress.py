@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,13 +26,15 @@ def measurement_key(sources: list[str], programs: list[Path]) -> str:
 
 
 class Progress:
-    def __init__(self, name: str, keys: dict[str, str]):
+    def __init__(self, name: str, keys: dict[str, str], check: Callable[[], None]):
         self.path = ROOT / "target" / "readme" / f"{name}.json"
         self.keys = keys
+        self.check = check
         saved = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.done: list[dict] = saved["done"] if saved.get("keys") == keys else []
 
     def add(self, result: dict) -> None:
+        self.check()
         self.done.append(result)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         partial = self.path.with_suffix(".tmp")

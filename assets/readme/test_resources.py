@@ -53,10 +53,11 @@ class MainTest(unittest.TestCase):
         self.output = self.root / "resources.json"
         self.measured = []
 
-    def measure(self, programs=None, stop_after=None):
+    def measure(self, programs=None, stop_after=None, check=lambda: None):
         programs = programs or {"old": "old-1", "new": "new-1"}
         self.measured = []
-        homes = []
+        homes = self.homes = []
+        self.usage = Mock(return_value=nullcontext(Mock()))
 
         def record(kind, result):
             def run(tmux, program, *_):
@@ -78,14 +79,14 @@ class MainTest(unittest.TestCase):
             environment=Mock(return_value={}),
             terminal=terminal, launch=Mock(), show_prompt=Mock(),
             server_pid=lambda root, binary: root,
-            child_usage=Mock(return_value=nullcontext(Mock())),
+            child_usage=self.usage,
             child_switches=Mock(return_value=nullcontext(Mock())),
             time=Mock(),
             measure_one=record("one", lambda n: dict.fromkeys(ONE_TERMINAL, n)),
             measure_many=record("many", lambda n: {"key_p50_ms": n}),
             measure_switches=lambda start, until: {"home": str(homes[-1])},
         ), patch("progress.ROOT", self.root), patch("builtins.print"):
-            main()
+            main(check)
         return json.loads(self.output.read_text())
 
     def test_measures_every_agent_in_turn_and_the_diagnostic_in_a_separate_home(self):
@@ -93,6 +94,10 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.measured, 3 * [("one", "old-1"), ("many", "old-1"), ("one", "new-1"), ("many", "new-1")])
         self.assertEqual([len(runs) for runs in data["runs"].values()], [3, 3])
         self.assertEqual(data["switch_diagnostic"]["results"].keys(), {"old", "new"})
+        measured, diagnosed = set(self.homes[:-4]), set(self.homes[-4:])
+        self.assertEqual((len(measured), len(diagnosed)), (2, 2))
+        self.assertTrue(measured.isdisjoint(diagnosed))
+        self.assertEqual(self.usage.call_count, len(self.measured))
         self.assertEqual(list((self.root / "target" / "readme").iterdir()), [])
 
     def test_a_cancelled_measurement_keeps_its_complete_rounds(self):
@@ -101,6 +106,13 @@ class MainTest(unittest.TestCase):
         data = self.measure()
         self.assertEqual(len(self.measured), 8)
         self.assertEqual([run["key_p50_ms"] for run in data["runs"]["old"]], [2, 2, 6])
+
+    def test_a_round_that_fails_its_check_is_measured_again(self):
+        with self.assertRaisesRegex(RuntimeError, "loop"):
+            self.measure(check=Mock(side_effect=[None, RuntimeError("loop")]))
+        self.assertFalse(self.output.exists())
+        self.measure()
+        self.assertEqual(len(self.measured), 8)
 
     def test_a_cancelled_measurement_starts_over_when_a_program_changes(self):
         with self.assertRaises(KeyboardInterrupt):
@@ -134,9 +146,9 @@ class MainTest(unittest.TestCase):
 
     def test_progress_from_another_setup_is_ignored(self):
         with patch("progress.ROOT", self.root):
-            Progress("round", {"a": "1"}).add({"a": 1})
-            self.assertEqual(Progress("round", {"a": "1"}).done, [{"a": 1}])
-            self.assertEqual(Progress("round", {"a": "2"}).done, [])
+            Progress("round", {"a": "1"}, Mock()).add({"a": 1})
+            self.assertEqual(Progress("round", {"a": "1"}, Mock()).done, [{"a": 1}])
+            self.assertEqual(Progress("round", {"a": "2"}, Mock()).done, [])
 
 
 if __name__ == "__main__":

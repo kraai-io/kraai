@@ -228,11 +228,12 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     .into_iter()
     .map(String::from)
     .collect::<Vec<_>>();
-    let mut executable_roots = request
+    let extra_programs = request
         .extra_programs
         .iter()
         .map(|program| program.canonicalize())
         .collect::<std::io::Result<Vec<_>>>()?;
+    let mut executable_roots = extra_programs.clone();
     executable_roots.push(runner.clone());
     let mut path_entries = executable_roots
         .iter()
@@ -243,7 +244,8 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     let runner_name = runner
         .file_name()
         .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?;
-    let mounted_runner = if runner.starts_with(closure::NIX_STORE) {
+    let runner_in_store = runner.starts_with(closure::NIX_STORE);
+    let mounted_runner = if runner_in_store {
         runner.clone()
     } else {
         Path::new("/runner").join(runner_name)
@@ -374,6 +376,11 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
     }
     closure_roots.sort();
     closure_roots.dedup();
+    closure_roots.extend(
+        extra_programs
+            .into_iter()
+            .filter(|program| !program.starts_with(closure::NIX_STORE)),
+    );
     for root in closure_roots {
         args.extend([
             String::from("--ro-bind"),
@@ -389,7 +396,7 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         workspace.join(".git").to_string_lossy().into_owned(),
         String::from("/workspace/.git"),
     ]);
-    if Path::new(&mounted_runner) != runner {
+    if !runner_in_store {
         args.extend([
             String::from("--ro-bind"),
             runner.to_string_lossy().into_owned(),

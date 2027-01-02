@@ -28,7 +28,7 @@ Kraai costs 19% less per trial and is cheaper on 46 of the 50 tasks. Output is
 most of the difference, $0.55 of the $0.80.
 
 The margins in the README chart cover repeating these 50 tasks. By that
-measure Kraai costs 15.6% to 22.7% less per trial, and the gaps in pass rate and
+measure Kraai costs 15.5% to 22.8% less per trial, and the gaps in pass rate and
 cached input are ties.
 
 The choice of tasks matters too. Resampling the 50 tasks puts Kraai's pass rate

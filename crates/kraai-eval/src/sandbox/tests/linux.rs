@@ -50,6 +50,54 @@ fn sandbox_keeps_host_shell_aliases_executable_for_native_runners() {
 }
 
 #[test]
+fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(shell) = find_program("sh") else {
+        return;
+    };
+    if find_program("bwrap").is_none() || !Path::new("/bin/sh").is_file() {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!(
+        "kraai-eval-sandbox-helper-{}",
+        ulid::Ulid::generate()
+    ));
+    let workspace = root.join("workspace");
+    let helper = root.join("tools/eval-helper");
+    fs::create_dir_all(workspace.join(".git")).unwrap();
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(&helper, "#!/bin/sh\nprintf helped").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = run_sandboxed(SandboxRequest {
+        command: vec![
+            shell.to_string_lossy().into_owned(),
+            String::from("-c"),
+            String::from("eval-helper"),
+        ],
+        workspace,
+        timeout: kraai_test_support::HANG_TIMEOUT,
+        network: NetworkPolicy::Disabled,
+        proxy_bridge: None,
+        environment: BTreeMap::new(),
+        home_files: Vec::new(),
+        extra_programs: vec![helper],
+        cargo_home: None,
+        metrics_output: None,
+        transcript_output: None,
+        script_output_dir: None,
+        resource_limits: None,
+    })
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert!(
+        outcome.success() && outcome.stdout == b"helped",
+        "requested program did not run: {}",
+        String::from_utf8_lossy(&outcome.stderr)
+    );
+}
+
+#[test]
 fn sandbox_clears_host_environment_and_passes_only_explicit_values() {
     let Some(shell) = find_program("sh") else {
         return;

@@ -52,10 +52,14 @@ def child_usage(pid: int):
         counter(lib.child_clock(pid), "task-clock") as clock,
         counter(lib.child_instructions(pid), "instructions") as instructions,
     ):
+        scheduled = (0, 0)
+
         def usage() -> Usage:
+            nonlocal scheduled
             nanoseconds, = read_values(clock, 1)
             count, enabled, running = read_values(instructions, 3)
-            if running < enabled * 0.99:
+            previous, scheduled = scheduled, (enabled, running)
+            if running - previous[1] < (enabled - previous[0]) * 0.99:
                 raise RuntimeError("Another profiler is using the instruction counter")
             return Usage(nanoseconds / 1e9, count)
 

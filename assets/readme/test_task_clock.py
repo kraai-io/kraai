@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 from task_clock import child_switches, child_usage
 
@@ -34,6 +35,16 @@ class TaskClockTest(unittest.TestCase):
             for before, after in zip(live, reaped):
                 self.assertGreaterEqual(after, before)
                 self.assertLess(after, before * 1.5)
+
+    def test_rejects_a_short_interval_that_missed_instructions(self):
+        lib = Mock(child_clock=lambda pid: os.dup(0), child_instructions=lambda pid: os.dup(0))
+        reads = [(1,), (10, 1000, 1000), (2,), (20, 1100, 1100), (3,), (30, 1105, 1100)]
+        with patch.multiple("task_clock", library=lambda: lib, read_values=Mock(side_effect=reads)):
+            with child_usage(0) as usage:
+                usage()
+                usage()
+                with self.assertRaisesRegex(RuntimeError, "Another profiler"):
+                    usage()
 
     def test_keeps_detached_grandchild_switches_after_exit_and_excludes_root(self):
         with child_switches(os.getpid()) as switches_until:

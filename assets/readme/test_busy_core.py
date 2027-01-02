@@ -1,5 +1,4 @@
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -27,18 +26,18 @@ def wait_until(condition) -> bool:
 
 class BusyCoreTest(unittest.TestCase):
     def test_the_loop_only_takes_idle_time_and_ends_with_the_measurement(self):
-        with busy_core() as pid:
-            self.assertTrue(wait_until(lambda: os.sched_getscheduler(pid) == os.SCHED_IDLE))
-        self.assertFalse(running(pid))
+        with busy_core() as loop:
+            self.assertTrue(wait_until(lambda: os.sched_getscheduler(loop.pid) == os.SCHED_IDLE))
+        self.assertFalse(running(loop.pid))
 
     def test_a_loop_that_stops_early_fails_the_measurement(self):
         with self.assertRaisesRegex(RuntimeError, "stopped early"):
-            with busy_core() as pid:
-                os.kill(pid, signal.SIGKILL)
-                self.assertTrue(wait_until(lambda: not running(pid)))
+            with busy_core() as loop:
+                loop.kill()
+                loop.wait()
 
     def test_the_loop_ends_when_the_measuring_script_is_killed(self):
-        script = "import time\nfrom busy_core import busy_core\nwith busy_core() as pid:\n print(pid, flush=True)\n time.sleep(60)"
+        script = "import time\nfrom busy_core import busy_core\nwith busy_core() as loop:\n print(loop.pid, flush=True)\n time.sleep(60)"
         with subprocess.Popen(
             [sys.executable, "-c", script], cwd=Path(__file__).parent, stdout=subprocess.PIPE, text=True
         ) as parent:

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from busy_core import busy_core
+from busy_core import busy_core, check_running
 from progress import Progress, cpu_governor, measurement_key
 from task_clock import Usage, child_switches, child_usage
 from terminal_control import control_session
@@ -352,8 +352,7 @@ def reusable(keys: dict[str, str]) -> dict[str, dict]:
     }
 
 
-@busy_core()
-def main() -> None:
+def main(check: Callable[[], None]) -> None:
     binary = pinned("tmux")
     bwrap = pinned("bwrap")
     programs, versions, tools = installations()
@@ -371,7 +370,7 @@ def main() -> None:
         print(result, flush=True)
         return result
 
-    rounds = Progress("resources", keys)
+    rounds = Progress("resources", keys, check)
     with warmed_homes(binary, bwrap, programs, envs, AGENTS if len(rounds.done) < RUNS else []) as homes:
         for index in range(len(rounds.done), RUNS):
             results = {}
@@ -382,7 +381,7 @@ def main() -> None:
             rounds.add(results)
     runs = {agent: [results[agent] for results in rounds.done] for agent in AGENTS}
 
-    diagnostics = Progress("resource-switches", keys)
+    diagnostics = Progress("resource-switches", keys, check)
     switches = {agent: reused[agent]["switches"] for agent in reused}
     for result in diagnostics.done:
         switches |= result
@@ -439,4 +438,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with busy_core() as loop:
+        main(lambda: check_running(loop))

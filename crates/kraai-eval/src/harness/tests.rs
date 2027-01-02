@@ -37,15 +37,17 @@ fn kraai() -> HarnessProfile {
 }
 
 #[test]
-fn resolves_relative_profile_program_and_preserves_argument_boundaries() {
+fn resolves_relative_profile_programs_and_preserves_argument_boundaries() {
     let fixture = Fixture::new();
     let executable = fixture.executable("agent with spaces", "#!/bin/sh\nexit 0\n");
+    let helper = fixture.executable("helper", "#!/bin/sh\nexit 0\n");
     let path = fixture.0.join("harness.toml");
     fs::write(
         &path,
         r#"schema_version = 1
 name = "custom"
 program = "./agent with spaces"
+programs = ["./helper", "sh"]
 args = ["--model={model}", "{prompt}", "{model}", "{base_url}"]
 proxy = "openai"
 "#,
@@ -56,6 +58,7 @@ proxy = "openai"
         .resolve("model with spaces", None, false, None)
         .unwrap();
     assert!(resolved.program == executable.canonicalize().unwrap());
+    assert!(resolved.programs[0] == helper.canonicalize().unwrap());
     assert!(resolved.name == "custom");
     assert!(resolved.model_label() == "model with spaces");
     assert!(
