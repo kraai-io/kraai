@@ -358,7 +358,9 @@ def main(check: Callable[[], None]) -> None:
     programs, versions, tools = installations()
     envs = {agent: environment(programs[agent], tools) for agent in AGENTS}
     excluded = {str(bwrap.resolve()), str(binary.resolve())}
-    keys = {agent: measurement_key(SOURCES, [programs[agent], binary, bwrap, *tools.values()]) for agent in AGENTS}
+    governor = cpu_governor()
+    shared = [binary, bwrap, *tools.values()]
+    keys = {agent: measurement_key(SOURCES, [programs[agent], *shared], governor) for agent in AGENTS}
     reused = reusable(keys)
     for agent in reused:
         print(f"--- {agent}, unchanged, reusing its one-terminal results", flush=True)
@@ -370,7 +372,7 @@ def main(check: Callable[[], None]) -> None:
         print(result, flush=True)
         return result
 
-    rounds = Progress("resources", keys, check)
+    rounds = Progress("resources", keys, governor, check)
     with warmed_homes(binary, bwrap, programs, envs, AGENTS if len(rounds.done) < RUNS else []) as homes:
         for index in range(len(rounds.done), RUNS):
             results = {}
@@ -381,7 +383,7 @@ def main(check: Callable[[], None]) -> None:
             rounds.add(results)
     runs = {agent: [results[agent] for results in rounds.done] for agent in AGENTS}
 
-    diagnostics = Progress("resource-switches", keys, check)
+    diagnostics = Progress("resource-switches", keys, governor, check)
     switches = {agent: reused[agent]["switches"] for agent in reused}
     for result in diagnostics.done:
         switches |= result
@@ -410,7 +412,7 @@ def main(check: Callable[[], None]) -> None:
                 "idle_seconds": IDLE_MINUTES * 60,
                 "process_cpu_clock": "Linux inherited task-clock",
                 "instructions": "Linux inherited hardware counter, user space only",
-                "cpu_governor": cpu_governor(),
+                "cpu_governor": governor,
                 "versions": versions,
                 "measurement_keys": keys,
                 "runs": runs,

@@ -16,25 +16,28 @@ def cpu_governor() -> str:
     return ", ".join(sorted(governors))
 
 
-def measurement_key(sources: list[str], programs: list[Path]) -> str:
+def measurement_key(sources: list[str], programs: list[Path], governor: str) -> str:
     digest = hashlib.sha256()
     parts = [(Path(__file__).parent / source).read_bytes() for source in sources]
-    machine = [cpu_model().encode(), cpu_governor().encode()]
+    machine = [cpu_model().encode(), governor.encode()]
     for part in [*parts, *(str(program).encode() for program in programs), *machine]:
         digest.update(len(part).to_bytes(8) + part)
     return digest.hexdigest()[:16]
 
 
 class Progress:
-    def __init__(self, name: str, keys: dict[str, str], check: Callable[[], None]):
+    def __init__(self, name: str, keys: dict[str, str], governor: str, check: Callable[[], None]):
         self.path = ROOT / "target" / "readme" / f"{name}.json"
         self.keys = keys
+        self.governor = governor
         self.check = check
         saved = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.done: list[dict] = saved["done"] if saved.get("keys") == keys else []
 
     def add(self, result: dict) -> None:
         self.check()
+        if cpu_governor() != self.governor:
+            raise RuntimeError(f"The CPU governor changed from {self.governor} during the measurement")
         self.done.append(result)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         partial = self.path.with_suffix(".tmp")

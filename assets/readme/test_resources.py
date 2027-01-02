@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from contextlib import nullcontext
-from itertools import count
+from itertools import repeat
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -53,11 +53,12 @@ class MainTest(unittest.TestCase):
         self.output = self.root / "resources.json"
         self.measured = []
 
-    def measure(self, programs=None, stop_after=None, check=lambda: None):
+    def measure(self, programs=None, stop_after=None, check=lambda: None, governors=repeat("powersave")):
         programs = programs or {"old": "old-1", "new": "new-1"}
         self.measured = []
         homes = self.homes = []
         self.usage = Mock(return_value=nullcontext(Mock()))
+        governor = Mock(side_effect=governors)
 
         def record(kind, result):
             def run(tmux, program, *_):
@@ -75,6 +76,7 @@ class MainTest(unittest.TestCase):
             "resources",
             AGENTS=list(programs), ROOT=self.root, OUTPUT=self.output,
             pinned=Path,
+            cpu_governor=governor,
             installations=lambda: ({agent: Path(program) for agent, program in programs.items()}, {}, {}),
             environment=Mock(return_value={}),
             terminal=terminal, launch=Mock(), show_prompt=Mock(),
@@ -85,7 +87,7 @@ class MainTest(unittest.TestCase):
             measure_one=record("one", lambda n: dict.fromkeys(ONE_TERMINAL, n)),
             measure_many=record("many", lambda n: {"key_p50_ms": n}),
             measure_switches=lambda start, until: {"home": str(homes[-1])},
-        ), patch("progress.ROOT", self.root), patch("builtins.print"):
+        ), patch.multiple("progress", ROOT=self.root, cpu_governor=governor), patch("builtins.print"):
             main(check)
         return json.loads(self.output.read_text())
 
@@ -134,9 +136,17 @@ class MainTest(unittest.TestCase):
 
     def test_results_from_another_cpu_governor_are_measured_again(self):
         for governor in ("powersave", "performance"):
-            with patch("progress.cpu_governor", return_value=governor):
-                self.measure()
-                self.assertEqual(len(self.measured), 12)
+            data = self.measure(governors=repeat(governor))
+            self.assertEqual(len(self.measured), 12)
+            self.assertEqual(data["cpu_governor"], governor)
+
+    def test_a_round_during_which_the_governor_changes_is_measured_again(self):
+        with self.assertRaisesRegex(RuntimeError, "governor changed from powersave"):
+            self.measure(governors=["powersave", "powersave", "performance"])
+        self.assertFalse(self.output.exists())
+        data = self.measure()
+        self.assertEqual(len(self.measured), 8)
+        self.assertEqual(data["cpu_governor"], "powersave")
 
     def test_results_without_measurement_keys_are_measured_again(self):
         self.output.write_text(json.dumps({"keys": len(KEYS), "runs": {}}))
@@ -145,10 +155,10 @@ class MainTest(unittest.TestCase):
         self.assertEqual(data["keys"], len(KEYS))
 
     def test_progress_from_another_setup_is_ignored(self):
-        with patch("progress.ROOT", self.root):
-            Progress("round", {"a": "1"}, Mock()).add({"a": 1})
-            self.assertEqual(Progress("round", {"a": "1"}, Mock()).done, [{"a": 1}])
-            self.assertEqual(Progress("round", {"a": "2"}, Mock()).done, [])
+        with patch.multiple("progress", ROOT=self.root, cpu_governor=lambda: "powersave"):
+            Progress("round", {"a": "1"}, "powersave", Mock()).add({"a": 1})
+            self.assertEqual(Progress("round", {"a": "1"}, "powersave", Mock()).done, [{"a": 1}])
+            self.assertEqual(Progress("round", {"a": "2"}, "powersave", Mock()).done, [])
 
 
 if __name__ == "__main__":

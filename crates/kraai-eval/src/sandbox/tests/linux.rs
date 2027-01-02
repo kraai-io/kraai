@@ -65,15 +65,23 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
     ));
     let workspace = root.join("workspace");
     let helper = root.join("tools/eval-helper");
+    let renamed = root.join("bin/eval-renamed");
+    let shadowed = root.join("bin/eval-helper");
     fs::create_dir_all(workspace.join(".git")).unwrap();
     fs::create_dir_all(helper.parent().unwrap()).unwrap();
-    fs::write(&helper, "#!/bin/sh\nprintf helped").unwrap();
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+    for (program, output) in [(&helper, "helped"), (&root.join("tools/worker"), "worked")] {
+        fs::write(program, format!("#!/bin/sh\nprintf {output}")).unwrap();
+        fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for link in [&renamed, &shadowed] {
+        std::os::unix::fs::symlink("../tools/worker", link).unwrap();
+    }
     let outcome = run_sandboxed(SandboxRequest {
         command: vec![
             shell.to_string_lossy().into_owned(),
             String::from("-c"),
-            String::from("eval-helper"),
+            String::from("eval-helper && eval-renamed"),
         ],
         workspace,
         timeout: kraai_test_support::HANG_TIMEOUT,
@@ -81,7 +89,7 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
         proxy_bridge: None,
         environment: BTreeMap::new(),
         home_files: Vec::new(),
-        extra_programs: vec![helper],
+        extra_programs: vec![helper, renamed, shadowed],
         cargo_home: None,
         metrics_output: None,
         transcript_output: None,
@@ -91,8 +99,8 @@ fn sandbox_runs_requested_programs_from_outside_the_system_directories() {
     .unwrap();
     fs::remove_dir_all(root).unwrap();
     assert!(
-        outcome.success() && outcome.stdout == b"helped",
-        "requested program did not run: {}",
+        outcome.success() && outcome.stdout == b"helpedworked",
+        "requested programs did not run by name: {}",
         String::from_utf8_lossy(&outcome.stderr)
     );
 }

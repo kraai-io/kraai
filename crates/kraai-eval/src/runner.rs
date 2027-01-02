@@ -131,7 +131,7 @@ pub fn run(request: &RunRequest) -> Result<RunResult> {
         harness_name,
         model_label,
         attempt: request.attempt,
-        runner_programs: request.runner_programs.clone(),
+        runner_programs: runner_program_identity(&request.runner_programs)?,
         runner_args: request.runner_args.clone(),
         runner_files: request.runner_files.clone(),
         runner_env: request.runner_env.clone(),
@@ -466,6 +466,20 @@ pub(crate) fn write_process_logs(dir: &Path, name: &str, outcome: &CommandOutcom
     fs::write(dir.join(format!("{name}.stdout.log")), &outcome.stdout)?;
     fs::write(dir.join(format!("{name}.stderr.log")), &outcome.stderr)?;
     Ok(())
+}
+
+fn runner_program_identity(programs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut identity = Vec::new();
+    for program in programs {
+        let target = program.canonicalize()?;
+        if let Some(name) = program.file_name()
+            && target.file_name() != Some(name)
+        {
+            identity.push(PathBuf::from(name));
+        }
+        identity.push(target);
+    }
+    Ok(identity)
 }
 
 pub(crate) fn outcome_json(outcome: &CommandOutcome) -> serde_json::Value {

@@ -241,6 +241,19 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     path_entries.extend([String::from("/usr/bin"), String::from("/bin")]);
+    let links = renamed_programs(&request.extra_programs, &extra_programs);
+    if !links.is_empty() {
+        let directory = "/run/kraai-eval/programs";
+        path_entries.insert(0, String::from(directory));
+        args.extend([String::from("--dir"), String::from(directory)]);
+        for (name, target) in links {
+            args.extend([
+                String::from("--symlink"),
+                target.to_string_lossy().into_owned(),
+                format!("{directory}/{}", name.to_string_lossy()),
+            ]);
+        }
+    }
     let runner_name = runner
         .file_name()
         .ok_or_else(|| color_eyre::eyre::eyre!("sandbox program has no file name"))?;
@@ -433,6 +446,21 @@ fn build_args(request: &SandboxRequest) -> Result<Vec<String>> {
             .map(|arg| arg.replace(&workspace.to_string_lossy().to_string(), "/workspace")),
     );
     Ok(args)
+}
+
+#[cfg(target_os = "linux")]
+fn renamed_programs<'a>(
+    programs: &'a [PathBuf],
+    targets: &'a [PathBuf],
+) -> BTreeMap<&'a std::ffi::OsStr, &'a Path> {
+    let mut named = BTreeMap::new();
+    for (program, target) in programs.iter().zip(targets) {
+        if let Some(name) = program.file_name() {
+            named.entry(name).or_insert(target.as_path());
+        }
+    }
+    named.retain(|name, target| target.file_name() != Some(name));
+    named
 }
 
 #[cfg(target_os = "linux")]

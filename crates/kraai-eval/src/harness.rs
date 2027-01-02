@@ -144,7 +144,7 @@ impl HarnessProfile {
             programs: self
                 .programs
                 .iter()
-                .map(|program| resolve_program(program))
+                .map(|program| locate_program(program))
                 .collect::<Result<_>>()?,
             args: reasoning_args
                 .iter()
@@ -334,15 +334,20 @@ fn is_bare_program(program: &Path) -> bool {
 }
 
 fn resolve_program(program: &Path) -> Result<PathBuf> {
+    let program = locate_program(program)?;
+    program
+        .canonicalize()
+        .wrap_err_with(|| format!("resolve harness program {}", program.display()))
+}
+
+fn locate_program(program: &Path) -> Result<PathBuf> {
     if is_bare_program(program) {
         let path = std::env::var_os("PATH")
             .ok_or_else(|| color_eyre::eyre::eyre!("PATH is unavailable"))?;
         for directory in std::env::split_paths(&path) {
             let candidate = directory.join(program);
             if is_executable(&candidate) {
-                return candidate
-                    .canonicalize()
-                    .wrap_err_with(|| format!("resolve harness program {}", candidate.display()));
+                return Ok(std::path::absolute(candidate)?);
             }
         }
         bail!("harness program not found on PATH: {}", program.display());
@@ -353,9 +358,7 @@ fn resolve_program(program: &Path) -> Result<PathBuf> {
             program.display()
         );
     }
-    program
-        .canonicalize()
-        .wrap_err_with(|| format!("resolve harness program {}", program.display()))
+    Ok(std::path::absolute(program)?)
 }
 
 fn is_executable(path: &Path) -> bool {

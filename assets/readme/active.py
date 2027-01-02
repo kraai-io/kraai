@@ -59,9 +59,10 @@ def main(check):
     if sys.argv[1:]:
         measure_round("single run")
     else:
+        governor = cpu_governor()
         shared = [pinned("tmux"), pinned("bwrap"), *tools.values()]
-        keys = {agent: measurement_key(ACTIVE_SOURCES, [programs[agent], *shared]) for agent in agents}
-        rounds = Progress("active-resources", keys, check)
+        keys = {agent: measurement_key(ACTIVE_SOURCES, [programs[agent], *shared], governor) for agent in agents}
+        rounds = Progress("active-resources", keys, governor, check)
         if len(rounds.done) < RUNS:
             measure_round("warm-up")
         for index in range(len(rounds.done), RUNS):
@@ -70,7 +71,7 @@ def main(check):
         output = {
             "terminal": f"{COLUMNS}x{ROWS}", "terminals": PANES, "network": "loopback only",
             "instructions": "Linux inherited hardware counter, user space only",
-            "cpu_governor": cpu_governor(), "versions": versions, "runs": runs,
+            "cpu_governor": governor, "versions": versions, "runs": runs,
         }
         (ROOT / "docs/active-resources.json").write_text(json.dumps(output, indent=2) + "\n")
         rounds.clear()

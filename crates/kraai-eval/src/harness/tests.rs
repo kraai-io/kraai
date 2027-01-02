@@ -58,7 +58,7 @@ proxy = "openai"
         .resolve("model with spaces", None, false, None)
         .unwrap();
     assert!(resolved.program == executable.canonicalize().unwrap());
-    assert!(resolved.programs[0] == helper.canonicalize().unwrap());
+    assert!(resolved.programs[0] == helper);
     assert!(resolved.name == "custom");
     assert!(resolved.model_label() == "model with spaces");
     assert!(
